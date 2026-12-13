@@ -103,6 +103,8 @@ mod icons;
 mod images;
 #[path = "it/indent_guides.rs"]
 mod indent_guides;
+#[path = "it/minimap.rs"]
+mod minimap;
 #[cfg(feature = "kanban")]
 #[path = "it/kanban.rs"]
 mod kanban;

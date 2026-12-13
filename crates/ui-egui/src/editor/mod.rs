@@ -6,6 +6,7 @@ mod gutter;
 pub mod highlight;
 mod live;
 mod live_table;
+mod minimap;
 pub use iron_sheets_app_core::editor::{find_model, floor_boundary, wiki_model};
 mod paragraphs;
 mod view;
@@ -35,6 +36,7 @@ struct Cached {
     live: Option<live::Live>,
     lang: Option<String>,
     chunks: (usize, Vec<usize>),
+    mini: minimap::Mini,
 }
 
 fn empty_entry() -> Cached {
@@ -50,6 +52,7 @@ fn empty_entry() -> Cached {
         live: None,
         lang: None,
         chunks: (usize::MAX, Vec::new()),
+        mini: Default::default(),
     }
 }
 
@@ -530,6 +533,27 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
     }
     let mut feats = std::mem::take(&mut state.ui.editor_features);
     feats.before(ui, state, tab_index);
+    let full = ui.available_rect_before_wrap();
+    let mini = minimap::width(state, full.width());
+    let body = full.with_max_x(full.right() - mini.unwrap_or(0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        show_body(ui, state, tab_index, &mut feats)
+    });
+    if let Some(w) = mini {
+        let strip = full.with_min_x(full.right() - w);
+        let tab_id = state.tabs.tabs[tab_index].id;
+        let hits = feats.find_hits(tab_id);
+        minimap::show(ui, strip, state, tab_index, hits);
+    }
+    state.ui.editor_features = feats;
+}
+
+fn show_body(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    tab_index: usize,
+    feats: &mut features::EditorFeatures,
+) {
     if let Some(mut f) = view::show(ui, state, tab_index) {
         let embeds: Vec<egui::Rect> = f.embeds.iter().map(|b| b.rect).collect();
         if !f.embeds.is_empty() || f.enter.is_some() {
@@ -590,7 +614,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
             e.live = live;
         }
     }
-    state.ui.editor_features = feats;
 }
 
 fn tree_drop(

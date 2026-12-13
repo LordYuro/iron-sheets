@@ -1038,6 +1038,12 @@ default-page-embed-height-px-0 = Standardhöhe eingebetteter Seiten (px, 0 = Ori
 height-of-embedded-pdf-and-typst = Höhe eingebetteter PDF- und Typst-Seiten ohne #height= oder |BxH-Größe; 0 behält die eigene Größe der Seite
 mermaid-blocks-as-images-off-shows = ```mermaid-Blöcke als Bilder; aus: der Code wird gezeigt
 middle-click-pastes-the-selection = Mittelklick fügt die Auswahl ein
+minimap = Minimap
+minimap-width = {"    "}Breite der Minimap
+a-narrow-overview-of-the-whole = Eine schmale Übersicht der ganzen Notiz am rechten Rand des Quelltext- und Live-Editors; Klicken oder Ziehen scrollt dorthin
+on-each-word-is-a-small = An: jedes Wort ist ein kleiner Block in seiner Syntaxfarbe. Aus: jede Zeile ist ein Balken in ihrer Hauptfarbe
+render-characters-as-blocks = {"    "}Zeichen als Blöcke darstellen
+width-of-the-minimap-in-points = Breite der Minimap in Punkten
 month-grid-in-the-sidebar-clicking = Monatsansicht in der Seitenleiste; ein Klick auf einen Tag öffnet oder erstellt seine Tagesnotiz (Befehl: „Heutige Tagesnotiz öffnen“)
 mouse-back-forward-buttons = Maustasten Zurück/Vor
 mouse-buttons-4-and-5-go = Maustasten 4 und 5 gehen im Verlauf des Tabs zurück und vor

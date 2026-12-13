@@ -456,6 +456,33 @@ fn keystroke_indent_guides_100k() {
 }
 
 #[test]
+fn keystroke_minimap() {
+    for lines in [2_000, 100_000] {
+        let text: String = (0..lines)
+            .map(|i| match i % 9 {
+                0 => format!("## Section {i}\n"),
+                4 => format!("    indented `code` {i} and **bold** words\n"),
+                8 => "\n".to_string(),
+                _ => format!("Line {i} with a few words, a [[Link]] and $x^2$\n"),
+            })
+            .collect();
+        for round in 0..2 {
+            for on in [false, true] {
+                let o = keystrokes_in(&text, 120, |c| c.minimap = on);
+                eprintln!(
+                    "KEYSTROKE {lines} lines ({} KB), minimap {}, round {round}: keystroke {:.2} ms, following {:.2} ms, idle {:.2} ms",
+                    text.len() >> 10,
+                    if on { "on " } else { "off" },
+                    median(&o.0),
+                    median(&o.1),
+                    median(&o.2)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn keystroke_carets_100k() {
     use iron_sheets_app_core::editor::selection::{Sel, Selections};
     let text = note_of(100);
