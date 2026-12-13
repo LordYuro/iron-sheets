@@ -164,7 +164,7 @@ impl App {
         ));
         let font_errors = theme::install_fonts(ctx, &choice);
         state.ui.theme.fonts_installed(choice, font_errors);
-        let font_missing = crate::sysfont::install(ctx);
+        let font_missing = crate::sysfont::install(ctx, state.ui.fonts_loading.clone());
         state.perf.milestone("app created");
         if state.config.settings_window.is_some_and(|g| g.open) {
             state.settings.open = true;

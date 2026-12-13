@@ -13,6 +13,7 @@ pub use iron_sheets_app_core::state::*;
 #[derive(Default)]
 pub struct EguiUi {
     pub theme: Theme,
+    pub fonts_loading: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub search: SearchPanel,
     pub outline: OutlinePanel,
     pub history: crate::sidebar::history::HistoryPanel,
