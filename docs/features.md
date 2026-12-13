@@ -76,6 +76,8 @@ Without it: `kanban-plugin` notes are plain Markdown
 
 branch/dirty count in the status bar, tree badges, diff gutter, a Git panel (stage, unstage, discard, commit, push, pull, fetch, branches, remotes, init, stash, amend, file history; Settings toggle); a branch switch refused for local changes offers "Stash and switch"; repos inside other repos' untracked folders are listed too; unstaging a rename unstages both paths. No implicit writes: every git call carries `--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`, `-c gc.auto=0` and `-c maintenance.auto=false`; background calls are read-only (asserted per call with a logging git wrapper, and `.git/index` is byte-identical after scans of a stat-dirty tree); fetch, pull and push only on command; `git --version` once per git program on the worker, below 2.30 the panel shows a one-line hint (`docs/adr/appcore-git-hardening.md`)
 
+Per-workspace repository folders and author (Settings > Extensions > Git, stored as `git` in the workspace file, absent = defaults): include and exclude folder lists prune the nested-repo walk itself (an excluded folder is never read; with an include list only the folders on the way to it are), and a workspace folder's own repository is dropped before `git status` runs. Measured with the unit test `the_walk_never_enters_excluded_or_unrelated_folders`: excluding a folder with 50 subfolders cuts the walk from 55 to 3 directory reads; an include list reads 2. Hiding a repository in the panel is a display filter only. The author (global `git_name` / `git_email`, per-workspace override) goes to the commit and stash calls as `-c user.name=` / `-c user.email=` arguments; nothing writes a git config file
+
 Without it: no Git code and no `git` processes
 
 ### `calendar`

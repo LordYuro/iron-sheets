@@ -273,6 +273,24 @@ pub struct Workspace {
     pub roots: Vec<PathBuf>,
     pub session: Session,
     pub tree_sort: crate::tree::TreeSort,
+    #[serde(skip_serializing_if = "WorkspaceGit::is_empty")]
+    pub git: WorkspaceGit,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceGit {
+    pub hidden_repos: Vec<PathBuf>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub name: String,
+    pub email: String,
+}
+
+impl WorkspaceGit {
+    pub fn is_empty(&self) -> bool {
+        *self == WorkspaceGit::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +324,7 @@ impl Workspace {
             roots: Vec::new(),
             session: Session::default(),
             tree_sort: Default::default(),
+            git: WorkspaceGit::default(),
         }
     }
 
@@ -520,6 +539,25 @@ impl WorkspaceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_git_prefs_default_when_missing_and_round_trip() {
+        let old: Workspace = serde_json::from_str(r#"{"name":"w","roots":["/a"]}"#).unwrap();
+        assert!(old.git.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("\"git\""));
+        let ws = Workspace {
+            git: WorkspaceGit {
+                hidden_repos: vec!["/a/r".into()],
+                include: vec!["notes".into()],
+                exclude: vec!["/a/vendor".into()],
+                name: "Ann".into(),
+                email: "ann@example.com".into(),
+            },
+            ..old
+        };
+        let json = serde_json::to_string(&ws).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), ws);
+    }
 
     #[test]
     fn tab_state_without_url_loads_and_browser_tabs_round_trip() {

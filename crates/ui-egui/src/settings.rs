@@ -99,6 +99,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if just_opened {
         ctx.data_mut(|d| d.insert_temp(opened_key(), true));
         state.settings.snippet_list = None;
+        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
     }
     let focus = std::mem::take(&mut state.settings.focus_request);
     let mut geom = state.config.settings_window.unwrap_or_default();
@@ -133,6 +134,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         state.touch_config();
         apply(state, false);
     }
+    if changed && ctx.data(|d| d.get_temp(saved_ws_id())).as_ref() != Some(&state.workspace.git) {
+        state.flush_session_async();
+        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
+    }
+}
+
+fn saved_ws_id() -> egui::Id {
+    egui::Id::NULL.with("settings_saved_workspace_git")
 }
 
 fn content(
@@ -149,7 +158,7 @@ fn content(
     if focus_search {
         ui_state.path_states.clear();
     }
-    match poll_browse(ui_state, &mut state.config, &state.workspace.roots) {
+    match poll_browse(ui_state, &mut state.config, &mut state.workspace) {
         Ok(c) => *changed |= c,
         Err(e) => state.status.error(e),
     }
@@ -1103,88 +1112,44 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         roots: &state.workspace.roots,
                         index: &state.indexer,
                     };
-                    ui.vertical(|ui| {
-                        let (mut remove, mut hint) = (None, None);
-                        for e in f(cfg).iter() {
-                            ui.horizontal(|ui| {
-                                if ui_state.editing.as_ref().is_some_and(|x| x.is(it.label, e)) {
-                                    let lost = edit_text(ui, &mut ui_state.editing, e);
-                                    let browsed = pk.is_some_and(|k| {
-                                        browse_button(
-                                            ui,
-                                            ui_state,
-                                            it.label,
-                                            k,
-                                            at.roots,
-                                            &mut state.status,
-                                        )
-                                    });
-                                    if lost && !browsed && ui_state.browse.is_none() {
-                                        ui_state.finish_edit();
-                                    }
-                                    return;
-                                }
-                                if item_text(ui, e) {
-                                    ui_state.start_edit(it.label, e);
-                                }
-                                let tip = fill(tr("Remove {item}"), &[("item", e)]);
-                                if crate::icons::button(ui, crate::icons::Icon::Close, &tip)
-                                    .clicked()
-                                {
-                                    remove = Some(e.clone());
-                                }
-                                if let Some(n) = pk.and_then(|k| path_hint(ui, ui_state, &at, e, k))
-                                {
-                                    hint = Some(LineEdit {
-                                        text: n,
-                                        ..LineEdit::new(it.label, e)
-                                    });
-                                }
-                            });
-                        }
-                        let list = f(cfg);
-                        for e in ui_state.take_done(it.label).iter().chain(&hint) {
-                            changed |= commit_line(list, e);
-                        }
-                        if let Some(r) = remove {
-                            changed |= remove_line(list, &r);
-                        }
-                        ui.horizontal(|ui| {
-                            let text = ui_state.lines_text.entry(it.label).or_default();
-                            let r = ui
-                                .add(
-                                    egui::TextEdit::singleline(text)
-                                        .hint_text(tr("Add, then press Enter"))
-                                        .desired_width(220.0),
-                                )
-                                .labelled_by(lab.id);
-                            if r.lost_focus() {
-                                let text = std::mem::take(text);
-                                let (enter, esc) = ui.input(|i| {
-                                    (
-                                        i.key_pressed(egui::Key::Enter),
-                                        i.key_pressed(egui::Key::Escape),
-                                    )
-                                });
-                                if !esc {
-                                    changed |= add_line(f(cfg), &text);
-                                }
-                                if enter {
-                                    r.request_focus();
-                                }
-                            }
-                            if let Some(k) = pk {
-                                browse_button(
-                                    ui,
-                                    ui_state,
-                                    it.label,
-                                    *k,
-                                    at.roots,
-                                    &mut state.status,
-                                );
-                            }
-                        });
-                    });
+                    changed |= lines_row(
+                        ui,
+                        (ui_state, &mut state.status),
+                        (it.label, lab.id, *pk),
+                        &at,
+                        f(cfg),
+                    );
+                }
+                Kind::WsLines(f, pk) => {
+                    let roots = state.workspace.roots.clone();
+                    let at = Places {
+                        base: &state.dirs.config,
+                        roots: &roots,
+                        index: &state.indexer,
+                    };
+                    changed |= lines_row(
+                        ui,
+                        (ui_state, &mut state.status),
+                        (it.label, lab.id, *pk),
+                        &at,
+                        f(&mut state.workspace),
+                    );
+                }
+                Kind::WsText(f) => {
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(f(&mut state.workspace))
+                                .hint_text(tr("none"))
+                                .desired_width(260.0),
+                        )
+                        .labelled_by(lab.id);
+                    if r.lost_focus() {
+                        changed = true;
+                    }
+                }
+                #[cfg(feature = "git")]
+                Kind::GitRepos => {
+                    changed |= git_repos_row(ui, state);
                 }
                 #[cfg(feature = "spell")]
                 Kind::SpellLangs => {
@@ -1262,10 +1227,19 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
         })(ui);
         let cfg = &mut state.config;
         let def = ui_state.defaults.get_or_insert_with(Default::default);
-        if iron_sheets_app_core::settings_model::reset_item(&it.kind, cfg, def, false)
-            && crate::icons::button(ui, crate::icons::Icon::Undo, tr("Reset to default")).clicked()
+        if iron_sheets_app_core::settings_model::reset_item(
+            &it.kind,
+            (cfg, def),
+            &mut state.workspace,
+            false,
+        ) && crate::icons::button(ui, crate::icons::Icon::Undo, tr("Reset to default")).clicked()
         {
-            iron_sheets_app_core::settings_model::reset_item(&it.kind, cfg, def, true);
+            iron_sheets_app_core::settings_model::reset_item(
+                &it.kind,
+                (cfg, def),
+                &mut state.workspace,
+                true,
+            );
             changed = true;
         }
     });
@@ -1278,6 +1252,118 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
         ui.label(RichText::new(ex).small());
     }
     ui.add_space(4.0);
+    changed
+}
+
+fn lines_row(
+    ui: &mut egui::Ui,
+    (ui_state, status): (&mut SettingsUi, &mut iron_sheets_app_core::state::Status),
+    (label, lab_id, pk): (&'static str, egui::Id, Option<PathKind>),
+    at: &Places,
+    list: &mut Vec<String>,
+) -> bool {
+    let mut changed = false;
+    ui.vertical(|ui| {
+        let (mut remove, mut hint) = (None, None);
+        for e in list.iter() {
+            ui.horizontal(|ui| {
+                if ui_state.editing.as_ref().is_some_and(|x| x.is(label, e)) {
+                    let lost = edit_text(ui, &mut ui_state.editing, e);
+                    let browsed =
+                        pk.is_some_and(|k| browse_button(ui, ui_state, label, k, at.roots, status));
+                    if lost && !browsed && ui_state.browse.is_none() {
+                        ui_state.finish_edit();
+                    }
+                    return;
+                }
+                if item_text(ui, e) {
+                    ui_state.start_edit(label, e);
+                }
+                let tip = fill(tr("Remove {item}"), &[("item", e)]);
+                if crate::icons::button(ui, crate::icons::Icon::Close, &tip).clicked() {
+                    remove = Some(e.clone());
+                }
+                if let Some(n) = pk.and_then(|k| path_hint(ui, ui_state, at, e, k)) {
+                    hint = Some(LineEdit {
+                        text: n,
+                        ..LineEdit::new(label, e)
+                    });
+                }
+            });
+        }
+        for e in ui_state.take_done(label).iter().chain(&hint) {
+            changed |= commit_line(list, e);
+        }
+        if let Some(r) = remove {
+            changed |= remove_line(list, &r);
+        }
+        ui.horizontal(|ui| {
+            let text = ui_state.lines_text.entry(label).or_default();
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(text)
+                        .hint_text(tr("Add, then press Enter"))
+                        .desired_width(220.0),
+                )
+                .labelled_by(lab_id);
+            if r.lost_focus() {
+                let text = std::mem::take(text);
+                let (enter, esc) = ui.input(|i| {
+                    (
+                        i.key_pressed(egui::Key::Enter),
+                        i.key_pressed(egui::Key::Escape),
+                    )
+                });
+                if !esc {
+                    changed |= add_line(list, &text);
+                }
+                if enter {
+                    r.request_focus();
+                }
+            }
+            if let Some(k) = pk {
+                browse_button(ui, ui_state, label, k, at.roots, status);
+            }
+        });
+    });
+    changed
+}
+
+#[cfg(feature = "git")]
+fn git_repos_row(ui: &mut egui::Ui, state: &mut AppState) -> bool {
+    use iron_sheets_app_core::git::GitModule;
+    let mut changed = false;
+    let Some(git) = GitModule::of(state) else {
+        ui.weak(tr("Turn Git integration on to see the repositories."));
+        return false;
+    };
+    let roots: Vec<_> = git
+        .snapshot()
+        .repos
+        .iter()
+        .map(|r| r.repo_root.clone())
+        .collect();
+    let hidden = &mut state.workspace.git.hidden_repos;
+    ui.vertical(|ui| {
+        if roots.is_empty() {
+            ui.weak(tr("No repository found in this workspace."));
+        }
+        for root in roots {
+            let mut on = !hidden.contains(&root);
+            let name = crate::sidebar::git::repo_label(&root, &state.workspace.roots);
+            if ui
+                .checkbox(&mut on, name)
+                .on_hover_text(root.display().to_string())
+                .changed()
+            {
+                hidden.retain(|h| *h != root);
+                if !on {
+                    hidden.push(root);
+                }
+                changed = true;
+            }
+        }
+    });
     changed
 }
 

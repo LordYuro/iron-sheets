@@ -2588,3 +2588,25 @@ open-a-new-tab-to-see = Öffnet einen neuen Tab, um die Neuer-Tab-Seite zu sehen
 random = Zufällig
 reset-to-default = Auf Standard zurücksetzen
 no-notes-directly-in-this-folder = Keine Notizen direkt in diesem Ordner
+git-author-name = {"    "}Git-Autorname
+git-author-email = {"    "}Git-Autor-E-Mail
+author-name-in-this-workspace = {"    "}Autorname in diesem Arbeitsbereich
+author-email-in-this-workspace = {"    "}Autor-E-Mail in diesem Arbeitsbereich
+repositories-in-the-git-panel = {"    "}Repositorys im Git-Bereich
+look-for-repositories-only-in-these = {"    "}Repositorys nur in diesen Ordnern suchen
+never-look-for-repositories-in-these = {"    "}In diesen Ordnern nie nach Repositorys suchen
+git-name-on-commits-made-in = Git: Name für Commits aus der App; leer = user.name aus Gits eigener Konfiguration, die die App nie ändert
+git-email-on-commits-made-in = Git: E-Mail für Commits aus der App; leer = user.email aus Gits eigener Konfiguration
+git-replaces-the-author-name-above = Git: ersetzt den Autornamen oben nur in diesem Arbeitsbereich; leer = der oben
+git-replaces-the-author-email-above = Git: ersetzt die Autor-E-Mail oben nur in diesem Arbeitsbereich; leer = die oben
+git-untick-a-repository-to-hide = Git: Haken entfernen, um ein Repository im Git-Bereich dieses Arbeitsbereichs auszublenden; Markierungen im Dateibaum und am Rand bleiben
+git-in-this-workspace-use-only = Git: in diesem Arbeitsbereich nur Repositorys in diesen Ordnern verwenden (relativ zu einem Arbeitsbereichsordner oder absolut); leer = überall
+git-in-this-workspace-ignore-repositories = Git: in diesem Arbeitsbereich Repositorys in diesen Ordnern ignorieren; die Suche betritt sie nicht
+no-repository-found-in-this-workspace = Kein Repository in diesem Arbeitsbereich gefunden.
+turn-git-integration-on-to-see = Schalte die Git-Integration ein, um die Repositorys zu sehen.
+commits-as-name-email = Commits als { $name } <{ $email }>
+every-repository-of-this-workspace-is = Alle Repositorys dieses Arbeitsbereichs sind ausgeblendet (Einstellungen, Erweiterungen, Git).
+no-repository-in-the-folders-this = Kein Repository in den Ordnern, in denen dieser Arbeitsbereich sucht (Einstellungen, Erweiterungen, Git).
+set-the-author-in-settings-extensions = Den Autor legst du in Einstellungen, Erweiterungen, Git fest
+user-email-from-git = user.email aus Git
+user-name-from-git = user.name aus Git

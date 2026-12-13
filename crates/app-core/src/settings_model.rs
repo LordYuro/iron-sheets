@@ -6,6 +6,7 @@ use crate::state::{AppState, CoreMut, SidebarView};
 pub use iron_sheets_core::config::SymbolInsertMode as InsertMode;
 use iron_sheets_core::config::{AppConfig, ChoiceId, MathSyntax, SyncAlign};
 use iron_sheets_core::glob::ExcludeSet;
+use iron_sheets_core::workspace::Workspace;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -66,6 +67,10 @@ pub enum Kind {
     View,
     MathSyntax,
     Lines(fn(&mut AppConfig) -> &mut Vec<String>, Option<PathKind>),
+    WsLines(fn(&mut Workspace) -> &mut Vec<String>, Option<PathKind>),
+    WsText(fn(&mut Workspace) -> &mut String),
+    #[cfg(feature = "git")]
+    GitRepos,
     Path(fn(&mut AppConfig) -> &mut String, PathKind),
     #[cfg(feature = "spell")]
     SpellLangs,
@@ -622,7 +627,19 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             ),
             (crate::tr_noop!("Code highlighting"), &["Code highlighting"]),
             (crate::tr_noop!("Kanban boards"), &["Kanban boards"]),
-            (crate::tr_noop!("Git"), &["Git integration"]),
+            (
+                crate::tr_noop!("Git"),
+                &[
+                    "Git integration",
+                    "    Git author name",
+                    "    Git author email",
+                    "    Author name in this workspace",
+                    "    Author email in this workspace",
+                    "    Repositories in the Git panel",
+                    "    Look for repositories only in these folders",
+                    "    Never look for repositories in these folders",
+                ],
+            ),
             (
                 crate::tr_noop!("Calendar"),
                 &[
@@ -2142,6 +2159,76 @@ pub static ITEMS: &[Item] = &[
         false,
         Kind::Bool(|c| &mut c.module_git),
     ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Git author name"),
+        crate::tr_noop!(
+            "Git: name on commits made in the app; empty = user.name from Git's own config, which the app never changes"
+        ),
+        false,
+        Kind::Text(|c| &mut c.git_name),
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Git author email"),
+        crate::tr_noop!(
+            "Git: email on commits made in the app; empty = user.email from Git's own config"
+        ),
+        false,
+        Kind::Text(|c| &mut c.git_email),
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Author name in this workspace"),
+        crate::tr_noop!(
+            "Git: replaces the author name above in this workspace only; empty = the one above"
+        ),
+        false,
+        Kind::WsText(|w| &mut w.git.name),
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Author email in this workspace"),
+        crate::tr_noop!(
+            "Git: replaces the author email above in this workspace only; empty = the one above"
+        ),
+        false,
+        Kind::WsText(|w| &mut w.git.email),
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Repositories in the Git panel"),
+        crate::tr_noop!(
+            "Git: untick a repository to hide it from the Git panel of this workspace; its badges and gutter marks stay"
+        ),
+        false,
+        Kind::GitRepos,
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Look for repositories only in these folders"),
+        crate::tr_noop!(
+            "Git: in this workspace, use only repositories inside these folders (relative to a workspace folder, or absolute); empty = everywhere"
+        ),
+        false,
+        Kind::WsLines(|w| &mut w.git.include, Some(PathKind::WsFolder)),
+    ),
+    #[cfg(feature = "git")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Never look for repositories in these folders"),
+        crate::tr_noop!(
+            "Git: in this workspace, ignore repositories inside these folders; the search does not enter them"
+        ),
+        false,
+        Kind::WsLines(|w| &mut w.git.exclude, Some(PathKind::WsFolder)),
+    ),
     #[cfg(feature = "calendar")]
     item(
         S::Extensions,
@@ -2807,7 +2894,7 @@ pub fn remove_line(list: &mut Vec<String>, value: &str) -> bool {
 pub fn poll_browse(
     s: &mut SettingsUi,
     cfg: &mut AppConfig,
-    roots: &[PathBuf],
+    ws: &mut Workspace,
 ) -> Result<bool, String> {
     use crate::dialogs::Pick;
     let Some((label, rx)) = &s.browse else {
@@ -2840,14 +2927,21 @@ pub fn poll_browse(
     Ok(
         match ITEMS.iter().find(|i| i.label == label).map(|i| &i.kind) {
             Some(Kind::Path(f, k)) => {
-                *f(cfg) = picked_value(&p, *k, roots);
+                *f(cfg) = picked_value(&p, *k, &ws.roots);
                 true
             }
             Some(Kind::Lines(f, Some(k))) => {
-                let v = picked_value(&p, *k, roots);
+                let v = picked_value(&p, *k, &ws.roots);
                 match s.editing.take_if(|e| e.label == label) {
                     Some(e) => commit_line(f(cfg), &LineEdit { text: v, ..e }),
                     None => add_line(f(cfg), &v),
+                }
+            }
+            Some(Kind::WsLines(f, Some(k))) => {
+                let v = picked_value(&p, *k, &ws.roots);
+                match s.editing.take_if(|e| e.label == label) {
+                    Some(e) => commit_line(f(ws), &LineEdit { text: v, ..e }),
+                    None => add_line(f(ws), &v),
                 }
             }
             _ => false,
@@ -2868,7 +2962,26 @@ pub fn apply<U>(state: &mut AppState<U>, force: bool) {
     apply_inner(&mut state.core_mut(), force);
 }
 
+#[cfg(feature = "git")]
+pub(crate) fn sync_git(state: &mut CoreMut<'_>, with_roots: bool) {
+    if let Some(g) = state
+        .modules
+        .get_mut::<crate::git::GitModule>(crate::modules::GIT)
+    {
+        let w = &state.workspace.git;
+        if with_roots {
+            g.stage_repo_folders(&w.include, &w.exclude);
+        } else {
+            g.set_repo_folders(&w.include, &w.exclude);
+        }
+        let (name, email) = crate::git::identity(state.config, w);
+        g.set_identity(name, email);
+    }
+}
+
 pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
+    #[cfg(feature = "git")]
+    sync_git(state, false);
     let now = Applied::of(state.config);
     let old = std::mem::replace(&mut state.settings.applied, now.clone());
     if !force && old == now {
@@ -3011,6 +3124,7 @@ pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
         {
             g.set_excludes(&now.excludes);
         }
+        sync_git(state, false);
     }
     let tree_changed = old.excludes != now.excludes || old.hidden != now.hidden;
     if force || old.show_other != now.show_other || tree_changed {
@@ -3155,7 +3269,12 @@ pub fn hide_sidebar_view<U>(state: &mut AppState<U>, v: SidebarView, name: &str)
     hidden_note(&mut state.status, name);
 }
 
-pub fn reset_item(kind: &Kind, cfg: &mut AppConfig, def: &mut AppConfig, apply: bool) -> bool {
+pub fn reset_item(
+    kind: &Kind,
+    (cfg, def): (&mut AppConfig, &mut AppConfig),
+    ws: &mut Workspace,
+    apply: bool,
+) -> bool {
     fn one<T: PartialEq + Clone>(a: &mut T, b: &T, apply: bool) -> bool {
         let d = a != b;
         if d && apply {
@@ -3169,6 +3288,10 @@ pub fn reset_item(kind: &Kind, cfg: &mut AppConfig, def: &mut AppConfig, apply: 
         Kind::U32(f, ..) => one(f(cfg), f(def), apply),
         Kind::Slider(f, ..) => one(f(cfg), f(def), apply),
         Kind::Lines(f, _) => one(f(cfg), f(def), apply),
+        Kind::WsLines(f, _) => one(f(ws), &Vec::new(), apply),
+        Kind::WsText(f) => one(f(ws), &String::new(), apply),
+        #[cfg(feature = "git")]
+        Kind::GitRepos => one(&mut ws.git.hidden_repos, &Vec::new(), apply),
         Kind::Path(f, _) | Kind::Text(f) | Kind::Rgb(f) => one(f(cfg), f(def), apply),
         Kind::DailyRoot => one(&mut cfg.daily_root, &def.daily_root, apply),
         Kind::Theme => one(&mut cfg.theme_file, &def.theme_file, apply),
@@ -3454,10 +3577,11 @@ mod tests {
     #[test]
     fn every_changed_item_resets_to_its_default_alone() {
         let mut def = AppConfig::default();
+        let ws = &mut Workspace::default();
         for it in ITEMS {
             let mut cfg = AppConfig::default();
             assert!(
-                !reset_item(&it.kind, &mut cfg, &mut def, false),
+                !reset_item(&it.kind, (&mut cfg, &mut def), ws, false),
                 "{} starts at its default",
                 it.label
             );
@@ -3472,13 +3596,50 @@ mod tests {
         };
         *f(&mut cfg) = !*f(&mut cfg);
         cfg.tab_width += 1;
-        assert!(reset_item(&wrap.kind, &mut cfg, &mut def, false));
-        assert!(reset_item(&wrap.kind, &mut cfg, &mut def, true));
-        assert!(!reset_item(&wrap.kind, &mut cfg, &mut def, false));
+        assert!(reset_item(&wrap.kind, (&mut cfg, &mut def), ws, false));
+        assert!(reset_item(&wrap.kind, (&mut cfg, &mut def), ws, true));
+        assert!(!reset_item(&wrap.kind, (&mut cfg, &mut def), ws, false));
         assert_eq!(cfg.tab_width, def.tab_width + 1, "other settings stay");
         cfg.colors_dark.insert("accent".into(), "#ff0000".into());
-        assert!(reset_item(&Kind::Color("accent"), &mut cfg, &mut def, true));
+        assert!(reset_item(
+            &Kind::Color("accent"),
+            (&mut cfg, &mut def),
+            &mut Workspace::default(),
+            true
+        ));
         assert!(cfg.colors_dark.is_empty());
+    }
+
+    #[cfg(feature = "git")]
+    #[test]
+    fn workspace_rows_reset_to_empty_alone() {
+        let (mut cfg, mut def) = (AppConfig::default(), AppConfig::default());
+        let mut ws = Workspace::default();
+        ws.git.include = vec!["a".into()];
+        ws.git.name = "Ann".into();
+        ws.git.hidden_repos = vec!["/r".into()];
+        let kind = |label: &str| {
+            &ITEMS
+                .iter()
+                .find(|i| i.label.trim() == label)
+                .expect("item")
+                .kind
+        };
+        for label in [
+            "Look for repositories only in these folders",
+            "Author name in this workspace",
+            "Repositories in the Git panel",
+        ] {
+            let k = kind(label);
+            assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, false), "{label}");
+            assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, true));
+            assert!(!reset_item(k, (&mut cfg, &mut def), &mut ws, false));
+        }
+        assert!(ws.git.is_empty());
+        ws.git.email = "a@x.org".into();
+        let name = kind("Author name in this workspace");
+        reset_item(name, (&mut cfg, &mut def), &mut ws, true);
+        assert_eq!(ws.git.email, "a@x.org", "other rows stay");
     }
 
     #[test]
@@ -3595,7 +3756,7 @@ mod tests {
         s.editing.as_mut().expect("editing").fresh = false;
         let tx = s.start_browse("    Only these folders");
         tx.send(Pick::Cancelled).expect("send");
-        assert_eq!(poll_browse(&mut s, &mut cfg, &[]), Ok(false));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut Workspace::default()), Ok(false));
         assert!(s.editing.as_ref().is_some_and(|e| e.fresh));
     }
 
@@ -3603,6 +3764,10 @@ mod tests {
     fn browse_while_editing_a_path_item_replaces_that_item() {
         use crate::dialogs::Pick;
         let root = PathBuf::from("/w");
+        let mut ws = Workspace {
+            roots: vec![root.clone()],
+            ..Default::default()
+        };
         let mut cfg = AppConfig {
             vlinks_folders: vec!["a".into(), "b".into()],
             ..Default::default()
@@ -3613,7 +3778,7 @@ mod tests {
         };
         let tx = s.start_browse("    Only these folders");
         tx.send(Pick::Folder(root.join("c"))).expect("send");
-        assert_eq!(poll_browse(&mut s, &mut cfg, &[root]), Ok(true));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(true));
         assert_eq!(cfg.vlinks_folders, ["c", "b"]);
         assert!(s.editing.is_none(), "the edit is done");
     }
@@ -3622,18 +3787,22 @@ mod tests {
     fn browse_result_fills_the_row_it_was_started_for() {
         use crate::dialogs::Pick;
         let root = PathBuf::from("/w");
+        let mut ws = Workspace {
+            roots: vec![root.clone()],
+            ..Default::default()
+        };
         let mut cfg = AppConfig::default();
         let mut s = SettingsUi::default();
         let send = |s: &mut SettingsUi, label: &'static str, p: Pick| {
             s.start_browse(label).send(p).expect("send");
         };
-        assert_eq!(poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)), Ok(false));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(false));
         send(
             &mut s,
             "    Only these folders",
             Pick::Folder(root.join("a").join("b")),
         );
-        assert_eq!(poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)), Ok(true));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(true));
         assert_eq!(cfg.vlinks_folders, ["a/b"]);
         assert!(s.browse.is_none());
         send(
@@ -3642,7 +3811,7 @@ mod tests {
             Pick::Folder(root.join("a").join("b")),
         );
         assert_eq!(
-            poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)),
+            poll_browse(&mut s, &mut cfg, &mut ws),
             Ok(false),
             "no duplicate"
         );
@@ -3651,17 +3820,17 @@ mod tests {
             "New-tab background images",
             Pick::Files(vec![PathBuf::from("/i.png")]),
         );
-        assert_eq!(poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)), Ok(true));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(true));
         assert_eq!(
             cfg.newtab_images,
             [PathBuf::from("/i.png").display().to_string()]
         );
         send(&mut s, "New-tab background images", Pick::Cancelled);
-        assert_eq!(poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)), Ok(false));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(false));
         send(&mut s, "New-tab background images", Pick::FilesUnavailable);
-        assert!(poll_browse(&mut s, &mut cfg, std::slice::from_ref(&root)).is_err());
+        assert!(poll_browse(&mut s, &mut cfg, &mut ws).is_err());
         drop(s.start_browse("New-tab background images"));
-        assert_eq!(poll_browse(&mut s, &mut cfg, &[root]), Ok(false));
+        assert_eq!(poll_browse(&mut s, &mut cfg, &mut ws), Ok(false));
         assert!(s.browse.is_none(), "a dead picker thread frees the button");
     }
 

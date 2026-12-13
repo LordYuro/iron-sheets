@@ -62,10 +62,18 @@ pub(crate) fn repo_label(repo_root: &std::path::Path, roots: &[PathBuf]) -> Stri
         .join("/")
 }
 
-pub(crate) fn build_rows(snap: &GitSnapshot) -> Vec<Row> {
+pub(crate) fn build_rows(snap: &GitSnapshot, hidden: &[PathBuf]) -> Vec<Row> {
     let mut rows = Vec::new();
+    let shown = snap
+        .repos
+        .iter()
+        .filter(|r| !hidden.contains(&r.repo_root))
+        .count();
     for (r, repo) in snap.repos.iter().enumerate() {
-        if snap.repos.len() > 1 || !snap.root_to_repo.values().any(|&i| i == r) {
+        if hidden.contains(&repo.repo_root) {
+            continue;
+        }
+        if shown > 1 || !snap.root_to_repo.values().any(|&i| i == r) {
             rows.push(Row::Repo(r));
         }
         for staged in [true, false] {
@@ -124,6 +132,13 @@ fn no_repo(
     }
     if scanning {
         ui.weak(tr("Scanning for repositories..."));
+        return;
+    }
+    let w = &state.workspace.git;
+    if !w.include.is_empty() || !w.exclude.is_empty() {
+        ui.weak(tr(
+            "No repository in the folders this workspace looks in (Settings, Extensions, Git).",
+        ));
         return;
     }
     ui.label(tr(
@@ -238,6 +253,7 @@ pub struct GitPanel {
     scroll_y: f32,
     view_h: f32,
     scroll_to: Option<f32>,
+    hidden: Vec<PathBuf>,
 }
 
 impl GitPanel {
@@ -275,7 +291,10 @@ impl GitPanel {
             }
             GitAvailability::Ready => {}
         }
-        if self.snap.as_ref().is_none_or(|s| !Arc::ptr_eq(s, &snap)) {
+        if self.snap.as_ref().is_none_or(|s| !Arc::ptr_eq(s, &snap))
+            || self.hidden != state.workspace.git.hidden_repos
+        {
+            self.hidden.clone_from(&state.workspace.git.hidden_repos);
             self.refresh(&snap, state);
         }
         if let Some(o) = &last {
@@ -288,7 +307,15 @@ impl GitPanel {
             }
         }
         self.pick_repo(&snap, state);
-        let Some(repo) = snap.repos.get(self.cur) else {
+        let Some(repo) = snap
+            .repos
+            .get(self.cur)
+            .filter(|r| !self.hidden.contains(&r.repo_root))
+        else {
+            ui.add_space(8.0);
+            ui.weak(tr(
+                "Every repository of this workspace is hidden (Settings, Extensions, Git).",
+            ));
             return;
         };
         let (busy, remote) = GitModule::of(state).map_or((None, None), |g| {
@@ -393,7 +420,7 @@ impl GitPanel {
                 )),
                 _ => None,
             });
-        self.rows = build_rows(snap);
+        self.rows = build_rows(snap, &self.hidden);
         self.counts = snap.repos.iter().map(counts).collect();
         self.sel = key.and_then(|(r, rel, staged)| {
             let at = |side: bool| {
@@ -427,6 +454,17 @@ impl GitPanel {
             }
         }
         self.cur = self.cur.min(snap.repos.len().saturating_sub(1));
+        if snap
+            .repos
+            .get(self.cur)
+            .is_some_and(|r| self.hidden.contains(&r.repo_root))
+        {
+            self.cur = snap
+                .repos
+                .iter()
+                .position(|r| !self.hidden.contains(&r.repo_root))
+                .unwrap_or(self.cur);
+        }
     }
 
     fn commit_box(
@@ -470,6 +508,27 @@ impl GitPanel {
                 .hint_text(tr("Commit message (Ctrl+Enter to commit)")),
         );
         crate::theme::name_field(&r, tr("Commit message"));
+        let (name, email) =
+            iron_sheets_app_core::git::identity(&state.config, &state.workspace.git);
+        let or = |v: &str, git: &str| {
+            if v.is_empty() {
+                git.to_string()
+            } else {
+                v.to_string()
+            }
+        };
+        ui.label(
+            egui::RichText::new(fill(
+                tr("Commits as {name} <{email}>"),
+                &[
+                    ("name", &or(name, tr("user.name from Git"))),
+                    ("email", &or(email, tr("user.email from Git"))),
+                ],
+            ))
+            .small()
+            .weak(),
+        )
+        .on_hover_text(tr("Set the author in Settings, Extensions, Git"));
         let mut tick = amending;
         let pushed = repo.upstream.is_some() && repo.ahead == 0;
         ui.add_enabled(busy.is_none() && !repo.unborn, egui::Checkbox::new(&mut tick, tr("Amend last commit")))
@@ -1147,7 +1206,7 @@ mod tests {
             root_to_repo: at_root(&[0]),
             old_git: None,
         };
-        let rows = build_rows(&one);
+        let rows = build_rows(&one, &[]);
         assert_eq!(
             rows,
             [
@@ -1189,7 +1248,7 @@ mod tests {
             ..one
         };
         assert_eq!(
-            build_rows(&nested)[0],
+            build_rows(&nested, &[])[0],
             Row::Repo(0),
             "a lone repo below a workspace folder gets its path header"
         );
@@ -1198,7 +1257,7 @@ mod tests {
             repos: vec![repo("a", &[]), repo("b", &[("q.md", b'A', b'.')])],
             ..Default::default()
         };
-        let rows = build_rows(&two);
+        let rows = build_rows(&two, &[]);
         assert_eq!(rows[0], Row::Repo(0));
         assert_eq!(rows[1], Row::Repo(1));
         assert_eq!(rows.len(), 4);
@@ -1206,6 +1265,24 @@ mod tests {
         assert_eq!(step_file(&rows, Some(3), 1), None);
         assert_eq!(step_file(&rows, None, -1), Some(3));
         assert_eq!(step_file(&rows, Some(3), -1), None, "headers are skipped");
+        let rows = build_rows(&two, &[PathBuf::from("/r/a")]);
+        assert_eq!(
+            rows,
+            [
+                Row::Repo(1),
+                Row::Section {
+                    repo: 1,
+                    staged: true,
+                    n: 1
+                },
+                Row::File {
+                    repo: 1,
+                    entry: 0,
+                    staged: true
+                },
+            ],
+            "a hidden repo has no rows; the one left keeps its header as it is not at a workspace folder"
+        );
     }
 
     #[test]

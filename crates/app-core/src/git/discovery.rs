@@ -235,9 +235,62 @@ fn probe_repo(git_bin: &str, ws_root: &Path) -> ProbeResult {
     }
 }
 
+#[derive(Clone, Default, PartialEq, Debug)]
+pub(super) struct RepoFilter {
+    include: Vec<PathBuf>,
+    exclude: Vec<PathBuf>,
+}
+
+impl RepoFilter {
+    pub(super) fn new(roots: &[PathBuf], include: &[String], exclude: &[String]) -> Self {
+        let resolve = |list: &[String]| -> Vec<PathBuf> {
+            let mut out = Vec::new();
+            for e in list.iter().map(|e| e.trim()) {
+                if Path::new(e).is_absolute() {
+                    out.push(normalize_path(Path::new(e)));
+                    continue;
+                }
+                let rel = e.replace('\\', "/");
+                if rel.trim_matches('/').is_empty() {
+                    continue;
+                }
+                out.extend(
+                    roots
+                        .iter()
+                        .map(|r| normalize_path(&posix_rel_to_path(r, &rel))),
+                );
+            }
+            out
+        };
+        RepoFilter {
+            include: resolve(include),
+            exclude: resolve(exclude),
+        }
+    }
+
+    fn excluded(&self, p: &Path) -> bool {
+        self.exclude.iter().any(|e| p.starts_with(e))
+    }
+
+    pub(super) fn allows(&self, repo_root: &Path) -> bool {
+        !self.excluded(repo_root)
+            && (self.include.is_empty() || self.include.iter().any(|i| repo_root.starts_with(i)))
+    }
+
+    pub(super) fn may_descend(&self, dir: &Path) -> bool {
+        !self.excluded(dir)
+            && (self.include.is_empty()
+                || self
+                    .include
+                    .iter()
+                    .any(|i| dir.starts_with(i) || i.starts_with(dir)))
+    }
+}
+
 fn walk_for_repos(
     start: (PathBuf, String, usize),
     excludes: &ExcludeSet,
+    filter: &RepoFilter,
     found: &mut Vec<PathBuf>,
     visited: &mut usize,
 ) {
@@ -264,7 +317,11 @@ fn walk_for_repos(
                 continue;
             }
             let child = e.path();
-            if std::fs::symlink_metadata(child.join(".git")).is_ok() {
+            if !filter.may_descend(&child) {
+                continue;
+            }
+            let repo = std::fs::symlink_metadata(child.join(".git")).is_ok();
+            if repo && filter.allows(&child) {
                 found.push(child);
             } else if depth + 1 < NESTED_DEPTH {
                 stack.push((child, child_rel, depth + 1));
@@ -273,13 +330,18 @@ fn walk_for_repos(
     }
 }
 
-pub(super) fn find_nested_repos(roots: &[PathBuf], excludes: &ExcludeSet) -> Vec<PathBuf> {
+pub(super) fn find_nested_repos(
+    roots: &[PathBuf],
+    excludes: &ExcludeSet,
+    filter: &RepoFilter,
+) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut visited = 0usize;
-    for root in roots {
+    for root in roots.iter().filter(|r| filter.may_descend(r)) {
         walk_for_repos(
             (root.clone(), String::new(), 0),
             excludes,
+            filter,
             &mut found,
             &mut visited,
         );
@@ -294,6 +356,7 @@ fn repos_in_untracked(
     from: &[PathBuf],
     roots: &[PathBuf],
     excludes: &ExcludeSet,
+    filter: &RepoFilter,
     visited: &mut usize,
 ) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -308,13 +371,13 @@ fn repos_in_untracked(
                 continue;
             };
             let name = rel.rsplit('/').next().unwrap_or_default();
-            if name.starts_with('.') || excludes.matches(&rel, name) {
+            if name.starts_with('.') || excludes.matches(&rel, name) || !filter.may_descend(&dir) {
                 continue;
             }
-            if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+            if std::fs::symlink_metadata(dir.join(".git")).is_ok() && filter.allows(&dir) {
                 found.push(dir);
             } else {
-                walk_for_repos((dir, rel, 1), excludes, &mut found, visited);
+                walk_for_repos((dir, rel, 1), excludes, filter, &mut found, visited);
             }
         }
     }
@@ -325,6 +388,7 @@ pub(super) fn add_repos_in_untracked(
     git_bin: &str,
     roots: &[PathBuf],
     excludes: &ExcludeSet,
+    filter: &RepoFilter,
     nested: &mut Vec<PathBuf>,
     mut snap: GitSnapshot,
     unavailable_latched: &mut bool,
@@ -333,7 +397,7 @@ pub(super) fn add_repos_in_untracked(
     let keep_all = FxHashSet::default();
     let mut visited = 0usize;
     while !from.is_empty() && nested.len() < MAX_NESTED && visited <= MAX_WALK_DIRS {
-        let mut found = repos_in_untracked(&snap, &from, roots, excludes, &mut visited);
+        let mut found = repos_in_untracked(&snap, &from, roots, excludes, filter, &mut visited);
         found.sort();
         found.dedup();
         found.retain(|p| !nested.contains(p));
@@ -346,6 +410,7 @@ pub(super) fn add_repos_in_untracked(
         snap = scan_roots(
             git_bin,
             roots,
+            filter,
             nested,
             Some((&snap, &keep_all)),
             unavailable_latched,
@@ -358,6 +423,7 @@ pub(super) fn add_repos_in_untracked(
 pub(super) fn scan_roots(
     git_bin: &str,
     roots: &[PathBuf],
+    filter: &RepoFilter,
     nested: &[PathBuf],
     reuse: Option<(&GitSnapshot, &FxHashSet<PathBuf>)>,
     unavailable_latched: &mut bool,
@@ -371,6 +437,9 @@ pub(super) fn scan_roots(
         .map(|r| (r, true))
         .chain(nested.iter().map(|r| (r, false)))
     {
+        if is_root && !filter.may_descend(r) {
+            continue;
+        }
         if let Some((prev, touched)) = reuse {
             let at = if is_root {
                 prev.root_to_repo.get(r).copied()
@@ -406,6 +475,9 @@ pub(super) fn scan_roots(
                 common_dir,
                 alias,
             } => {
+                if !filter.allows(&repo_root) {
+                    continue;
+                }
                 if let Some(&idx) = repo_index.get(&repo_root) {
                     if let Some(a) = alias {
                         if !repos[idx].aliases.contains(&a) {
@@ -549,21 +621,102 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("a"), root.join("link")).unwrap();
         let ex = ExcludeSet::new(&["node_modules", "skip/me"]);
-        let mut got: Vec<String> = find_nested_repos(std::slice::from_ref(&root), &ex)
-            .iter()
-            .map(|p| {
-                p.strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            })
-            .collect();
+        let mut got: Vec<String> =
+            find_nested_repos(std::slice::from_ref(&root), &ex, &RepoFilter::default())
+                .iter()
+                .map(|p| {
+                    p.strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect();
         got.sort();
         assert_eq!(
             got,
             ["a", "dir/ok", "q/r/s", "x/y/z/w"],
             "the root itself, hidden, excluded (by name and by path), too deep, linked and repo-internal folders are left out"
         );
+    }
+
+    #[test]
+    fn repo_filter_resolves_folders_and_keeps_only_included_minus_excluded() {
+        let a = std::path::absolute("ws_a").unwrap();
+        let b = std::path::absolute("ws_b").unwrap();
+        let out = std::path::absolute("elsewhere").unwrap();
+        let roots = [a.clone(), b.clone()];
+        let none = RepoFilter::new(&roots, &[], &[]);
+        assert!(none.allows(&a) && none.may_descend(&out));
+        let f = RepoFilter::new(
+            &roots,
+            &[
+                "proj".into(),
+                out.to_string_lossy().into_owned(),
+                " ".into(),
+            ],
+            &["proj\\vendor".into()],
+        );
+        assert!(f.allows(&a.join("proj")) && f.allows(&b.join("proj").join("x")));
+        assert!(f.allows(&out.join("r")));
+        assert!(
+            !f.allows(&a),
+            "a repo above an included folder is not inside it"
+        );
+        assert!(
+            f.may_descend(&a),
+            "the walk passes through on its way to proj"
+        );
+        assert!(!f.may_descend(&a.join("other")));
+        assert!(!f.allows(&a.join("proj").join("vendor").join("lib")));
+        assert!(!f.may_descend(&b.join("proj").join("vendor")));
+        let ex = RepoFilter::new(&roots, &[], &[a.to_string_lossy().into_owned()]);
+        assert!(!ex.allows(&a.join("r")) && !ex.may_descend(&a) && ex.allows(&b));
+    }
+
+    #[test]
+    fn the_walk_never_enters_excluded_or_unrelated_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        dirs_with_git(&root, &["keep/r", "big/r1", "big/sub/r2", "side/r3"]);
+        for i in 0..50 {
+            std::fs::create_dir_all(root.join("big").join(format!("d{i}"))).unwrap();
+        }
+        let roots = std::slice::from_ref(&root);
+        let walk = |f: &RepoFilter| {
+            let (mut found, mut visited) = (Vec::new(), 0);
+            walk_for_repos(
+                (root.clone(), String::new(), 0),
+                &ExcludeSet::default(),
+                f,
+                &mut found,
+                &mut visited,
+            );
+            found.sort();
+            let rel: Vec<String> = found
+                .iter()
+                .map(|p| {
+                    p.strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect();
+            (rel, visited)
+        };
+        let (all, all_visited) = walk(&RepoFilter::default());
+        assert_eq!(all, ["big/r1", "big/sub/r2", "keep/r", "side/r3"]);
+        let (some, visited) = walk(&RepoFilter::new(roots, &[], &["big".into()]));
+        assert_eq!(some, ["keep/r", "side/r3"]);
+        assert_eq!(
+            (all_visited, visited),
+            (55, 3),
+            "big/ and its 50 folders are never read"
+        );
+        let (only, visited) = walk(&RepoFilter::new(roots, &["keep".into()], &[]));
+        assert_eq!(only, ["keep/r"]);
+        assert_eq!(visited, 2, "only the root and keep/ are read");
+        let excluded_root = RepoFilter::new(roots, &[], &[root.to_string_lossy().into_owned()]);
+        assert!(find_nested_repos(roots, &ExcludeSet::default(), &excluded_root).is_empty());
     }
 
     #[cfg(unix)]
@@ -586,10 +739,15 @@ mod tests {
         std::fs::create_dir_all(root.join("plain")).unwrap();
         std::fs::write(root.join("plain/p.md"), "p\n").unwrap();
         let mut latched = false;
-        let nested = find_nested_repos(std::slice::from_ref(&root), &ExcludeSet::default());
+        let nested = find_nested_repos(
+            std::slice::from_ref(&root),
+            &ExcludeSet::default(),
+            &RepoFilter::default(),
+        );
         let snap = scan_roots(
             &bin,
             std::slice::from_ref(&root),
+            &Default::default(),
             &nested,
             None,
             &mut latched,
@@ -656,12 +814,17 @@ mod tests {
             root.join("wt/.git").is_file(),
             "a linked worktree has a .git file"
         );
-        let nested = find_nested_repos(std::slice::from_ref(&root), &ExcludeSet::default());
+        let nested = find_nested_repos(
+            std::slice::from_ref(&root),
+            &ExcludeSet::default(),
+            &RepoFilter::default(),
+        );
         assert_eq!(nested, [root.join("wt")]);
         let mut latched = false;
         let snap = scan_roots(
             &bin,
             std::slice::from_ref(&root),
+            &Default::default(),
             &nested,
             None,
             &mut latched,
@@ -671,7 +834,15 @@ mod tests {
         assert_eq!(snap.repos[0].repo_root, root.join("wt"));
         assert!(snap.root_to_repo.is_empty());
         assert_eq!(
-            scan_roots(&bin, std::slice::from_ref(&root), &[], None, &mut latched).availability,
+            scan_roots(
+                &bin,
+                std::slice::from_ref(&root),
+                &RepoFilter::default(),
+                &[],
+                None,
+                &mut latched
+            )
+            .availability,
             GitAvailability::NotARepo
         );
     }
@@ -702,12 +873,17 @@ mod tests {
             new_repo(&bin, &a.join(sub), true);
             std::fs::write(a.join(sub).join("n.md"), "1\n").unwrap();
         }
-        let mut nested = find_nested_repos(std::slice::from_ref(&root), &ExcludeSet::default());
+        let mut nested = find_nested_repos(
+            std::slice::from_ref(&root),
+            &ExcludeSet::default(),
+            &RepoFilter::default(),
+        );
         assert_eq!(nested, std::slice::from_ref(&a), "the walk stops at a");
         let mut latched = false;
         let snap = scan_roots(
             &bin,
             std::slice::from_ref(&root),
+            &Default::default(),
             &nested,
             None,
             &mut latched,
@@ -716,6 +892,7 @@ mod tests {
             &bin,
             std::slice::from_ref(&root),
             &ExcludeSet::default(),
+            &RepoFilter::default(),
             &mut nested,
             snap,
             &mut latched,
@@ -750,15 +927,33 @@ mod tests {
             g(&bin, &root.join(sub), &["add", "."]);
             g(&bin, &root.join(sub), &["commit", "-qm", "c"]);
         }
-        let nested = find_nested_repos(std::slice::from_ref(&root), &ExcludeSet::default());
+        let nested = find_nested_repos(
+            std::slice::from_ref(&root),
+            &ExcludeSet::default(),
+            &RepoFilter::default(),
+        );
         let mut latched = false;
-        let first = scan_roots(&bin, &[], &nested, None, &mut latched);
+        let first = scan_roots(
+            &bin,
+            &[],
+            &RepoFilter::default(),
+            &nested,
+            None,
+            &mut latched,
+        );
         assert!(first.repos.iter().all(|r| r.changes.is_empty()));
         for sub in ["a", "b"] {
             std::fs::write(root.join(sub).join("n.md"), "2\n").unwrap();
         }
         let touched: FxHashSet<PathBuf> = [root.join("a")].into_iter().collect();
-        let second = scan_roots(&bin, &[], &nested, Some((&first, &touched)), &mut latched);
+        let second = scan_roots(
+            &bin,
+            &[],
+            &RepoFilter::default(),
+            &nested,
+            Some((&first, &touched)),
+            &mut latched,
+        );
         let dirty = |s: &GitSnapshot, n: &str| {
             s.repos
                 .iter()
@@ -771,7 +966,17 @@ mod tests {
             "only a was asked again"
         );
         assert_eq!(
-            dirty(&scan_roots(&bin, &[], &nested, None, &mut latched), "b"),
+            dirty(
+                &scan_roots(
+                    &bin,
+                    &[],
+                    &RepoFilter::default(),
+                    &nested,
+                    None,
+                    &mut latched
+                ),
+                "b"
+            ),
             Some(1),
             "a full scan sees both"
         );
@@ -801,6 +1006,7 @@ mod tests {
                 let found = find_nested_repos(
                     std::slice::from_ref(&root),
                     &ExcludeSet::new(&["node_modules", "__pycache__"]),
+                    &RepoFilter::default(),
                 );
                 (t.elapsed().as_secs_f64() * 1000.0, found)
             })

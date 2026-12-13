@@ -1131,6 +1131,8 @@ impl CoreMut<'_> {
         *self.fs_rx = rx;
         *self.reveal_request = None;
         *self.runtime_gen += 1;
+        #[cfg(feature = "git")]
+        crate::settings_model::sync_git(self, true);
         self.modules.set_roots(&self.workspace.roots);
     }
 

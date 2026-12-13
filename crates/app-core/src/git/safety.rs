@@ -247,7 +247,14 @@ mod tests {
         drop(f);
 
         let mut latched = false;
-        let snap = scan_roots("git", std::slice::from_ref(&repo), &[], None, &mut latched);
+        let snap = scan_roots(
+            "git",
+            std::slice::from_ref(&repo),
+            &Default::default(),
+            &[],
+            None,
+            &mut latched,
+        );
         assert_eq!(snap.availability, GitAvailability::Ready);
         let head = snap.repos[0].head_oid.clone();
         let _ = compute_diff_for_file("git", &repo, "note.md", head.as_deref(), false, "b\n");
