@@ -8,3 +8,4 @@ mod parse;
 mod sections;
 mod table;
 mod typst_out;
+mod pipe_image;

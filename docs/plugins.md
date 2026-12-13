@@ -25,7 +25,7 @@ Installed plugins live in `<config>/plugins/<id>/`:
 | macOS | `~/Library/Application Support/iron-sheets/plugins/` |
 | Custom (`IRON_SHEETS_HOME`) | `$IRON_SHEETS_HOME/config/plugins/` |
 
-Click **Settings > Plugins > Open plugins folder** (or run **Plugins: open folder** from the command palette) to open the folder directly.
+Click **Settings > Plugins > Open plugins folder** (or run **Plugins: open folder** from the command palette) to open the folder directly; a missing folder is created first, and the file manager is started on a background thread (a failure shows as an error in the status bar).
 
 ## 3. Build a plugin
 

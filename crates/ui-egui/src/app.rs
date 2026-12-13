@@ -323,6 +323,10 @@ impl App {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         self.frames += 1;
+        if ctx.input(|i| crate::keys_egui::learn_labels(&i.events)) {
+            self.state.keymap.relabel();
+        }
+        ctx.input_mut(|i| crate::keys_egui::typing_presses(&mut i.events));
         self.refresh_theme(&ctx);
         Self::poll_background(&mut self.state, &ctx);
         let root_focused = self.window_input(&ctx);
@@ -944,6 +948,8 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.ime_filter.filter(&mut raw_input.events);
         #[cfg(windows)]
+        crate::keys_egui::recover_ctrl_alt_text(&mut raw_input.events);
+        #[cfg(windows)]
         crate::os_drag::fix_input(_ctx, raw_input);
     }
 
@@ -1044,6 +1050,8 @@ pub fn run(args: RunArgs) -> RunResult {
         options,
         Box::new(move |cc| {
             let mut app = App::new(&cc.egui_ctx, opts);
+            iron_sheets_app_core::keys::set_key_labels(crate::keys_egui::layout_labels());
+            app.state.keymap.relabel();
             app.state.ui.editor.clip_html = Some(crate::os_clip::html);
             app.bench = bench;
             app.bench_full = bench_full;

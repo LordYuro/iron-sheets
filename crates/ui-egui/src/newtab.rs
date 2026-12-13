@@ -153,7 +153,11 @@ pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
         return;
     };
     let w = (full.width() - 40.0).clamp(0.0, 640.0);
-    let text = egui::RichText::new(line(q)).italics();
+    let mut text = egui::RichText::new(line(q));
+    if crate::theme::has_italic_face(false) {
+        let size = egui::TextStyle::Body.resolve(ui.style()).size;
+        text = text.font(egui::FontId::new(size, crate::theme::families().preview_italic));
+    }
     let h = egui::WidgetText::from(text.clone())
         .into_galley(ui, Some(egui::TextWrapMode::Wrap), w, egui::TextStyle::Body)
         .size()

@@ -231,3 +231,40 @@ fn alt_keys_work_in_typst_notes() {
     alt_press(&mut h, Modifiers::ALT, Key::ArrowDown, None);
     assert_eq!(text(&mut h, &p), "two\none\n");
 }
+
+#[test]
+fn ctrl_alt_keys_that_type_a_character_insert_it_and_run_nothing() {
+    let (_fx, mut h, p) = setup("G.md", "x\n");
+    let altgr = Modifiers {
+        alt: true,
+        ctrl: true,
+        command: !cfg!(target_os = "macos"),
+        ..Default::default()
+    };
+    let mut want = String::new();
+    for (key, ch) in [
+        (Key::Num8, "["),
+        (Key::Num9, "]"),
+        (Key::Q, "@"),
+        (Key::Minus, "\\"),
+        (Key::Num7, "{"),
+        (Key::Num0, "}"),
+        (Key::E, "€"),
+        (Key::Plus, "~"),
+        (Key::Num2, "²"),
+        (Key::OpenBracket, "["),
+        (Key::Backslash, "\\"),
+    ] {
+        let tabs = h.state_mut().app().state.tabs.tabs.len();
+        select(&mut h, want.len()..want.len());
+        alt_press(&mut h, altgr, key, Some(ch));
+        want.push_str(ch);
+        assert_eq!(
+            text(&mut h, &p),
+            format!("{want}x\n"),
+            "Ctrl+Alt+{key:?} types {ch}"
+        );
+        assert_eq!(h.state_mut().app().state.tabs.tabs.len(), tabs, "no command ran");
+    }
+    shot(&mut h, "alt-keys-altgr");
+}

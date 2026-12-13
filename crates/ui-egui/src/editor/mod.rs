@@ -78,6 +78,31 @@ pub struct EditorState {
     ghost: Option<Ghost>,
 }
 
+fn paint_ghost(ui: &egui::Ui, area: egui::Rect, caret: egui::Rect, text: &str) {
+    let painter = ui.painter().with_clip_rect(area);
+    let v = ui.visuals();
+    let font = egui::FontId::monospace((caret.height() * 0.75).max(6.0));
+    let galley = painter.layout_no_wrap(text.to_string(), font, v.weak_text_color());
+    let x = ghost_x(caret.center().x, galley.size().x, area.x_range());
+    let pos = egui::pos2(x, caret.center().y - galley.size().y / 2.0);
+    let frame = egui::Rect::from_min_size(pos, galley.size()).expand(2.0);
+    painter.rect_filled(frame, 2.0, v.extreme_bg_color);
+    painter.galley(pos, galley, v.weak_text_color());
+    painter.line_segment(
+        [caret.center_top(), caret.center_bottom()],
+        egui::Stroke::new(2.0, v.selection.stroke.color),
+    );
+}
+
+fn ghost_x(caret: f32, w: f32, area: egui::Rangef) -> f32 {
+    let right = caret + 3.0;
+    if right + w + 2.0 > area.max {
+        (caret - 3.0 - w).max(area.min + 2.0)
+    } else {
+        right
+    }
+}
+
 struct Ghost {
     frame: u64,
     tab: u64,
@@ -120,12 +145,6 @@ impl EditorState {
 
     pub fn drop_ghost(&self) -> Option<(u64, usize, &str)> {
         self.ghost.as_ref().map(|g| (g.tab, g.at, g.text.as_str()))
-    }
-
-    fn live_ghost(&self, tab: u64, frame: u64) -> Option<&Ghost> {
-        self.ghost
-            .as_ref()
-            .filter(|g| g.tab == tab && g.frame + 1 >= frame)
     }
 
     pub fn focused_embed(&self) -> Option<&std::path::Path> {
@@ -585,18 +604,14 @@ fn tree_drop(
                 (paths, links.join(" "))
             }),
         };
-        let shown = old.as_ref().map(|g| (g.at, g.text.as_str()));
         if let (Some((paths, text)), Some(at)) = (
             links.filter(|l| !l.0.is_empty()),
             canvas
-                .drop_byte(p, shown)
+                .byte_at(p)
                 .map(|b| floor_boundary(&doc.text, b).min(doc.text.len())),
         ) {
             if let Some(r) = canvas.caret_rect(at) {
-                ui.painter().with_clip_rect(area).line_segment(
-                    [r.center_top(), r.center_bottom()],
-                    egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
-                );
+                paint_ghost(ui, area, r, &text);
             }
             ghost = Some(Ghost {
                 frame: ctx.cumulative_frame_nr(),
@@ -713,5 +728,18 @@ mod boundary_tests {
         assert_eq!(floor_boundary(t, 2), 1);
         assert_eq!(floor_boundary(t, 5), 3);
         assert_eq!(floor_boundary(t, 99), t.len());
+    }
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    use super::ghost_x;
+
+    #[test]
+    fn the_ghost_sits_right_of_the_caret_and_flips_left_at_the_edge() {
+        let area = egui::Rangef::new(0.0, 500.0);
+        assert_eq!(ghost_x(100.0, 80.0, area), 103.0);
+        assert_eq!(ghost_x(480.0, 80.0, area), 397.0);
+        assert_eq!(ghost_x(50.0, 600.0, area), 2.0, "wider than the pane: starts at its left edge");
     }
 }

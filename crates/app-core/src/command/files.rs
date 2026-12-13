@@ -83,6 +83,7 @@ pub fn poll_trash<U>(state: &mut AppState<U>) {
 }
 
 pub(super) fn poll_trash_inner(state: &mut CoreMut<'_>) {
+    super::view::poll_open_errors(state);
     while let Ok((path, res)) = state.trash_rx.try_recv() {
         *state.pending_trash = state.pending_trash.saturating_sub(1);
         apply_trash_result(state, path, res);

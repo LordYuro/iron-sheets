@@ -136,3 +136,33 @@ fn builtin_theme_is_applied_and_a_bad_theme_file_falls_back_with_an_error() {
         "fell back to the base theme (Dark here)"
     );
 }
+
+#[cfg(feature = "quotes")]
+#[test]
+fn quote_apostrophes_keep_their_glyph_and_the_space_before_them() {
+    let fx = Fx::new();
+    let p = fx.journal().join("quotes.txt");
+    let quote = "You accept 'gotta' and they'll say it's fine — Tester";
+    std::fs::write(&p, format!("{quote}\n")).expect("write");
+    let q = p.display().to_string();
+    let mut h = ready(&fx, |c| c.newtab_quotes_file = q);
+    wait_frames(&mut h, 40);
+    let shown = "You accept 'gotta' and they'll say it's fine - Tester";
+    h.get_by_role_and_label(Role::Label, shown);
+    let _ = shot(&mut h, "newtab_quote_apostrophes");
+    let shapes = &h.output().shapes;
+    let mut galleys = Vec::new();
+    for c in shapes {
+        if let egui::epaint::Shape::Text(t) = &c.shape
+            && t.galley.text() == shown
+        {
+            galleys.push(t.galley.clone());
+        }
+    }
+    let g = galleys.first().expect("the quote is painted as one galley");
+    assert_eq!(g.text(), shown);
+    assert!(
+        g.job.sections.iter().all(|s| !s.format.italics),
+        "no synthetic italics: egui skews each glyph from its own bottom, so an apostrophe drifts left"
+    );
+}
