@@ -7,6 +7,9 @@ pub(crate) use find::PreviewFind;
 mod math_popup;
 #[path = "paste_image.rs"]
 pub(crate) mod paste_image;
+#[cfg(feature = "typst")]
+#[path = "../typst_ui/ide.rs"]
+mod typst_ide;
 #[path = "wiki.rs"]
 mod wiki;
 
@@ -27,6 +30,8 @@ pub struct EditorFeatures {
     find: find::Find,
     wiki: wiki::Wiki,
     math: math_popup::MathPopup,
+    #[cfg(feature = "typst")]
+    typst: typst_ide::TypstIde,
     pasting: paste_image::Pasting,
     menu_at: usize,
     probe: Option<(std::path::PathBuf, u64, usize, Option<Link>, egui::Vec2)>,
@@ -374,7 +379,27 @@ impl EditorFeatures {
         };
         let sel = cursor_range(tab, doc);
         let path = tab.path.clone();
-        if doc.kind != FileKind::Markdown {
+        let kind = doc.kind;
+        #[cfg(feature = "typst")]
+        if kind == FileKind::Typst {
+            let manual = ui.input_mut(|i| {
+                let hit = crate::keys_egui::editor_pressed(&state.keymap, i, "editor.complete");
+                if hit && (i.modifiers.ctrl || i.modifiers.command) {
+                    i.events
+                        .retain(|e| !matches!(e, egui::Event::Text(t) if t == " " || t == "\0"));
+                }
+                hit
+            });
+            if let Some(op) = self.typst.keys(ui, state, ti, manual)
+                && let Some(ver) = apply(state, ti, op)
+            {
+                self.typst.applied(ver);
+            }
+            self.wiki.close();
+            self.math.close();
+            return;
+        }
+        if kind != FileKind::Markdown {
             self.wiki.close();
             self.math.close();
             return;
@@ -495,13 +520,30 @@ impl EditorFeatures {
             .get(ti)
             .is_some_and(|t| self.find.shown_for(t.id) || self.find.refocus.is_some())
         {
-            self.find.paint_units(ui, canvas, visible, out.viewport);
+            self.find
+                .paint_units(ui, canvas, visible.clone(), out.viewport);
         }
         let Some(tab) = state.tabs.tabs.get(ti) else {
             return;
         };
         let id = editor_id(tab);
         let path = tab.path.clone();
+        if let Some((line, left)) = super::flash_of(ui.ctx(), &path)
+            && let Some(doc) = state.docs.get(&path)
+        {
+            let start = iron_sheets_app_core::command::nth_line_start(&doc.text, line);
+            let end = doc.text[start..]
+                .find('\n')
+                .map_or(doc.text.len(), |i| start + i + 1);
+            let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.6 * left);
+            super::view::paint_range(
+                &ui.painter_at(out.viewport),
+                canvas,
+                visible,
+                start..end,
+                fill,
+            );
+        }
         let clicked_outside = self.wiki.dismiss_if_clicked_outside(ui);
         if !clicked_outside
             && ui.memory(|m| m.has_focus(id))
@@ -525,6 +567,16 @@ impl EditorFeatures {
             }
         }
         self.math_after(ui, state, ti, out.cursor_rect);
+        #[cfg(feature = "typst")]
+        {
+            let focused = ui.memory(|m| m.has_focus(id));
+            if let Some(op) = self.typst.after(ui, state, ti, out, focused)
+                && let Some(ver) = apply(state, ti, op)
+            {
+                self.typst.applied(ver);
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        }
         ctxmenu::show(ui, state, ti, out, &mut self.menu_at);
         let Some(doc) = state.docs.get(&path) else {
             return;

@@ -1455,7 +1455,7 @@ fn t1_f7_md_split_preview_scroll_drives_editor() {
 
 #[cfg(feature = "typst")]
 #[test]
-fn t1_f7_typst_split_sync_scroll() {
+fn t1_f7_typst_split_does_not_sync_scroll() {
     let _env = read_env_lock();
     let fx = new_fx();
     let doc = "#set page(width: 12cm, height: 6cm, margin: 1cm)\n".to_string()
@@ -1482,22 +1482,34 @@ fn t1_f7_typst_split_sync_scroll() {
     settle(&mut h);
 
     let prev_r = preview_area_rect(&h);
-    let ed_r = editor_rect(&h).intersect(h.ctx.content_rect());
     let ed_c = editor_visible_center(&h);
-    let p_before = render_pixels(&mut h);
+    let offsets = |h: &H| {
+        let t = h
+            .state()
+            .app
+            .as_ref()
+            .expect("app")
+            .state
+            .tabs
+            .active_tab()
+            .expect("tab");
+        (t.editor_scroll.offset, t.preview_scroll.offset)
+    };
+    let (e0, p0) = offsets(&h);
     wheel_at(&mut h, ed_c, egui::vec2(0.0, -1200.0));
-    let p_after = render_pixels(&mut h);
-    assert!(
-        rect_pixels_differ(&p_before, &p_after, prev_r, h.ctx.pixels_per_point()),
-        "Typst editor scroll must drive Typst preview"
+    let (e1, p1) = offsets(&h);
+    assert!(e1 > e0 + 100.0, "the editor scrolls: {e0} -> {e1}");
+    assert_eq!(
+        p1, p0,
+        "Typst editor scroll must not drive the preview (sync is off for .typ)"
     );
 
-    let e_before = render_pixels(&mut h);
-    wheel_at(&mut h, prev_r.center(), egui::vec2(0.0, 900.0));
-    let e_after = render_pixels(&mut h);
-    assert!(
-        rect_pixels_differ(&e_before, &e_after, ed_r, h.ctx.pixels_per_point()),
-        "Typst preview scroll must drive Typst editor"
+    wheel_at(&mut h, prev_r.center(), egui::vec2(0.0, -900.0));
+    let (e2, p2) = offsets(&h);
+    assert!(p2 > p1 + 100.0, "the preview scrolls: {p1} -> {p2}");
+    assert_eq!(
+        e2, e1,
+        "Typst preview scroll must not drive the editor (sync is off for .typ)"
     );
 }
 

@@ -155,7 +155,8 @@ pub(crate) fn view_controls(
     };
     let show_modes = state.config.toolbar_view_buttons;
     let kind = FileKind::from_path(&t.path);
-    let show_sync = state.config.toolbar_sync_button && kind != FileKind::Excalidraw;
+    let show_sync =
+        state.config.toolbar_sync_button && !matches!(kind, FileKind::Excalidraw | FileKind::Typst);
     if !matches!(
         kind,
         FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw
@@ -967,7 +968,8 @@ fn editor_and_preview(
             .is_some_and(|p| preview_rect.contains(p));
         over_preview && inp.smooth_scroll_delta != egui::Vec2::ZERO
     });
-    let sync_on = state.config.sync_scroll;
+    let sync_on = state.config.sync_scroll
+        && FileKind::from_path(&state.tabs.tabs[i].path) != FileKind::Typst;
     let sync_align = state.config.sync_align;
     let show_editor = |ui: &mut egui::Ui, state: &mut AppState| {
         half(ui, editor_rect, |ui| show_mode(ui, state, i, editor_mode))

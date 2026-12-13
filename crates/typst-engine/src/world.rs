@@ -112,6 +112,27 @@ impl DocWorld {
         }
     }
 
+    pub fn target(&self, id: FileId, offset: usize) -> crate::SourceTarget {
+        use crate::SourceTarget;
+        let Ok(source) = self.source(id) else {
+            return SourceTarget::Nothing;
+        };
+        let Some((line, column)) = source.lines().byte_to_line_column(offset) else {
+            return SourceTarget::Nothing;
+        };
+        let (line, column) = (line as u32, column as u32);
+        if id == self.main {
+            return SourceTarget::Main { line, column };
+        }
+        match (id.root(), &self.root) {
+            (VirtualRoot::Project, Some(root)) => match id.vpath().realize(root.path()) {
+                Ok(path) => SourceTarget::File { path, line, column },
+                Err(_) => SourceTarget::Outside(self.display_path(id).display().to_string()),
+            },
+            _ => SourceTarget::Outside(self.display_path(id).display().to_string()),
+        }
+    }
+
     fn refresh(&self, slot: &mut Slot, id: FileId) {
         if slot.epoch == self.epoch {
             return;
@@ -234,9 +255,43 @@ impl World for DocWorld {
     }
 }
 
+const IDE_FILES_MAX: usize = 2000;
+
 impl IdeWorld for DocWorld {
     fn upcast(&self) -> &dyn World {
         self
+    }
+
+    fn files(&self) -> Vec<FileId> {
+        let Some(root) = &self.root else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut dirs = vec![root.path().to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                if e.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                let path = e.path();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => dirs.push(path),
+                    Ok(t) if t.is_file() => {
+                        if let Ok(v) = VirtualPath::virtualize(root.path(), &path) {
+                            out.push(FileId::new(RootedPath::new(VirtualRoot::Project, v)));
+                        }
+                        if out.len() >= IDE_FILES_MAX {
+                            return out;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
     }
 }
 

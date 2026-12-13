@@ -4,9 +4,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use iron_sheets_typst::{
-    DocSnapshot, Engine, EngineConfig, ExportFormat, MathRequest, MathState, PageState, TypTok,
-    highlight,
-    symbols,
+    DocSnapshot, Engine, EngineConfig, ExportFormat, IdeAnswer, IdeAsk, IdeReply, IdeRequest,
+    MathRequest, MathState, PageState, SourceTarget, TypTok, highlight, symbols,
 };
 
 struct Harness {
@@ -401,9 +400,50 @@ fn click_jumps_to_source_line() {
         .find(|a| a.line == 3)
         .expect("anchor for line 3");
     h.engine.jump_from_click(1, a.page, 20.0, a.y_pt + 5.0);
-    let (line, _col) = h.wait(|| h.engine.take_jump(1));
-    assert_eq!(line, 3);
+    let target = h.wait(|| h.engine.take_jump(1));
+    assert!(
+        matches!(target, SourceTarget::Main { line: 3, .. }),
+        "{target:?}"
+    );
     assert!(h.engine.take_jump(1).is_none());
+    h.engine.jump_from_click(1, a.page, 190.0, a.y_pt + 5.0);
+    let target = h.wait(|| h.engine.take_jump(1));
+    assert!(
+        matches!(target, SourceTarget::Main { line: 3, .. }),
+        "a click right of the text lands on the nearest glyph: {target:?}"
+    );
+}
+
+#[test]
+fn click_on_included_content_jumps_into_the_other_file() {
+    let h = harness(false);
+    let dir = tmp_dir("jump-include");
+    let main = dir.join("main.typ");
+    let text = "#set page(width: 200pt, height: 100pt, margin: 10pt)\nIntro\n#pagebreak()\n#include \"ch.typ\"\n";
+    std::fs::write(&main, text).unwrap();
+    std::fs::write(
+        dir.join("ch.typ"),
+        "Chapter body here\n\nSecond chapter line\n",
+    )
+    .unwrap();
+    h.engine
+        .set_document(1, Some(main), None, text.to_string(), 1);
+    let snap = h.doc(1, 1);
+    assert!(snap.ok, "{:?}", snap.diagnostics);
+    assert_eq!(snap.pages.len(), 2);
+    h.engine.jump_from_click(1, 1, 20.0, 15.0);
+    let target = h.wait(|| h.engine.take_jump(1));
+    assert_eq!(
+        target,
+        SourceTarget::File {
+            path: dir.join("ch.typ"),
+            line: 0,
+            column: 1
+        }
+    );
+    h.engine.jump_from_click(1, 1, 150.0, 90.0);
+    let target = h.wait(|| h.engine.take_jump(1));
+    assert_eq!(target, SourceTarget::Nothing, "far from any text");
 }
 
 #[cfg(feature = "pdf")]
@@ -818,5 +858,179 @@ fn export_markdown_footnotes_quotes_and_ordered_lists() {
         "[^1]: A note.",
     ] {
         assert!(md.contains(want), "missing {want:?} in:\n{md}");
+    }
+}
+
+fn ask(
+    h: &Harness,
+    id: u64,
+    path: Option<PathBuf>,
+    text: &str,
+    cursor: usize,
+    ask: IdeAsk,
+) -> IdeReply {
+    h.engine.ide(
+        id,
+        IdeRequest {
+            path,
+            root: None,
+            text: text.to_string(),
+            version: 7,
+            cursor,
+            ask,
+        },
+    );
+    let reply = h.wait(|| h.engine.take_ide(id));
+    assert_eq!((reply.version, reply.cursor, reply.ask), (7, cursor, ask));
+    eprintln!("{ask:?} at {cursor}: {:.2} ms", reply.ms);
+    reply
+}
+
+#[test]
+fn ide_completes_describes_and_finds_definitions() {
+    let h = harness(false);
+    let dir = tmp_dir("ide");
+    let main = dir.join("main.typ");
+    std::fs::write(dir.join("lib.typ"), "#let helper(x) = x\n").unwrap();
+    let text = "#import \"lib.typ\": helper\n#let mine = 1\n#ima\n#mine #helper(2) #image\n";
+    let at = |needle: &str| text.find(needle).unwrap() + needle.len();
+    let explicit = IdeAsk::Complete { explicit: true };
+    let reply = ask(&h, 3, Some(main.clone()), text, at("#ima"), explicit);
+    let IdeAnswer::Complete { from, items } = reply.answer else {
+        panic!("{:?}", reply.answer)
+    };
+    assert_eq!(from, at("#ima") - 3, "the word after # is replaced");
+    let image = items
+        .iter()
+        .find(|i| i.label == "image")
+        .expect("image offered");
+    assert_eq!(image.kind, "fn");
+    assert!(image.insert.starts_with("image("), "{image:?}");
+    assert!(
+        items.iter().any(|i| i.label == "mine"),
+        "own bindings are offered"
+    );
+
+    let reply = ask(
+        &h,
+        3,
+        Some(main.clone()),
+        text,
+        at("#imag"),
+        IdeAsk::Tooltip,
+    );
+    assert!(
+        matches!(&reply.answer, IdeAnswer::Tooltip { text, .. } if !text.is_empty()),
+        "{:?}",
+        reply.answer
+    );
+
+    let reply = ask(
+        &h,
+        3,
+        Some(main.clone()),
+        text,
+        at("#mi"),
+        IdeAsk::Definition,
+    );
+    assert_eq!(
+        reply.answer,
+        IdeAnswer::Definition(SourceTarget::Main { line: 1, column: 5 })
+    );
+    let reply = ask(
+        &h,
+        3,
+        Some(main.clone()),
+        text,
+        at("#hel"),
+        IdeAsk::Definition,
+    );
+    assert_eq!(
+        reply.answer,
+        IdeAnswer::Definition(SourceTarget::File {
+            path: dir.join("lib.typ"),
+            line: 0,
+            column: 5
+        })
+    );
+    let reply = ask(&h, 3, Some(main), text, at("#imag"), IdeAsk::Definition);
+    assert_eq!(reply.answer, IdeAnswer::Builtin("image".into()));
+}
+
+#[test]
+fn a_newer_ide_request_replaces_the_queued_one() {
+    let h = harness(false);
+    let text = "#ima";
+    for v in 1..=20 {
+        h.engine.ide(
+            4,
+            IdeRequest {
+                path: None,
+                root: None,
+                text: text.into(),
+                version: v,
+                cursor: 4,
+                ask: IdeAsk::Complete { explicit: false },
+            },
+        );
+    }
+    let reply = h.wait(|| h.engine.take_ide(4));
+    assert_eq!(reply.version, 20, "only the latest request is answered");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        h.engine.take_ide(4).is_none(),
+        "no stale answer arrives later"
+    );
+}
+
+#[test]
+fn ide_traces_never_hold_up_page_renders() {
+    let h = harness(false);
+    let mut base = String::from("#set page(width: 200pt, height: 200pt)\n");
+    for i in 0..400 {
+        base.push_str(&format!(
+            "= Part {i}\n#let v{i} = range({i} + 50).map(x => x * x).sum()\nValue #v{i} and #lorem(30)\n\n"
+        ));
+    }
+    let dot = format!("{base}#v399.");
+    let hover = base.rfind("#v399").unwrap() + 2;
+    let cases = [
+        ("hover", base.clone(), hover, IdeAsk::Tooltip),
+        ("x.", dot.clone(), dot.len(), IdeAsk::Complete { explicit: false }),
+    ];
+    for (n, (what, text, cursor, ask)) in cases.into_iter().enumerate() {
+        let version = n as u64 + 1;
+        h.engine.set_document(1, None, None, text.clone(), version);
+        let snap = h.doc(1, version);
+        assert!(!snap.pages.is_empty(), "{:?}", snap.diagnostics);
+        for id in [1, 2, 3] {
+            h.engine.ide(
+                id,
+                IdeRequest {
+                    path: None,
+                    root: None,
+                    text: text.clone(),
+                    version,
+                    cursor,
+                    ask,
+                },
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let asked = Instant::now();
+        let page = h.wait(|| match h.engine.page(1, n as u32 * 3, 1.5) {
+            PageState::Ready(_) => Some(asked.elapsed()),
+            PageState::Pending => None,
+        });
+        let reply = h.wait(|| h.engine.take_ide(1));
+        let page_ms = page.as_secs_f64() * 1000.0;
+        eprintln!(
+            "{what}: page render while 3 traces run {page_ms:.1} ms, one trace {:.1} ms",
+            reply.ms
+        );
+        assert!(
+            page_ms < f64::from(reply.ms),
+            "{what}: the page does not wait for a trace"
+        );
     }
 }

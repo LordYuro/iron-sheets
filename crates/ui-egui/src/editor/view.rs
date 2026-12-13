@@ -1705,7 +1705,9 @@ pub(super) fn show_tab(
                 syntax: config.math_syntax,
             }
         },
-        follows_preview: config.sync_scroll && tab.view == ViewMode::Split,
+        follows_preview: config.sync_scroll
+            && tab.view == ViewMode::Split
+            && kind != FileKind::Typst,
         show_numbers,
         numbers_w,
         diff_marks,
@@ -2004,8 +2006,11 @@ fn jump(
         *focused = Some((tab.id, tab.nav_gen));
         ui.memory_mut(|m| m.request_focus(id));
     }
+    let quiet = pending.is_some_and(|at| super::take_quiet(ui.ctx(), tab.id, at));
     if pending.is_some() && !passive {
-        ui.memory_mut(|m| m.request_focus(id));
+        if !quiet {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         doc.close_history_group();
         if tab.composition.take().is_some() {
             ui.memory_mut(|m| m.interrupt_ime());
@@ -3837,8 +3842,7 @@ fn paint_peers(
     }
 }
 
-#[cfg(feature = "collab")]
-fn paint_range(
+pub(super) fn paint_range(
     painter: &egui::Painter,
     canvas: &Canvas<'_>,
     visible: Range<usize>,

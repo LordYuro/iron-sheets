@@ -50,7 +50,7 @@ static UNTITLED: LazyLock<FileId> = LazyLock::new(|| {
     FileId::unique(RootedPath::new(VirtualRoot::Project, path))
 });
 
-fn main_id(path: &Option<PathBuf>, root: &Option<PathBuf>) -> (FileId, Option<PathBuf>) {
+pub(crate) fn main_id(path: &Option<PathBuf>, root: &Option<PathBuf>) -> (FileId, Option<PathBuf>) {
     let Some(path) = path else {
         return (*UNTITLED, root.clone());
     };

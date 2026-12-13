@@ -1066,8 +1066,7 @@ fn default_view_for_cfg(config: &AppConfig, path: &Path, untitled: bool) -> View
     match iron_sheets_core::FileKind::from_path(path) {
         Image | Excalidraw | Pdf => ViewMode::Preview,
         Other => ViewMode::Source,
-        k @ (Markdown | Typst) if !config.view_allowed(k, want) => ViewMode::Source,
-        Markdown | Typst => want,
+        k @ (Markdown | Typst) => config.view_for(k, want),
     }
 }
 

@@ -477,6 +477,47 @@ fn diff_marks(
     marks
 }
 
+const FLASH_SECS: f64 = 1.2;
+const QUIET_SECS: f64 = 1.0;
+
+fn quiet_cursor_id(tab_id: u64) -> egui::Id {
+    egui::Id::NULL.with(("quiet_cursor", tab_id))
+}
+
+#[cfg(feature = "typst")]
+pub(crate) fn quiet_cursor(ctx: &egui::Context, tab_id: u64, at: usize) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(quiet_cursor_id(tab_id), (at, now)));
+}
+
+fn take_quiet(ctx: &egui::Context, tab_id: u64, at: usize) -> bool {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.remove_temp::<(usize, f64)>(quiet_cursor_id(tab_id)))
+        .is_some_and(|(want, t0)| want == at && now - t0 < QUIET_SECS)
+}
+
+fn flash_id(path: &std::path::Path) -> egui::Id {
+    egui::Id::NULL.with(("flash_line", path))
+}
+
+#[cfg(feature = "typst")]
+pub(crate) fn flash_line(ctx: &egui::Context, path: &std::path::Path, line: u32) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(flash_id(path), (line, now)));
+    ctx.request_repaint();
+}
+
+pub(crate) fn flash_of(ctx: &egui::Context, path: &std::path::Path) -> Option<(u32, f32)> {
+    let (line, t0) = ctx.data(|d| d.get_temp::<(u32, f64)>(flash_id(path)))?;
+    let age = ctx.input(|i| i.time) - t0;
+    if !(0.0..FLASH_SECS).contains(&age) {
+        ctx.data_mut(|d| d.remove_temp::<(u32, f64)>(flash_id(path)));
+        return None;
+    }
+    ctx.request_repaint();
+    Some((line, 1.0 - (age / FLASH_SECS) as f32))
+}
+
 pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
     if state
         .tabs

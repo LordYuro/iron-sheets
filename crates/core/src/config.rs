@@ -561,6 +561,16 @@ impl AppConfig {
     pub fn view_allowed(&self, kind: crate::FileKind, m: ViewMode) -> bool {
         m != ViewMode::Live || (self.module_live && kind == crate::FileKind::Markdown)
     }
+
+    pub fn view_for(&self, kind: crate::FileKind, m: ViewMode) -> ViewMode {
+        if self.view_allowed(kind, m) {
+            m
+        } else if !self.toolbar_mode_source && self.toolbar_mode_split {
+            ViewMode::Split
+        } else {
+            ViewMode::Source
+        }
+    }
 }
 
 impl Default for AppConfig {

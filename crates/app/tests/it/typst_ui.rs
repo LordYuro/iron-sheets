@@ -625,3 +625,126 @@ fn the_export_window_offers_every_format_with_its_options() {
     settle(&mut h);
     assert!(h.query_by_label("Plain text").is_none(), "Esc closes the window");
 }
+
+fn click_at(h: &mut H, at: egui::Pos2) {
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+}
+
+#[test]
+fn a_click_jumps_into_included_files_and_leaves_the_focus_alone() {
+    let fx = Fx::new();
+    let main = fx.notes().join("Main.typ");
+    let chapter = fx.notes().join("Chapter.typ");
+    std::fs::write(
+        &main,
+        "#set page(width: 12cm, height: 7cm, margin: 1cm)\nIntro text on page one.\n#pagebreak()\n#include \"Chapter.typ\"\n",
+    )
+    .expect("write main");
+    std::fs::write(
+        &chapter,
+        "Chapter text on page two.\n\nMore chapter text.\n",
+    )
+    .expect("write chapter");
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    {
+        let st = &mut h.state_mut().app().state;
+        st.commands.push(Command::OpenPath {
+            path: main.clone(),
+            new_tab: false,
+            line: None,
+        });
+        st.commands.push(Command::SetViewMode(
+            iron_sheets_core::config::ViewMode::Split,
+        ));
+    }
+    assert!(
+        wait(&mut h, 60, |h| snapshot_pages(h)
+            .is_some_and(|s| s.0 == 2 && s.1)
+            && textures(h) >= 2),
+        "two pages compiled and shown"
+    );
+    settle(&mut h);
+    let id = h
+        .state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab()
+        .map(|t| t.id)
+        .expect("tab");
+    let page = |h: &mut H, n: usize| {
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .tab_page_rect(id, n)
+            .expect("page on screen")
+    };
+    let one = page(&mut h, 0);
+    click_at(
+        &mut h,
+        one.min + egui::vec2(one.width() * 0.3, one.height() * 0.18),
+    );
+    let intro = "#set page(width: 12cm, height: 7cm, margin: 1cm)\n".len();
+    assert!(
+        wait(&mut h, 30, |h| h
+            .state_mut()
+            .app()
+            .state
+            .tabs
+            .active_tab()
+            .and_then(|t| t.cursor.clone())
+            .is_some_and(|c| c.start > intro && c.start < intro + 24)),
+        "a click on page one places the caret on the intro line"
+    );
+    h.step();
+    shot(&mut h, "typst-jump-flash");
+    settle(&mut h);
+    assert!(
+        h.ctx.memory(|m| m.focused()).is_none(),
+        "the jump moves the caret without taking the focus from the preview"
+    );
+    let two = page(&mut h, 1);
+    click_at(
+        &mut h,
+        two.min + egui::vec2(two.width() * 0.3, two.height() * 0.18),
+    );
+    assert!(
+        wait(&mut h, 30, |h| h
+            .state_mut()
+            .app()
+            .state
+            .tabs
+            .active_tab()
+            .is_some_and(|t| t.path == chapter)),
+        "a click on included text opens the included file"
+    );
+    settle(&mut h);
+    let st = &h.state_mut().app().state;
+    let t = st.tabs.active_tab().expect("tab");
+    let at = t
+        .cursor
+        .clone()
+        .or(t.pending_cursor.clone())
+        .expect("caret");
+    assert_eq!(
+        at.start, 0,
+        "the caret is on the clicked line of the included file"
+    );
+    assert!(
+        st.tabs.tabs.iter().any(|t| t.path == main),
+        "the main file stays open in its own tab"
+    );
+}

@@ -80,6 +80,41 @@ fn cycle_view_mode_visits_live_only_for_markdown() {
 }
 
 #[test]
+fn a_typ_note_gets_editor_and_preview_when_live_is_wanted_and_source_is_hidden() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x"), ("b.typ", "x")]);
+    state.config.default_view = ViewMode::Live;
+    state.config.toolbar_mode_source = false;
+    let typ = state.vault_path("b.typ");
+    assert_eq!(state.default_view_for(&typ), ViewMode::Split);
+    assert_eq!(
+        state.default_view_for(&state.vault_path("a.md")),
+        ViewMode::Live
+    );
+    crate::test_support::activate_tab(&mut state, "b.typ");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::SetViewMode(ViewMode::Live),
+    );
+    assert_eq!(
+        state.tabs.active_tab().map(|t| t.view),
+        Some(ViewMode::Split)
+    );
+    state.config.module_live = false;
+    assert_eq!(
+        state.default_view_for(&state.vault_path("a.md")),
+        ViewMode::Split,
+        "Markdown without the Live module falls back the same way"
+    );
+    state.config.toolbar_mode_source = true;
+    assert_eq!(state.default_view_for(&typ), ViewMode::Source);
+    assert_eq!(
+        state.default_view_for(&state.vault_path("a.md")),
+        ViewMode::Source
+    );
+}
+
+#[test]
 fn cycle_view_mode_skips_hidden_toolbar_modes_unless_turned_off() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
     crate::test_support::activate_tab(&mut state, "a.md");

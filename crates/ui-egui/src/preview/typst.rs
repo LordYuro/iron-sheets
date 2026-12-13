@@ -7,7 +7,7 @@ mod imp;
 #[cfg(feature = "pdf")]
 pub use imp::export_pdf;
 #[cfg(feature = "typst")]
-pub use imp::{TypstPreview, export_dialog, poll};
+pub use imp::{TypstPreview, export_dialog, line_col_to_byte, poll};
 
 #[cfg(not(feature = "typst"))]
 #[derive(Default)]

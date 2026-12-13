@@ -2427,6 +2427,13 @@ to-math = To math
 type-a-note-name = Type a note name
 under-heading = Under heading:
 
+## crates/ui-egui/src/typst_ui/ide.rs
+
+defined-in-name = Defined in { $name }
+name-is-part-of-typst-s = { $name } is part of Typst's standard library
+no-definition-found = No definition found
+path-is-outside-the-workspace = { $path } is outside the workspace
+
 ## crates/ui-egui/src/typst_ui/preview.rs
 
 all-or-e-g-2-5 = all, or e.g. 2-5
@@ -2473,6 +2480,7 @@ png-images = PNG images
 resolution-ppi = Resolution (ppi)
 showing-last-good-pages = {" "}(showing last good pages)
 standard = Standard
+that-text-comes-from-name = That text comes from { $name }
 the-compiled-document-as-pdf = The compiled document as PDF
 the-document-s-text-in-reading = The document's text in reading order
 the-index-is-busy-export-again = The index is busy: export again in a moment

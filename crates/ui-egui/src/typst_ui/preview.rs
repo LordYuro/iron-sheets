@@ -5,7 +5,9 @@ use crate::tiles::{Tiled, grid};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions, pos2, vec2};
 use iron_sheets_app_core::i18n::{fill, tr, trn};
-use iron_sheets_typst::{DocSnapshot, Engine, ExportFormat, PageState, PdfStandardChoice};
+use iron_sheets_typst::{
+    DocSnapshot, Engine, ExportFormat, PageState, PdfStandardChoice, SourceTarget,
+};
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -410,6 +412,7 @@ impl TypstPreview {
             status,
             indexer,
             config,
+            commands,
             ..
         } = state;
         let engine: &Arc<Engine> = typst;
@@ -459,7 +462,16 @@ impl TypstPreview {
         }
         let fed = view.fed_version;
 
-        let mut new_cursor = take_jump(&ctx, engine, view, tab_id, &doc.text, status);
+        let mut new_cursor = take_jump(
+            &ctx,
+            engine,
+            view,
+            (tab_id, &tab.path),
+            &doc.text,
+            status,
+            workspace,
+            commands,
+        );
 
         let snap = engine.document(tab_id);
         #[cfg(all(feature = "pdf", feature = "pdf-view"))]
@@ -569,28 +581,61 @@ fn page_skeleton(ui: &mut egui::Ui, animations: bool) {
     crate::skeleton::page(ui, area, MARGIN, fill);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn take_jump(
     ctx: &egui::Context,
     engine: &Engine,
     view: &mut TabView,
-    tab_id: u64,
+    (tab_id, path): (u64, &Path),
     text: &str,
     status: &mut crate::state::Status,
+    workspace: &iron_sheets_core::workspace::Workspace,
+    commands: &mut Vec<crate::command::Command>,
 ) -> Option<Range<usize>> {
     let t0 = view.jump_waiting?;
-    if let Some((line, col)) = engine.take_jump(tab_id) {
-        let (line, col) = view.to_src(line, col);
-        let off = line_col_to_byte(text, line, col);
-        view.jump_waiting = None;
-        return Some(off..off);
+    let Some(target) = engine.take_jump(tab_id) else {
+        if t0.elapsed() > Duration::from_secs(3) {
+            view.jump_waiting = None;
+            status.info(tr("No source location at that position"));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        return None;
+    };
+    view.jump_waiting = None;
+    match target {
+        SourceTarget::Main { line, column } => {
+            let (line, col) = view.to_src(line, column);
+            let off = line_col_to_byte(text, line, col);
+            crate::editor::quiet_cursor(ctx, tab_id, off);
+            crate::editor::flash_line(ctx, path, line);
+            Some(off..off)
+        }
+        SourceTarget::File { path, line, .. } if workspace.root_of(&path).is_some() => {
+            crate::editor::flash_line(ctx, &path, line);
+            commands.push(crate::command::Command::OpenPath {
+                path,
+                new_tab: true,
+                line: Some(line),
+            });
+            None
+        }
+        SourceTarget::File { path, .. } => {
+            status.info(fill(
+                tr("{path} is outside the workspace"),
+                &[("path", &path.display().to_string())],
+            ));
+            None
+        }
+        SourceTarget::Outside(name) => {
+            status.info(fill(tr("That text comes from {name}"), &[("name", &name)]));
+            None
+        }
+        SourceTarget::Nothing => {
+            status.info(tr("No source location at that position"));
+            None
+        }
     }
-    if t0.elapsed() > Duration::from_secs(3) {
-        view.jump_waiting = None;
-        status.info(tr("No source location at that position"));
-    } else {
-        ctx.request_repaint_after(Duration::from_millis(50));
-    }
-    None
 }
 
 fn zoom_buttons(ui: &mut egui::Ui, view: &mut TabView) {

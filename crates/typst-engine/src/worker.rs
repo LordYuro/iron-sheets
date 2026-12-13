@@ -6,8 +6,8 @@ use std::time::Instant;
 use crate::doc::Good;
 use crate::math::MathJob;
 use crate::{
-    Action, CachedPage, Diagnostic, DocSnapshot, FONT_WAIT, Inner, MATH_BATCH, MathEntry,
-    MathImage, PageImage, PageKey, doc, export, math, panic_message,
+    Action, CachedPage, Diagnostic, DocSnapshot, FONT_WAIT, IdeAnswer, IdeReply, Inner, MATH_BATCH,
+    MathEntry, MathImage, PageImage, PageKey, SourceTarget, doc, export, ide, math, panic_message,
 };
 
 pub(crate) fn math_worker(inner: Arc<Inner>) {
@@ -191,15 +191,13 @@ pub(crate) fn render_worker(inner: Arc<Inner>) {
             Task::Page(key) => render_page_task(&inner, key),
             Task::Action(Action::Jump { id, page, x, y }) => {
                 let good = inner.docs.lock().map.get(&id).and_then(|e| e.good.clone());
-                let found = good.and_then(|good| {
-                    catch_unwind(AssertUnwindSafe(|| jump(&good, page, x, y)))
-                        .ok()
-                        .flatten()
-                });
-                if let Some(pos) = found {
-                    inner.docs.lock().jumps.insert(id, pos);
-                    inner.notify();
-                }
+                let found = good
+                    .and_then(|good| {
+                        catch_unwind(AssertUnwindSafe(|| jump(&good, page, x, y))).ok()
+                    })
+                    .unwrap_or(SourceTarget::Nothing);
+                inner.docs.lock().jumps.insert(id, found);
+                inner.notify();
             }
             Task::Action(Action::Export { id, out, format }) => {
                 let good = inner.docs.lock().map.get(&id).and_then(|e| e.good.clone());
@@ -235,6 +233,53 @@ pub(crate) fn render_worker(inner: Arc<Inner>) {
                 drop(docs);
                 inner.notify();
             }
+        }
+    }
+}
+
+pub(crate) fn ide_worker(inner: Arc<Inner>) {
+    loop {
+        let (id, seq, req) = {
+            let mut docs = inner.docs.lock();
+            loop {
+                if inner.shutdown.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(job) = docs.ide_queue.pop_front() {
+                    break job;
+                }
+                inner.cv_ide.wait(&mut docs);
+            }
+        };
+        let (mut cache, good) = {
+            let mut docs = inner.docs.lock();
+            if docs.ide_latest.get(&id) != Some(&seq) {
+                continue;
+            }
+            let good = docs.map.get(&id).and_then(|e| e.good.clone());
+            (docs.ide_cache.remove(&id).unwrap_or_default(), good)
+        };
+        let shared = inner.shared();
+        let started = Instant::now();
+        let answer = catch_unwind(AssertUnwindSafe(|| {
+            ide::answer(&shared, &mut cache, good.as_ref().map(|g| &*g.doc), &req)
+        }))
+        .unwrap_or(IdeAnswer::Nothing);
+        let reply = IdeReply {
+            ask: req.ask,
+            version: req.version,
+            cursor: req.cursor,
+            answer,
+            ms: started.elapsed().as_secs_f32() * 1000.0,
+        };
+        let mut docs = inner.docs.lock();
+        if docs.ide_latest.contains_key(&id) {
+            docs.ide_cache.insert(id, cache);
+        }
+        if docs.ide_latest.get(&id) == Some(&seq) {
+            docs.ide.insert(id, reply);
+            drop(docs);
+            inner.notify();
         }
     }
 }
@@ -290,23 +335,72 @@ fn render_page_task(inner: &Arc<Inner>, key: PageKey) {
     inner.notify();
 }
 
-fn jump(good: &Good, page: u32, x: f32, y: f32) -> Option<(u32, u32)> {
-    use typst::World;
+fn jump(good: &Good, page: u32, x: f32, y: f32) -> SourceTarget {
     use typst::introspection::PagedPosition;
     use typst::layout::{Abs, Point};
-    let position = PagedPosition {
-        page: std::num::NonZeroUsize::new(page as usize + 1)?,
-        point: Point::new(Abs::pt(f64::from(x)), Abs::pt(f64::from(y))),
+    let Some(number) = std::num::NonZeroUsize::new(page as usize + 1) else {
+        return SourceTarget::Nothing;
     };
-    match typst_ide::jump_from_click(&*good.world, &*good.doc, &position)? {
-        typst_ide::Jump::File(id, offset) if id == good.world.main() => {
-            let (line, column) = good
-                .world
-                .main_source()
-                .lines()
-                .byte_to_line_column(offset)?;
-            Some((line as u32, column as u32))
-        }
-        _ => None,
+    let at = |point: Point| {
+        typst_ide::jump_from_click(
+            &*good.world,
+            &*good.doc,
+            &PagedPosition {
+                page: number,
+                point,
+            },
+        )
+    };
+    let click = Point::new(Abs::pt(f64::from(x)), Abs::pt(f64::from(y)));
+    let found = at(click).or_else(|| {
+        let frame = &good.doc.pages().get(page as usize)?.frame;
+        nearest_glyph(frame, click).and_then(at)
+    });
+    match found {
+        Some(typst_ide::Jump::File(id, offset)) => good.world.target(id, offset),
+        _ => SourceTarget::Nothing,
     }
+}
+
+const NEAR_PT: f64 = 24.0;
+
+fn nearest_glyph(
+    frame: &typst::layout::Frame,
+    click: typst::layout::Point,
+) -> Option<typst::layout::Point> {
+    use typst::layout::{Abs, FrameItem, Point, Transform};
+    fn walk(
+        frame: &typst::layout::Frame,
+        ts: Transform,
+        click: Point,
+        best: &mut Option<(f64, Point)>,
+    ) {
+        for (pos, item) in frame.items() {
+            let here = ts.pre_concat(Transform::translate(pos.x, pos.y));
+            match item {
+                FrameItem::Group(group) => {
+                    walk(&group.frame, here.pre_concat(group.transform), click, best)
+                }
+                FrameItem::Text(text) => {
+                    let mut x = Abs::zero();
+                    for glyph in &text.glyphs {
+                        let w = glyph.x_advance.at(text.size);
+                        let p = Point::new(x + w / 2.0, -text.size / 2.0).transform(here);
+                        x += w;
+                        if glyph.span.0.is_detached() {
+                            continue;
+                        }
+                        let d = ((p.x - click.x).to_pt() / 4.0).hypot((p.y - click.y).to_pt());
+                        if best.is_none_or(|b| d < b.0) {
+                            *best = Some((d, p));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut best = None;
+    walk(frame, Transform::identity(), click, &mut best);
+    best.filter(|b| b.0 <= NEAR_PT).map(|b| b.1)
 }
