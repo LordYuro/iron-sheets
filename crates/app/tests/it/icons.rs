@@ -84,6 +84,7 @@ fn sheet(dark: bool, ppp: f32) -> image::RgbaImage {
     } else {
         egui::Color32::from_gray(40)
     };
+    crate::common::keep_gpu_driver_loaded();
     let mut h = Harness::builder()
         .with_size(egui::vec2(COLS as f32 * CELL, rows as f32 * CELL))
         .with_pixels_per_point(ppp)

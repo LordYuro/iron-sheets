@@ -708,6 +708,9 @@ impl TreeLoader {
     }
 
     fn try_recv(&self) -> Option<LoadResult> {
+        if self.rx.is_empty() || self.shared.lock.lock().paused {
+            return None;
+        }
         self.rx.try_recv().ok()
     }
 }

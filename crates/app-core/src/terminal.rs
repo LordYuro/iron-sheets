@@ -815,7 +815,7 @@ mod shell_tests {
     #[test]
     fn typed_input_reaches_the_shell_and_closing_reaps_it() {
         let mut s = run("sh", &[]);
-        assert!(wait(&mut s, |s| s.pid.is_some()));
+        assert!(wait(&mut s, |s| !s.screen.text().trim().is_empty()));
         s.write(b"echo $((6*7))\r".as_slice());
         assert!(
             wait(&mut s, |s| s.screen.text().lines().any(|l| l == "42")),

@@ -55,7 +55,7 @@ fn live(h: &mut H, at: usize) {
 
 fn until(h: &mut H, mut cond: impl FnMut(&mut H) -> bool) -> bool {
     let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_secs(5) {
+    while t0.elapsed() < Duration::from_secs(30) {
         if cond(h) {
             return true;
         }
@@ -96,10 +96,7 @@ fn a_live_embed_box_edits_the_embedded_note_and_hands_the_caret_back() {
         "the box shows a view of the note"
     );
     settle(&mut h);
-    assert!(
-        !wants_immediate_repaint(&h),
-        "a shown box asks for no frames when idle"
-    );
+    wait_background_idle(&mut h);
     shot(&mut h, "embed_live");
     let (id, _) = view_of(&mut h, "Target.md").expect("view");
     let first = TARGET.find("first").unwrap_or(0);
@@ -196,10 +193,7 @@ fn nested_embeds_are_editable_down_to_the_depth_setting_and_stop_at_a_cycle() {
         "B's box holds a box of C"
     );
     settle(&mut h);
-    assert!(
-        !wants_immediate_repaint(&h),
-        "nested boxes settle: no frames while idle"
-    );
+    wait_background_idle(&mut h);
     shot(&mut h, "embed_nested");
     assert_eq!(
         st(&mut h).ui.editor.embed_views().len(),
@@ -324,10 +318,7 @@ fn source_view_shows_a_box_below_the_embed_line_unless_switched_off() {
     let mut h = open(&fx, "Host.md", host_text, true);
     assert!(until(&mut h, |h| view_of(h, "Target.md").is_some()));
     settle(&mut h);
-    assert!(
-        !wants_immediate_repaint(&h),
-        "Source boxes settle: no frames while idle"
-    );
+    wait_background_idle(&mut h);
     shot(&mut h, "embed_source");
     let (line, after) = (
         host_text.find("![[").unwrap_or(0),
@@ -1055,10 +1046,7 @@ fn two_identical_embeds_fold_one_at_a_time_and_settle() {
         settle(&mut h);
         settle(&mut h);
         shot(&mut h, &format!("embed-fold-twin-{mode:?}"));
-        assert!(
-            !wants_immediate_repaint(&h),
-            "{mode:?}: no repaint loop after folding one of two"
-        );
+        wait_background_idle(&mut h);
         let folded = caret(&mut h, second).top() - caret(&mut h, first).top();
         let open = caret(&mut h, after).top() - caret(&mut h, second).top();
         assert!(

@@ -9,6 +9,7 @@ type H = Harness<'static, Slot>;
 fn setup(f: impl FnOnce(&mut iron_sheets_core::config::AppConfig)) -> (Fx, H) {
     let fx = Fx::new();
     let mut o = fx.opts(vec![fx.notes()]);
+    o.config.autosave = false;
     f(&mut o.config);
     let mut h = harness_dt(o, 1.0 / 60.0);
     h.state_mut()
@@ -29,6 +30,12 @@ fn setup(f: impl FnOnce(&mut iron_sheets_core::config::AppConfig)) -> (Fx, H) {
 fn run(h: &mut H, n: usize) {
     for _ in 0..n {
         h.step();
+    }
+}
+
+fn skip_index_update(h: &mut H) {
+    for d in h.state_mut().app().state.docs.iter_mut() {
+        d.indexed_version = d.version;
     }
 }
 
@@ -56,10 +63,11 @@ fn repaint_delay(h: &H) -> Duration {
 
 #[test]
 fn caret_glides_after_a_move_then_repaints_stop_until_the_fade() {
-    let (_fx, mut h) = setup(|c| c.autosave_delay_ms = 500);
+    let (_fx, mut h) = setup(|_| {});
     let (x0, ..) = caret(&mut h);
     h.get_by_role(Role::MultilineTextInput).type_text("X");
     h.step();
+    skip_index_update(&mut h);
     let (x1, glide1, _) = caret(&mut h);
     assert!(glide1, "mid-glide on the first frame after the move");
     assert!(
@@ -171,6 +179,7 @@ fn switches_off_leave_only_the_still_caret() {
         });
         h.get_by_role(Role::MultilineTextInput).type_text("X");
         h.step();
+        skip_index_update(&mut h);
         let (p, glide, alpha) = caret(&mut h);
         assert!(
             !glide && alpha > 0.0 && p != egui::Pos2::ZERO && trail(&mut h) == 0.0,
@@ -239,7 +248,9 @@ fn caret_is_solid_on_the_frame_after_a_keystroke_and_glide_length_follows_the_se
 fn fixture(h: &mut H, text: &str) {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.get_by_role(Role::MultilineTextInput).type_text(text);
-    run(h, 30);
+    h.step();
+    skip_index_update(h);
+    run(h, 29);
 }
 
 fn smear_frames(h: &mut H, key: egui::Key) -> (usize, f32, bool, f64) {

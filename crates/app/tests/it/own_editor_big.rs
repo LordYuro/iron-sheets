@@ -232,6 +232,7 @@ fn own_editor_single_line_note_is_laid_out_in_chunks() {
     }
     for wrap in [true, false] {
         let (fx, mut h, _) = open(&text, move |c| c.editor_wrap = wrap);
+        wait_background_idle(&mut h);
         let r = h.get_by_role(Role::MultilineTextInput).rect();
         let img = render(&mut h);
         assert!(
@@ -410,7 +411,7 @@ fn own_editor_narrow_window_and_wrap_off() {
         .collect::<String>();
     let (_fx, mut h, _) = open(&text, |_| {});
     h.set_size(vec2(600.0, 400.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let img = render(&mut h);
     assert_no_blank_bands(&img, "narrow", 100, img.height());
     shot(&mut h, "own_narrow");

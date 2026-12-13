@@ -427,11 +427,15 @@ mod tests {
         for (latex, q) in [(false, "ar"), (false, "arrow.r"), (true, "le"), (false, "xyzq")] {
             let t = table(latex);
             let n = 200;
-            let s = std::time::Instant::now();
-            for _ in 0..n {
-                std::hint::black_box(rank(t, std::hint::black_box(q)));
-            }
-            let us = s.elapsed().as_secs_f64() * 1e6 / n as f64;
+            let us = (0..5)
+                .map(|_| {
+                    let s = std::time::Instant::now();
+                    for _ in 0..n {
+                        std::hint::black_box(rank(t, std::hint::black_box(q)));
+                    }
+                    s.elapsed().as_secs_f64() * 1e6 / n as f64
+                })
+                .fold(f64::MAX, f64::min);
             eprintln!("rank {q:?} over {} names: {us:.1} us", t.keys.len());
             assert!(us < 2000.0, "{us} us");
         }

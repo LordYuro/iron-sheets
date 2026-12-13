@@ -18,7 +18,7 @@ fn ready(fx: &Fx, f: impl FnOnce(&mut AppConfig)) -> H {
     f(&mut o.config);
     let mut h = harness(o);
     h.set_size(vec2(1100.0, 900.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     h
 }
 

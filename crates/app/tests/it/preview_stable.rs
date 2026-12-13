@@ -2,7 +2,7 @@ use crate::common::*;
 use egui_kittest::Harness;
 use iron_sheets::command::Command;
 use iron_sheets_core::config::{ThemePref, ViewMode};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type H = Harness<'static, Slot>;
 
@@ -50,24 +50,37 @@ fn images_and_math_load_without_jumping() {
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
     h.event(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
-    let (mut seen_changes, mut frames_to_image) = (0usize, None);
+    let mut first_image = None;
+    let (mut scrolled, mut tail) = (0usize, 0usize);
+    let mut settled: std::collections::HashMap<usize, usize> = Default::default();
+    let mut jumps = 0usize;
     let mut seen: std::collections::HashSet<usize> = Default::default();
     let mut last: Vec<f32> = Vec::new();
-    for f in 0..900 {
-        let scrolling = frames_to_image.is_some_and(|s| (s + 5..s + 105).contains(&f));
-        if scrolling {
-            h.event(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -250.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: egui::Modifiers::NONE,
-            });
+    let t0 = Instant::now();
+    for f in 0.. {
+        assert!(
+            t0.elapsed() < Duration::from_secs(120),
+            "first image after {first_image:?} frames, scrolled {scrolled}, in flight {:?}",
+            background_work(&mut h)
+        );
+        if first_image.is_some() && background_work(&mut h).is_empty() {
+            if scrolled < 105 {
+                scrolled += 1;
+                h.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -250.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            } else {
+                tail += 1;
+            }
         }
         h.step();
         let m = prev(&mut h);
-        if frames_to_image.is_none() && m.hits.iter().any(|(_, l)| l == "image") {
-            frames_to_image = Some(f);
+        if first_image.is_none() && m.hits.iter().any(|(_, l)| l == "image") {
+            first_image = Some(f);
         }
         let tops = m.tops_of(&p).map(<[f32]>::to_vec).unwrap_or_default();
         if !last.is_empty() {
@@ -75,7 +88,11 @@ fn images_and_math_load_without_jumping() {
                 if b + 1 < last.len().min(tops.len())
                     && ((last[b + 1] - last[b]) - (tops[b + 1] - tops[b])).abs() > 0.01
                 {
-                    seen_changes += 1;
+                    if scrolled == 0 {
+                        *settled.entry(b).or_default() += 1;
+                    } else {
+                        jumps += 1;
+                    }
                     println!(
                         "frame {f}: block {b} {:.1} -> {:.1}",
                         last[b + 1] - last[b],
@@ -86,20 +103,20 @@ fn images_and_math_load_without_jumping() {
         }
         seen.extend(m.block_rects.iter().map(|(b, _)| *b));
         last = tops;
-        if frames_to_image.is_some_and(|s| f > s + 140) {
+        if tail > 35 {
             break;
         }
         std::thread::sleep(Duration::from_millis(3));
     }
     shot(&mut h, "preview-stable-end");
     println!(
-        "first image after {frames_to_image:?} frames; height changes of blocks already seen on screen: {seen_changes}"
+        "first image after {first_image:?} frames; height changes of blocks already seen on screen: {settled:?} while loading, {jumps} while scrolling"
     );
-    assert!(frames_to_image.is_some(), "an image is painted");
     assert!(
-        seen_changes <= 5,
-        "{seen_changes} blocks changed height after they were on screen"
+        settled.values().all(|n| *n == 1),
+        "a block changed height more than once while it loaded: {settled:?}"
     );
+    assert_eq!(jumps, 0, "blocks changed height while scrolling");
 }
 
 #[test]
@@ -118,17 +135,15 @@ fn images_just_below_the_viewport_decode_before_they_are_scrolled_to() {
         });
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
-    for _ in 0..600 {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(60) {
         h.step();
         if prev(&mut h).hits.iter().any(|(_, l)| l == "image") {
             break;
         }
         std::thread::sleep(Duration::from_millis(3));
     }
-    for _ in 0..60 {
-        h.step();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_background_idle(&mut h);
     let m = prev(&mut h);
     let visible = m.hits.iter().filter(|(_, l)| l == "image").count();
     assert!(

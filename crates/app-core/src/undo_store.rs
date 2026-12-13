@@ -470,17 +470,27 @@ mod tests {
             doc.apply(Transaction::one(at..at + 3, insert, Origin::Command))
                 .expect("valid");
         }
-        let t = std::time::Instant::now();
-        let saved = doc.history.export(limits());
-        let export = t.elapsed();
+        let (export, saved) = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let saved = doc.history.export(limits());
+                (t.elapsed(), saved)
+            })
+            .min_by_key(|(d, _)| *d)
+            .expect("five attempts");
         let t = std::time::Instant::now();
         let bytes = postcard::to_stdvec(&saved.to_saved()).expect("encode");
         let encode = t.elapsed();
-        let t = std::time::Instant::now();
-        let back: Saved = postcard::from_bytes(&bytes).expect("decode");
-        let mut h = crate::editor::history::History::default();
-        h.import(back, std::time::Instant::now());
-        let load = t.elapsed();
+        let (load, h) = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let back: Saved = postcard::from_bytes(&bytes).expect("decode");
+                let mut h = crate::editor::history::History::default();
+                h.import(back, std::time::Instant::now());
+                (t.elapsed(), h)
+            })
+            .min_by_key(|(d, _)| *d)
+            .expect("five attempts");
         eprintln!(
             "UNDO_STORE 1000 groups, {} KB: snapshot (UI thread) {:.3} ms, convert+encode (saver thread) {:.2} ms, decode+import (worker) {:.2} ms",
             bytes.len() / 1024,

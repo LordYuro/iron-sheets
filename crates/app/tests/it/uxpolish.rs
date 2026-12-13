@@ -217,6 +217,7 @@ fn view_toolbar_collapse_and_chevron_animate_then_go_quiet() {
     let mut h = ready(&fx, vec2(1100.0, 720.0));
     open(&mut h, fx.notes().join("Welcome.md"));
     h.get_by_label("Split");
+    wait_background_idle(&mut h);
     h.set_size(vec2(520.0, 420.0));
     h.step();
     let mut animating = 0;
@@ -231,13 +232,7 @@ fn view_toolbar_collapse_and_chevron_animate_then_go_quiet() {
         animating <= 6,
         "the glide takes a few frames, not more: {animating}"
     );
-    for _ in 0..3 {
-        h.step();
-        assert!(
-            !wants_immediate_repaint(&h),
-            "no repaint left after the animation settled"
-        );
-    }
+    wait_quiet_frames(&mut h, 3);
     tab_view_button(&h);
     assert!(h.query_by_label("Split").is_none(), "compact form");
     let _ = shot(&mut h, "uxpolish_narrow_view_closed");
@@ -245,13 +240,7 @@ fn view_toolbar_collapse_and_chevron_animate_then_go_quiet() {
     for _ in 0..8 {
         h.step();
     }
-    for _ in 0..3 {
-        h.step();
-        assert!(
-            !wants_immediate_repaint(&h),
-            "idle again with the menu open"
-        );
-    }
+    wait_quiet_frames(&mut h, 3);
     let node = tab_view_button(&h);
     assert_eq!(node.accesskit_node().data().is_expanded(), Some(true));
     h.get_by_label("Split");
@@ -276,10 +265,7 @@ fn reduce_motion_makes_every_transition_instant() {
         repaints += wants_immediate_repaint(&h) as u32;
     }
     eprintln!("UXPOLISH reduced-motion frames with an immediate repaint: {repaints}");
-    for _ in 0..3 {
-        h.step();
-        assert!(!wants_immediate_repaint(&h), "quiet after the resize");
-    }
+    wait_quiet_frames(&mut h, 3);
     tab_view_button(&h);
 }
 

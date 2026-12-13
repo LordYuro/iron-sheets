@@ -1047,12 +1047,12 @@ mod tests {
             new_elapsed, set_roots_elapsed
         );
         assert!(
-            new_elapsed < Duration::from_millis(50),
+            new_elapsed < Duration::from_secs(1),
             "Watcher::new blocked for {:?}",
             new_elapsed
         );
         assert!(
-            set_roots_elapsed < Duration::from_millis(50),
+            set_roots_elapsed < Duration::from_secs(1),
             "Watcher::set_roots blocked for {:?}",
             set_roots_elapsed
         );

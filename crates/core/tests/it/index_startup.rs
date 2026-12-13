@@ -64,7 +64,7 @@ fn reader_sees_a_held_write_lock() {
     {
         let a = ix.index();
         let _g = a.write();
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(200));
     }
     std::thread::sleep(Duration::from_millis(10));
     stop.store(true, Ordering::Relaxed);

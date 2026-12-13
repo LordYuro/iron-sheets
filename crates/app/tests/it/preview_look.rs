@@ -37,7 +37,7 @@ fn open_at(theme: ThemePref, native: f32, zoom: f32) -> (Fx, H) {
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
     settle(&mut h);
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         if h.state_mut().app().state.ui.md_preview.textures_painted >= 2 {
             settle(&mut h);
@@ -133,7 +133,7 @@ fn math_is_pixel_aligned_and_as_heavy_as_the_text() {
                 && (px(r.width()) - size[0] as f32).abs() < 1e-3
                 && (px(r.height()) - size[1] as f32).abs() < 1e-3
         };
-        for _ in 0..400 {
+        for _ in wait_frames() {
             if images(&mut h).iter().all(|(r, s)| one_to_one(r, s)) {
                 break;
             }

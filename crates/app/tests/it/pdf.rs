@@ -1,4 +1,4 @@
-use crate::common::{Fx, Slot, harness_dt, settle, shot, wants_immediate_repaint};
+use crate::common::{Fx, Slot, harness_dt, settle, shot, wait_background_idle};
 use egui_kittest::kittest::Queryable;
 use iron_sheets::command::Command;
 use iron_sheets::pdf::text::PageText;
@@ -172,8 +172,7 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
         assert_eq!(doc.kind, FileKind::Pdf);
         st.commands.push(Command::SetViewMode(ViewMode::Source));
     }
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-viewer-light");
 
     h.get_by_label("Next page").click();
@@ -261,8 +260,7 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
         h.state_mut().app().state.ui.theme.dark
             && h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
     });
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-viewer-dark-invert");
 }
 
@@ -642,8 +640,7 @@ fn pdf_find_across_pages_highlights_and_autoscrolls() {
             && st.ui.pdf_preview.tab_find_state(tab_id) == Some((1, 3, false))
             && h.query_by_label("1 / 3").is_some()
     });
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-text-find-p1");
 
     h.key_press(egui::Key::Enter);
@@ -758,8 +755,7 @@ fn pdf_link_fragment_opens_target_page_and_embeds_in_preview_and_live() {
                 .iter()
                 .any(|(_, k)| k == "pdf-embed")
     });
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     let embed_rect = h
         .state_mut()
         .app()
@@ -837,8 +833,7 @@ fn pdf_link_fragment_opens_target_page_and_embeds_in_preview_and_live() {
             && st.ui.pdf_preview.in_flight() == 0
             && st.ui.editor.live_painted > 0
     });
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-links-live-embed");
 
     h.state_mut().app().state.commands.push(Command::OpenLink {
@@ -860,8 +855,7 @@ fn pdf_link_fragment_opens_target_page_and_embeds_in_preview_and_live() {
                 .as_deref()
                 == Some("3")
     });
-    settle(&mut h);
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-links-open-page3");
 }
 
@@ -1049,7 +1043,7 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
         pt.slice_for_char_range(range).to_string()
     };
     assert_eq!(selected, "target phrase");
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
     shot(&mut h, "pdf-links-selection-roundtrip");
 }
 

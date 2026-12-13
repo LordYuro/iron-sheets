@@ -14,7 +14,7 @@ fn view_menu_has_submenus_and_marks_the_current_choice() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.set_size(vec2(1100.0, 720.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     h.get_by_label("View").click();
     settle(&mut h);
     for g in ["Sidebar", "Editor mode", "Dark mode", "Zoom", "Preview font"] {

@@ -2720,7 +2720,7 @@ mod tests {
         worker.request_meta(&pdf_path, 1, &ctx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             preview.poll(&ctx);
             if preview.page_count(&pdf_path) == Some(2) && preview.in_flight() == 0 {
                 break;
@@ -2754,7 +2754,7 @@ mod tests {
         worker.request_meta(&bad_path, 2, &ctx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             preview.poll(&ctx);
             if preview.is_encrypted(&enc_path)
                 && preview.error(&bad_path).is_some()

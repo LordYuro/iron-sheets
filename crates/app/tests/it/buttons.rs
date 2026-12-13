@@ -29,7 +29,7 @@ fn right_click(h: &mut H, pos: egui::Pos2) {
 fn ready(fx: &Fx) -> H {
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.set_size(egui::vec2(1100.0, 720.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     st(&mut h).commands.push(Command::OpenPath {
         path: fx.notes().join("Welcome.md"),
         new_tab: false,

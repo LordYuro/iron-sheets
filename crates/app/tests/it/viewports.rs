@@ -98,7 +98,7 @@ fn stays_inside_the_app_window_after_resize() {
         egui::vec2(420.0, 300.0),
     ] {
         h.set_size(size);
-        settle(&mut h);
+        wait_background_idle(&mut h);
         let r = settings_window(&h).expect("settings window");
         assert!(
             h.ctx.content_rect().expand(1.0).contains_rect(r),

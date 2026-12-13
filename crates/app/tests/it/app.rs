@@ -172,7 +172,7 @@ fn session_restore_installs_only_the_active_file() {
     );
     CAP.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(3) {
+    while start.elapsed() < Duration::from_secs(30) {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
         let st = &h.state().app.as_ref().expect("app").state;
@@ -289,7 +289,7 @@ fn external_change_reloads_clean_doc() {
     let path = fx.notes().join("Welcome.md");
     std::thread::sleep(Duration::from_millis(20));
     std::fs::write(&path, "# Changed outside\n").expect("write");
-    for _ in 0..40 {
+    for _ in wait_frames() {
         std::thread::sleep(Duration::from_millis(50));
         h.step();
         if h.state_mut()

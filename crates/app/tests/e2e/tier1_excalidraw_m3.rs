@@ -260,7 +260,7 @@ fn t1_f10_excalidraw_markdown_embed_and_click_open() {
 
     wait_until(
         &mut h,
-        Duration::from_secs(8),
+        Duration::from_secs(30),
         "clicked embed opened diagram tab",
         |h| {
             has_label(h, "Fit")
@@ -303,12 +303,12 @@ fn t1_f10_excalidraw_text_search_and_rename_relink() {
 
     switch_sidebar(&mut h, "Files");
     click_tree_item(&mut h, "ArchRaw.excalidraw");
-    wait_until(&mut h, Duration::from_secs(5), "ArchRaw opened", |h| {
+    wait_until(&mut h, Duration::from_secs(30), "ArchRaw opened", |h| {
         h.query_by_role_and_label(Role::Tab, "ArchRaw.excalidraw")
             .is_some()
     });
     press_key(&mut h, Key::F2);
-    wait_until(&mut h, Duration::from_secs(5), "Rename prompt open", |h| {
+    wait_until(&mut h, Duration::from_secs(30), "Rename prompt open", |h| {
         h.query_all_by_role(Role::Dialog).next().is_some()
     });
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
@@ -317,7 +317,7 @@ fn t1_f10_excalidraw_text_search_and_rename_relink() {
 
     wait_until(
         &mut h,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "Update links confirmation",
         |h| has_label_contains(h, "Update links in 1 note?"),
     );
@@ -325,7 +325,7 @@ fn t1_f10_excalidraw_text_search_and_rename_relink() {
 
     wait_until(
         &mut h,
-        Duration::from_secs(8),
+        Duration::from_secs(30),
         "renamed file & updated link on disk",
         |h| {
             let _ = h;

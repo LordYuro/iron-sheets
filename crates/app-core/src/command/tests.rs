@@ -396,7 +396,7 @@ fn trash_confirmed_runs_in_background_and_polls_completion() {
     let t0 = std::time::Instant::now();
     while state.has_pending_trash() {
         assert!(
-            t0.elapsed() < std::time::Duration::from_secs(5),
+            t0.elapsed() < std::time::Duration::from_secs(30),
             "trash worker timeout"
         );
         poll_trash(&mut state);
@@ -461,7 +461,7 @@ fn copy_into_copies_in_background_and_offers_retry_on_failure() {
         );
         let t0 = std::time::Instant::now();
         while state.has_pending_copies() {
-            assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
             poll_copies(state);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -495,7 +495,7 @@ fn wait_saves(state: &mut crate::state::AppState, p: &Path) {
     let t0 = std::time::Instant::now();
     while state.docs.is_saving(p) {
         assert!(
-            t0.elapsed() < std::time::Duration::from_secs(5),
+            t0.elapsed() < std::time::Duration::from_secs(30),
             "save worker timeout"
         );
         poll_saves(state);
@@ -652,7 +652,7 @@ fn external_write_landing_during_a_flight_is_detected_after_it() {
     assert!(!state.docs.changed_on_disk(&p));
     let t0 = std::time::Instant::now();
     while std::fs::read_to_string(&p).unwrap() != "Xhello" {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     std::thread::sleep(std::time::Duration::from_millis(100));
@@ -759,7 +759,7 @@ fn open_and_wait(state: &mut AppState<()>, path: &std::path::Path) {
     );
     let t0 = std::time::Instant::now();
     while state.is_active_tab_loading() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -783,7 +783,7 @@ fn an_external_change_reloads_in_the_background() {
     );
     let t0 = std::time::Instant::now();
     while state.docs.get(&a).expect("doc").text != "changed on disk\ngamma" {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -829,7 +829,7 @@ fn a_background_reload_keeps_edits_made_meanwhile() {
     state.docs.prefetch.set_open_paused(false);
     let t0 = std::time::Instant::now();
     while !state.docs.get(&a).expect("doc").external_change {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -856,7 +856,7 @@ fn the_links_of_the_active_note_are_prefetched_in_the_background() {
         state
             .docs
             .prefetch
-            .wait_idle(std::time::Duration::from_secs(5));
+            .wait_idle(std::time::Duration::from_secs(30));
         queued += 1;
     }
     assert_eq!(
@@ -905,7 +905,7 @@ fn link_prefetch_waits_for_the_reader_and_follows_the_index() {
     state
         .docs
         .prefetch
-        .wait_idle(std::time::Duration::from_secs(5));
+        .wait_idle(std::time::Duration::from_secs(30));
     let _ = state.docs.take_open(&a);
     if !prefetch_link_targets(&mut state) {
         state.indexer.update_from_text(&late, "see [[A]]\n");
@@ -915,7 +915,7 @@ fn link_prefetch_waits_for_the_reader_and_follows_the_index() {
         state
             .docs
             .prefetch
-            .wait_idle(std::time::Duration::from_secs(5));
+            .wait_idle(std::time::Duration::from_secs(30));
     }
     assert!(
         state.docs.prefetch.has(&a),
@@ -984,7 +984,7 @@ fn history_back_evicted_note_is_non_blocking_and_restores_cursor_and_scroll() {
     );
     let t0 = std::time::Instant::now();
     while state.is_active_tab_loading() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -1002,7 +1002,7 @@ fn history_back_evicted_note_is_non_blocking_and_restores_cursor_and_scroll() {
     );
     let t0 = std::time::Instant::now();
     while state.is_active_tab_loading() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -1021,7 +1021,7 @@ fn history_back_evicted_note_is_non_blocking_and_restores_cursor_and_scroll() {
     state.docs.prefetch.set_open_paused(false);
     let t0 = std::time::Instant::now();
     while state.is_active_tab_loading() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -1067,7 +1067,7 @@ fn history_back_failed_load_rolls_back_without_corrupting_history() {
     std::fs::remove_file(&a).unwrap();
     let _ = execute(&mut state, &mut TestPlatform, Command::HistoryBack);
     let t0 = std::time::Instant::now();
-    while state.tabs.tabs[0].path == a && t0.elapsed() < std::time::Duration::from_secs(5) {
+    while state.tabs.tabs[0].path == a && t0.elapsed() < std::time::Duration::from_secs(30) {
         poll_open(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

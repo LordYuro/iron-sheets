@@ -153,7 +153,7 @@ fn run(kb: usize) {
     );
     let mut shown = Vec::new();
     let t = Instant::now();
-    for _ in 0..400 {
+    for _ in crate::common::wait_frames() {
         shown.push(frame(&mut h, vec![]));
         if h.state_mut()
             .app()
@@ -330,7 +330,7 @@ fn open_for_typing_with(
         .state
         .commands
         .push(Command::SetViewMode(ViewMode::Source));
-    for _ in 0..400 {
+    for _ in crate::common::wait_frames() {
         frame(&mut h, vec![]);
         if h.state_mut()
             .app()
@@ -617,7 +617,7 @@ fn link_heavy_4m_memory() {
         .state
         .commands
         .push(Command::SetViewMode(ViewMode::Source));
-    for _ in 0..400 {
+    for _ in crate::common::wait_frames() {
         frame(&mut h, vec![]);
         if h.state_mut()
             .app()
@@ -638,7 +638,7 @@ fn link_heavy_4m_memory() {
         .commands
         .push(Command::SetViewMode(ViewMode::Preview));
     let mut quiet_for = 0;
-    for _ in 0..3000 {
+    for _ in crate::common::wait_frames() {
         frame(&mut h, vec![]);
         let md = &h.state_mut().app().state.ui.md_preview;
         let idle = md.unlaid == 0

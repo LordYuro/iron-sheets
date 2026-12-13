@@ -13,9 +13,9 @@ fn opening_uses_the_prefetched_text_and_never_a_stale_one() {
     {
         let st = &mut h.state_mut().app().state;
         st.docs.prefetch.request(&a);
-        st.docs.prefetch.wait_idle(Duration::from_secs(5));
+        st.docs.prefetch.wait_idle(Duration::from_secs(30));
         st.docs.prefetch.request(&b);
-        st.docs.prefetch.wait_idle(Duration::from_secs(5));
+        st.docs.prefetch.wait_idle(Duration::from_secs(30));
         assert!(st.docs.prefetch.has(&a) && st.docs.prefetch.has(&b));
         std::fs::write(&b, "# B\n\nbeta changed\n").expect("write");
         st.commands.push(Command::OpenPath {

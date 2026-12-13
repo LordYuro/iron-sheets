@@ -174,7 +174,7 @@ fn stale_big_note_shows_updating_overlay_without_layout_shift() {
         .set_parse_paused(false);
     let t0 = std::time::Instant::now();
     while h.state_mut().app().state.ui.md_preview.in_flight_parses() > 0
-        && t0.elapsed() < Duration::from_secs(5)
+        && t0.elapsed() < Duration::from_secs(30)
     {
         h.step();
         std::thread::sleep(Duration::from_millis(5));
@@ -196,6 +196,5 @@ fn stale_big_note_shows_updating_overlay_without_layout_shift() {
             Some(0)
         );
     }
-    h.step();
-    assert!(!wants_immediate_repaint(&h));
+    wait_background_idle(&mut h);
 }

@@ -83,7 +83,7 @@ fn t1_f9_search_outline_links_row_keyboard_nav() {
     press_shortcut(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
     type_text(&mut h, "plan");
     wait_until(&mut h, Duration::from_secs(10), "search hits", |h| {
-        has_label_contains(h, "hits in")
+        has_label_contains(h, "hits in") && !has_label_contains(h, "searching...")
     });
     press_key(&mut h, Key::ArrowDown);
     press_key(&mut h, Key::End);
@@ -91,7 +91,7 @@ fn t1_f9_search_outline_links_row_keyboard_nav() {
     press_key(&mut h, Key::Enter);
     wait_until(
         &mut h,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "note opened from search",
         |h| h.query_by_role(Role::MultilineTextInput).is_some(),
     );
@@ -103,7 +103,7 @@ fn t1_f9_search_outline_links_row_keyboard_nav() {
     assert!(editor_focused(&h));
 
     open_note_via_palette(&mut h, "Reading");
-    wait_until(&mut h, Duration::from_secs(5), "Reading.md opened", |h| {
+    wait_until(&mut h, Duration::from_secs(30), "Reading.md opened", |h| {
         editor_text(h).contains("## Papers")
     });
     press_shortcut(&mut h, Modifiers::COMMAND, Key::P);
@@ -130,7 +130,7 @@ fn t1_f9_search_outline_links_row_keyboard_nav() {
     press_key(&mut h, Key::Enter);
     wait_until(
         &mut h,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "navigated to linked note",
         |h| h.query_by_role(Role::MultilineTextInput).is_some(),
     );

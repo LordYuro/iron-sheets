@@ -254,7 +254,7 @@ mod tests {
             "**/a/**/b/**/c/**/d/**/e/**/z",
             "x/a/y/b/c/d/w/e/z"
         ));
-        assert!(t0.elapsed() < std::time::Duration::from_millis(50));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

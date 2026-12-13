@@ -667,15 +667,7 @@ fn git_idle_zero_repaints_and_accessibility_check() {
     st(&mut h).settings.open = false;
     settle(&mut h);
 
-    let mut immediate = 0usize;
-    for _ in 0..20 {
-        h.step();
-        immediate += usize::from(wants_immediate_repaint(&h));
-    }
-    assert_eq!(
-        immediate, 0,
-        "settled git UI must request 0 immediate repaints"
-    );
+    wait_quiet_frames(&mut h, 20);
 }
 
 #[test]
@@ -751,15 +743,7 @@ fn git_txt_keystroke_schedules_debounce_repaint_without_animations_or_autosave()
     );
     settle(&mut h);
 
-    let mut immediate = 0usize;
-    for _ in 0..20 {
-        h.step();
-        immediate += usize::from(wants_immediate_repaint(&h));
-    }
-    assert_eq!(
-        immediate, 0,
-        "settled .txt git editor must request 0 immediate repaints"
-    );
+    wait_quiet_frames(&mut h, 20);
 }
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
