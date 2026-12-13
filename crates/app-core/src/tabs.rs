@@ -79,6 +79,18 @@ pub fn pick(seed: u64, domain: u64, len: usize) -> Option<usize> {
     (len > 0).then(|| (mix(seed ^ domain) % len as u64) as usize)
 }
 
+pub fn choose<T>(
+    list: &[T],
+    fixed: &str,
+    key: impl Fn(&T) -> String,
+    seed: u64,
+    domain: u64,
+) -> Option<usize> {
+    list.iter()
+        .position(|x| !fixed.is_empty() && key(x) == fixed)
+        .or_else(|| pick(seed, domain, list.len()))
+}
+
 fn mix(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -661,6 +673,21 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_entry_wins_over_the_random_pick() {
+        let list = ["a", "b", "c"];
+        let key = |s: &&str| s.to_string();
+        let random = choose(&list, "", key, 7, 1);
+        assert_eq!(random, pick(7, 1, 3));
+        assert_eq!(choose(&list, "c", key, 7, 1), Some(2));
+        assert_eq!(
+            choose(&list, "gone", key, 7, 1),
+            random,
+            "a stale choice falls back"
+        );
+        assert_eq!(choose::<&str>(&[], "a", key, 7, 1), None);
+    }
 
     #[test]
     fn recent_notes_follow_the_active_tab_and_renames() {

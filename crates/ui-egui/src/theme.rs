@@ -64,6 +64,36 @@ pub struct EditorStyle {
     pub ligatures: bool,
     pub ligatures_in_code: bool,
     pub font_ligates: bool,
+    pub spacing: [f32; 3],
+    pub vlink: Color32,
+}
+
+pub fn spacing_of(c: &AppConfig) -> [f32; 3] {
+    [c.line_spacing, c.heading_spacing, c.list_spacing].map(|k| k.clamp(0.5, 3.0))
+}
+
+pub fn spacing_for(spacing: [f32; 3], kind: iron_sheets_md::LineKind) -> f32 {
+    spacing[0]
+        * match kind {
+            iron_sheets_md::LineKind::Heading => spacing[1],
+            iron_sheets_md::LineKind::List => spacing[2],
+            iron_sheets_md::LineKind::Other => 1.0,
+        }
+}
+
+pub fn stretch_rows(ctx: &egui::Context, secs: &mut [egui::text::LayoutSection], k: f32) {
+    if k == 1.0 {
+        return;
+    }
+    ctx.fonts_mut(|f| {
+        for s in secs {
+            let h = s
+                .format
+                .line_height
+                .unwrap_or_else(|| f.row_height(&s.format.font_id));
+            s.format.line_height = Some(h * k);
+        }
+    });
 }
 
 impl EditorStyle {
@@ -90,6 +120,8 @@ impl EditorStyle {
             ligatures: true,
             ligatures_in_code: false,
             font_ligates: false,
+            spacing: [1.0; 3],
+            vlink: color32(m.vlink),
         }
     }
 }
@@ -119,6 +151,8 @@ pub struct PreviewStyle {
     pub code_family: FontFamily,
     pub split_code: bool,
     pub soft_breaks: bool,
+    pub spacing: [f32; 3],
+    pub vlink: Color32,
 }
 
 pub fn font_ligates(c: &AppConfig) -> bool {
@@ -174,6 +208,8 @@ impl PreviewStyle {
             code_family: FontFamily::Monospace,
             split_code: false,
             soft_breaks: true,
+            spacing: [1.0; 3],
+            vlink: color32(m.vlink),
         }
     }
 }
@@ -283,6 +319,8 @@ impl Theme {
             self.preview
                 .set_ligatures(config, self.editor.font_ligates, &self.editor_family);
             self.preview.soft_breaks = config.preview_soft_breaks;
+            self.editor.spacing = spacing_of(config);
+            self.preview.spacing = self.editor.spacing;
             self.generation += 1;
         }
         let probe = ctx.fonts_mut(|f| {

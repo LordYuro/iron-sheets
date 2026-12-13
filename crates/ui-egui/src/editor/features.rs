@@ -227,7 +227,7 @@ impl EditorFeatures {
         let offset = tab.preview_scroll.offset;
         if preview_only && state.find_request && state.tabs.active == Some(ti) {
             state.find_request = false;
-            self.find.open_for(tab_id, None, state.config.find_regex);
+            self.find.open_for(tab_id, None, 0, state.config.find_regex);
         }
         if !self.find.shown_for(tab_id) {
             return None;
@@ -343,12 +343,20 @@ impl EditorFeatures {
         }
         if state.find_request && state.tabs.active == Some(ti) {
             state.find_request = false;
-            let sel = tab.cursor.as_ref().and_then(|r| doc.text.get(r.clone()));
-            self.find.open_for(tab_id, sel, state.config.find_regex);
+            let sel = tab
+                .cursor
+                .clone()
+                .and_then(|r| Some((r.clone(), doc.text.get(r)?)));
+            self.find
+                .open_for(tab_id, sel, doc.version, state.config.find_regex);
         }
         if ui.input_mut(|i| crate::keys_egui::editor_pressed(&state.keymap, i, "editor.replace")) {
-            let sel = tab.cursor.as_ref().and_then(|r| doc.text.get(r.clone()));
-            self.find.open_replace(tab_id, sel, state.config.find_regex);
+            let sel = tab
+                .cursor
+                .clone()
+                .and_then(|r| Some((r.clone(), doc.text.get(r)?)));
+            self.find
+                .open_replace(tab_id, sel, doc.version, state.config.find_regex);
         }
         if self.find.shown_for(tab_id) {
             self.find.bar(ui, state, ti, id);

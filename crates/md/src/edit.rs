@@ -563,6 +563,40 @@ pub fn paste_as_text(text: &str, at: usize, table_rows: bool) -> bool {
         || table_rows && line.trim_start().starts_with('|')
 }
 
+pub fn link_paste(text: &str, sel: Range<usize>, paste: &str) -> Option<String> {
+    let url = paste.trim();
+    let scheme = ["https://", "http://", "mailto:", "ftp://", "file://"]
+        .iter()
+        .any(|s| {
+            url.len() > s.len()
+                && url
+                    .get(..s.len())
+                    .is_some_and(|p| p.eq_ignore_ascii_case(s))
+        });
+    if !scheme || url.contains(char::is_whitespace) || url.contains('>') {
+        return None;
+    }
+    let inner = text.get(sel.clone())?;
+    if inner.is_empty() || inner.contains(['\n', '[', ']']) || paste_as_text(text, sel.start, false)
+    {
+        return None;
+    }
+    let before = &text[line_start(text, sel.start)..sel.start];
+    let in_brackets = before.matches('[').count() > before.matches(']').count();
+    let in_url = before
+        .rfind("](")
+        .is_some_and(|i| !before[i..].contains(')'));
+    let open = |c| before.matches(c).count() % 2 == 1;
+    if in_brackets || in_url || open('`') || open('$') {
+        return None;
+    }
+    Some(if url.contains(['(', ')', '<']) {
+        format!("[{inner}](<{url}>)")
+    } else {
+        format!("[{inner}]({url})")
+    })
+}
+
 pub fn paste_on_line(text: &str, sel: Range<usize>, paste: &str) -> Option<String> {
     if !block_start(paste) {
         return None;
@@ -843,6 +877,24 @@ fn heading_prefix(text: &str, ls: usize, le: usize) -> Option<(u8, usize, usize)
     }
     let end = skip_blank(b, i, le);
     Some((n as u8, hs, end))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Heading,
+    List,
+    Other,
+}
+
+pub fn line_kind(line: &str) -> LineKind {
+    let le = line.trim_end_matches(['\n', '\r']).len();
+    if heading_prefix(line, 0, le).is_some() {
+        LineKind::Heading
+    } else if parse_line(line, 0, le).marker.is_some() {
+        LineKind::List
+    } else {
+        LineKind::Other
+    }
 }
 
 pub fn heading_line(text: &str, cursor: usize) -> Option<u8> {

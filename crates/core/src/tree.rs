@@ -1569,6 +1569,31 @@ impl TreeModel {
         }
     }
 
+    pub fn notes_in(&self, dir: &Path) -> Option<Vec<String>> {
+        let note = |k: FileKind| {
+            matches!(
+                k,
+                FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw
+            )
+        };
+        if let Some(c) = self.children.get(dir) {
+            return Some(
+                c.iter()
+                    .filter(|e| !e.is_dir && note(e.kind))
+                    .map(|e| e.name.clone())
+                    .collect(),
+            );
+        }
+        let ix = self.index.as_ref()?.try_read()?;
+        let mut v: Vec<String> = ix
+            .notes()
+            .filter(|n| n.path.parent() == Some(dir))
+            .filter_map(|n| Some(n.path.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        v.sort_by(|a, b| natural_cmp(a, b));
+        Some(v)
+    }
+
     pub fn set_index(&mut self, index: Arc<RwLock<Index>>) {
         self.index = Some(index);
         self.index_notes.clear();
@@ -2013,6 +2038,29 @@ impl TreeModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_in_lists_loaded_note_children_without_io() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        let a = root.join("a");
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        for f in ["x.md", "y.typ", "pic.png"] {
+            std::fs::write(a.join(f), "").unwrap();
+        }
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        let mut m = TreeModel::new(vec![root.clone()], false);
+        m.set_expanded(&root, true);
+        m.set_expanded(&a, true);
+        m.rows();
+        let reads = m.dir_reads();
+        assert_eq!(
+            m.notes_in(&a),
+            Some(vec!["x.md".to_string(), "y.typ".to_string()])
+        );
+        assert_eq!(m.notes_in(&root.join("b")), None, "never read and no index");
+        assert_eq!(m.dir_reads(), reads);
+    }
 
     fn synthetic_cache(n_dirs: usize, per_dir: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let t = tempfile::tempdir().unwrap();

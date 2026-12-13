@@ -433,6 +433,24 @@ pub struct TextOpts {
     pub color: Color32,
     pub width: f32,
     pub objects: bool,
+    pub line: f32,
+}
+
+pub fn line_factor(b: &Block, spacing: [f32; 3]) -> f32 {
+    use iron_sheets_md::LineKind;
+    let kind = match &b.kind {
+        BlockKind::Heading { .. } => LineKind::Heading,
+        BlockKind::Paragraph(_)
+            if b.containers
+                .iter()
+                .any(|c| matches!(c.kind, ContainerKind::ListItem { .. })) =>
+        {
+            LineKind::List
+        }
+        BlockKind::Paragraph(_) => LineKind::Other,
+        _ => return 1.0,
+    };
+    crate::theme::spacing_for(spacing, kind)
 }
 
 fn family(bold: bool, italic: bool) -> FontFamily {
@@ -829,6 +847,7 @@ fn build_text_with(
     pending: &mut bool,
     ligatures: PreviewLigatureMode,
 ) -> TextBox {
+    let real_links = inl.links.len();
     let linked = virtual_links(env, inl);
     let inl = linked.as_ref().unwrap_or(inl);
     let mut job = LayoutJob::default();
@@ -859,7 +878,11 @@ fn build_text_with(
             Some(LinkTarget::Wiki { note, .. }) => !wiki_resolved(env, note),
             _ => false,
         };
-        let fmt = span_format(env, sp.style, o, link.map(|l| (&l.target, unresolved)));
+        let mut fmt = span_format(env, sp.style, o, link.map(|l| (&l.target, unresolved)));
+        if sp.link.is_some_and(|i| i as usize >= real_links) {
+            fmt.color = env.style.vlink;
+            fmt.underline.color = env.style.vlink;
+        }
         let (start_chars, start_bytes) = (chars, job.text.len());
         let mut pos = s;
         while pos < e {
@@ -996,6 +1019,7 @@ fn build_text_with(
         .into_iter()
         .map(|(_, c)| (c, fill, border))
         .collect();
+    crate::theme::stretch_rows(env.ctx, &mut job.sections, o.line);
     let galley = layout_job(env.ctx, job);
     let kbds = kbd_boxes(&galley, &runs);
     TextBox {
@@ -1419,6 +1443,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     color: col,
                     width: w,
                     objects: false,
+                    line: 1.0,
                 },
             );
             head_h += tb.galley.size().y + 4.0;
@@ -1433,6 +1458,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         color: st.text,
         width: w,
         objects: true,
+        line: 1.0,
     };
     if fold.is_some() {
         return BlockLayout {
@@ -1452,7 +1478,11 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
     let mut first_line_h = size * 1.3;
     let (body, body_h) = match &b.kind {
         BlockKind::Paragraph(inl) => {
-            let tb = build_text(env, inl, &base, &mut pending);
+            let o = TextOpts {
+                line: line_factor(b, st.spacing),
+                ..base
+            };
+            let tb = build_text(env, inl, &o, &mut pending);
             first_line_h = tb.galley.rows.first().map_or(first_line_h, |r| r.size.y);
             let h = tb.size().y;
             (
@@ -1468,6 +1498,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 size: size * heading_scale(*level),
                 bold: true,
                 color: st.heading,
+                line: line_factor(b, st.spacing),
                 ..base
             };
             let tb = build_text(env, content, &o, &mut pending);
@@ -1496,6 +1527,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     color: Color32::from_rgb(220, 70, 70),
                     width: w,
                     objects: false,
+                    line: 1.0,
                 };
                 let g = plain_text(env, &note, &o).galley;
                 head_h += g.size().y + 4.0;

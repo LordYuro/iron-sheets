@@ -20,6 +20,8 @@ pub struct PaneScroll {
     pub blocks_x: Vec<(u32, f32)>,
     pub shown: f32,
     pub clamped: bool,
+    pub restore_line: Option<f32>,
+    pub restore_y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,6 +34,28 @@ pub enum Follow {
 }
 
 impl PaneScroll {
+    pub fn restore(&mut self, line: f32) {
+        self.restore_line = Some(line);
+        self.restore_y = f32::NAN;
+    }
+
+    pub fn hold_restored_line(&mut self, user_input: bool) -> bool {
+        if user_input {
+            self.restore_line = None;
+        }
+        let Some(line) = self.restore_line.filter(|_| !self.map.is_empty()) else {
+            return false;
+        };
+        let y = self.map.y_for_line(line).max(0.0);
+        if (y - self.restore_y).abs() <= 0.5 {
+            return false;
+        }
+        self.restore_y = y;
+        self.follow = None;
+        self.force = Some(y);
+        true
+    }
+
     pub fn max_offset(&self) -> f32 {
         (self.content_h - self.viewport_h).max(0.0)
     }
@@ -126,6 +150,25 @@ pub fn sync(tab: &mut Tab, enabled: bool, align: SyncAlign) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_restored_line_holds_while_the_map_settles_until_the_user_acts() {
+        let mut p = PaneScroll::default();
+        p.restore(10.0);
+        assert!(!p.hold_restored_line(false), "no map yet");
+        p.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 1000.0)]);
+        assert!(p.hold_restored_line(false));
+        assert_eq!(p.force, Some(100.0));
+        p.force = None;
+        assert!(!p.hold_restored_line(false), "same target: no new force");
+        p.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+        assert!(p.hold_restored_line(false));
+        assert_eq!(p.force, Some(200.0));
+        p.force = None;
+        p.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 3000.0)]);
+        assert!(!p.hold_restored_line(true), "user input ends it");
+        assert_eq!((p.force, p.restore_line), (None, None));
+    }
+
     use super::*;
 
     fn pane(content: f32, viewport: f32, pts: Vec<(f32, f32)>) -> PaneScroll {

@@ -343,6 +343,7 @@ fn rich_paste(
     id: egui::Id,
     html: Option<fn() -> Option<String>>,
     as_text: impl FnOnce() -> bool,
+    link: impl FnOnce(&str) -> Option<String>,
 ) {
     if !ui.memory(|m| m.has_focus(id)) {
         return;
@@ -368,12 +369,12 @@ fn rich_paste(
     let plain = ui
         .data_mut(|d| d.remove_temp::<u64>(plain_paste_id()))
         .is_some_and(|f| now <= f + 10);
-    let Some(md) = html
-        .filter(|_| !plain && !as_text())
-        .and_then(|f| f())
-        .filter(|h| iron_sheets_md::html_matches_text(h, &pasted))
-        .and_then(|h| iron_sheets_md::html_to_markdown(&h))
-    else {
+    let Some(md) = (!plain).then(|| link(&pasted)).flatten().or_else(|| {
+        html.filter(|_| !plain && !as_text())
+            .and_then(|f| f())
+            .filter(|h| iron_sheets_md::html_matches_text(h, &pasted))
+            .and_then(|h| iron_sheets_md::html_to_markdown(&h))
+    }) else {
         return;
     };
     ui.input_mut(|i| {
@@ -1567,9 +1568,14 @@ pub(super) fn show_tab(
         let source = tab.view != ViewMode::Live;
         let at = tab.sel.primary().head;
         let text = &doc.text;
-        rich_paste(ui, id, editor.clip_html, || {
-            iron_sheets_md::paste_as_text(text, at, source)
-        });
+        let sel = (tab.sel.ranges().len() == 1).then(|| tab.sel.primary_range());
+        rich_paste(
+            ui,
+            id,
+            editor.clip_html,
+            || iron_sheets_md::paste_as_text(text, at, source),
+            |p| iron_sheets_md::link_paste(text, sel?, p),
+        );
     }
     let show_numbers = state.config.show_line_numbers && nested.is_none();
     let numbers_w = if show_numbers {
@@ -3510,6 +3516,9 @@ fn report_scroll(
         ui.ctx().request_repaint();
     }
     s.map = ScrollMap::from_lines(entry.lines.line_source());
+    if s.hold_restored_line(crate::preview::markdown::user_input(ui.ctx())) {
+        ui.ctx().request_repaint();
+    }
     let head = sel.primary().head.min(text.len());
     s.anchor = caret_content_rect(env, text, head, entry)
         .map(|r| (r.center().y - s.offset).clamp(0.0, s.viewport_h.max(0.0)));

@@ -605,7 +605,7 @@ impl Module for VLinks {
         };
         out.extend(hits.iter().map(|h| Deco {
             range: h.range.clone(),
-            style: DecoStyle::Underline,
+            style: DecoStyle::VirtualLink,
         }));
         false
     }

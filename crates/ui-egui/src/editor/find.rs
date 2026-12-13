@@ -3,6 +3,7 @@ use crate::state::AppState;
 use egui::text::CCursor;
 use egui::{Color32, Id, Key, Rect, Ui};
 use iron_sheets_app_core::i18n::tr;
+use std::ops::Range;
 
 #[derive(Default)]
 pub struct Find {
@@ -64,6 +65,7 @@ struct Actions {
     bar_had_focus: bool,
     changed: bool,
     regex: bool,
+    scope: bool,
 }
 
 impl Actions {
@@ -73,15 +75,27 @@ impl Actions {
 }
 
 impl Find {
-    pub fn open_for(&mut self, tab_id: u64, selection: Option<&str>, regex: bool) {
-        self.model.open_for(tab_id, selection);
+    pub fn open_for(
+        &mut self,
+        tab_id: u64,
+        selection: Option<(Range<usize>, &str)>,
+        version: u64,
+        regex: bool,
+    ) {
         self.model.regex = regex;
+        self.model.open_for(tab_id, selection, version);
         self.focus_field = true;
     }
 
-    pub fn open_replace(&mut self, tab_id: u64, selection: Option<&str>, regex: bool) {
-        self.model.open_replace_for(tab_id, selection);
+    pub fn open_replace(
+        &mut self,
+        tab_id: u64,
+        selection: Option<(Range<usize>, &str)>,
+        version: u64,
+        regex: bool,
+    ) {
         self.model.regex = regex;
+        self.model.open_replace_for(tab_id, selection, version);
         self.focus_field = false;
         self.focus_replace = true;
     }
@@ -177,6 +191,12 @@ impl Find {
         } else {
             tab.cursor.as_ref().map_or(0, |r| r.start)
         };
+        let selection = tab.cursor.clone();
+        if preview {
+            self.model.clear_scope();
+        } else if let Some(d) = state.docs.get(&tab.path) {
+            self.model.track_scope(d);
+        }
         let Some((text, version, can_edit)) = source(&self.preview, state, ti, preview) else {
             return;
         };
@@ -189,8 +209,11 @@ impl Find {
             shift: ui.input(|i| i.modifiers.shift),
             ..Actions::default()
         };
-        ui.horizontal_wrapped(|ui| self.controls(ui, can_edit, &mut a));
-        if a.changed {
+        ui.horizontal_wrapped(|ui| self.controls(ui, can_edit, !preview, &mut a));
+        if a.scope {
+            self.model.toggle_scope(selection, version);
+        }
+        if a.changed || a.scope {
             let select = source(&self.preview, state, ti, preview).is_some_and(|(text, version, _)| {
                 self.model.search_from(from, version);
                 self.model.refresh(text, version, from, &state.waker)
@@ -246,7 +269,7 @@ impl Find {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, can_edit: bool, a: &mut Actions) {
+    fn controls(&mut self, ui: &mut Ui, can_edit: bool, editor: bool, a: &mut Actions) {
         let field = self.query_field(ui, a);
         let aa = ui
             .selectable_label(self.model.case, "Aa")
@@ -267,6 +290,18 @@ impl Find {
             a.regex = true;
             rx.request_focus();
             ui.ctx().request_repaint();
+        }
+        if editor {
+            let sc = ui
+                .selectable_label(self.model.scope().is_some(), "[…]")
+                .on_hover_text(tr("Find in selection"));
+            crate::theme::name_field(&sc, tr("Find in selection"));
+            a.touch(&sc);
+            if sc.clicked() {
+                a.scope = true;
+                sc.request_focus();
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(short) = self.model.error() {
             let col = ui.visuals().error_fg_color;

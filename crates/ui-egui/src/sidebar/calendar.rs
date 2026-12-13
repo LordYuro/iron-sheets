@@ -86,7 +86,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(4.0);
     let (y, m) = model.month;
     let first = Ymd { y, m, d: 1 };
-    let lead = first.weekday();
+    let sunday = iron_sheets_app_core::calendar::week_starts_sunday(
+        &state.config,
+        iron_sheets_app_core::i18n::current(),
+    );
+    let lead = iron_sheets_app_core::calendar::column(first, sunday);
     let dim = days_in_month(y, m);
     let rows = (lead + dim).div_ceil(7);
     let w = ui
@@ -143,7 +147,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         v.selection.bg_fill,
     );
     let font = egui::TextStyle::Body.resolve(ui.style());
-    for (c, name) in WEEKDAYS.iter().enumerate() {
+    for c in 0..7 {
+        let name = WEEKDAYS[(c + 6 * sunday as usize) % 7];
         painter.text(
             pos2(
                 grid.left() + (c as f32 + 0.5) * cell_w,

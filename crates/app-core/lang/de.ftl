@@ -2552,3 +2552,32 @@ graph = Graph
 notes-and-their-links-coloured-by = Notizen und ihre Links, nach Tag gefärbt
 the-graph-view-could-not-start = Die Graphansicht konnte ihren Hintergrund-Thread nicht starten: { $error }
 the-graph-view-could-not-start-2 = Die Graphansicht konnte nicht starten
+
+## ux3: find in selection, setting reset, line spacing, virtual link colour, calendar week, folder tooltips, new-tab pick
+
+calendar-also-mark-and-open-daily = Kalender: Tagesnotizen auch in Unterordnern des Tagesnotizen-Ordners markieren und öffnen (aus dem Index)
+calendar-the-column-the-weeks-start = Kalender: mit welchem Tag die Wochen beginnen; die Wochentagsnamen folgen der App-Sprache
+daily-notes-in-subfolders = {"    "}Tagesnotizen in Unterordnern
+first-day-of-the-week = {"    "}Erster Tag der Woche
+follow-the-app-language = Wie die App-Sprache
+heading-line-spacing = {"    "}Zeilenabstand von Überschriften
+hovering-a-folder-in-the-tree = Zeigt beim Überfahren eines Ordners im Dateibaum die Notizen direkt darin (die ersten 20)
+line-height-as-a-multiple-of = Zeilenhöhe als Vielfaches der Schrifthöhe, im Editor (Quelltext und Live) und in der Markdown-Vorschau; 1 = wie bisher
+line-spacing = Zeilenabstand
+list-line-spacing = {"    "}Zeilenabstand von Listen
+list-notes-in-folder-tooltips = Notizen im Ordner-Tooltip auflisten
+monday = Montag
+multiplies-the-line-spacing-on-bullet = Multipliziert den Zeilenabstand auf Zeilen von Aufzählungen, nummerierten Listen und Aufgabenlisten
+multiplies-the-line-spacing-on-heading = Multipliziert den Zeilenabstand auf Überschriftenzeilen
+new-tab-background-image = {"    "}Hintergrundbild im neuen Tab
+new-tab-quote = {"    "}Zitat im neuen Tab
+random-picks-one-per-tab-a = Zufällig wählt pro Tab eines; ein gewähltes Zitat erscheint in jedem neuen Tab. Vorschau öffnet einen neuen Tab
+random-picks-one-per-tab-a-2 = Zufällig wählt pro Tab eines; ein gewähltes Bild erscheint in jedem neuen Tab. Vorschau öffnet einen neuen Tab
+sunday = Sonntag
+virtual-link-colour = Farbe virtueller Links
+virtual-links-in-the-editor-and = Virtuelle Links im Editor und in der Vorschau; folgt der Linkfarbe, bis sie gesetzt ist
+find-in-selection = In Auswahl suchen
+open-a-new-tab-to-see = Öffnet einen neuen Tab, um die Neuer-Tab-Seite zu sehen
+random = Zufällig
+reset-to-default = Auf Standard zurücksetzen
+no-notes-directly-in-this-folder = Keine Notizen direkt in diesem Ordner

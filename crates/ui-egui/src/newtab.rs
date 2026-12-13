@@ -20,6 +20,8 @@ pub struct NewTabUi {
     quotes: Option<(String, iron_sheets_app_core::i18n::Lang, Vec<Quote>)>,
     #[cfg(feature = "quotes")]
     quote_rx: Option<Receiver<QuoteList>>,
+    #[cfg(feature = "quotes")]
+    quote_lines: std::sync::Arc<[String]>,
     images: ImageCache,
     image_list: Vec<String>,
     image_failed: Vec<PathBuf>,
@@ -50,8 +52,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64) {
         .newtab_images
         .clone();
     let tab = state.tabs.tabs.iter().find(|t| t.id == tab_id);
+    let fixed = &state.config.newtab_image_pick;
     let image = tab
-        .and_then(|t| t.pick(IMAGE_DOMAIN, images.len()))
+        .and_then(|t| {
+            iron_sheets_app_core::tabs::choose(&images, fixed, Clone::clone, t.seed, IMAGE_DOMAIN)
+        })
         .map(|i| abs(state, &images[i]))
         .unwrap_or_default();
     let full = ui.max_rect();
@@ -89,26 +94,52 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64) {
 }
 
 #[cfg(feature = "quotes")]
+fn quotes_setting(state: &mut AppState) -> (bool, String) {
+    let e = state.ui.eff.get(
+        &state.config,
+        state.settings.theme.as_ref(),
+        &state.settings.snippets,
+        (state.config_gen, state.settings_gen),
+    );
+    (e.newtab_quotes, e.newtab_quotes_file.clone())
+}
+
+#[cfg(feature = "quotes")]
 pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
-    let (on, file) = {
-        let e = state.ui.eff.get(
-            &state.config,
-            state.settings.theme.as_ref(),
-            &state.settings.snippets,
-            (state.config_gen, state.settings_gen),
-        );
-        (e.newtab_quotes, e.newtab_quotes_file.clone())
-    };
+    let (on, file) = quotes_setting(state);
     if !on {
         return;
     }
-    let file = abs(state, &file);
     let seed = state
         .tabs
         .tabs
         .iter()
         .find(|t| t.id == tab_id)
         .map(|t| t.seed);
+    load_quotes(ui.ctx(), state, &file);
+    let Some((_, _, list)) = &state.ui.newtab.quotes else {
+        return;
+    };
+    let Some(q) = seed
+        .and_then(|s| {
+            iron_sheets_app_core::tabs::choose(
+                list,
+                &state.config.newtab_quote,
+                line,
+                s,
+                QUOTE_DOMAIN,
+            )
+        })
+        .and_then(|i| list.get(i))
+    else {
+        return;
+    };
+    draw_quote(ui, q, full);
+}
+
+#[cfg(feature = "quotes")]
+fn load_quotes(ctx: &egui::Context, state: &mut AppState, file: &str) {
+    let file = abs(state, file);
     let n = &mut state.ui.newtab;
     let lang = iron_sheets_app_core::i18n::current();
     let stale = n
@@ -117,7 +148,7 @@ pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
         .is_none_or(|(f, l, _)| *f != file || *l != lang);
     if stale {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (ctx, f) = (ui.ctx().clone(), file.clone());
+        let (ctx, f) = (ctx.clone(), file.clone());
         let _ = std::thread::Builder::new()
             .name("iron-sheets-quote".into())
             .spawn(move || {
@@ -125,6 +156,7 @@ pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
                 ctx.request_repaint();
             });
         n.quotes = Some((file, lang, Vec::new()));
+        n.quote_lines = Default::default();
         n.quote_rx = Some(rx);
     }
     match n.quote_rx.as_ref().map(Receiver::try_recv) {
@@ -134,6 +166,7 @@ pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
         }
         Some(Ok((list, err))) => {
             n.quote_rx = None;
+            n.quote_lines = list.iter().map(line).collect();
             if let Some((_, _, slot)) = &mut n.quotes {
                 *slot = list;
             }
@@ -143,15 +176,17 @@ pub fn quote(ui: &mut egui::Ui, state: &mut AppState, tab_id: u64, full: Rect) {
         }
         _ => {}
     }
-    let Some((_, _, list)) = &state.ui.newtab.quotes else {
-        return;
-    };
-    let Some(q) = seed
-        .and_then(|s| iron_sheets_app_core::tabs::pick(s, QUOTE_DOMAIN, list.len()))
-        .and_then(|i| list.get(i))
-    else {
-        return;
-    };
+}
+
+#[cfg(feature = "quotes")]
+pub fn quote_lines(ctx: &egui::Context, state: &mut AppState) -> std::sync::Arc<[String]> {
+    let file = quotes_setting(state).1;
+    load_quotes(ctx, state, &file);
+    state.ui.newtab.quote_lines.clone()
+}
+
+#[cfg(feature = "quotes")]
+fn draw_quote(ui: &mut egui::Ui, q: &Quote, full: Rect) {
     let w = (full.width() - 40.0).clamp(0.0, 640.0);
     let mut text = egui::RichText::new(line(q));
     if crate::theme::has_italic_face(false) {

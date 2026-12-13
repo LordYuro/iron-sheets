@@ -86,6 +86,18 @@ impl Ymd {
 
 pub const DEFAULT_FORMAT: &str = "YYYY-MM-DD";
 
+pub fn week_starts_sunday(cfg: &AppConfig, lang: crate::i18n::Lang) -> bool {
+    match cfg.calendar_week_start {
+        iron_sheets_core::config::WeekStart::Sunday => true,
+        iron_sheets_core::config::WeekStart::Monday => false,
+        iron_sheets_core::config::WeekStart::Auto => lang == crate::i18n::Lang::En,
+    }
+}
+
+pub fn column(d: Ymd, sunday_first: bool) -> u32 {
+    (d.weekday() + sunday_first as u32) % 7
+}
+
 const TOKENS: [&str; 33] = [
     "YYYY", "YY", "Y", "Qo", "Q", "MMMM", "MMM", "Mo", "MM", "M", "DDDD", "DDDo", "DDD", "Do",
     "DD", "D", "dddd", "ddd", "do", "dd", "d", "E", "e", "Wo", "WW", "W", "wo", "ww", "w", "GGGG",
@@ -322,6 +334,33 @@ pub fn daily_root<'a>(cfg: &AppConfig, roots: &'a [PathBuf]) -> (Option<&'a Path
     }
 }
 
+fn daily_dir(cfg: &AppConfig, root: &Path) -> Option<PathBuf> {
+    let mut p = root.to_path_buf();
+    push_rel(&mut p, "", &cfg.daily_folder, true).ok()?;
+    Some(p)
+}
+
+fn in_subfolder(dir: &Path, name: &Path, note: &Path) -> bool {
+    note.starts_with(dir) && note.ends_with(name)
+}
+
+pub fn existing_daily(cfg: &AppConfig, root: &Path, g: &Index, d: Ymd) -> Option<PathBuf> {
+    let exact = daily_path(cfg, root, d).ok()?;
+    if g.by_path(&exact).is_some() {
+        return Some(exact);
+    }
+    if !cfg.calendar_subfolders {
+        return None;
+    }
+    let dir = daily_dir(cfg, root)?;
+    let name = exact.strip_prefix(&dir).ok()?.to_path_buf();
+    g.notes()
+        .map(|n| &n.path)
+        .filter(|p| in_subfolder(&dir, &name, p))
+        .min_by_key(|p| (p.components().count(), *p))
+        .cloned()
+}
+
 pub fn daily_path(cfg: &AppConfig, root: &Path, d: Ymd) -> Result<PathBuf, String> {
     let mut p = root.to_path_buf();
     push_rel(&mut p, tr("Daily notes folder"), &cfg.daily_folder, true)?;
@@ -427,7 +466,33 @@ impl CalendarModel {
             return true;
         }
         self.marks = 0;
-        if let Some(root) = root {
+        let sub = root
+            .filter(|_| cfg.calendar_subfolders)
+            .and_then(|r| Some((r, daily_dir(cfg, r)?)));
+        if let Some((root, dir)) = sub {
+            let mut names = rustc_hash::FxHashMap::default();
+            for d in 1..=days_in_month(self.month.0, self.month.1) {
+                let day = Ymd {
+                    y: self.month.0,
+                    m: self.month.1,
+                    d,
+                };
+                if let Some(name) = daily_path(cfg, root, day)
+                    .ok()
+                    .and_then(|p| Some(p.strip_prefix(&dir).ok()?.to_path_buf()))
+                    && let Some(file) = name.file_name()
+                {
+                    names.insert(file.to_os_string(), (name.clone(), d));
+                }
+            }
+            for n in g.notes().filter(|n| n.path.starts_with(&dir)) {
+                if let Some((name, d)) = n.path.file_name().and_then(|f| names.get(f))
+                    && n.path.ends_with(name)
+                {
+                    self.marks |= 1 << d;
+                }
+            }
+        } else if let Some(root) = root {
             for d in 1..=days_in_month(self.month.0, self.month.1) {
                 let path = daily_path(
                     cfg,
@@ -475,6 +540,12 @@ pub(crate) fn open_daily(state: &mut CoreMut<'_>, date: Option<Ymd>) {
             return;
         }
     };
+    let found = state
+        .config
+        .calendar_subfolders
+        .then(|| existing_daily(state.config, &root, &state.indexer.index().read(), date))
+        .flatten();
+    let path = found.unwrap_or(path);
     if !state.daily.1.insert(path.clone()) {
         return;
     }
@@ -932,5 +1003,65 @@ mod tests {
             root.as_deref()
         ));
         assert!((1..=30).all(|d| m.has_note(d) == (d == 5)));
+    }
+
+    #[test]
+    fn subfolder_daily_notes_are_marked_and_opened_when_asked() {
+        let (_d, mut st) = crate::test_support::state_with(&[
+            ("Daily/2026-11-03.md", "x"),
+            ("Daily/Sub/2026-11-05.md", "x"),
+            ("Daily/Sub/Deep/2026-11-07.md", "x"),
+            ("Daily/Z/2026-11-05.md", "x"),
+            ("Other/2026-11-09.md", "x"),
+        ]);
+        let root = st.workspace.roots.first().cloned();
+        let mut m = CalendarModel::new(ymd(2026, 11, 24));
+        st.config.calendar_subfolders = true;
+        assert!(m.update(&st.indexer.index(), &st.config, 1, root.as_deref()));
+        let marked: Vec<u32> = (1..=30).filter(|d| m.has_note(*d)).collect();
+        assert_eq!(marked, [3, 5, 7]);
+        st.config.module_calendar = true;
+        let cx = &mut crate::modules::ModuleCx {
+            waker: &st.waker,
+            commands: &mut st.commands,
+        };
+        st.modules.sync(crate::modules::DEFS, &st.config, cx);
+        open_daily_and_wait(&mut st, ymd(2026, 11, 7));
+        let p = st.vault_path("Daily/Sub/Deep/2026-11-07.md");
+        assert_eq!(st.tabs.active_path(), Some(p.as_path()));
+        assert!(!st.vault_path("Daily/2026-11-07.md").exists());
+        let g = st.indexer.index();
+        let found = existing_daily(
+            &st.config,
+            &root.clone().expect("root"),
+            &g.read(),
+            ymd(2026, 11, 5),
+        );
+        assert_eq!(
+            found,
+            Some(st.vault_path("Daily/Sub/2026-11-05.md")),
+            "same depth: sorted path wins"
+        );
+        st.config.calendar_subfolders = false;
+        assert!(m.update(&st.indexer.index(), &st.config, 2, root.as_deref()));
+        assert!((1..=30).all(|d| m.has_note(d) == (d == 3)));
+    }
+
+    #[test]
+    fn the_week_starts_by_setting_or_app_language() {
+        use crate::i18n::Lang;
+        use iron_sheets_core::config::WeekStart;
+        let cfg = |w| AppConfig {
+            calendar_week_start: w,
+            ..Default::default()
+        };
+        assert!(week_starts_sunday(&cfg(WeekStart::Auto), Lang::En));
+        assert!(!week_starts_sunday(&cfg(WeekStart::Auto), Lang::De));
+        assert!(!week_starts_sunday(&cfg(WeekStart::Monday), Lang::En));
+        assert!(week_starts_sunday(&cfg(WeekStart::Sunday), Lang::De));
+        let sun = ymd(2026, 11, 1);
+        assert_eq!((column(sun, false), column(sun, true)), (6, 0));
+        let mon = ymd(2026, 11, 2);
+        assert_eq!((column(mon, false), column(mon, true)), (0, 1));
     }
 }

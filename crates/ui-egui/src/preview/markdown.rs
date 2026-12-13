@@ -567,6 +567,7 @@ fn rebuild_heights(
                     old[i]
                 } else {
                     estimate(&doc.blocks[i], width, size, st.soft_breaks)
+                        * line_factor(&doc.blocks[i], st.spacing)
                 };
                 dv.heights.push(h);
                 dv.exact.push(false);
@@ -2835,6 +2836,9 @@ impl MarkdownPreview {
             vh,
             anchor_force,
         );
+        if scroll.hold_restored_line(user_input(&ctx)) {
+            ctx.request_repaint();
+        }
 
         let text_ok = popup.is_none() && dv.parsed_version == version;
         let pane_rect = ui.available_rect_before_wrap();
@@ -3518,6 +3522,19 @@ struct Painted {
     toggled: Option<u64>,
     opened: Option<(PathBuf, bool)>,
     open_diagram: Option<(u64, bool)>,
+}
+
+pub(crate) fn user_input(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        i.smooth_scroll_delta != egui::Vec2::ZERO
+            || i.pointer.any_down()
+            || i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)
+                )
+            })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
