@@ -30,7 +30,8 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.config.sidebar_visible = true;
             *state.focus_sidebar = true;
             state.touch_config();
-            if state.tree.focus().is_some_and(|f| !p.starts_with(f)) {
+            let shown = state.tree.focuses();
+            if !shown.is_empty() && !shown.iter().any(|f| p.starts_with(f)) {
                 state.tree.set_focus(None);
             }
             state.tree.set_expanded(&p, true);

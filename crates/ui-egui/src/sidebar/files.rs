@@ -15,6 +15,8 @@ const DRAG_START: f32 = 8.0;
 
 #[derive(Default)]
 pub struct FilesPanel {
+    pub salt: u64,
+    marked: Vec<PathBuf>,
     gen_seen: u64,
     folder_tip: Option<(PathBuf, Vec<String>)>,
     pub last_active: Option<PathBuf>,
@@ -45,6 +47,13 @@ struct LinkMark {
 }
 
 impl FilesPanel {
+    pub fn salted(salt: u64) -> Self {
+        FilesPanel {
+            salt,
+            ..Default::default()
+        }
+    }
+
     pub fn visible_rows(&self) -> usize {
         self.visible.len()
     }
@@ -179,6 +188,7 @@ struct TreeFrame {
     root_labels: Vec<(String, String)>,
     font_gen: u64,
     has_focus_dir: bool,
+    marked: Vec<PathBuf>,
     tree_rect: egui::Rect,
     drag_ptr: Option<egui::Pos2>,
     os_ptr: Option<egui::Pos2>,
@@ -200,7 +210,7 @@ type Focused = (usize, PathBuf, u16, bool, bool, Nav);
 
 #[derive(Default)]
 struct TreeOut {
-    go: Option<Option<PathBuf>>,
+    go: Option<Vec<PathBuf>>,
     focused: Option<Focused>,
     out: Vec<Command>,
     toggles: Vec<PathBuf>,
@@ -219,6 +229,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if state.ui.files.gen_seen != state.runtime_gen {
         finish_close(state);
         state.ui.files = FilesPanel {
+            salt: state.ui.files.salt,
             gen_seen: state.runtime_gen,
             ..Default::default()
         };
@@ -320,6 +331,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         active_dir,
         font_gen: state.ui.theme.generation,
         has_focus_dir: state.tree.focus().is_some(),
+        marked: state.ui.files.marked.clone(),
         tree_rect: ui.available_rect_before_wrap(),
         drag_ptr,
         os_ptr,
@@ -366,8 +378,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         start_toggle(state, &p, now, dur);
         ctx.request_repaint();
     }
-    if let Some(dir) = o.go {
-        state.tree.set_focus(dir);
+    if let Some(dirs) = o.go {
+        state.ui.files.marked.clear();
+        state.tree.set_focuses(dirs);
         state.ui.files.scroll_top = true;
     }
     if o.escape_to_editor {
@@ -598,7 +611,11 @@ fn viewport_ui(
     f: &TreeFrame,
     o: &mut TreeOut,
 ) -> std::ops::Range<usize> {
-    let bg = ui.interact(f.tree_rect, Id::NULL.with("tree_empty"), Sense::CLICK);
+    let bg = ui.interact(
+        f.tree_rect,
+        salted(Id::NULL.with("tree_empty"), state.ui.files.salt),
+        Sense::CLICK,
+    );
     let (n, block) = (f.n, f.block.as_ref());
     let pitch = f.row_h + ui.spacing().item_spacing.y;
     let hidden = block.map_or(0.0, |b| b.hidden);
@@ -721,6 +738,10 @@ fn viewport_ui(
     range
 }
 
+fn salted(id: Id, salt: u64) -> Id {
+    if salt == 0 { id } else { id.with(salt) }
+}
+
 fn guides(ui: &egui::Ui, rect: egui::Rect, depth: u16, indent: f32) {
     let guide = ui.visuals().widgets.noninteractive.bg_stroke;
     let gap_y = ui.spacing().item_spacing.y / 2.0;
@@ -836,7 +857,7 @@ fn item_row(
     let e = &row.entry;
     let resp = ui.interact(
         rect,
-        Id::NULL.with(("tree_row", &e.path)),
+        salted(Id::NULL.with(("tree_row", &e.path)), files.salt),
         Sense::click_and_drag(),
     );
     if o.pending.as_ref().is_some_and(|(p, _)| *p == e.path) {
@@ -852,7 +873,8 @@ fn item_row(
         start_drag(ui.ctx(), files, &resp, rect, e);
     }
     let selected = f.active.as_ref() == Some(&e.path)
-        || (row.folder_note.is_some() && row.folder_note == f.active);
+        || (row.folder_note.is_some() && row.folder_note == f.active)
+        || (e.is_dir && files.marked.contains(&e.path));
     let is_active_dir = e.is_dir && f.active_dir.as_ref() == Some(&e.path);
     let (git_badge, git_dot, git_desc, is_ignored) = f.git_mark(ui, &e.path, e.is_dir);
     resp.widget_info(|| {
@@ -983,7 +1005,6 @@ fn item_row(
         &resp,
         row,
         (rect, f.indent),
-        root_idx.is_some(),
     );
     f.row_menu(&resp, e, root_idx, o);
 }
@@ -1043,7 +1064,7 @@ fn row_keys(ui: &egui::Ui, id: Id, has_focus_dir: bool, o: &mut TreeOut) -> Nav 
             Nav::End
         } else if k(egui::Key::Escape) {
             if has_focus_dir {
-                o.go = Some(None);
+                o.go = Some(Vec::new());
             } else {
                 o.escape_to_editor = true;
             }
@@ -1222,7 +1243,6 @@ fn row_click(
     resp: &egui::Response,
     row: &TreeRow,
     (rect, indent): (egui::Rect, f32),
-    is_root: bool,
 ) {
     let (e, ctx) = (&row.entry, ui.ctx());
     let x = rect.left() + PAD + row.depth as f32 * indent;
@@ -1251,10 +1271,15 @@ fn row_click(
                 line: None,
             });
         } else if e.is_dir {
-            if resp.middle_clicked() && !is_root {
-                o.go = Some(Some(e.path.clone()));
+            if resp.middle_clicked() {
+                o.go = Some(vec![e.path.clone()]);
             }
-            if clicked {
+            if clicked && new_tab {
+                match files.marked.iter().position(|m| *m == e.path) {
+                    Some(i) => drop(files.marked.remove(i)),
+                    None => files.marked.push(e.path.clone()),
+                }
+            } else if clicked {
                 o.toggles.push(e.path.clone());
                 files.clicked_dir = Some(e.path.clone());
             }
@@ -1480,7 +1505,7 @@ fn sort_items(ui: &mut egui::Ui, sort: TreeSort, out: &mut Vec<Command>) {
     }
 }
 
-fn header(ui: &mut egui::Ui, state: &mut AppState) -> Option<Option<PathBuf>> {
+fn header(ui: &mut egui::Ui, state: &mut AppState) -> Option<Vec<PathBuf>> {
     let mut go = None;
     let sort = state.workspace.tree_sort;
     ui.horizontal(|ui| {
@@ -1514,26 +1539,34 @@ fn header(ui: &mut egui::Ui, state: &mut AppState) -> Option<Option<PathBuf>> {
             ));
         }
     });
-    if let Some(focus) = state.tree.focus().map(PathBuf::from) {
-        let Some(root) = state.workspace.root_of(&focus) else {
-            return Some(None);
+    let focuses = state.tree.focuses().to_vec();
+    for (k, focus) in focuses.iter().enumerate() {
+        let Some(root) = state.workspace.root_of(focus) else {
+            return Some(Vec::new());
+        };
+        let swap = |to: Option<PathBuf>| -> Vec<PathBuf> {
+            let mut v = focuses.clone();
+            v.remove(k);
+            if let Some(t) = to {
+                v.insert(k, t);
+            }
+            v
         };
         let base = state.workspace.roots[root].clone();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if crate::icons::button(
-                ui,
-                crate::icons::Icon::Close,
-                tr("Show the whole tree (Esc)"),
-            )
-            .clicked()
-            {
-                go = Some(None);
+            let tip = if focuses.len() == 1 {
+                tr("Show the whole tree (Esc)")
+            } else {
+                tr("Stop showing this folder")
+            };
+            if crate::icons::button(ui, crate::icons::Icon::Close, tip).clicked() {
+                go = Some(swap(None));
             }
             let mut at = base.clone();
             let rel = focus
                 .strip_prefix(&base)
-                .unwrap_or(&focus)
+                .unwrap_or(focus)
                 .components()
                 .count();
             for i in 0..=rel {
@@ -1557,7 +1590,11 @@ fn header(ui: &mut egui::Ui, state: &mut AppState) -> Option<Option<PathBuf>> {
                 if i == rel {
                     ui.strong(name);
                 } else if ui.link(name).clicked() {
-                    go = Some((i > 0).then(|| at.clone()));
+                    go = Some(if i == 0 && focuses.len() == 1 {
+                        Vec::new()
+                    } else {
+                        swap(Some(at.clone()))
+                    });
                 }
             }
         });
@@ -1626,8 +1663,22 @@ impl TreeFrame {
                     parent: Some(dir_for_new.clone()),
                 },
             );
-            if e.is_dir && root_idx.is_none() && ui.button(tr("Show only this folder")).clicked() {
-                o.go = Some(Some(e.path.clone()));
+            if e.is_dir && ui.button(tr("Show only this folder")).clicked() {
+                o.go = Some(vec![e.path.clone()]);
+                ui.close();
+            }
+            if e.is_dir
+                && self.marked.len() > 1
+                && self.marked.contains(&e.path)
+                && ui
+                    .button(fill(
+                        tr("Show only these {n} folders"),
+                        &[("n", &self.marked.len().to_string())],
+                    ))
+                    .on_hover_text(tr("Ctrl+click folders to pick them"))
+                    .clicked()
+            {
+                o.go = Some(self.marked.clone());
                 ui.close();
             }
             if e.is_dir && root_idx.is_none() {

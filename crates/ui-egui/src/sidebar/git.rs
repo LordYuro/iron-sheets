@@ -140,7 +140,7 @@ fn no_repo(
             || root.to_string_lossy().into_owned(),
             |n| n.to_string_lossy().into_owned(),
         );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong(&name).on_hover_text(root.to_string_lossy());
             if busy[i] {
                 ui.add(egui::Spinner::new().size(12.0));

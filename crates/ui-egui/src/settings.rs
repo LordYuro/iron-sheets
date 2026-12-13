@@ -1897,7 +1897,10 @@ fn cell(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) {
 
 fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi) {
     let mut search = kb_search(ui.ctx());
-    ui.horizontal(|ui| {
+    let gaps = 2.0 * ui.spacing().item_spacing.x;
+    let k = ((ui.available_width() - gaps) / (COL_CMD + COL_KEYS + COL_REC)).clamp(0.3, 1.0);
+    let (col_cmd, col_keys, col_rec) = (COL_CMD * k, COL_KEYS * k, COL_REC * k);
+    ui.horizontal_wrapped(|ui| {
         let l = ui.label(tr("Filter commands"));
         ui.add(egui::TextEdit::singleline(&mut ui_state.kb_filter).desired_width(220.0))
             .labelled_by(l.id);
@@ -1930,7 +1933,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
         }
     });
     if let Some(sc) = search.found {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(fill(
                 tr("Commands bound to {shortcut}"),
                 &[("shortcut", &shortcut_label(&sc))],
@@ -1975,9 +1978,9 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
     let row_h = ui.spacing().interact_size.y + 6.0;
     ui.horizontal(|ui| {
         for (w, t) in [
-            (COL_CMD, tr("Command")),
-            (COL_KEYS, tr("Shortcut")),
-            (COL_REC, ""),
+            (col_cmd, tr("Command")),
+            (col_keys, tr("Shortcut")),
+            (col_rec, ""),
         ] {
             cell(ui, w, ui.spacing().interact_size.y, |ui| {
                 ui.label(RichText::new(t).strong());
@@ -1999,11 +2002,11 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
                 let e = &state.keymap.entries[i];
                 ui.horizontal(|ui| {
                     ui.set_min_height(row_h);
-                    cell(ui, COL_CMD, row_h, |ui| {
+                    cell(ui, col_cmd, row_h, |ui| {
                         ui.add(egui::Label::new(tr(e.title)).truncate());
                     });
                     let conflict = state.keymap.in_conflict(i);
-                    cell(ui, COL_KEYS, row_h, |ui| {
+                    cell(ui, col_keys, row_h, |ui| {
                         for (bi, b) in state.keymap.bindings[i].iter().enumerate() {
                             let t = shortcut_label(b);
                             let txt = if conflict {
@@ -2029,7 +2032,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
                             ui.label(RichText::new(tr("unbound")).weak());
                         }
                     });
-                    cell(ui, COL_REC, row_h, |ui| {
+                    cell(ui, col_rec, row_h, |ui| {
                         let recording = ui_state.recording == Some(i);
                         let pending = recording
                             .then(|| crate::keys_egui::capture_pending(ui.ctx()))

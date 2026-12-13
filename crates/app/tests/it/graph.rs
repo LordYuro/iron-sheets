@@ -1,7 +1,7 @@
 use crate::common::*;
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::command::Command;
 use iron_sheets::state::{AppState, SidebarView};
 use std::path::{Path, PathBuf};
@@ -261,4 +261,157 @@ fn a_rebuild_mid_drag_pins_the_dragged_note_without_a_panic() {
         .map(|gr| gr.nodes.iter().filter(|n| n.path != ideas && g.is_pinned(&n.path)).count());
     assert_eq!(others, Some(0), "no other note pinned");
     shot(&mut h, "graph_pinned");
+}
+
+fn tab_id(h: &mut H, p: &Path) -> u64 {
+    st(h)
+        .tabs
+        .tabs
+        .iter()
+        .find(|t| t.path == p)
+        .map(|t| t.id)
+        .expect("tab")
+}
+
+fn shown_in_focused_group(h: &mut H) -> Option<u64> {
+    st(h).ui.dock.focused()
+}
+
+#[test]
+fn a_click_in_the_docked_graph_brings_the_note_to_the_front_and_focuses_its_group() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let (welcome, reading) = (fx.notes().join("Welcome.md"), fx.notes().join("Reading.md"));
+    open_note(&mut h, welcome.clone());
+    st(&mut h).commands.push(Command::OpenPath {
+        path: reading,
+        new_tab: true,
+        line: None,
+    });
+    settle(&mut h);
+    open_graph(&mut h);
+    let w = tab_id(&mut h, &welcome);
+    let gid = SidebarView::Graph.tab_id();
+    st(&mut h).ui.dock.place(gid, w, true);
+    settle(&mut h);
+    st(&mut h).ui.dock.show_view(SidebarView::Graph, None);
+    settle(&mut h);
+    assert_eq!(st(&mut h).ui.dock.leaves(), 1, "graph is a tab beside the notes");
+    assert_eq!(shown_in_focused_group(&mut h), Some(gid));
+
+    let p = at(&mut h, &welcome);
+    click(&mut h, p, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!(
+        shown_in_focused_group(&mut h),
+        Some(w),
+        "the background note tab comes to the front"
+    );
+    shot(&mut h, "graph_click_fronts_background_tab");
+
+    st(&mut h).ui.dock.show_view(SidebarView::Graph, None);
+    settle(&mut h);
+    let ideas = fx.notes().join("Ideas.md");
+    let p = at(&mut h, &ideas);
+    click(&mut h, p, Modifiers::NONE);
+    let want = ideas.clone();
+    wait(&mut h, "Ideas open", move |s| {
+        s.tabs.active_tab().is_some_and(|t| t.path == want)
+    });
+    settle(&mut h);
+    let active = st(&mut h).tabs.active_tab().map(|t| t.id);
+    assert_eq!(
+        shown_in_focused_group(&mut h),
+        active,
+        "a note opened in the current tab comes to the front too"
+    );
+}
+
+fn canvas(h: &H) -> egui::Rect {
+    h.query_all_by_label_contains("Graph:")
+        .next()
+        .map(|n| n.rect())
+        .expect("graph canvas")
+}
+
+fn nodes_outside(h: &mut H, r: egui::Rect) -> Vec<String> {
+    let nodes: Vec<(String, PathBuf)> = st(h)
+        .ui
+        .graph
+        .graph()
+        .map(|g| g.nodes.iter().map(|n| (n.label.clone(), n.path.clone())).collect())
+        .unwrap_or_default();
+    nodes
+        .into_iter()
+        .filter(|(_, p)| !st(h).ui.graph.screen_of(p).is_some_and(|s| r.contains(s)))
+        .map(|(l, _)| l)
+        .collect()
+}
+
+#[test]
+fn the_graph_moved_back_from_the_dock_to_the_sidebar_still_draws() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    open_note(&mut h, fx.notes().join("Welcome.md"));
+    open_graph(&mut h);
+    let r = canvas(&h);
+    h.event(Event::PointerMoved(r.center()));
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 120.0),
+        modifiers: Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    for _ in 0..10 {
+        h.step();
+    }
+    settle(&mut h);
+    let dock = canvas(&h);
+    let hidden = nodes_outside(&mut h, dock);
+    let tab = h
+        .query_all_by_label("Graph panel")
+        .find(|n| n.accesskit_node().role() == egui::Role::Tab)
+        .map(|n| n.rect())
+        .expect("graph tab");
+    let files = h
+        .query_all_by_label("Files")
+        .find(|n| n.accesskit_node().role() == egui::Role::Button)
+        .map(|n| n.rect())
+        .expect("files icon");
+    let (from, to) = (tab.center(), files.center() + egui::vec2(60.0, 250.0));
+    h.event(Event::PointerMoved(from));
+    h.step();
+    h.event(Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    for k in 1..=12 {
+        h.event(Event::PointerMoved(from + (to - from) * (k as f32 / 12.0)));
+        h.step();
+    }
+    h.event(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    settle(&mut h);
+    assert!(!st(&mut h).ui.dock.in_main(SidebarView::Graph), "moved");
+    wait(&mut h, "graph settled", |s| {
+        s.ui.graph.graph().is_some_and(|g| !g.nodes.is_empty()) && !s.ui.graph.busy()
+    });
+    settle(&mut h);
+    shot(&mut h, "graph_back_in_sidebar");
+    let side = canvas(&h);
+    assert!(side.width() > 50.0 && side.height() > 50.0, "{side:?}");
+    assert_eq!(
+        nodes_outside(&mut h, side),
+        hidden,
+        "what was in view in the dock is in view in the sidebar {side:?}"
+    );
 }

@@ -869,6 +869,8 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     settle(&mut h);
     assert!(h.query_by_label_contains("Yes, keep it").is_some());
     shot(&mut h, "collab_comment_thread");
+    h.get_by_label("Resolve").scroll_to_me();
+    settle(&mut h);
     h.get_by_label("Resolve").click();
     settle(&mut h);
     until(&mut h, &mut g, "resolved everywhere", |h, g| {

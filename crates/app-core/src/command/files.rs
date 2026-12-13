@@ -65,8 +65,15 @@ pub(super) fn hide_folder(state: &mut CoreMut<'_>, dir: &Path, exclude: bool) {
         return;
     }
     list.push(pat.clone());
-    if state.tree.focus().is_some_and(|f| f.starts_with(dir)) {
-        state.tree.set_focus(None);
+    let gone: Vec<PathBuf> = state
+        .tree
+        .focuses()
+        .iter()
+        .filter(|f| f.starts_with(dir))
+        .cloned()
+        .collect();
+    for f in gone {
+        state.tree.remove_focus(&f);
     }
     state.touch_config();
     crate::settings_model::apply_inner(state, false);

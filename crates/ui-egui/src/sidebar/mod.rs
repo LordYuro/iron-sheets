@@ -10,6 +10,7 @@ pub mod outline;
 pub mod plugins;
 pub mod search;
 pub mod symbols;
+pub mod trees;
 pub use iron_sheets_app_core::sidebar::{links_model, outline_model, search_model};
 
 use crate::command::Command;
