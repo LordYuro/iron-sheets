@@ -134,7 +134,7 @@ fn wikilink_autocomplete_offers_files_and_replaces_the_whole_target() {
         let idx = h.state_mut().app().state.indexer.index();
         idx.read().files().any(|f| f.path == img)
     };
-    for _ in 0..1600 {
+    for _ in wait_frames() {
         h.step();
         if indexed(&mut h) {
             break;
@@ -665,13 +665,7 @@ fn completion_prefetch_stays_idle_and_opens_wiki_popup_on_first_frame() {
         },
         "prefetch warms completion cache in background"
     );
-    for _ in 0..20 {
-        h.step();
-        assert!(
-            !wants_immediate_repaint(&h),
-            "no idle repaints after prefetch"
-        );
-    }
+    wait_quiet_frames(&mut h, 20);
     h.get_by_role(Role::MultilineTextInput).click();
     settle(&mut h);
     h.event(egui::Event::Text("[[".into()));

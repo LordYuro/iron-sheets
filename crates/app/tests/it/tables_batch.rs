@@ -150,7 +150,7 @@ fn a_wide_table_in_a_narrow_pane_keeps_its_buttons_inside_the_pane() {
     );
     let mut h = live_at(&fx, &text, 0);
     h.set_size(egui::vec2(640.0, 720.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let pane = editor_rect(&mut h);
     let head = text.find("| key").unwrap_or(0) + 2;
     let at = caret(&mut h, head).center();

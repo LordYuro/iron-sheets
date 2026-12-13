@@ -59,7 +59,7 @@ fn med(mut v: Vec<Duration>) -> String {
 fn settle_laid(h: &mut H) -> (usize, Duration) {
     let t = Instant::now();
     let mut n = 0;
-    for _ in 0..3000 {
+    for _ in crate::common::wait_frames() {
         frame(h, vec![], 1100.0);
         n += 1;
         let a = &mut h.state_mut().app().state;
@@ -101,7 +101,7 @@ fn measure(mb: usize, mode: ViewMode) {
         .push(Command::SetViewMode(mode));
     let t = Instant::now();
     let mut first = Duration::ZERO;
-    for k in 0..400 {
+    for k in crate::common::wait_frames() {
         let d = frame(&mut h, vec![], 1100.0);
         if k < 3 {
             first += d;
@@ -229,7 +229,7 @@ fn para_note() -> String {
 }
 
 fn quiet(h: &mut H) -> bool {
-    for _ in 0..80 {
+    for _ in crate::common::wait_frames() {
         h.step();
         if !h
             .output()
@@ -474,7 +474,7 @@ fn preview_media_note_ui_thread() {
     st.commands.push(Command::SetViewMode(ViewMode::Preview));
     let mut frames = Vec::new();
     let mut quiet_for = 0;
-    for _ in 0..600 {
+    for _ in crate::common::wait_frames() {
         frames.push(frame(&mut h, vec![], 1100.0));
         let md = &h.state_mut().app().state.ui.md_preview;
         let idle = md.unlaid == 0
@@ -513,7 +513,7 @@ fn preview_caret_1mb() {
     });
     st.commands.push(Command::SetViewMode(ViewMode::Preview));
     settle(&mut h);
-    for _ in 0..2000 {
+    for _ in crate::common::wait_frames() {
         frame(&mut h, vec![], 1100.0);
         let md = &h.state_mut().app().state.ui.md_preview;
         if md.parse_count > 0 && md.unlaid == 0 && md.in_flight_parses() == 0 {

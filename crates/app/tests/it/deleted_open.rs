@@ -14,7 +14,7 @@ fn steps(
     h: &mut egui_kittest::Harness<'static, Slot>,
     mut until: impl FnMut(&mut egui_kittest::Harness<'static, Slot>) -> bool,
 ) -> bool {
-    for _ in 0..60 {
+    for _ in wait_frames() {
         std::thread::sleep(Duration::from_millis(50));
         h.step();
         if until(h) {

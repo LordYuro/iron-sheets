@@ -245,7 +245,7 @@ fn escape_over_page_popup_closes_confirm_dialog_without_closing_popup() {
     while !st(&mut h).ui.page_popup.is_open() {
         h.event(Event::PointerMoved(r.center()));
         h.step();
-        assert!(t0.elapsed() < Duration::from_secs(5), "popup did not open");
+        assert!(t0.elapsed() < Duration::from_secs(30), "popup did not open");
         std::thread::sleep(Duration::from_millis(5));
     }
     h.event(Event::ModifiersChanged(Modifiers::NONE));

@@ -20,7 +20,7 @@ fn ready(fx: &Fx, f: impl FnOnce(&mut iron_sheets_core::config::AppConfig)) -> H
     h.ctx
         .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
     h.set_size(vec2(1000.0, 640.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     h
 }
 

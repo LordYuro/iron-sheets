@@ -13,7 +13,7 @@ fn ready() -> (Fx, H) {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes(), fx.journal()]));
     h.set_size(vec2(1100.0, 700.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     (fx, h)
 }
 

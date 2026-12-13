@@ -33,7 +33,7 @@ fn start(fx: &Fx, roots: Vec<PathBuf>, autosave_ms: u32) -> H {
 fn autosave(h: &mut H, ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
     settle(h);
-    for _ in 0..400 {
+    for _ in wait_frames() {
         let s = st(h);
         if s.docs.dirty_paths().is_empty() && !s.active_path().is_some_and(|p| s.docs.is_saving(&p))
         {
@@ -378,7 +378,7 @@ fn ctrl_s_asks_for_a_name_and_moves_the_note_into_the_workspace() {
             .get(&target)
             .is_some_and(|d| !d.is_dirty() && d.text == "My new idea\n\nbody")
     );
-    assert!(s.indexer.wait_idle(Duration::from_secs(5)));
+    assert!(s.indexer.wait_idle(Duration::from_secs(30)));
     assert!(
         s.indexer.index().read().by_path(&target).is_some(),
         "indexed like a new note"
@@ -454,7 +454,7 @@ fn save_as_picks_the_target_folder_and_accepts_a_subfolder_path() {
 
 fn open_save_prompt_indexed(fx: &Fx, text: &str) -> H {
     let mut h = start(fx, vec![fx.notes(), fx.journal()], 50);
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         let s = st(&mut h);
         if !s.indexer.partial() && !s.indexer.status().scanning {

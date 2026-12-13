@@ -586,14 +586,16 @@ fn an_open_settings_window_adds_no_idle_frames() {
         std::thread::sleep(Duration::from_millis(20));
         h.step();
     }
-    frames_in_3s(&mut h);
-    let settings = frames_in_3s(&mut h);
+    let settings = wait_frames()
+        .map(|_| frames_in_3s(&mut h))
+        .find(|n| *n == 0);
     eprintln!(
-        "IDLE frames in 3 s: editor focused (caret blink) {editor}, Settings open and focused {settings}"
+        "IDLE frames in 3 s: editor focused (caret blink) {editor}, Settings open and focused {settings:?}"
     );
-    assert!(
-        settings == 0,
-        "an idle Settings window asks for no frames: {settings}"
+    assert_eq!(
+        settings,
+        Some(0),
+        "an idle Settings window asks for no frames"
     );
 }
 

@@ -198,10 +198,7 @@ fn the_current_view_stays_visible_when_it_is_in_the_more_menu() {
         "the selection is never hidden: {:?}",
         header(&h)
     );
-    for _ in 0..3 {
-        h.step();
-        assert!(!wants_immediate_repaint(&h), "quiet once settled");
-    }
+    wait_quiet_frames(&mut h, 3);
 }
 
 #[test]

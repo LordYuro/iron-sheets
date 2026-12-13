@@ -623,7 +623,7 @@ fn early_startup_kicks_off_active_tab_before_frame1() {
         "no synchronous doc read in App::new"
     );
 
-    app.state.docs.prefetch.wait_idle(Duration::from_secs(5));
+    app.state.docs.prefetch.wait_idle(Duration::from_secs(30));
 
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 720.0))),

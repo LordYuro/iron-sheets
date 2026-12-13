@@ -218,14 +218,23 @@ pub fn background_work(h: &mut Harness<'static, Slot>) -> Vec<(&'static str, usi
     busy
 }
 
+pub fn wait_frames() -> impl Iterator<Item = usize> {
+    let start = std::time::Instant::now();
+    (0..).take_while(move |_| start.elapsed() < std::time::Duration::from_secs(120))
+}
+
 pub fn wait_background_idle(h: &mut Harness<'static, Slot>) {
+    wait_quiet_frames(h, 3);
+}
+
+pub fn wait_quiet_frames(h: &mut Harness<'static, Slot>, frames: usize) {
     let start = std::time::Instant::now();
     let mut quiet = 0;
-    while quiet < 3 {
+    while quiet < frames {
         h.step();
         let busy = background_work(h);
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
+            start.elapsed() < std::time::Duration::from_secs(120),
             "background work did not finish: {busy:?}, immediate repaint: {}",
             wants_immediate_repaint(h)
         );

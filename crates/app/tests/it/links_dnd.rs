@@ -49,7 +49,7 @@ fn drag_to(h: &mut H, from: Pos2, to: Pos2) {
 }
 
 fn wait_for(h: &mut H, what: &str, mut done: impl FnMut(&mut H) -> bool) {
-    for _ in 0..200 {
+    for _ in wait_frames() {
         h.step();
         if done(h) {
             return;

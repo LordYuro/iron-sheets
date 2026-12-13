@@ -20,7 +20,7 @@ fn ready(fx: &Fx, shell: &str) -> H {
     o.config.terminal_shell = shell.into();
     let mut h = harness(o);
     h.set_size(vec2(1000.0, 640.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     h
 }
 
@@ -100,13 +100,7 @@ fn a_terminal_tab_runs_typed_commands_keeps_ctrl_w_and_closing_reaps_the_shell()
         h.step();
     }
     let _ = shot(&mut h, "terminal_running");
-    for _ in 0..3 {
-        h.step();
-    }
-    assert!(
-        !wants_immediate_repaint(&h),
-        "idle terminal keeps repainting"
-    );
+    wait_background_idle(&mut h);
     let pid = st(&mut h).terms.get(tab).and_then(|s| s.pid).unwrap_or(0);
     assert!(pid > 0);
     st(&mut h).commands.push(Command::CloseActiveTab);

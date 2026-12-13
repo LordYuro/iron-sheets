@@ -40,6 +40,7 @@ pub(crate) fn open_dt(fx: &Fx, name: &str, text: &str, source: bool, dt: f32) ->
             .push(Command::SetViewMode(ViewMode::Source));
     }
     settle(&mut h);
+    wait_background_idle(&mut h);
     h
 }
 
@@ -412,6 +413,7 @@ fn own_editor_hit_test_round_trips_at_two_zooms() {
             .commands
             .push(Command::SetViewMode(ViewMode::Source));
         settle(&mut h);
+        wait_background_idle(&mut h);
         shot(&mut h, &format!("own_mixed_ppp_{ppp}"));
         hit_trip(&mut h, MIXED, &format!("ppp {ppp}"));
         let end = MIXED.len();
@@ -726,7 +728,7 @@ fn own_editor_keeps_the_preview_coupled_across_resizes() {
         (2560.0, 1080.0),
     ] {
         h.set_size(vec2(w, hgt));
-        settle(&mut h);
+        wait_background_idle(&mut h);
         frames(&mut h, 10);
         assert_eq!(
             st(&mut h).tabs.active_tab().expect("tab").view,

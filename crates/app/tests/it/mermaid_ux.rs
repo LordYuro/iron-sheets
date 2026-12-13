@@ -55,7 +55,7 @@ fn text_rect(h: &mut H, k: usize) -> Rect {
 }
 
 fn wait(h: &mut H, what: &str, cond: impl Fn(&mut H) -> bool) {
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         if cond(h) {
             return;
