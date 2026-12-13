@@ -68,6 +68,7 @@ pub(super) fn changes(bin: &str, repo: &Path) -> Vec<(String, bool, bool)> {
     let snap = scan_roots(
         bin,
         std::slice::from_ref(&repo.to_path_buf()),
+        &Default::default(),
         &[],
         None,
         &mut latched,

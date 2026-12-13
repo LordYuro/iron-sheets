@@ -68,6 +68,8 @@ pub struct GitModule {
     rx: Option<Receiver<WorkerMsg>>,
     roots: Vec<PathBuf>,
     excludes: ExcludeSet,
+    folders: [Vec<String>; 2],
+    identity: Vec<String>,
     last_walk: Instant,
     scanning_flag: Arc<AtomicBool>,
     pending_diffs: Arc<AtomicUsize>,
@@ -108,6 +110,8 @@ impl GitModule {
             rx: None,
             roots: Vec::new(),
             excludes: ExcludeSet::default(),
+            folders: Default::default(),
+            identity: Vec::new(),
             last_walk: Instant::now(),
             scanning_flag: Arc::new(AtomicBool::new(false)),
             pending_diffs: Arc::new(AtomicUsize::new(0)),
@@ -442,14 +446,42 @@ impl GitModule {
 
     pub fn set_excludes(&mut self, globs: &[String]) {
         let excludes = ExcludeSet::new(globs);
-        if excludes == self.excludes {
-            return;
+        if excludes != self.excludes {
+            self.excludes = excludes;
+            self.send_scope();
         }
-        self.excludes = excludes.clone();
+    }
+
+    pub fn set_repo_folders(&mut self, include: &[String], exclude: &[String]) {
+        if self.folders != [include, exclude] {
+            self.folders = [include.to_vec(), exclude.to_vec()];
+            self.send_scope();
+        }
+    }
+
+    pub fn stage_repo_folders(&mut self, include: &[String], exclude: &[String]) {
+        self.folders = [include.to_vec(), exclude.to_vec()];
+    }
+
+    fn send_scope(&mut self) {
         if self.tx.is_some() {
             let scan_gen = self.bump_gen();
             if let Some(tx) = &self.tx {
-                let _ = tx.send(WorkerCmd::SetExcludes { excludes, scan_gen });
+                let _ = tx.send(WorkerCmd::SetExcludes {
+                    excludes: self.excludes.clone(),
+                    folders: self.folders.clone(),
+                    scan_gen,
+                });
+            }
+        }
+    }
+
+    pub fn set_identity(&mut self, name: &str, email: &str) {
+        let args = ops::identity_args(name, email);
+        if args != self.identity {
+            self.identity = args.clone();
+            if let Some(tx) = &self.tx {
+                let _ = tx.send(WorkerCmd::SetIdentity(args));
             }
         }
     }
@@ -782,7 +814,11 @@ impl Module for GitModule {
         let pending_diffs = self.pending_diffs.clone();
         let pending_ops = self.pending_ops.clone();
         let initial_roots = self.roots.clone();
-        let initial_excludes = self.excludes.clone();
+        let initial_scope = (
+            self.excludes.clone(),
+            self.folders.clone(),
+            self.identity.clone(),
+        );
         let initial_bin = self.git_bin_override.clone();
         let initial_gen = if !initial_roots.is_empty() {
             self.bump_gen()
@@ -800,7 +836,7 @@ impl Module for GitModule {
                     pending_diffs,
                     pending_ops,
                     initial_roots,
-                    initial_excludes,
+                    initial_scope,
                     initial_bin,
                     initial_gen,
                 )
@@ -854,6 +890,7 @@ impl Module for GitModule {
             if let Some(tx) = &self.tx {
                 let _ = tx.send(WorkerCmd::SetRoots {
                     roots: self.roots.clone(),
+                    folders: self.folders.clone(),
                     scan_gen,
                 });
             }
@@ -1034,6 +1071,23 @@ fn op_for(kind: &str, repo: &RepoSnapshot, path: &Path, payload: &str) -> Option
         "pull" => Some(GitOp::Pull),
         _ => None,
     }
+}
+
+pub fn identity<'a>(
+    cfg: &'a iron_sheets_core::config::AppConfig,
+    ws: &'a iron_sheets_core::workspace::WorkspaceGit,
+) -> (&'a str, &'a str) {
+    let pick = |w: &'a str, c: &'a str| {
+        if w.trim().is_empty() {
+            c.trim()
+        } else {
+            w.trim()
+        }
+    };
+    (
+        pick(&ws.name, &cfg.git_name),
+        pick(&ws.email, &cfg.git_email),
+    )
 }
 
 pub fn report<U>(state: &mut AppState<U>) {
@@ -2138,6 +2192,100 @@ mod tests {
         wait_for(&mut m, &|m| m.snapshot().repos.len() == 2);
         m.set_excludes(&[]);
         wait_for(&mut m, &|m| m.snapshot().repos.len() == 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn module_repo_folders_filter_the_scan_and_identity_reaches_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(bin) = isolated_git(tmp.path()) else {
+            return;
+        };
+        let root = tmp.path().join("ws");
+        for sub in ["one", "two", "vendor/three"] {
+            new_repo(&bin, &root.join(sub), false);
+        }
+        let waker: Arc<dyn Waker> = Arc::new(NoWake);
+        let mut cmds = Vec::new();
+        let mut cx = ModuleCx {
+            waker: &waker,
+            commands: &mut cmds,
+        };
+        let mut m = GitModule::new();
+        m.set_git_bin_override(Some(bin.clone()));
+        m.set_repo_folders(&[], &["vendor".to_string()]);
+        m.set_identity("Ann", "ann@example.com");
+        m.on_workspace_roots(std::slice::from_ref(&root));
+        m.start(&mut cx);
+        wait_for(&mut m, &|m| m.snapshot().repos.len() == 2);
+        m.set_repo_folders(&["two".to_string()], &[]);
+        wait_for(&mut m, &|m| {
+            m.snapshot().repos.len() == 1 && m.snapshot().repos[0].repo_root == root.join("two")
+        });
+        let two = root.join("two");
+        std::fs::write(two.join("a.md"), "a\n").unwrap();
+        m.on_command("git.stage_all", &two, "", &mut cx);
+        m.on_command("git.commit", &two, "first", &mut cx);
+        wait_for(&mut m, &|m| {
+            m.last_outcome().is_some_and(|o| o.op == "Commit")
+        });
+        assert!(
+            m.last_outcome().unwrap().result.is_ok(),
+            "{:?}",
+            m.last_outcome()
+        );
+        assert_eq!(
+            g(&bin, &two, &["log", "-1", "--format=%an <%ae>"]).trim(),
+            "Ann <ann@example.com>"
+        );
+        m.set_repo_folders(&[], &[]);
+        wait_for(&mut m, &|m| m.snapshot().repos.len() == 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workspace_switch_scans_the_new_roots_with_their_own_folders_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(bin) = isolated_git(tmp.path()) else {
+            return;
+        };
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        new_repo(&bin, &old.join("r"), false);
+        for sub in ["keep", "vendor/skip"] {
+            new_repo(&bin, &new.join(sub), false);
+        }
+        let waker: Arc<dyn Waker> = Arc::new(NoWake);
+        let mut cmds = Vec::new();
+        let mut cx = ModuleCx {
+            waker: &waker,
+            commands: &mut cmds,
+        };
+        let mut m = GitModule::new();
+        m.set_git_bin_override(Some(bin));
+        m.on_workspace_roots(std::slice::from_ref(&old));
+        m.start(&mut cx);
+        wait_for(&mut m, &|m| m.snapshot().repos.len() == 1);
+        m.stage_repo_folders(&[], &["vendor".to_string()]);
+        m.on_workspace_roots(std::slice::from_ref(&new));
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(3) {
+            m.poll();
+            assert!(
+                m.snapshot()
+                    .repos
+                    .iter()
+                    .all(|r| !r.repo_root.starts_with(new.join("vendor"))),
+                "an excluded repo of the new workspace showed up"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let roots: Vec<_> = m
+            .snapshot()
+            .repos
+            .iter()
+            .map(|r| r.repo_root.clone())
+            .collect();
+        assert_eq!(roots, [new.join("keep")]);
     }
 
     #[test]

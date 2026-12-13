@@ -1,5 +1,7 @@
 use super::diff::compute_diff_for_file;
-use super::discovery::{add_repos_in_untracked, find_nested_repos, posix_rel_to_path, scan_roots};
+use super::discovery::{
+    RepoFilter, add_repos_in_untracked, find_nested_repos, posix_rel_to_path, scan_roots,
+};
 use super::lists::{
     head_message, list_branches, list_history, list_remotes, list_stashes, remote_display,
     show_version,
@@ -7,7 +9,7 @@ use super::lists::{
 use super::model::{
     Branch, Commit, DiffMark, GitAvailability, GitOp, GitSnapshot, RemoteInfo, RepoSnapshot, Stash,
 };
-use super::ops::run_op;
+use super::ops::run_op_as;
 use crate::platform::Waker;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use iron_sheets_core::glob::ExcludeSet;
@@ -24,6 +26,7 @@ const GIT_META_POLL: Duration = Duration::from_millis(400);
 pub(super) enum WorkerCmd {
     SetRoots {
         roots: Vec<PathBuf>,
+        folders: [Vec<String>; 2],
         scan_gen: u64,
     },
     Refresh {
@@ -37,8 +40,10 @@ pub(super) enum WorkerCmd {
     },
     SetExcludes {
         excludes: ExcludeSet,
+        folders: [Vec<String>; 2],
         scan_gen: u64,
     },
+    SetIdentity(Vec<String>),
     Rewalk,
     ComputeDiff {
         repo_root: PathBuf,
@@ -205,6 +210,8 @@ struct Worker {
     pending_ops: Arc<AtomicUsize>,
     roots: Vec<PathBuf>,
     excludes: ExcludeSet,
+    folders: [Vec<String>; 2],
+    identity: Vec<String>,
     nested: Option<Vec<PathBuf>>,
     git_bin: String,
     old_git: Option<Option<String>>,
@@ -236,7 +243,7 @@ pub(super) fn worker_loop(
     pending_diffs: Arc<AtomicUsize>,
     pending_ops: Arc<AtomicUsize>,
     initial_roots: Vec<PathBuf>,
-    initial_excludes: ExcludeSet,
+    (initial_excludes, folders, identity): (ExcludeSet, [Vec<String>; 2], Vec<String>),
     initial_bin: Option<String>,
     initial_gen: u64,
 ) {
@@ -250,6 +257,8 @@ pub(super) fn worker_loop(
         pending_immediate: !initial_roots.is_empty(),
         roots: initial_roots,
         excludes: initial_excludes,
+        folders,
+        identity,
         nested: None,
         git_bin: initial_bin.unwrap_or_else(|| "git".into()),
         old_git: None,
@@ -307,13 +316,16 @@ impl Worker {
         let gen_for_scan = self.latest_gen;
         self.scanning_flag.store(true, Ordering::Release);
         let walk = self.nested.is_none() && !self.unavailable_latched;
+        let [include, exclude] = &self.folders;
+        let filter = RepoFilter::new(&self.roots, include, exclude);
         if walk {
-            self.nested = Some(find_nested_repos(&self.roots, &self.excludes));
+            self.nested = Some(find_nested_repos(&self.roots, &self.excludes, &filter));
         }
         let reuse = touched_repos.as_ref().map(|t| (&self.last_snap, t));
         let mut snap = scan_roots(
             &self.git_bin,
             &self.roots,
+            &filter,
             self.nested.as_deref().unwrap_or_default(),
             reuse,
             &mut self.unavailable_latched,
@@ -323,6 +335,7 @@ impl Worker {
                 &self.git_bin,
                 &self.roots,
                 &self.excludes,
+                &filter,
                 nested,
                 snap,
                 &mut self.unavailable_latched,
@@ -384,19 +397,30 @@ impl Worker {
 
     fn handle(&mut self, cmd: WorkerCmd) {
         match cmd {
-            WorkerCmd::SetRoots { roots, scan_gen } => {
+            WorkerCmd::SetRoots {
+                roots,
+                folders,
+                scan_gen,
+            } => {
                 self.latest_gen = self.latest_gen.max(scan_gen);
                 self.roots = roots;
+                self.folders = folders;
                 self.nested = None;
                 self.unavailable_latched = false;
                 self.pending_immediate = true;
             }
-            WorkerCmd::SetExcludes { excludes, scan_gen } => {
+            WorkerCmd::SetExcludes {
+                excludes,
+                folders,
+                scan_gen,
+            } => {
                 self.latest_gen = self.latest_gen.max(scan_gen);
                 self.excludes = excludes;
+                self.folders = folders;
                 self.nested = None;
                 self.pending_immediate = true;
             }
+            WorkerCmd::SetIdentity(args) => self.identity = args,
             WorkerCmd::Rewalk => self.nested = None,
             WorkerCmd::SetGitBin { bin, scan_gen } => {
                 self.latest_gen = self.latest_gen.max(scan_gen);
@@ -519,9 +543,10 @@ impl Worker {
     }
 
     fn op(&mut self, repo_root: PathBuf, op: GitOp) {
-        let (label, bin, tx, wk, dec) = (
+        let (label, bin, ident, tx, wk, dec) = (
             op.label(),
             self.git_bin.clone(),
+            self.identity.clone(),
             self.msg_tx.clone(),
             self.waker.clone(),
             DecOnDrop(self.pending_ops.clone()),
@@ -529,7 +554,7 @@ impl Worker {
         let root = repo_root.clone();
         let job = move || {
             let _dec = dec;
-            let result = run_op(&bin, &root, &op);
+            let result = run_op_as(&bin, &root, &op, &ident);
             let switch_to = match op {
                 GitOp::Switch(b) => Some(b),
                 _ => None,

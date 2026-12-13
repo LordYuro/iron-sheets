@@ -75,6 +75,9 @@ mod git;
 #[path = "it/git_hunks.rs"]
 mod git_hunks;
 #[cfg(feature = "git")]
+#[path = "it/git_settings.rs"]
+mod git_settings;
+#[cfg(feature = "git")]
 #[path = "it/git_v2.rs"]
 mod git_v2;
 #[path = "it/heading_fold.rs"]

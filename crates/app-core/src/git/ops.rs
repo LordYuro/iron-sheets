@@ -14,17 +14,42 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-fn identity_error(git_bin: &str, repo: &Path) -> Option<String> {
+pub(super) fn identity_args(name: &str, email: &str) -> Vec<String> {
+    [("user.name", name), ("user.email", email)]
+        .into_iter()
+        .map(|(k, v)| (k, v.trim().replace(char::is_control, "")))
+        .filter(|(_, v)| !v.is_empty())
+        .flat_map(|(k, v)| ["-c".to_string(), format!("{k}={v}")])
+        .collect()
+}
+
+fn with_identity(c: &mut Command, ident: &[String]) {
+    c.args(ident);
+    for (key, vars) in [
+        ("user.name=", ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"]),
+        ("user.email=", ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"]),
+    ] {
+        if ident.iter().any(|a| a.starts_with(key)) {
+            for v in vars {
+                c.env_remove(v);
+            }
+        }
+    }
+}
+
+fn identity_error(git_bin: &str, repo: &Path, ident: &[String]) -> Option<String> {
     ["user.name", "user.email"].into_iter().find(|key| {
-        !output(git_cmd(git_bin, repo).args(["config", "--get", key])).is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
+        let mut c = git_cmd(git_bin, repo);
+        with_identity(&mut c, ident);
+        !output(c.args(["config", "--get", key])).is_ok_and(|o| o.status.success() && !o.stdout.trim_ascii().is_empty())
     })
     .map(|key| {
         fill(tr("Git does not know who you are ({key} is not set). Run in a terminal: git config --global user.name \"Your Name\" and git config --global user.email you@example.com"), &[("key", key)])
     })
 }
 
-fn commit_filters(git_bin: &str, repo: &Path) -> Result<Vec<String>, String> {
-    if let Some(e) = identity_error(git_bin, repo) {
+fn commit_filters(git_bin: &str, repo: &Path, ident: &[String]) -> Result<Vec<String>, String> {
+    if let Some(e) = identity_error(git_bin, repo, ident) {
         return Err(e);
     }
     filter_overrides(git_bin, repo).map_err(|e| e.to_string())
@@ -48,7 +73,17 @@ fn init(git_bin: &str, repo: &Path) -> Result<String, String> {
     )
 }
 
+#[cfg(test)]
 pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, String> {
+    run_op_as(git_bin, repo, op, &[])
+}
+
+pub(super) fn run_op_as(
+    git_bin: &str,
+    repo: &Path,
+    op: &GitOp,
+    ident: &[String],
+) -> Result<String, String> {
     if matches!(op, GitOp::Init) {
         return init(git_bin, repo);
     }
@@ -58,11 +93,13 @@ pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, S
     let hooks = format!("core.hooksPath={}", hooks_dir()?.display());
     let git = || {
         let mut c = git_cmd(git_bin, repo);
+        with_identity(&mut c, ident);
         c.args(["-c", &hooks, "--literal-pathspecs"]);
         c
     };
     let stash_git = || {
         let mut c = git_cmd(git_bin, repo);
+        with_identity(&mut c, ident);
         c.args(["-c", &hooks]);
         c
     };
@@ -90,7 +127,7 @@ pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, S
             .map(|_| fill(tr("Unstaged {path}"), &[("path", rel)]))
         }
         GitOp::Commit(msg) | GitOp::Amend(msg) => {
-            let filters = commit_filters(git_bin, repo)?;
+            let filters = commit_filters(git_bin, repo, ident)?;
             let mut c = git();
             c.args(filters)
                 .args(["commit", "--no-gpg-sign", "--no-verify"]);
@@ -101,7 +138,7 @@ pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, S
         }
         GitOp::StashSave { message, untracked } => stash_save(
             &stash_git,
-            commit_filters(git_bin, repo)?,
+            commit_filters(git_bin, repo, ident)?,
             message,
             *untracked,
         ),
@@ -138,7 +175,7 @@ pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, S
             let name = non_option(branch)?;
             stash_save(
                 &stash_git,
-                commit_filters(git_bin, repo)?,
+                commit_filters(git_bin, repo, ident)?,
                 &format!("Before switching to {name}"),
                 *untracked,
             )?;
@@ -175,13 +212,14 @@ pub(super) fn run_op(git_bin: &str, repo: &Path, op: &GitOp) -> Result<String, S
                                 && (e.contains("would be overwritten")
                                     || e.contains("would be removed")) =>
                         {
-                            run_op(
+                            run_op_as(
                                 git_bin,
                                 repo,
                                 &GitOp::StashSwitch {
                                     branch: branch.clone(),
                                     untracked: true,
                                 },
+                                ident,
                             )
                         }
                         Ok(_) => Err(fill(tr("{error}; your changes are back"), &[("error", &e)])),
@@ -505,7 +543,14 @@ mod tests {
         commit_all(&bin, &repo, "c");
         g(&bin, &repo, &["mv", "old.md", "new.md"]);
         let mut latched = false;
-        let snap = scan_roots(&bin, std::slice::from_ref(&repo), &[], None, &mut latched);
+        let snap = scan_roots(
+            &bin,
+            std::slice::from_ref(&repo),
+            &Default::default(),
+            &[],
+            None,
+            &mut latched,
+        );
         let entry = &snap.repos[0].changes[0];
         assert_eq!(
             (entry.rel.as_str(), entry.orig.as_deref(), entry.x),
@@ -575,6 +620,66 @@ mod tests {
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
         run_op(&bin, &repo, &GitOp::Commit("msg".into())).unwrap();
         assert!(!marker.exists(), "a hook from the repo ran");
+    }
+
+    #[test]
+    fn identity_args_skip_empty_fields_and_strip_control_characters() {
+        assert!(identity_args(" ", "").is_empty());
+        assert_eq!(identity_args(" Ann\nB ", ""), ["-c", "user.name=AnnB"]);
+        assert_eq!(
+            identity_args("Ann", "a@x.org"),
+            ["-c", "user.name=Ann", "-c", "user.email=a@x.org"]
+        );
+    }
+
+    #[test]
+    fn the_app_identity_drops_only_the_matching_author_env_vars() {
+        let mut c = Command::new("git");
+        c.env("GIT_AUTHOR_NAME", "Env")
+            .env("GIT_AUTHOR_EMAIL", "env@x.org");
+        with_identity(&mut c, &identity_args("Ann", ""));
+        let envs: Vec<_> = c.get_envs().collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new("GIT_AUTHOR_NAME"), None)));
+        assert!(envs.contains(&(std::ffi::OsStr::new("GIT_COMMITTER_NAME"), None)));
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("GIT_AUTHOR_EMAIL"),
+            Some(std::ffi::OsStr::new("env@x.org"))
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_uses_the_app_identity_without_writing_any_git_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(bin) = isolated_git(tmp.path()) else {
+            return;
+        };
+        let repo = tmp.path().join("repo");
+        new_repo(&bin, &repo, false);
+        std::fs::write(repo.join("a.md"), "x\n").unwrap();
+        run_op(&bin, &repo, &GitOp::StageAll).unwrap();
+        let half = identity_args("", "ann@example.com");
+        let err = run_op_as(&bin, &repo, &GitOp::Commit("m".into()), &half).unwrap_err();
+        assert!(err.contains("user.name"), "{err}");
+        let ident = identity_args("Ann Example", "ann@example.com");
+        run_op_as(&bin, &repo, &GitOp::Commit("m".into()), &ident).unwrap();
+        assert_eq!(
+            g(&bin, &repo, &["log", "-1", "--format=%an <%ae>|%cn <%ce>"]).trim(),
+            "Ann Example <ann@example.com>|Ann Example <ann@example.com>"
+        );
+        std::fs::write(repo.join("a.md"), "y\n").unwrap();
+        run_op_as(
+            &bin,
+            &repo,
+            &GitOp::StashSave {
+                message: String::new(),
+                untracked: false,
+            },
+            &ident,
+        )
+        .unwrap();
+        let cfg = std::fs::read_to_string(repo.join(".git/config")).unwrap();
+        assert!(!cfg.contains("Ann"), "{cfg}");
     }
 
     #[cfg(unix)]
@@ -1294,6 +1399,7 @@ mod tests {
             let r = scan_roots(
                 &bin,
                 std::slice::from_ref(&repo.to_path_buf()),
+                &Default::default(),
                 &[],
                 None,
                 &mut latched,
