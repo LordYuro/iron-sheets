@@ -1022,6 +1022,7 @@ fn a_click_on_a_task_box_toggles_it_and_undo_reverts_it() {
             .unwrap_or_default()
     };
     let mut h = open_live(&fx, text, 0, 0.25);
+    shot(&mut h, "live2_task_boxes");
     let box_at = |h: &mut super::own_editor::H, open: usize| {
         let (a, b) = (caret(h, open), caret(h, open + 1));
         egui::pos2((a.left() + b.left()) / 2.0, a.center().y)
@@ -1067,7 +1068,8 @@ fn a_click_on_a_task_box_toggles_it_and_undo_reverts_it() {
 #[test]
 fn a_press_on_brackets_that_are_no_task_box_toggles_nothing() {
     let fx = Fx::new();
-    let text = "top\n- [a] note\n-[ ] x\n1.[ ] y\n\n    - [ ] indented\n\n```\n- [ ] code\n```\n";
+    let text =
+        "top\n- [a] note\n-[ ] x\n1.[ ] y\n\npara\n\n    - [ ] indented\n\n```\n- [ ] code\n```\n";
     let path = fx.notes().join("Live2.md");
     let mut h = open_live(&fx, text, 0, 0.25);
     let opens: Vec<usize> = ["[a]", "-[ ] x", "1.[ ]", "- [ ] indented", "- [ ] code"]

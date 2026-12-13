@@ -67,6 +67,7 @@ fn step(h: &mut Hl, ls: usize, st: LineState) -> (usize, LineState) {
     h.pos = ls;
     h.state = st.state;
     h.in_table = st.in_table;
+    h.list = st.list;
     h.line_end = le;
     h.line(ls, le, end);
     (
@@ -74,6 +75,7 @@ fn step(h: &mut Hl, ls: usize, st: LineState) -> (usize, LineState) {
         LineState {
             state: h.state,
             in_table: h.in_table,
+            list: h.list,
         },
     )
 }
@@ -105,6 +107,7 @@ fn table_at(h: &mut Hl, from: usize, to: usize, init: bool) -> bool {
             LineState {
                 state: State::Normal,
                 in_table: tbl,
+                ..LINE_START
             },
         );
         tbl = st.in_table;
@@ -287,6 +290,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
+            list: 0,
             line_end: 0,
         };
         let from = self.fm_end.unwrap_or(0);
@@ -376,6 +380,7 @@ impl WindowHighlighter {
                     pos: 0,
                     state: State::Normal,
                     in_table: false,
+                    list: 0,
                     line_end: 0,
                 };
                 let e = h.front_matter_end();
@@ -414,6 +419,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
+            list: 0,
             line_end: 0,
         };
         let init = state_in(&self.regions[..k], &mut h, fm_end, anchor);
@@ -440,7 +446,14 @@ impl WindowHighlighter {
             self.regions.extend(sc.regions);
         }
         self.len = n;
-        anchor..sc.stop
+        let mut stop = sc.stop;
+        for _ in 0..LIST_LOOKBACK {
+            if stop >= n || list_anchor(&self.regions, &h, stop) {
+                break;
+            }
+            stop = line_bounds(nb, stop).1;
+        }
+        anchor..stop
     }
 
     pub fn fence_block(&self, text: &str, ls: usize) -> Option<(Range<usize>, Range<usize>)> {
@@ -464,6 +477,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
+            list: 0,
             line_end: 0,
         };
         let closed = step(
@@ -472,6 +486,7 @@ impl WindowHighlighter {
             LineState {
                 state: r.st,
                 in_table: r.tbl,
+                ..LINE_START
             },
         )
         .1
@@ -505,28 +520,72 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
+            list: 0,
             line_end: 0,
         };
-        let mut st = state_in(&self.regions, &mut h, fm_end, ls);
+        let list = list_at(&self.regions, &mut h, fm_end, ls);
+        let mut st = LineState {
+            list,
+            ..state_in(&self.regions, &mut h, fm_end, ls)
+        };
         while ls < n && ls <= end {
-            let (le, e) = line_bounds(b, ls);
-            h.out.clear();
-            h.pos = ls;
-            h.state = st.state;
-            h.in_table = st.in_table;
-            h.line_end = le;
-            h.line(ls, le, e);
+            let (e, next) = step(&mut h, ls, st);
             h.emit(e, Tok::Text);
             for sp in h.out.iter() {
                 out.push(((sp.range.end - sp.range.start) as u32, sp.tok));
             }
-            st = LineState {
-                state: h.state,
-                in_table: h.in_table,
-            };
+            st = next;
             ls = e;
         }
     }
+}
+
+fn inside(regions: &[Region], l: usize) -> bool {
+    let i = regions.partition_point(|r| r.b < l);
+    regions.get(i).is_some_and(|r| r.a <= l)
+}
+
+const LIST_LOOKBACK: usize = 256;
+
+fn list_anchor(regions: &[Region], h: &Hl, a: usize) -> bool {
+    let b = h.b;
+    a < b.len()
+        && !inside(regions, a)
+        && (!matches!(b[a], b' ' | b'\t' | b'\r' | b'\n') || h.opens_item(a, line_bounds(b, a).0))
+}
+
+fn list_at(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> u16 {
+    let b = h.b;
+    if list_anchor(regions, h, ls) {
+        return 0;
+    }
+    let mut a = ls;
+    for _ in 0..LIST_LOOKBACK {
+        if a <= fm_end {
+            break;
+        }
+        a = prev_line_start(b, a).max(fm_end);
+        if list_anchor(regions, h, a) {
+            break;
+        }
+    }
+    let mut st = LINE_START;
+    while a < ls {
+        if inside(regions, a) {
+            a = line_bounds(b, a).1;
+        } else {
+            (a, st) = step(
+                h,
+                a,
+                LineState {
+                    state: State::Normal,
+                    in_table: false,
+                    ..st
+                },
+            );
+        }
+    }
+    st.list
 }
 
 fn state_in(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> LineState {
@@ -535,6 +594,7 @@ fn state_in(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> LineSta
         return LineState {
             state: r.st,
             in_table: r.tbl,
+            ..LINE_START
         };
     }
     let (lo, init) = match i.checked_sub(1).map(|j| &regions[j]) {
@@ -545,10 +605,12 @@ fn state_in(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> LineSta
         return LineState {
             state: State::Normal,
             in_table: init,
+            ..LINE_START
         };
     }
     LineState {
         state: State::Normal,
         in_table: table_at(h, lo, ls, init),
+        ..LINE_START
     }
 }

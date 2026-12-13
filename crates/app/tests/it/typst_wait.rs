@@ -6,7 +6,7 @@ use iron_sheets::command::Command;
 fn first_render_shows_a_page_placeholder() {
     let fx = Fx::new();
     let p = fx.notes().join("Wait.typ");
-    std::fs::write(&p, "= Wait\nSome text.\n").expect("write");
+    std::fs::write(&p, "= Wait\nSome text.\n#for _ in range(3000) { for _ in range(3000) {} }\n").expect("write");
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.state_mut().app().state.commands.push(Command::OpenPath {
         path: p,

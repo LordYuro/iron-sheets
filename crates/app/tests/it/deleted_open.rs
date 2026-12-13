@@ -66,15 +66,15 @@ fn deleted_open_note_shows_cue_and_is_not_recreated_until_save_again() {
             .expect("read")
             .starts_with("typed ")
     );
-    h.step();
     assert!(
-        !h.state_mut()
+        steps(&mut h, |h| h
+            .state_mut()
             .app()
             .state
             .docs
             .get(&path)
-            .expect("doc")
-            .deleted
+            .is_some_and(|d| !d.deleted)),
+        "the save result clears the deleted cue"
     );
 }
 

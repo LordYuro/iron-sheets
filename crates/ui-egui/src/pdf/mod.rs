@@ -490,6 +490,9 @@ impl PdfPreview {
     }
 
     pub fn invalidate(&mut self, path: &Path) {
+        if iron_sheets_core::FileKind::from_path(path) != iron_sheets_core::FileKind::Pdf {
+            return;
+        }
         if let Some(doc) = self.docs.get_mut(path) {
             self.next_gen = self.next_gen.wrapping_add(1);
             doc.generation = self.next_gen;

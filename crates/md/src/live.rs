@@ -1087,6 +1087,53 @@ mod tests {
         assert!(m.is_empty(), "module off: the tags stay as written");
     }
 
+    fn box_lines(text: &str) -> Vec<usize> {
+        let mut h = crate::IncrementalHighlighter::new();
+        h.update(text);
+        let (mut lines, mut n) = (Vec::new(), 0);
+        h.for_each_line(|r, toks| {
+            n += 1;
+            let mut m = Vec::new();
+            marks_with(&text[r], toks, false, &mut m);
+            if m.iter().any(|x| matches!(x.1, Mark::Glyph('☐' | '☑'))) {
+                lines.push(n);
+            }
+        });
+        lines
+    }
+
+    fn comrak_task_lines(text: &str) -> Vec<usize> {
+        let arena = comrak::Arena::new();
+        let root = comrak::parse_document(&arena, text, &crate::parse::options());
+        root.descendants()
+            .filter(|n| matches!(n.data().value, comrak::nodes::NodeValue::TaskItem(_)))
+            .map(|n| n.data().sourcepos.start.line)
+            .collect()
+    }
+
+    #[test]
+    fn task_boxes_only_on_lines_comrak_parses_as_task_items() {
+        for text in [
+            "top\n- [a] note\n-[ ] x\n1.[ ] y\n\npara\n\n    - [ ] indented\n\n```\n- [ ] code\n```\n",
+            "- [ ] a\n  - [x] nested\n\n    - [ ] deeper\n",
+            "para\n    - [ ] continuation\n",
+            "- item\n\n      - [ ] code in item\n",
+            "\t- [ ] tab code\n",
+            "    code\n- [ ] after code\n",
+            "- a\n\n  b\n\n    - [ ] nested after para\n",
+            "- a\n\nplain\n\n    - [ ] code again\n",
+            "~~~\n- [ ] fenced\n~~~\n- [x] real\n",
+            "> - [ ] quoted\n",
+            "1. [ ] one\n   - [x] sub\n",
+            "> para\n>     - [ ] x\n",
+            ">\n>     - [ ] x\n",
+            "> - a\n>\n>       - [ ] x\n",
+            "> - a\n>   - [ ] nested\n",
+        ] {
+            assert_eq!(box_lines(text), comrak_task_lines(text), "{text:?}");
+        }
+    }
+
     #[test]
     fn draws_block_markers_as_glyphs() {
         assert_eq!(shown("- item"), "• item");

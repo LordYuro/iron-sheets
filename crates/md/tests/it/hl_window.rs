@@ -60,6 +60,8 @@ const PIECES: &[&str] = &[
     "==",
     "![",
     "\t",
+    "    ",
+    "    - ",
     "...",
     "===",
 ];
@@ -373,4 +375,62 @@ fn edit_in_a_big_note_rehighlights_only_its_block() {
         "range {a}..{b} stays near the block {fence:?}"
     );
     assert!(lines(&edited, r) <= 8);
+}
+
+fn same_from_every_line(w: &WindowHighlighter, text: &str) {
+    let want = per_byte(text);
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1));
+    for ls in starts.filter(|&ls| ls < text.len()) {
+        let (_, got) = window_bytes(w, text, ls, text.len());
+        assert_eq!(got[..], want[ls..ls + got.len()], "{text:?} from byte {ls}");
+    }
+}
+
+fn edit_keeps_bytes_outside_dirty(old: &str, new: &str) {
+    let mut w = WindowHighlighter::new();
+    w.update(None, old);
+    let dirty = w.update(Some(old), new);
+    same_from_every_line(&w, new);
+    let (o, n) = (per_byte(old), per_byte(new));
+    let delta = new.len() as isize - old.len() as isize;
+    for i in (0..dirty.start).chain(dirty.end..new.len()) {
+        let j = if i < dirty.start {
+            i
+        } else {
+            (i as isize - delta) as usize
+        };
+        assert_eq!(
+            n[i], o[j],
+            "{old:?} -> {new:?}: byte {i} outside dirty {dirty:?}"
+        );
+    }
+}
+
+#[test]
+fn list_context_for_indented_lines_matches_the_full_pass_from_any_line() {
+    for text in [
+        "- a\n\n    - [ ] nested\n\npara\n    - [ ] lazy\n\n    - [ ] code\n```\n\n- [x] in fence\n```\n- b\nlazy\n\n      - [ ] code in b\n\n\t- [ ] tab\n",
+        "x\n- a\n    - ```\n- [ ] x\n```\nz\n",
+        "- a\n  - b\n\n      - [ ] c\n  - d\n        - [ ] e\n   - f\n       - [ ] g\n",
+        "- a\n    - - -\n        - [ ] x\n  - |-\n      - [ ] y\n",
+        "> para\n>     - [ ] x\n> - a\n>\n>       - [ ] y\n",
+        "- top\n  - one\n    - two\n      - three\n        text\n    ```\n    - [ ] in\n    ```\n",
+    ] {
+        let mut w = WindowHighlighter::new();
+        w.update(None, text);
+        same_from_every_line(&w, text);
+    }
+}
+
+#[test]
+fn edits_that_change_the_list_context_keep_the_rest_as_it_was() {
+    edit_keeps_bytes_outside_dirty("- a\n\n    - [ ] x\n\nend\n", "a\n\n    - [ ] x\n\nend\n");
+    edit_keeps_bytes_outside_dirty(
+        "- a\n\n    - ```\n- [ ] x\n```\nz\n",
+        "- a\n\n    - ```\n- [ ] xy\n```\nz\n",
+    );
+    edit_keeps_bytes_outside_dirty(
+        "a\n    - ```\n- [ ] x\n```\nz\n",
+        "- a\n    - ```\n- [ ] x\n```\nz\n",
+    );
 }

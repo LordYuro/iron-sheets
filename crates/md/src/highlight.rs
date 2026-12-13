@@ -51,6 +51,7 @@ pub fn highlight(text: &str, out: &mut Vec<HlSpan>) {
         pos: 0,
         state: State::Normal,
         in_table: false,
+        list: 0,
         line_end: 0,
     };
     h.run();
@@ -72,6 +73,7 @@ struct Hl<'a, 'o> {
     pos: usize,
     state: State,
     in_table: bool,
+    list: u16,
     line_end: usize,
 }
 
@@ -122,7 +124,7 @@ impl<'a, 'o> Hl<'a, 'o> {
         self.pos = end;
     }
 
-    fn task_box(&mut self, p: usize, le: usize) -> usize {
+    fn task_box(&mut self, p: usize, le: usize, mark: bool) -> usize {
         let b = self.b;
         let t = self.skip_ws(p, le);
         if t + 3 <= le
@@ -131,11 +133,32 @@ impl<'a, 'o> Hl<'a, 'o> {
             && b[t + 2] == b']'
             && (t + 3 == le || matches!(b[t + 3], b' ' | b'\t'))
         {
-            self.emit(t, Tok::Text);
-            self.emit(t + 3, Tok::TaskMark);
+            if mark {
+                self.emit(t, Tok::Text);
+                self.emit(t + 3, Tok::TaskMark);
+            }
             return t + 3;
         }
         p
+    }
+
+    fn item_marker(&self, q: usize, le: usize) -> Option<usize> {
+        let b = self.b;
+        let end = match b[q] {
+            b'-' | b'*' | b'+' => q + 1,
+            b'0'..=b'9' => {
+                let mut k = q;
+                while k < le && k - q < 9 && b[k].is_ascii_digit() {
+                    k += 1;
+                }
+                if k == le || !matches!(b[k], b'.' | b')') {
+                    return None;
+                }
+                k + 1
+            }
+            _ => return None,
+        };
+        (end == le || matches!(b[end], b' ' | b'\t')).then_some(end)
     }
 
     fn skip_ws(&self, mut i: usize, e: usize) -> usize {
@@ -201,6 +224,20 @@ impl<'a, 'o> Hl<'a, 'o> {
         }
     }
 
+    fn col(&self, ls: usize, i: usize) -> usize {
+        self.b[ls..i]
+            .iter()
+            .fold(0, |c, &x| if x == b'\t' { c + 4 - c % 4 } else { c + 1 })
+    }
+
+    fn list_item(&mut self, ls: usize, marker_end: usize, le: usize) {
+        let gap = self.skip_ws(marker_end, le);
+        let m = self.col(ls, marker_end);
+        let w = self.col(ls, gap) - m;
+        let content = if gap == le || w > 4 { m + 1 } else { m + w };
+        self.list = content.min(u16::MAX as usize) as u16;
+    }
+
     fn line(&mut self, ls: usize, le: usize, end: usize) {
         match self.state {
             State::Fence { ch, len, quote } => {
@@ -241,6 +278,19 @@ impl<'a, 'o> Hl<'a, 'o> {
         }
     }
 
+    pub(super) fn opens_item(&self, ls: usize, le: usize) -> bool {
+        let b = self.b;
+        let j = self.skip_ws(ls, le);
+        if j >= le || self.col(ls, j) >= 4 || self.item_marker(j, le).is_none() {
+            return false;
+        }
+        let rule = b[j..le]
+            .iter()
+            .all(|&c| matches!(c, b' ' | b'\t') || c == b[j])
+            && b[j..le].iter().filter(|&&c| c == b[j]).count() >= 3;
+        !rule && !self.is_delim_row(ls, le)
+    }
+
     fn is_delim_row(&self, s: usize, e: usize) -> bool {
         let l = &self.b[s..e];
         l.contains(&b'-')
@@ -256,6 +306,10 @@ impl<'a, 'o> Hl<'a, 'o> {
             self.in_table = false;
             self.emit(end, Tok::Text);
             return;
+        }
+        let ind = self.col(ls, j);
+        if ind < self.list as usize {
+            self.list = 0;
         }
         let first = b[j];
         if matches!(first, b'-' | b'*' | b'_') {
@@ -304,40 +358,33 @@ impl<'a, 'o> Hl<'a, 'o> {
         }
         let mut p = ls;
         let mut quoted = false;
+        let mut base = self.list as usize;
+        let mut code = false;
         loop {
             let q = self.skip_ws(p, le);
             if q >= le {
                 break;
             }
-            match b[q] {
-                b'>' => {
+            code |= self.col(ls, q) >= base + 4;
+            if b[q] == b'>' {
+                if !code {
                     self.emit(q, Tok::Text);
                     self.emit(q + 1, Tok::QuoteMark);
-                    p = q + 1;
-                    quoted = true;
                 }
-                b'-' | b'*' | b'+' if q + 1 == le || matches!(b[q + 1], b' ' | b'\t') => {
+                p = q + 1;
+                quoted = true;
+                let content = if b.get(p) == Some(&b' ') { p + 1 } else { p };
+                base = base.max(self.col(ls, content.min(le)));
+            } else if let Some(m) = self.item_marker(q, le) {
+                if !code {
                     self.emit(q, Tok::Text);
-                    self.emit(q + 1, Tok::ListMark);
-                    p = self.task_box(q + 1, le);
+                    self.emit(m, Tok::ListMark);
+                    self.list_item(ls, m, le);
+                    base = self.list as usize;
                 }
-                b'0'..=b'9' => {
-                    let mut k = q;
-                    while k < le && k - q < 9 && b[k].is_ascii_digit() {
-                        k += 1;
-                    }
-                    if k < le
-                        && matches!(b[k], b'.' | b')')
-                        && (k + 1 == le || matches!(b[k + 1], b' ' | b'\t'))
-                    {
-                        self.emit(q, Tok::Text);
-                        self.emit(k + 1, Tok::ListMark);
-                        p = self.task_box(k + 1, le);
-                    } else {
-                        break;
-                    }
-                }
-                _ => break,
+                p = self.task_box(m, le, !code);
+            } else {
+                break;
             }
         }
         let q = self.skip_ws(p, le);
@@ -411,11 +458,13 @@ impl<'a, 'o> Hl<'a, 'o> {
 struct LineState {
     state: State,
     in_table: bool,
+    list: u16,
 }
 
 const LINE_START: LineState = LineState {
     state: State::Normal,
     in_table: false,
+    list: 0,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -531,6 +580,7 @@ impl IncrementalHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
+            list: 0,
             line_end: 0,
         };
         let recompute = match self.fm_end {
@@ -614,6 +664,7 @@ impl IncrementalHighlighter {
                 h.pos = ns;
                 h.state = state.state;
                 h.in_table = state.in_table;
+                h.list = state.list;
                 h.line_end = le;
                 h.line(ns, le, end);
                 h.emit(end, Tok::Text);
@@ -629,6 +680,7 @@ impl IncrementalHighlighter {
                 state = LineState {
                     state: h.state,
                     in_table: h.in_table,
+                    list: h.list,
                 };
             }
             ns = end;
