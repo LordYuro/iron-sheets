@@ -58,11 +58,11 @@ fn open_terminal(h: &mut H) -> u64 {
     st(h).commands.push(Command::NewTerminal);
     h.step();
     let tab = active_tab(h);
-    wait_for(h, "the shell", |h| {
+    wait_for(h, "the shell prompt", |h| {
         st(h)
             .terms
             .get(tab)
-            .is_some_and(|s| s.phase == Phase::Running)
+            .is_some_and(|s| s.phase == Phase::Running && !s.screen.text().trim().is_empty())
     });
     tab
 }
