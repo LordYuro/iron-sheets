@@ -576,13 +576,13 @@ fn an_open_settings_window_adds_no_idle_frames() {
     h.state_mut().app().state.settings.open = true;
     settle(&mut h);
     let t = std::time::Instant::now();
-    while h
-        .state()
-        .app
-        .as_ref()
-        .is_some_and(|a| a.state.config_dirty_at.is_some())
-    {
-        assert!(t.elapsed() < Duration::from_secs(10), "config saved");
+    while h.state().app.as_ref().is_some_and(|a| {
+        a.state.config_dirty_at.is_some() || !a.state.docs.dirty_paths().is_empty()
+    }) {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "config and note saved"
+        );
         std::thread::sleep(Duration::from_millis(20));
         h.step();
     }
