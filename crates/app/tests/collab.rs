@@ -967,3 +967,145 @@ fn pdf_highlights_and_comments_reach_everyone_with_the_same_pdf() {
     shot(&mut g, "collab_pdf_marks_guest");
     shot(&mut h, "collab_pdf_marks_host");
 }
+
+fn long_share(fh: &Fx, fg: &Fx) -> (H, H) {
+    let long: String = (1..=300)
+        .map(|i| format!("Line {i} of a long shared note\n\n"))
+        .collect();
+    std::fs::write(fh.notes().join("Long.md"), &long).expect("write");
+    let (mut h, mut g) = host_and_guest(fh, fg, "Long.md");
+    for (x, color) in [(&mut h, "#ff00aa"), (&mut g, "#00b4ff")] {
+        x.set_size(egui::vec2(1100.0, 760.0));
+        st(x).config.collab_color = color.into();
+        st(x).config.collab_caret_anim = false;
+        hide_panel(x);
+    }
+    settle(&mut h);
+    settle(&mut g);
+    (h, g)
+}
+
+fn shown_lines(h: &mut H) -> (f32, f32) {
+    let t = st(h).tabs.active_tab().expect("tab");
+    let p = if t.view == iron_sheets_core::config::ViewMode::Preview {
+        &t.preview_scroll
+    } else {
+        &t.editor_scroll
+    };
+    (p.map.line_for_y(p.shown), p.map.line_for_y(p.shown + p.viewport_h))
+}
+
+fn host_goes_to(h: &mut H, line: u32) {
+    let p = st(h).collab.sessions[0].path.clone();
+    st(h).commands.push(Command::OpenPath {
+        path: p,
+        new_tab: false,
+        line: Some(line),
+    });
+}
+
+fn sees_line(g: &mut H, line: f32) -> bool {
+    let (a, b) = shown_lines(g);
+    a <= line && line + 1.0 <= b
+}
+
+#[test]
+fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
+    let (fh, fg) = (Fx::new(), Fx::new());
+    let (mut h, mut g) = long_share(&fh, &fg);
+    let (sid, pid) = {
+        let s = &st(&mut g).collab.sessions[0];
+        (s.id, s.peers[0].id)
+    };
+    st(&mut g).commands.push(Command::Collab(Op::Follow(sid, pid)));
+    host_goes_to(&mut h, 500);
+    until(&mut h, &mut g, "the guest shows the host's caret line", |_, g| {
+        sees_line(g, 500.0)
+    });
+    shot(&mut g, "collab_follow_editor");
+
+    assert!(st(&mut g).collab.follow.is_some(), "still following");
+
+    st(&mut g).commands.push(Command::SetViewMode(
+        iron_sheets_core::config::ViewMode::Preview,
+    ));
+    settle(&mut g);
+    host_goes_to(&mut h, 40);
+    until(&mut h, &mut g, "the guest's preview shows the host's caret line", |_, g| {
+        sees_line(g, 40.0)
+    });
+    shot(&mut g, "collab_follow_preview");
+    assert!(st(&mut g).collab.follow.is_some(), "still following");
+
+    st(&mut g).commands.push(Command::SetViewMode(
+        iron_sheets_core::config::ViewMode::Source,
+    ));
+    settle(&mut g);
+    assert!(st(&mut g).collab.follow.is_some(), "a view switch is not a scroll of yours");
+    let track = egui::pos2(1073.0, 690.0);
+    g.event(egui::Event::PointerMoved(track));
+    g.step();
+    for pressed in [true, false] {
+        g.event(egui::Event::PointerButton {
+            pos: track,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        g.step();
+    }
+    settle(&mut g);
+    assert!(st(&mut g).collab.follow.is_none(), "a click on the scroll bar track stops following");
+    assert!(!sees_line(&mut g, 40.0), "and its jump stays");
+    st(&mut g).commands.push(Command::Collab(Op::Follow(sid, pid)));
+    until(&mut h, &mut g, "following again", |_, g| sees_line(g, 40.0));
+    assert!(st(&mut g).collab.follow.is_some());
+    g.event(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
+    g.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -400.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    settle(&mut g);
+    assert!(st(&mut g).collab.follow.is_none(), "your own scroll stops following");
+
+    st(&mut g).tabs.active_tab_mut().expect("tab").editor_scroll.force = Some(1.0e6);
+    settle(&mut g);
+    assert!(!sees_line(&mut g, 40.0), "the host's caret is above the view");
+    let strip = egui::Rect::from_min_max(egui::pos2(1066.0, 45.0), egui::pos2(1100.0, 720.0));
+    assert!(!has_color_in(&mut g, HANA, strip), "no scroll bar marks by default");
+    st(&mut g).config.collab_scrollbar_marks = true;
+    settle(&mut g);
+    shot(&mut g, "collab_peer_edge_and_marks");
+    assert!(has_color_in(&mut g, HANA, strip), "Hana's caret marked on the scroll bar");
+    let caret = st(&mut g).tabs.active_tab().expect("tab").sel.clone();
+    g.get_by_label("Show Hana's caret").click();
+    settle(&mut g);
+    assert!(sees_line(&mut g, 40.0), "the chip shows Hana's caret");
+    assert_eq!(
+        st(&mut g).tabs.active_tab().expect("tab").sel,
+        caret,
+        "the chip only scrolls, your caret stays"
+    );
+    assert!(g.query_by_label("Show Hana's caret").is_none(), "no chip while it is in view");
+    st(&mut g).commands.push(Command::Collab(Op::OpenPanel));
+    settle(&mut g);
+    g.get_by_label("Show Hana's caret").click();
+    settle(&mut g);
+    let gs = st(&mut g);
+    let t = gs.tabs.active_tab().expect("tab");
+    let (head, path) = (t.sel.primary().head, t.path.clone());
+    let line = gs.docs.get_mut(&path).expect("doc").line_index().line_of(head);
+    assert_eq!(line, 40, "the colour dot in the panel goes to Hana's caret");
+
+    h.state_mut().app().on_quit();
+    until(&mut h, &mut g, "the host quitting", |_, g| conn(g) == Some(Conn::Ended));
+    assert!(
+        g.query_by_label("Always do this").is_some(),
+        "asked what to do with the copy, as when the host stops sharing"
+    );
+}
+
+const HANA: [u8; 3] = [0xff, 0x00, 0xaa];

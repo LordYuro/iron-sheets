@@ -509,6 +509,7 @@ pub struct AppConfig {
     pub collab_seed: u64,
     pub collab_on_end: String,
     pub collab_preview_carets: bool,
+    pub collab_scrollbar_marks: bool,
     pub language: String,
     pub module_plugins: bool,
     pub plugins: BTreeMap<String, PluginGrant>,
@@ -736,6 +737,7 @@ impl Default for AppConfig {
             collab_seed: 0,
             collab_on_end: String::new(),
             collab_preview_carets: true,
+            collab_scrollbar_marks: false,
             language: String::new(),
             module_plugins: true,
             plugins: BTreeMap::new(),
@@ -996,7 +998,7 @@ mod tests {
             ),
             ("Ann", "", true)
         );
-        assert!(c.collab_on_end.is_empty() && c.collab_preview_carets);
+        assert!(c.collab_on_end.is_empty() && c.collab_preview_carets && !c.collab_scrollbar_marks);
         let (c, _) = AppConfig::from_json(
             br##"{"collab_color": "#ff8000", "collab_caret_anim": false}"##,
             "t",

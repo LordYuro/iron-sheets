@@ -934,6 +934,11 @@ impl App {
             st.config.window = Some(g);
         }
         st.save_config_now();
+        #[cfg(feature = "collab")]
+        iron_sheets_app_core::collab::session::shutdown(
+            st,
+            iron_sheets_app_core::collab::session::EXIT_BUDGET,
+        );
     }
 }
 

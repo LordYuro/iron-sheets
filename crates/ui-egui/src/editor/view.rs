@@ -1768,7 +1768,7 @@ pub(super) fn show_tab(
     );
     #[cfg(not(feature = "collab"))]
     let (peers, notes) = (Vec::new(), Vec::new());
-    let (mut p, content_h, inner) = pane(
+    let (mut p, content_h, inner, area) = pane(
         ui,
         &env,
         doc,
@@ -1861,6 +1861,7 @@ pub(super) fn show_tab(
     tab.editor_scroll = scroll;
     let pointer_sel = p.new_sel.is_some();
     take_pointer_sel(ui, doc, tab, p.new_sel.take());
+    tab.editor_scroll.touched |= typed.moved || typed.edited() || pointer_sel;
     let caret_moved = pending.is_some()
         || typed.moved
         || typed.edited()
@@ -1880,6 +1881,13 @@ pub(super) fn show_tab(
         p.autoscroll,
         inner,
     );
+    #[cfg(feature = "collab")]
+    if nested.is_none() && !peers.is_empty() {
+        let marks = state.config.collab_scrollbar_marks;
+        peer_edges(ui, &doc.text, entry, &peers, &mut tab.editor_scroll, area, marks);
+    }
+    #[cfg(not(feature = "collab"))]
+    let _ = area;
     let cursor_rect = paint_carets(
         ui,
         &env,
@@ -3099,6 +3107,79 @@ fn peers<'a>(
         .collect()
 }
 
+#[cfg(feature = "collab")]
+fn peer_edges(
+    ui: &mut Ui,
+    text: &str,
+    entry: &Cached,
+    peers: &[RemoteCaret<'_>],
+    s: &mut PaneScroll,
+    area: Rect,
+    marks: bool,
+) {
+    use egui::{pos2, vec2};
+    let canvas = Canvas {
+        live: entry.live.as_ref(),
+        lines: &entry.lines,
+        text,
+        origin: Pos2::ZERO,
+    };
+    let painter = ui.painter_at(area);
+    let mut x = [area.right() - 14.0; 2];
+    for p in peers {
+        let Some(r) = canvas.caret_rect_at(p.sel.head, false) else {
+            continue;
+        };
+        if marks && s.content_h > 0.0 {
+            let y = area.top() + r.center().y / s.content_h * area.height();
+            let mark = Rect::from_center_size(pos2(area.right() - 4.0, y), vec2(7.0, 3.0));
+            painter.rect_filled(mark, 1.0, p.color);
+        }
+        let up = r.bottom() < s.offset;
+        if !up && r.top() <= s.offset + s.viewport_h {
+            continue;
+        }
+        let ink = if p.color.r() as u32 * 299 + p.color.g() as u32 * 587 + p.color.b() as u32 * 114
+            > 150_000
+        {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        };
+        let font = egui::FontId::proportional(12.0);
+        let g = painter.layout_no_wrap(p.name.to_string(), font, ink);
+        let size = vec2(g.size().x + 22.0, g.size().y + 4.0);
+        let side = usize::from(!up);
+        let y = if up {
+            area.top() + 4.0
+        } else {
+            area.bottom() - 4.0 - size.y
+        };
+        let chip = Rect::from_min_size(pos2(x[side] - size.x, y), size);
+        x[side] = chip.left() - 4.0;
+        let tip = fill(tr("Show {name}'s caret"), &[("name", p.name)]);
+        let resp = ui
+            .interact(chip, ui.scope_id().with(("peer_edge", p.id)), Sense::click())
+            .on_hover_text(tip.clone())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tip.clone()));
+        painter.rect_filled(chip, 4.0, p.color);
+        let (c, h) = (pos2(chip.left() + 9.0, chip.center().y), 4.0);
+        let tri = if up {
+            vec![pos2(c.x - h, c.y + h / 2.0), pos2(c.x + h, c.y + h / 2.0), pos2(c.x, c.y - h)]
+        } else {
+            vec![pos2(c.x - h, c.y - h / 2.0), pos2(c.x + h, c.y - h / 2.0), pos2(c.x, c.y + h)]
+        };
+        painter.add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
+        painter.galley(pos2(chip.left() + 17.0, chip.top() + 2.0), g, ink);
+        if resp.clicked() {
+            s.force = Some((r.center().y - s.viewport_h / 2.0).clamp(0.0, s.max_offset()));
+            s.touched = true;
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pane(
     ui: &mut Ui,
@@ -3112,7 +3193,7 @@ fn pane(
     tab: &Tab,
     scroll: &mut PaneScroll,
     peers: (&[RemoteCaret<'_>], &[CommentMark]),
-) -> (Painted, f32, (f32, f32)) {
+) -> (Painted, f32, (f32, f32), Rect) {
     let base_h = if entry.lines.len() == 0 {
         env.style.line_height.max(1.0)
     } else {
@@ -3169,7 +3250,7 @@ fn pane(
     if let Some(l) = entry.live.as_mut() {
         l.waiting = p.live_waiting;
     }
-    (p, content_h, (inner_rect.width(), x_offset))
+    (p, content_h, (inner_rect.width(), x_offset), inner_rect)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3507,8 +3588,9 @@ fn report_scroll(
     (inner_w, x_offset): (f32, f32),
 ) {
     if s.force.is_none() {
-        s.user_scrolled |= std::mem::take(&mut entry.view.self_scrolled);
-        s.touched |= s.user_scrolled;
+        let own = std::mem::take(&mut entry.view.self_scrolled);
+        s.user_scrolled |= own;
+        s.touched |= own;
     }
     if let Some(d) = autoscroll {
         s.force = Some((s.offset + d).clamp(0.0, s.max_offset()));

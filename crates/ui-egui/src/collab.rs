@@ -289,7 +289,25 @@ fn line_of(st: &AppState, path: &Path, at: usize) -> Option<usize> {
 fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut Vec<Command>) {
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        dot(ui, p.color);
+        let item = p.item.and_then(|i| s.items.iter().find(|it| it.id == i));
+        let line = item.and_then(|it| p.sel.and_then(|(_, h)| line_of(st, &it.path, h)));
+        let go = item.map(|it| Command::OpenPath {
+            path: it.path.clone(),
+            new_tab: false,
+            line: line.and_then(|l| u32::try_from(l).ok()),
+        });
+        let tip = fill(tr("Show {name}'s caret"), &[("name", &p.name)]);
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::click());
+        ui.painter().circle_filled(rect.center(), 5.0, color32(p.color));
+        if go.is_some() {
+            let r = r
+                .on_hover_text(&tip)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            if r.clicked() {
+                out.extend(go.clone());
+            }
+        }
         ui.label(&p.name);
         let following = st
             .collab
@@ -314,28 +332,18 @@ fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut V
         {
             out.push(Command::Collab(Op::Follow(s.id, p.id)));
         }
-        let item = p.item.and_then(|i| s.items.iter().find(|it| it.id == i));
         match item {
             Some(it) => {
-                let mut where_ = it.rel.clone();
-                let line = p.sel.and_then(|(_, h)| line_of(st, &it.path, h));
-                if let Some(l) = line {
-                    where_ = fill(
+                let where_ = match line {
+                    Some(l) => fill(
                         tr("{file}, line {line}"),
                         &[("file", &it.rel), ("line", &(l + 1).to_string())],
-                    );
-                }
+                    ),
+                    None => it.rel.clone(),
+                };
                 ui.weak(where_);
-                if ui
-                    .small_button(tr("Go to"))
-                    .on_hover_text(fill(tr("Show {name}'s caret"), &[("name", &p.name)]))
-                    .clicked()
-                {
-                    out.push(Command::OpenPath {
-                        path: it.path.clone(),
-                        new_tab: false,
-                        line: line.and_then(|l| u32::try_from(l).ok()),
-                    });
+                if ui.small_button(tr("Go to")).on_hover_text(&tip).clicked() {
+                    out.extend(go);
                 }
             }
             None => {

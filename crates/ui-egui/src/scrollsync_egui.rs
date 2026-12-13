@@ -45,8 +45,11 @@ pub fn scroll_pane_viewport<R>(
         shown = vp.min.y;
         add_contents(ui)
     });
+    let bar = ui.ctx().read_response(out.id.with(1usize));
     let input = (wheel != egui::Vec2::ZERO && ui.input(|i| i.smooth_scroll_delta) != wheel)
-        || ui.ctx().is_being_dragged(out.id.with(1usize));
+        || ui.ctx().is_being_dragged(out.id.with(1usize))
+        || bar.is_some_and(|r| r.is_pointer_button_down_on())
+        || ui.ctx().is_being_dragged(out.id.with("area"));
     let off = out.state.clamped_offset().y;
     let (viewport_h, content_h) = (out.inner_rect.height(), out.content_size.y);
     let max = (content_h - viewport_h).max(0.0);
@@ -57,7 +60,7 @@ pub fn scroll_pane_viewport<R>(
     let shown_moved = forced.is_none() && !shown_clamped && (shown - scroll.shown).abs() > 0.01;
     scroll.user_scrolled =
         shown_moved || (forced.is_none() || input) && !clamped && (off - expected).abs() > 0.01;
-    scroll.touched |= scroll.user_scrolled;
+    scroll.touched |= input;
     scroll.clamped = clamped && !input;
     scroll.shown = shown;
     scroll.last_offset = off;

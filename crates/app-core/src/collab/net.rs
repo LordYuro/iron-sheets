@@ -5,7 +5,7 @@ use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub enum NetEvent {
     Listening(Vec<u8>),
@@ -78,6 +78,7 @@ pub trait Link: Send {
 pub trait Transport: Send + Sync {
     fn listen(&self, key: [u8; 32], auth: wire::Auth, events: Events) -> Box<dyn Link>;
     fn dial(&self, addr: &[u8], hello: Option<wire::Auth>, events: Events) -> Box<dyn Link>;
+    fn shutdown(&self, _budget: std::time::Duration) {}
 }
 
 type Peers<S> = Arc<Mutex<HashMap<u64, S>>>;
@@ -260,11 +261,36 @@ impl Transport for Memory {
 pub struct Iroh {
     rt: tokio::runtime::Runtime,
     local_only: bool,
+    exit: tokio::sync::watch::Sender<bool>,
+    live: Arc<AtomicUsize>,
+}
+
+struct Live(Arc<AtomicUsize>);
+
+impl Live {
+    fn new(n: &Arc<AtomicUsize>) -> Live {
+        n.fetch_add(1, Ordering::SeqCst);
+        Live(n.clone())
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone)]
+struct Close {
+    ending: Arc<AtomicBool>,
+    exit: tokio::sync::watch::Receiver<bool>,
 }
 
 const ALPN: &[u8] = b"iron-sheets/collab/1";
 const NET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const EXIT_FLUSH: std::time::Duration = std::time::Duration::from_millis(100);
+const ENDED: &[u8] = b"ended";
 
 fn ended(e: &dyn std::fmt::Display) -> String {
     fill(
@@ -287,7 +313,12 @@ impl Iroh {
             .thread_name("collab-net")
             .enable_all()
             .build()?;
-        Ok(Iroh { rt, local_only })
+        Ok(Iroh {
+            rt,
+            local_only,
+            exit: tokio::sync::watch::channel(false).0,
+            live: Arc::default(),
+        })
     }
 
     async fn endpoint(local_only: bool, key: Option<[u8; 32]>) -> Result<iroh::Endpoint, String> {
@@ -340,25 +371,31 @@ impl Link for IrohLink {
     }
 }
 
-async fn read_frames(mut recv: iroh::endpoint::RecvStream, peer: u64, events: &Events) -> String {
+async fn read_frames(
+    mut recv: iroh::endpoint::RecvStream,
+    peer: u64,
+    events: &Events,
+) -> (String, bool) {
     let mut inbound = Inbound::new(peer, events.clone());
     loop {
         let mut head = [0; 4];
         if let Err(e) = recv.read_exact(&mut head).await {
-            return ended(&e);
+            let clean = matches!(e, iroh::endpoint::ReadExactError::FinishedEarly(0));
+            return (ended(&e), clean);
         }
         let n = match wire::frame_len(head) {
             Ok(n) => n,
-            Err(e) => return e,
+            Err(e) => return (e, false),
         };
         let mut body = vec![0; n];
         if let Err(e) = recv.read_exact(&mut body).await {
-            return ended(&e);
+            return (ended(&e), false);
         }
         match wire::decode(&body) {
             Ok(i) => inbound.push(i),
             Err(e) => {
-                return fill(tr("bad data from the peer: {error}"), &[("error", &e)]);
+                let why = fill(tr("bad data from the peer: {error}"), &[("error", &e)]);
+                return (why, false);
             }
         }
     }
@@ -414,6 +451,7 @@ async fn run_conn(
     peer: u64,
     peers: QuicPeers,
     events: Events,
+    close: Close,
 ) {
     let (mut send, recv) = streams;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -429,13 +467,33 @@ async fn run_conn(
             queued.fetch_sub(b.len(), Ordering::Relaxed);
         }
         let _ = send.finish();
-        let _ = tokio::time::timeout(FLUSH_TIMEOUT, send.stopped()).await;
-        c.close(0u32.into(), b"bye");
+        let Close { ending, mut exit } = close;
+        let _ = tokio::time::timeout(FLUSH_TIMEOUT, async {
+            tokio::select! {
+                _ = send.stopped() => {}
+                _ = async {
+                    let _ = exit.wait_for(|e| *e).await;
+                    tokio::time::sleep(EXIT_FLUSH).await;
+                } => {}
+            }
+        })
+        .await;
+        let ended = ending.load(Ordering::SeqCst);
+        c.close(0u32.into(), if ended { ENDED } else { b"bye" });
     });
-    let why = read_frames(recv, peer, &events).await;
+    let (why, clean) = read_frames(recv, peer, &events).await;
+    let closed = if clean {
+        tokio::time::timeout(FLUSH_TIMEOUT, conn.closed()).await.ok()
+    } else {
+        conn.close_reason()
+    };
     peers.lock().remove(&peer);
     writer.abort();
     conn.close(0u32.into(), b"bye");
+    if matches!(closed, Some(iroh::endpoint::ConnectionError::ApplicationClosed(c)) if &c.reason[..] == ENDED)
+    {
+        events.send(NetEvent::Frame(peer, Incoming::Ended(None)));
+    }
     events.send(NetEvent::Closed(peer, why));
 }
 
@@ -444,7 +502,13 @@ impl Transport for Iroh {
         let peers: QuicPeers = Arc::default();
         let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
         let (p, local_only) = (peers.clone(), self.local_only);
+        let live = Live::new(&self.live);
+        let close = Close {
+            ending: Arc::default(),
+            exit: self.exit.subscribe(),
+        };
         self.rt.spawn(async move {
+            let _live = live;
             let start = async move {
                 let admit = tokio::task::spawn_blocking(move || auth.admit())
                     .await
@@ -481,7 +545,10 @@ impl Transport for Iroh {
                 while conns.try_join_next().is_some() {}
                 let incoming = tokio::select! {
                     i = ep.accept() => i,
-                    _ = &mut stopped => None,
+                    _ = &mut stopped => {
+                        close.ending.store(true, Ordering::SeqCst);
+                        None
+                    }
                 };
                 let Some(incoming) = incoming else { break };
                 if pending.fetch_add(1, Ordering::Relaxed) >= MAX_PENDING {
@@ -490,8 +557,14 @@ impl Transport for Iroh {
                     continue;
                 }
                 next += 1;
-                let (peer, p, ev, pending, tries) =
-                    (next, p.clone(), events.clone(), pending.clone(), tries.clone());
+                let (peer, p, ev, pending, tries, close) = (
+                    next,
+                    p.clone(),
+                    events.clone(),
+                    pending.clone(),
+                    tries.clone(),
+                    close.clone(),
+                );
                 conns.spawn(async move {
                     let admitted = match tokio::time::timeout(HELLO_TIMEOUT, incoming).await {
                         Ok(Ok(conn)) => admit_conn(&conn, &admit, &tries).await.map(|s| (conn, s)),
@@ -499,7 +572,7 @@ impl Transport for Iroh {
                     };
                     pending.fetch_sub(1, Ordering::Relaxed);
                     if let Some((conn, streams)) = admitted {
-                        run_conn(conn, streams, peer, p, ev).await;
+                        run_conn(conn, streams, peer, p, ev, close).await;
                     }
                 });
             }
@@ -516,7 +589,13 @@ impl Transport for Iroh {
         let (p, local_only) = (peers.clone(), self.local_only);
         let addr: Result<iroh::EndpointAddr, String> = postcard::from_bytes(addr)
             .map_err(|_| tr("the ticket's address is damaged").to_string());
+        let live = Live::new(&self.live);
+        let close = Close {
+            ending: Arc::default(),
+            exit: self.exit.subscribe(),
+        };
         self.rt.spawn(async move {
+            let _live = live;
             let run = async move {
                 let addr = addr?;
                 let admit = match hello {
@@ -557,12 +636,20 @@ impl Transport for Iroh {
                 _ = &mut stopped => return,
             };
             tokio::select! {
-                _ = run_conn(conn, streams, 0, p, events) => {}
+                _ = run_conn(conn, streams, 0, p, events, close) => {}
                 _ = stopped => {}
             }
             ep.close().await;
         });
         Box::new(IrohLink { peers, _stop: stop })
+    }
+
+    fn shutdown(&self, budget: std::time::Duration) {
+        self.exit.send_replace(true);
+        let end = std::time::Instant::now() + budget;
+        while self.live.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }
 
@@ -643,5 +730,41 @@ mod tests {
             .collect();
         assert_eq!(names, ["p199", "p500"]);
         assert_eq!(wakes.0.load(Ordering::Relaxed), 5);
+    }
+
+    fn next_event(rx: &crossbeam_channel::Receiver<NetEvent>) -> NetEvent {
+        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(e) => e,
+            Err(e) => panic!("no event: {e}"),
+        }
+    }
+
+    #[test]
+    fn a_share_ended_without_its_frame_still_ends_the_share_for_the_guest() {
+        let net = Iroh::new(true).expect("runtime");
+        let auth = wire::Auth {
+            note: [1; 16],
+            token: [2; 16],
+            password: None,
+        };
+        let events = |tx| Events {
+            tx,
+            waker: Arc::new(crate::test_support::NoopWaker),
+        };
+        let (htx, hrx) = crossbeam_channel::unbounded();
+        let host = net.listen([3; 32], auth.clone(), events(htx));
+        let NetEvent::Listening(addr) = next_event(&hrx) else {
+            panic!("not listening");
+        };
+        let (gtx, grx) = crossbeam_channel::unbounded();
+        let _guest = net.dial(&addr, Some(auth), events(gtx));
+        assert!(matches!(next_event(&grx), NetEvent::Connected(0)));
+        assert!(matches!(next_event(&hrx), NetEvent::Connected(_)));
+        drop(host);
+        assert!(
+            matches!(next_event(&grx), NetEvent::Frame(0, Incoming::Ended(None))),
+            "the close reason says the share ended"
+        );
+        assert!(matches!(next_event(&grx), NetEvent::Closed(0, _)));
     }
 }

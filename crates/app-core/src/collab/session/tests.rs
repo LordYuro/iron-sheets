@@ -1224,10 +1224,23 @@ fn following_a_peer_opens_their_note_scrolls_with_them_and_stops_when_you_scroll
     );
     let i = g.tabs.push_tab(gp, iron_sheets_core::config::ViewMode::Source, true);
     g.tabs.active = Some(i);
-    g.tabs.tabs[i].editor_scroll.map = scroll_map();
+    let pane = &mut g.tabs.tabs[i].editor_scroll;
+    (pane.map, pane.viewport_h, pane.content_h) = (scroll_map(), 400.0, 2400.0);
     poll(&mut g);
     assert_eq!(g.tabs.tabs[i].editor_scroll.force, Some(200.0), "scrolled to line 10");
-    g.tabs.tabs[i].editor_scroll.force = None;
+    let pane = &mut g.tabs.tabs[i].editor_scroll;
+    (pane.shown, pane.force) = (200.0, None);
+    poll(&mut g);
+    assert_eq!(g.tabs.tabs[i].editor_scroll.force, None, "on target: nothing to do");
+    g.tabs.tabs[i].editor_scroll.shown = 0.0;
+    poll(&mut g);
+    assert_eq!(
+        g.tabs.tabs[i].editor_scroll.force,
+        Some(200.0),
+        "a layout change that moved the view is undone"
+    );
+    let pane = &mut g.tabs.tabs[i].editor_scroll;
+    (pane.shown, pane.force) = (200.0, None);
     h.tabs.active_tab_mut().expect("tab").editor_scroll.shown = 1000.0;
     assert!(pump(&mut h, &mut g, 10, |_, g| g.tabs.tabs[i].editor_scroll.force == Some(1000.0)));
     assert!(g.collab.follow.is_some());
@@ -1242,6 +1255,41 @@ fn following_a_peer_opens_their_note_scrolls_with_them_and_stops_when_you_scroll
     let hid = h.collab.sessions[0].id;
     run(&mut h, Op::Stop(hid));
     assert!(pump(&mut h, &mut g, 10, |_, g| g.collab.follow.is_none()));
+}
+
+fn pane(shown: f32) -> crate::scrollsync::PaneScroll {
+    crate::scrollsync::PaneScroll {
+        map: scroll_map(),
+        viewport_h: 400.0,
+        content_h: 2000.0,
+        shown,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn following_shows_the_peers_top_line_and_keeps_their_caret_in_view() {
+    assert_eq!(follow_offset(&pane(0.0), Some(10), None), Some(200.0));
+    assert_eq!(
+        follow_offset(&pane(0.0), Some(10), Some(15)),
+        Some(200.0),
+        "a caret already in view does not move it"
+    );
+    let y = follow_offset(&pane(0.0), Some(10), Some(60)).expect("laid out");
+    assert!(y <= 1200.0 && 1220.0 <= y + 400.0, "the caret line is shown: {y}");
+    let y = follow_offset(&pane(0.0), Some(10), Some(2)).expect("laid out");
+    assert!(y <= 40.0 && 60.0 <= y + 400.0, "above the view too: {y}");
+    assert_eq!(
+        follow_offset(&pane(300.0), None, Some(20)),
+        Some(300.0),
+        "no top line: stays while the caret is visible"
+    );
+    assert_eq!(follow_offset(&pane(0.0), Some(99), None), Some(1600.0), "clamped to the end");
+    let mut empty = pane(0.0);
+    empty.map = Default::default();
+    assert_eq!(follow_offset(&empty, Some(10), None), None, "not laid out yet");
+    assert_eq!(shown_panes(iron_sheets_core::config::ViewMode::Preview), [false, true]);
+    assert_eq!(shown_panes(iron_sheets_core::config::ViewMode::Live), [true, false]);
 }
 
 #[test]
@@ -1770,5 +1818,43 @@ fn comment_lines_at_the_end_of_a_5_mb_note_timing() {
     assert_eq!(after, before + MAX_COMMENTS);
     println!(
         "100 comments at the end of a 5 MB note, line numbers per frame: prefix scan (before) {scan:?}, stored line (after) {read:?}; once per edit: map + line index {placed:?}"
+    );
+}
+
+fn host_quits(net_h: Arc<dyn Transport>, net_g: Arc<dyn Transport>) {
+    let ((_hd, mut h), (_gd, mut g), _hp, ticket) = host_and_guest(net_h);
+    g.collab.transport = Some(net_g);
+    run(&mut g, Op::Join(ticket));
+    let copy = g.collab.sessions[0].path.clone();
+    assert!(pump(&mut h, &mut g, 20, |_, g| conn(g) == Conn::Connected
+        && text(g, &copy).starts_with("# Plan")));
+    let t0 = Instant::now();
+    shutdown(&mut h, EXIT_BUDGET);
+    let took = t0.elapsed();
+    assert!(took < EXIT_BUDGET + Duration::from_millis(100), "exit waited {took:?}");
+    assert!(h.collab.sessions.is_empty());
+    drop(h);
+    let t0 = Instant::now();
+    let end = t0 + Duration::from_secs(10);
+    while conn(&g) != Conn::Ended && Instant::now() < end {
+        poll(&mut g);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(conn(&g), Conn::Ended, "the same as Stop sharing, not a lost connection");
+    assert!(said(&g).contains("the host stopped sharing"), "{}", said(&g));
+    println!("host quit: exit took {took:?}, the guest knew after {:?}", t0.elapsed());
+}
+
+#[test]
+fn a_host_quitting_the_app_ends_the_share_for_guests() {
+    let net: Arc<dyn Transport> = Arc::new(Memory::default());
+    host_quits(net.clone(), net);
+}
+
+#[test]
+fn a_host_quitting_over_iroh_ends_the_share_within_the_exit_budget() {
+    host_quits(
+        Arc::new(Iroh::new(true).expect("runtime")),
+        Arc::new(Iroh::new(true).expect("runtime")),
     );
 }
