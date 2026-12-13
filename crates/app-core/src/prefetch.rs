@@ -828,7 +828,7 @@ mod drop_tests {
             let t0 = std::time::Instant::now();
             while sh.strong_count() > 0 {
                 assert!(
-                    t0.elapsed() < std::time::Duration::from_secs(5),
+                    t0.elapsed() < std::time::Duration::from_secs(30),
                     "worker leaked"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(1));

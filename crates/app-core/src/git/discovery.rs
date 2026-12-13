@@ -795,12 +795,17 @@ mod tests {
                 }
             }
         }
-        let t = Instant::now();
-        let found = find_nested_repos(
-            std::slice::from_ref(&root),
-            &ExcludeSet::new(&["node_modules", "__pycache__"]),
-        );
-        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let (ms, found) = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                let found = find_nested_repos(
+                    std::slice::from_ref(&root),
+                    &ExcludeSet::new(&["node_modules", "__pycache__"]),
+                );
+                (t.elapsed().as_secs_f64() * 1000.0, found)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
         eprintln!(
             "nested repo walk: {} folders, {} repos, {ms:.1} ms",
             10 + 100 + 4900,

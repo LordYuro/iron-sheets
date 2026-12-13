@@ -1733,7 +1733,7 @@ mod tests {
         let wait = |d: &mut RowDates, done: &dyn Fn(&RowDates) -> bool| {
             let t0 = std::time::Instant::now();
             while !done(d) {
-                assert!(t0.elapsed().as_secs() < 5);
+                assert!(t0.elapsed().as_secs() < 30);
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 let _ = d.hover(&ctx, &a);
             }

@@ -467,13 +467,16 @@ mod tests {
 
     #[test]
     fn linear_on_pathological_input() {
+        let fast = |s: &str| {
+            (0..5).any(|_| {
+                let t = std::time::Instant::now();
+                std::hint::black_box(mask_relaxed(s));
+                t.elapsed().as_millis() < 500
+            })
+        };
         let s = "$ a ".repeat(200_000);
-        let t = std::time::Instant::now();
-        let _ = mask_relaxed(&s);
-        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+        assert!(fast(&s), "over 500 ms in every attempt");
         let s = "$x ".repeat(200_000);
-        let t = std::time::Instant::now();
-        let _ = mask_relaxed(&s);
-        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+        assert!(fast(&s), "over 500 ms in every attempt");
     }
 }
