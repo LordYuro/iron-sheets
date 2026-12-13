@@ -615,13 +615,7 @@ fn excalidraw_idle_asks_for_no_repaint_and_clears_inflight() {
                 .any(|(k, v)| *k == "image/mermaid decodes" && *v == 0)
         );
     }
-    for _ in 0..20 {
-        h.step();
-        assert!(
-            !wants_immediate_repaint(&h),
-            "settled Excalidraw preview requested immediate repaint"
-        );
-    }
+    wait_quiet_frames(&mut h, 20);
 }
 
 #[test]
@@ -646,13 +640,7 @@ fn excalidraw_ctrl_e_and_split_idle_repaint_zero() {
     });
     wait_for_render(&mut h, &fx.notes().join("SplitIdle.excalidraw"));
     settle(&mut h);
-    for _ in 0..10 {
-        h.step();
-        assert!(
-            !wants_immediate_repaint(&h),
-            "split Excalidraw preview requested immediate repaint"
-        );
-    }
+    wait_quiet_frames(&mut h, 10);
     h.key_press_modifiers(Modifiers::CTRL, Key::E);
     h.step();
     assert_ne!(

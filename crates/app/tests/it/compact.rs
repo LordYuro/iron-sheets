@@ -156,7 +156,7 @@ fn tab_strip_toolbar_is_one_row_of_named_icon_buttons() {
     let names = ["New tab", "Source", "Split", "Preview", "Sync"];
     for size in [vec2(1100.0, 720.0), vec2(900.0, 600.0)] {
         h.set_size(size);
-        settle(&mut h);
+        wait_background_idle(&mut h);
         let window = Rect::from_min_size(egui::Pos2::ZERO, size);
         one_line_inside(&h, &names, window, "tab bar");
         for name in names {
@@ -368,7 +368,7 @@ fn excalidraw_toolbar_is_one_row_of_icons() {
     let names = ["Fit", "100%", "Zoom out", "+", "Source", "Edit externally"];
     for size in [vec2(1100.0, 720.0), vec2(900.0, 600.0)] {
         h.set_size(size);
-        settle(&mut h);
+        wait_background_idle(&mut h);
         let top = control(&h, "New tab").rect().bottom();
         let bar = Rect::from_min_max(egui::pos2(270.0, top), egui::pos2(size.x, size.y));
         one_line_inside(&h, &names, bar, "Excalidraw toolbar");

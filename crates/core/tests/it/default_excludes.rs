@@ -96,7 +96,7 @@ fn watcher_ignores_default_junk() {
     std::fs::write(root.join("a/b/node_modules/pkg/new.md"), "x").unwrap();
     std::fs::write(root.join("a/b/keep/new.md"), "x").unwrap();
     let mut seen = Vec::new();
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end
         && !seen
             .iter()

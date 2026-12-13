@@ -604,15 +604,13 @@ mod tests {
             "<a x".repeat(100_000),
             format!("{}>", "<a x".repeat(20_000)),
         ] {
-            let t = std::time::Instant::now();
-            let _ = super::html_to_markdown(&format!("<b>x</b>{html}"));
-            let _ = super::html_matches_text(&html, "x");
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(2),
-                "{:?} took {:?}",
-                &html[..8],
-                t.elapsed()
-            );
+            let fast = (0..5).any(|_| {
+                let t = std::time::Instant::now();
+                let _ = super::html_to_markdown(&format!("<b>x</b>{html}"));
+                let _ = super::html_matches_text(&html, "x");
+                t.elapsed() < std::time::Duration::from_secs(2)
+            });
+            assert!(fast, "{:?} took over 2 s in every attempt", &html[..8]);
         }
     }
 

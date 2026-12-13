@@ -21,7 +21,7 @@ fn ready(fx: &Fx, f: impl FnOnce(&mut iron_sheets_core::config::AppConfig)) -> H
     f(&mut o.config);
     let mut h = harness(o);
     h.set_size(vec2(1000.0, 640.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     h
 }
 

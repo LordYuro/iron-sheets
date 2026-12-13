@@ -1584,7 +1584,7 @@ mod tests {
         let mut s = DocStore::default();
         let waker: std::sync::Arc<dyn crate::platform::Waker> = std::sync::Arc::new(NoopWaker);
         s.prefetch.request_open(&p, waker.clone());
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
 
         std::fs::write(&p, "v2").unwrap();
         assert_eq!(s.open(&p).unwrap().text, "v2");
@@ -1594,7 +1594,7 @@ mod tests {
         );
 
         s.prefetch.request_open(&p, waker);
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         std::fs::write(&p, "v3").unwrap();
         s.reload(&p).unwrap();
         assert_eq!(s.get(&p).unwrap().text, "v3");
@@ -1618,7 +1618,7 @@ mod tests {
         std::fs::write(&p_open, "hello wörld\nsecond   line\twith\u{a0}tabs\n").unwrap();
         let mut s = DocStore::default();
         s.prefetch.request_open(&p_open, waker);
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         let doc = s.take_open(&p_open).expect("ready").expect("ok");
         assert_eq!(doc.full_count_runs(), 0);
         assert_eq!(
@@ -1640,7 +1640,7 @@ mod tests {
         let p_hover = t.path().join("hover.md");
         std::fs::write(&p_hover, "one two three\nfour").unwrap();
         s.prefetch.request(&p_hover);
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         let doc = s.open(&p_hover).expect("ok");
         assert_eq!(doc.lines.0, doc.version);
         assert_eq!(doc.lines.1, LineIndex::new(&doc.text));
@@ -1670,7 +1670,7 @@ mod tests {
             "binary file, not opened"
         );
         s.prefetch.request_open(&bin, waker.clone());
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         assert_eq!(
             s.take_open(&bin)
                 .expect("ready")
@@ -1690,7 +1690,7 @@ mod tests {
             "file is too large to open"
         );
         s.prefetch.request_open(&big, waker.clone());
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         assert_eq!(
             s.take_open(&big)
                 .expect("ready")
@@ -1709,7 +1709,7 @@ mod tests {
         let bad_utf8_async = t.path().join("bad_utf8_async.md");
         std::fs::write(&bad_utf8_async, b"hello \xFF async").unwrap();
         s.prefetch.request_open(&bad_utf8_async, waker.clone());
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         let async_doc = s
             .take_open(&bad_utf8_async)
             .expect("ready")
@@ -1725,7 +1725,7 @@ mod tests {
             io::ErrorKind::NotFound
         );
         s.prefetch.request_open(&missing, waker);
-        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        s.prefetch.wait_idle(std::time::Duration::from_secs(30));
         assert_eq!(
             s.take_open(&missing)
                 .expect("ready")

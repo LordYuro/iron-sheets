@@ -127,7 +127,7 @@ fn write(fx: &Fx, name: &str, text: &str) {
 
 fn step_until(h: &mut H, mods: egui::Modifiers, what: &str, cond: impl Fn(&mut H) -> bool) {
     h.event(Event::ModifiersChanged(mods));
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         if cond(h) {
             return;

@@ -1,5 +1,6 @@
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 pub type Missing = Arc<Mutex<Vec<&'static str>>>;
 
@@ -10,7 +11,10 @@ mod lazy {
     use parking_lot::Mutex;
     use std::sync::{
         Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, Release},
+        },
     };
     use unicode_script::{Script, UnicodeScript};
 
@@ -42,6 +46,7 @@ mod lazy {
     pub struct Starter<P> {
         pub make: fn() -> P,
         pub started: AtomicBool,
+        pub loading: Arc<AtomicBool>,
         pub ctx: egui::Context,
         pub missing: Missing,
     }
@@ -52,7 +57,9 @@ mod lazy {
                 return None;
             }
             let (make, ctx, missing) = (self.make, self.ctx.clone(), self.missing.clone());
-            let _ = std::thread::Builder::new()
+            self.loading.store(true, Release);
+            let loading = self.loading.clone();
+            let spawned = std::thread::Builder::new()
                 .name("system-fonts".into())
                 .spawn(move || {
                     let inner = make();
@@ -67,7 +74,11 @@ mod lazy {
                         seen: Mutex::default(),
                         missing,
                     }));
+                    loading.store(false, Release);
                 });
+            if spawned.is_err() {
+                self.loading.store(false, Release);
+            }
             None
         }
     }
@@ -100,17 +111,18 @@ mod lazy {
     }
 }
 
-pub fn install(ctx: &egui::Context) -> Missing {
+pub fn install(ctx: &egui::Context, loading: Arc<AtomicBool>) -> Missing {
     let missing = Missing::default();
     #[cfg(feature = "system-fonts")]
     ctx.add_font_provider(Arc::new(lazy::Starter {
         make: egui_system_font_provider::SystemFontProvider::new,
         started: Default::default(),
+        loading,
         ctx: ctx.clone(),
         missing: missing.clone(),
     }));
     #[cfg(not(feature = "system-fonts"))]
-    let _ = ctx;
+    let _ = (ctx, loading);
     missing
 }
 
@@ -123,6 +135,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     static HITS: AtomicUsize = AtomicUsize::new(0);
+    static GO: AtomicBool = AtomicBool::new(false);
+    static MADE: AtomicBool = AtomicBool::new(false);
     struct Slow;
     impl FontProvider for Slow {
         fn font_for(&self, r: &FallbackRequest<'_>) -> Option<FontInsert> {
@@ -137,10 +151,15 @@ mod tests {
         let ctx = egui::Context::default();
         let starter = Arc::new(Starter {
             make: || {
-                std::thread::sleep(Duration::from_millis(200));
+                let t = Instant::now();
+                while !GO.load(Relaxed) && t.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                MADE.store(true, Relaxed);
                 Slow
             },
             started: Default::default(),
+            loading: Default::default(),
             ctx: ctx.clone(),
             missing: Missing::default(),
         });
@@ -195,20 +214,20 @@ mod tests {
     fn first_uncovered_char_does_not_wait_and_the_next_layout_sees_the_provider() {
         let (ctx, starter) = starter_ctx();
         let hits = &HITS;
-        let t = Instant::now();
         layout(
             &ctx,
             "日本語 \u{0627}\u{0644}\u{0639}\u{0631}\u{0628}\u{064A}\u{0629}",
         );
-        assert!(
-            t.elapsed() < Duration::from_millis(150),
-            "layout waited for the provider: {:?}",
-            t.elapsed()
-        );
+        assert!(!MADE.load(Relaxed), "layout waited for the provider");
         assert!(starter.started.load(Relaxed));
+        assert!(
+            starter.loading.load(Relaxed),
+            "the load counts as background work"
+        );
         assert_eq!(hits.load(Relaxed), 0);
+        GO.store(true, Relaxed);
         let t = Instant::now();
-        while hits.load(Relaxed) == 0 && t.elapsed() < Duration::from_secs(5) {
+        while hits.load(Relaxed) == 0 && t.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(20));
             layout(
                 &ctx,
@@ -222,6 +241,10 @@ mod tests {
         );
         layout(&ctx, "日本語");
         assert_eq!(hits.load(Relaxed), 1, "negative answer asked again");
+        while starter.loading.load(Relaxed) {
+            assert!(t.elapsed() < Duration::from_secs(30), "the load ends");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(*starter.missing.lock(), ["Han", "Arabic"]);
     }
 
@@ -229,7 +252,7 @@ mod tests {
     #[test]
     fn system_fonts_cover_cjk_and_arabic() {
         let ctx = egui::Context::default();
-        let missing = install(&ctx);
+        let missing = install(&ctx, Arc::default());
         let font_id = egui::FontId::proportional(14.0);
         layout(&ctx, "日\u{0639}");
         let t = Instant::now();
@@ -258,7 +281,7 @@ mod tests {
     #[ignore = "prints timings, depends on the installed fonts"]
     fn first_use_cost() {
         let ctx = egui::Context::default();
-        install(&ctx);
+        install(&ctx, Arc::default());
         let text = "日本語のテキスト 100 KB".repeat(4000);
         for text in ["warm up", "日", &text] {
             let t = Instant::now();

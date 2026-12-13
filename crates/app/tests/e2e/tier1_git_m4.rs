@@ -87,7 +87,7 @@ fn t1_f11_git_ignored_files_dimmed() {
     click_tree_item(&mut h, "secret");
     wait_until(
         &mut h,
-        Duration::from_secs(5),
+        Duration::from_secs(30),
         "KeyNote.md visible and ignored",
         |h| tree_item_desc(h, "KeyNote.md").as_deref() == Some("ignored"),
     );

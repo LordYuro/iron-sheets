@@ -611,7 +611,7 @@ fn reload_cost(mb: usize) {
             let waker = h.state_mut().app().state.waker.clone();
             h.state_mut().app().state.docs.reload_async(&p, waker);
             let mut first = None;
-            for _ in 0..200 {
+            for _ in crate::common::wait_frames() {
                 let f = frame(&mut h, vec![]);
                 if h.state_mut()
                     .app()
@@ -677,7 +677,7 @@ fn link_open_cost(text: &str, prefetched: bool) -> (usize, Duration, Duration) {
             new_tab: true,
             line: None,
         });
-        for _ in 0..200 {
+        for _ in crate::common::wait_frames() {
             frame(&mut h, vec![]);
             if h.state_mut().app().state.docs.prefetch.has(&p) {
                 break;
@@ -696,7 +696,7 @@ fn link_open_cost(text: &str, prefetched: bool) -> (usize, Duration, Duration) {
     });
     let t0 = Instant::now();
     let mut ui = Duration::ZERO;
-    for loading in 0..200 {
+    for loading in crate::common::wait_frames() {
         ui += frame(&mut h, vec![]);
         if h.state_mut().app().state.docs.get(&p).is_some() {
             return (loading, ui, t0.elapsed());

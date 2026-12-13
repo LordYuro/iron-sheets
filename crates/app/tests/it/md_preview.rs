@@ -82,7 +82,7 @@ fn showcase_renders_all_block_kinds() {
     write(&fx, "Showcase.md", SHOWCASE);
     let mut h = open(&fx, "Showcase.md", ViewMode::Preview);
     wait_idle(&mut h);
-    for _ in 0..200 {
+    for _ in wait_frames() {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
         if cfg!(not(feature = "typst")) || prev(&mut h).textures_painted >= 2 {
@@ -268,7 +268,7 @@ fn edit_relayouts_only_changed_blocks() {
     let l0 = prev(&mut h).laid_total;
     h.step();
     h.step();
-    for _ in 0..200 {
+    for _ in wait_frames() {
         if prev(&mut h).parse_count > before {
             break;
         }
@@ -304,7 +304,7 @@ fn edit_relayouts_only_changed_blocks() {
     let parses_before = prev(&mut h).parse_count;
     h.step();
     h.step();
-    for _ in 0..200 {
+    for _ in wait_frames() {
         if prev(&mut h).parse_count > parses_before {
             break;
         }
@@ -926,7 +926,7 @@ fn mermaid_nodes_with_the_same_label_open_their_own_link() {
     let mut h = open(&fx, "Nodes.md", ViewMode::Preview);
     for (k, want) in [(0, "One.md"), (1, "Two.md")] {
         let mut nodes = Vec::new();
-        for _ in 0..800 {
+        for _ in wait_frames() {
             h.step();
             nodes = prev(&mut h)
                 .hits

@@ -337,7 +337,7 @@ fn ctrl_hover_and_ctrl_click_on_a_link_work_in_the_own_view() {
     h.event(Event::ModifiersChanged(Modifiers::COMMAND));
     h.event(Event::PointerMoved(at));
     let mut open = false;
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         open = st(&mut h).ui.page_popup.is_open();
         if open {

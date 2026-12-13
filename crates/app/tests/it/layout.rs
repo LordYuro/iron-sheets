@@ -201,7 +201,7 @@ fn wide_sidebar_cannot_push_content_out_of_small_windows() {
         o.config.sidebar_width = 900.0;
         let mut h = harness(o);
         h.set_size(vec2(w, hgt));
-        settle(&mut h);
+        wait_background_idle(&mut h);
         open(&mut h, fx.notes().join("Welcome.md"));
         open(&mut h, fx.notes().join("Projects/Plan.md"));
         settle(&mut h);
@@ -235,7 +235,7 @@ fn sidebar_is_clamped_when_the_window_shrinks() {
     let side = |h: &H| h.get_by_role_and_label(Role::Tab, "Files").rect().right();
     let _ = side;
     h.set_size(vec2(500.0, 400.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let rows: Vec<_> = nodes(&h)
         .into_iter()
         .filter(|(r, ..)| *r == Role::TreeItem)
@@ -472,7 +472,7 @@ fn settings_window_stays_inside_after_resize_and_drag() {
     shot(&mut h, "layout_settings_big");
     for size in [vec2(700.0, 450.0), vec2(500.0, 330.0), vec2(400.0, 300.0)] {
         h.set_size(size);
-        settle(&mut h);
+        wait_background_idle(&mut h);
         let r = find_window(&h, "Settings");
         assert!(
             win(&h).expand(1.0).contains_rect(r),
@@ -482,7 +482,7 @@ fn settings_window_stays_inside_after_resize_and_drag() {
         shot(&mut h, &format!("layout_settings_{}x{}", size.x, size.y));
     }
     h.set_size(vec2(800.0, 600.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let r = find_window(&h, "Settings");
     let grab = Pos2::new(r.center().x, r.top() + 10.0);
     h.event(Event::PointerMoved(grab));
@@ -515,7 +515,7 @@ fn settings_window_stays_inside_after_resize_and_drag() {
     );
     shot(&mut h, "layout_settings_dragged");
     h.set_size(vec2(450.0, 320.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let r = find_window(&h, "Settings");
     assert!(win(&h).expand(1.0).contains_rect(r), "{r:?}");
 }
@@ -626,7 +626,7 @@ fn split_view_shows_only_the_editor_in_a_very_narrow_window() {
 
     st(&mut h).config.sidebar_visible = false;
     h.set_size(vec2(420.0, 500.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     let narrow = editor_rect(&h).expect("editor in narrow split");
     assert!(
         narrow.width() > 300.0,
@@ -645,7 +645,7 @@ fn split_view_shows_only_the_editor_in_a_very_narrow_window() {
     shot(&mut h, "layout_split_narrow");
 
     h.set_size(vec2(1100.0, 600.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     assert!(
         preview_visible(&mut h) > 0,
         "preview returns when there is room"
@@ -776,7 +776,7 @@ fn sync_scroll_stays_coupled_across_resizes() {
         (2560.0, 1080.0),
     ] {
         h.set_size(vec2(w, hgt));
-        settle(&mut h);
+        wait_background_idle(&mut h);
         for _ in 0..10 {
             h.step();
         }

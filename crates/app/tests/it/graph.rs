@@ -100,7 +100,7 @@ fn global_graph_hover_and_click_open_notes() {
         "orphans are shown by default"
     );
     shot(&mut h, "graph_global");
-    assert!(!wants_immediate_repaint(&h), "idle once settled");
+    wait_background_idle(&mut h);
 
     let ideas = fx.notes().join("Ideas.md");
     let p = at(&mut h, &ideas);

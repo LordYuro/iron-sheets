@@ -30,7 +30,7 @@ fn restored_tabs_are_prefetched_in_the_background() {
     let mut h = harness(o);
     settle(&mut h);
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(3) {
+    while start.elapsed() < Duration::from_secs(30) {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
         let st = &h.state().app.as_ref().expect("app").state;

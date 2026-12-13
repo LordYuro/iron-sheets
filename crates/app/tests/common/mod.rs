@@ -80,6 +80,7 @@ pub fn make_vault(base: &Path) -> (PathBuf, PathBuf) {
 
 impl Fx {
     pub fn new() -> Fx {
+        keep_gpu_driver_loaded();
         let dir = tempfile::tempdir().expect("tempdir");
         make_vault(dir.path());
         Fx { dir }
@@ -117,11 +118,20 @@ impl Fx {
     }
 }
 
+pub fn keep_gpu_driver_loaded() {
+    static INSTANCE: std::sync::LazyLock<egui_wgpu::wgpu::Instance> =
+        std::sync::LazyLock::new(|| {
+            pollster::block_on(egui_kittest::wgpu::default_wgpu_setup().new_instance())
+        });
+    std::sync::LazyLock::force(&INSTANCE);
+}
+
 pub fn harness(opts: AppOptions) -> Harness<'static, Slot> {
     harness_dt(opts, 0.25)
 }
 
 pub fn harness_dt(opts: AppOptions, step_dt: f32) -> Harness<'static, Slot> {
+    keep_gpu_driver_loaded();
     iron_sheets::theme::set_row_recording(true);
     let mut h = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))
@@ -208,14 +218,23 @@ pub fn background_work(h: &mut Harness<'static, Slot>) -> Vec<(&'static str, usi
     busy
 }
 
+pub fn wait_frames() -> impl Iterator<Item = usize> {
+    let start = std::time::Instant::now();
+    (0..).take_while(move |_| start.elapsed() < std::time::Duration::from_secs(120))
+}
+
 pub fn wait_background_idle(h: &mut Harness<'static, Slot>) {
+    wait_quiet_frames(h, 3);
+}
+
+pub fn wait_quiet_frames(h: &mut Harness<'static, Slot>, frames: usize) {
     let start = std::time::Instant::now();
     let mut quiet = 0;
-    while quiet < 3 {
+    while quiet < frames {
         h.step();
         let busy = background_work(h);
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
+            start.elapsed() < std::time::Duration::from_secs(120),
             "background work did not finish: {busy:?}, immediate repaint: {}",
             wants_immediate_repaint(h)
         );

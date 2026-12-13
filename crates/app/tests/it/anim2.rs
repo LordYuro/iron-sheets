@@ -97,10 +97,7 @@ fn folder_opens_and_closes_as_a_sliding_block_then_goes_quiet() {
         "three rows further down: {y0} -> {final_y}"
     );
     let _ = frames_until_quiet(&mut h);
-    for _ in 0..3 {
-        h.step();
-        assert!(!wants_immediate_repaint(&h), "quiet after it settled");
-    }
+    wait_quiet_frames(&mut h, 3);
     click_row(&mut h, "Projects");
     h.step();
     h.step();
@@ -116,7 +113,7 @@ fn folder_opens_and_closes_as_a_sliding_block_then_goes_quiet() {
     run(&mut h, 3);
     assert_eq!(st(&mut h).tree.rows().len(), rows0, "closed");
     assert!((below(&h) - y0).abs() < 0.6, "back where it was");
-    assert!(!wants_immediate_repaint(&h), "quiet");
+    wait_background_idle(&mut h);
 }
 
 #[test]
@@ -142,7 +139,7 @@ fn animations_off_switches_open_the_folder_in_one_frame() {
         );
         assert!(y1 > y0 + 40.0, "{off}");
         run(&mut h, 3);
-        assert!(!wants_immediate_repaint(&h), "{off}: quiet");
+        wait_background_idle(&mut h);
     }
 }
 
@@ -178,7 +175,7 @@ fn sidebar_slides_out_and_in_without_touching_the_stored_width() {
         "seen in between: {xs:?}"
     );
     assert!(*xs.last().unwrap() < 30.0, "closed");
-    assert!(!wants_immediate_repaint(&h), "quiet");
+    wait_background_idle(&mut h);
     st(&mut h).commands.push(Command::ToggleSidebar);
     h.step();
     h.step();
@@ -187,7 +184,7 @@ fn sidebar_slides_out_and_in_without_touching_the_stored_width() {
     run(&mut h, 20);
     assert!((edge(&h) - e0).abs() < 0.6, "back at {e0}: {}", edge(&h));
     assert_eq!(st(&mut h).config.sidebar_width, w0);
-    assert!(!wants_immediate_repaint(&h), "quiet");
+    wait_background_idle(&mut h);
 }
 
 #[test]

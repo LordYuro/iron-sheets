@@ -59,6 +59,7 @@ pub fn launch_dt(opts: AppOptions, step_dt: f32) -> H {
 }
 
 pub fn launch_size(opts: AppOptions, size: Vec2, step_dt: f32) -> H {
+    common::keep_gpu_driver_loaded();
     iron_sheets::theme::set_row_recording(true);
     let mut h = Harness::builder()
         .with_size(size)
@@ -85,6 +86,7 @@ pub fn launch_size(opts: AppOptions, size: Vec2, step_dt: f32) -> H {
 }
 
 pub fn launch_a11y(opts: AppOptions) -> H {
+    common::keep_gpu_driver_loaded();
     iron_sheets::theme::set_row_recording(true);
     let mut h = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))

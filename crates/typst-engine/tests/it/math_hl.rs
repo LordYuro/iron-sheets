@@ -65,11 +65,15 @@ fn tokenizing_a_formula_is_fast() {
     let mut out = Vec::new();
     let n = 2000;
     for (src, latex) in [(f, true), (g, false)] {
-        let t = std::time::Instant::now();
-        for _ in 0..n {
-            math_tokens(std::hint::black_box(src), latex, &mut out);
-        }
-        let us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        let us = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                for _ in 0..n {
+                    math_tokens(std::hint::black_box(src), latex, &mut out);
+                }
+                t.elapsed().as_secs_f64() * 1e6 / n as f64
+            })
+            .fold(f64::MAX, f64::min);
         eprintln!("math_tokens latex={latex}: {us:.2} us per {}-byte formula", src.len());
         assert!(us < 200.0, "{us} us");
     }

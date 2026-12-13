@@ -463,7 +463,7 @@ fn open_breakdown(mode: ViewMode, kb: usize, resize: bool) {
         ms(f1 + f2)
     );
     let mut shown = vec![f1, f2, f3, f4];
-    for _ in 0..400 {
+    for _ in crate::common::wait_frames() {
         if h.state_mut().app().state.docs.get(&p).is_some() {
             break;
         }

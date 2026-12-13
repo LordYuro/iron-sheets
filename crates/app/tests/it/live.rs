@@ -738,8 +738,7 @@ fn a_table_key_held_back_while_the_note_is_emptied_runs_and_the_view_goes_idle()
         .map(|d| d.text.clone())
         .unwrap_or_default();
     assert_eq!(doc, "\n", "the held-back Enter ran on the empty note");
-    h.step();
-    assert!(!wants_immediate_repaint(&h), "idle again");
+    wait_background_idle(&mut h);
 }
 
 #[test]

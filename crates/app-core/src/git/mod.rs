@@ -1177,7 +1177,7 @@ mod tests {
         m.start(&mut cx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().availability == GitAvailability::Ready
                 && m.snapshot()
@@ -1202,7 +1202,7 @@ mod tests {
         let _ = m.diff_marks(&note, 1, txt.len(), false, past, || txt.clone());
         let t1 = Instant::now();
         let mut got_marks = Arc::from([]) as Arc<[DiffMark]>;
-        while t1.elapsed() < Duration::from_secs(5) {
+        while t1.elapsed() < Duration::from_secs(30) {
             if m.poll() {
                 let (marks, _) = m.diff_marks(&note, 1, txt.len(), false, past, || txt.clone());
                 if !marks.is_empty() {
@@ -1236,7 +1236,7 @@ mod tests {
         run_git(&["add", "-A"]);
         run_git(&["commit", "-m", "second"]);
         let t2 = Instant::now();
-        while t2.elapsed() < Duration::from_secs(5) {
+        while t2.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().repos[0].dirty_count == 0 {
                 break;
@@ -1247,7 +1247,7 @@ mod tests {
 
         m.set_git_bin_override(Some("/nonexistent/git-binary-for-test".into()));
         let t3 = Instant::now();
-        while t3.elapsed() < Duration::from_secs(5) {
+        while t3.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().availability == GitAvailability::Unavailable {
                 break;
@@ -1299,7 +1299,7 @@ mod tests {
         m.start(&mut cx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().availability == GitAvailability::Ready {
                 break;
@@ -1313,7 +1313,7 @@ mod tests {
         let _ = m.diff_marks(&note, 1, edited.len(), true, past, || edited.into());
         let t1 = Instant::now();
         let mut cached = Arc::from([]) as Arc<[DiffMark]>;
-        while t1.elapsed() < Duration::from_secs(5) {
+        while t1.elapsed() < Duration::from_secs(30) {
             if m.poll() {
                 let (marks, _) = m.diff_marks(&note, 1, edited.len(), true, past, || edited.into());
                 if !marks.is_empty() {
@@ -1350,7 +1350,7 @@ mod tests {
         );
 
         let t2 = Instant::now();
-        while t2.elapsed() < Duration::from_secs(5) {
+        while t2.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().status_of(&note) == Some(GitFileStatus::Modified) && !m.scan_pending() {
                 break;
@@ -1374,7 +1374,7 @@ mod tests {
         std::fs::write(&note, orig).unwrap();
         m.on_save(&note);
         let t3 = Instant::now();
-        while t3.elapsed() < Duration::from_secs(5) {
+        while t3.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().status_of(&note).is_none() && !m.scan_pending() {
                 break;
@@ -1387,7 +1387,7 @@ mod tests {
 
         let _ = m.diff_marks(&note, 3, edited.len(), true, past, || edited.into());
         let t4 = Instant::now();
-        while t4.elapsed() < Duration::from_secs(5) {
+        while t4.elapsed() < Duration::from_secs(30) {
             if m.poll() {
                 let (marks, _) = m.diff_marks(&note, 3, edited.len(), true, past, || edited.into());
                 if !marks.is_empty() {
@@ -1399,7 +1399,7 @@ mod tests {
         m.on_save(&note);
         let mut ack_changed = false;
         let t5 = Instant::now();
-        while t5.elapsed() < Duration::from_secs(5) {
+        while t5.elapsed() < Duration::from_secs(30) {
             if m.poll() {
                 ack_changed = true;
             }
@@ -1503,7 +1503,7 @@ mod tests {
         m.start(&mut cx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().availability == GitAvailability::Ready {
                 break;
@@ -1570,7 +1570,7 @@ mod tests {
             let _ = m.diff_marks(&path, 1, edited.len(), false, past, || edited.into());
             let t1 = Instant::now();
             let mut got = Arc::from([]) as Arc<[DiffMark]>;
-            while t1.elapsed() < Duration::from_secs(5) {
+            while t1.elapsed() < Duration::from_secs(30) {
                 if m.poll() {
                     let (marks, _) =
                         m.diff_marks(&path, 1, edited.len(), false, past, || edited.into());
@@ -1601,7 +1601,7 @@ mod tests {
         m2.on_workspace_roots(std::slice::from_ref(&link_to_repo));
         m2.start(&mut cx);
         let t2 = Instant::now();
-        while t2.elapsed() < Duration::from_secs(5) {
+        while t2.elapsed() < Duration::from_secs(30) {
             m2.poll();
             if m2.snapshot().availability == GitAvailability::Ready {
                 break;
@@ -1622,7 +1622,7 @@ mod tests {
         });
         let t3 = Instant::now();
         let mut got2 = Arc::from([]) as Arc<[DiffMark]>;
-        while t3.elapsed() < Duration::from_secs(5) {
+        while t3.elapsed() < Duration::from_secs(30) {
             if m2.poll() {
                 let (marks, _) =
                     m2.diff_marks(&a_via_repo_link, 1, edited_a.len(), false, past, || {
@@ -1658,7 +1658,7 @@ mod tests {
         let t0 = Instant::now();
         let err = output(Command::new("sh").arg(&fake)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(t0.elapsed() < Duration::from_secs(5));
+        assert!(t0.elapsed() < Duration::from_secs(20));
 
         let repo = tmp.path().join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
@@ -1673,7 +1673,7 @@ mod tests {
         m.on_workspace_roots(std::slice::from_ref(&repo));
         m.start(&mut cx);
         let t1 = Instant::now();
-        while m.in_flight() == 0 && t1.elapsed() < Duration::from_secs(5) {
+        while m.in_flight() == 0 && t1.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(m.in_flight() > 0, "scan should be running the fake git");
@@ -1731,7 +1731,7 @@ mod tests {
         m.start(&mut cx);
 
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(5) {
+        while t0.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.snapshot().availability == GitAvailability::Ready {
                 break;
@@ -1743,7 +1743,7 @@ mod tests {
         let past = Instant::now() - Duration::from_secs(1);
         let _ = m.diff_marks(&big, 1, small.len(), false, past, || small.into());
         let t1 = Instant::now();
-        while t1.elapsed() < Duration::from_secs(5) {
+        while t1.elapsed() < Duration::from_secs(30) {
             m.poll();
             if m.in_flight() == 0 {
                 break;

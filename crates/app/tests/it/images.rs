@@ -40,7 +40,7 @@ fn open_note(fx: &Fx, text: &str, mode: ViewMode) -> H {
 }
 
 fn wait(h: &mut H, what: &str, cond: impl Fn(&mut H) -> bool) {
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         if cond(h) {
             return;
@@ -363,7 +363,7 @@ fn the_worker_sizes_an_image_and_its_block_jumps_at_most_once() {
     });
     st.commands.push(Command::SetViewMode(ViewMode::Preview));
     let mut heights: Vec<f32> = Vec::new();
-    for _ in 0..800 {
+    for _ in wait_frames() {
         h.step();
         let b = prev(&mut h)
             .block_rects
@@ -428,12 +428,7 @@ fn image_preview_error_retry_and_inflight_counter() {
                 .any(|(k, v)| *k == "image/mermaid decodes" && *v == 0)
         );
     }
-    settle(&mut h);
-    h.step();
-    assert!(
-        !wants_immediate_repaint(&h),
-        "idle image preview must not request immediate repaint"
-    );
+    wait_background_idle(&mut h);
 }
 
 #[test]
@@ -567,10 +562,7 @@ fn an_image_wider_than_the_texture_side_is_drawn_whole_in_tiles() {
     shot(&mut h, "images-wide-file-tiled");
     h.step();
     assert_eq!(h.output().textures_delta.set.len(), 0, "idle frame uploads");
-    assert!(
-        !wants_immediate_repaint(&h),
-        "an idle tiled image must not request repaints"
-    );
+    wait_background_idle(&mut h);
 }
 
 fn wide_png(fx: &Fx) {

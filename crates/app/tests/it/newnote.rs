@@ -167,7 +167,7 @@ fn every_new_tab_keeps_its_own_quote() {
     let first = shown_quote(&h);
     assert!(first.contains(" - Author "), "{first:?}");
     h.set_size(egui::vec2(700.0, 500.0));
-    settle(&mut h);
+    wait_background_idle(&mut h);
     assert_eq!(shown_quote(&h), first, "a resize keeps the quote");
     let mut seen = std::collections::HashSet::new();
     for _ in 0..8 {

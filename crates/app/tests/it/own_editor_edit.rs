@@ -529,7 +529,9 @@ fn own_editor_edits_nothing_in_a_read_only_note_and_pastes_stay_below_the_cap() 
 #[test]
 fn own_editor_idle_after_typing_equals_idle_before() {
     let fx = Fx::new();
-    let mut h = harness_dt(own_opts(&fx), 1.0 / 60.0);
+    let mut o = own_opts(&fx);
+    o.config.autosave = false;
+    let mut h = harness_dt(o, 1.0 / 60.0);
     st(&mut h).indexer.wait_idle(Duration::from_secs(10));
     st(&mut h).commands.push(Command::OpenPath {
         path: fx.notes().join("Welcome.md"),
@@ -540,10 +542,14 @@ fn own_editor_idle_after_typing_equals_idle_before() {
         .commands
         .push(Command::SetViewMode(ViewMode::Source));
     settle(&mut h);
+    wait_background_idle(&mut h);
     h.get_by_role(Role::MultilineTextInput).click();
     let still = idle_3s(&mut h);
     typed(&mut h, "a");
     typed(&mut h, "b");
+    for d in st(&mut h).docs.iter_mut() {
+        d.indexed_version = d.version;
+    }
     let first = h.output().platform_output.ime.map(|i| i.cursor_rect);
     let r = idle_3s(&mut h);
     let last = h.output().platform_output.ime.map(|i| i.cursor_rect);

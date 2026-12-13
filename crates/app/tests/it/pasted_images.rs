@@ -33,7 +33,7 @@ fn open(fx: &Fx, text: &str, mode: ViewMode) -> H {
 }
 
 fn wait(h: &mut H, what: &str, cond: impl Fn(&mut H) -> bool) {
-    for _ in 0..1600 {
+    for _ in wait_frames() {
         h.step();
         if cond(h) {
             return;
