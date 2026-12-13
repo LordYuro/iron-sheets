@@ -201,7 +201,7 @@ impl Palette {
                     match crate::keys_egui::capture_pending(ctx).filter(|_| model.rebind.is_some())
                     {
                         Some(sc) => {
-                            ui.label(format!("{status}  {}…", crate::keys::format_shortcut(&sc)))
+                            ui.label(format!("{status}  {}…", crate::keys::shortcut_label(&sc)))
                         }
                         None => ui.weak(status),
                     };

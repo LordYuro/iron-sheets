@@ -1,6 +1,6 @@
 use crate::command::{CommandInfo, all_commands};
 use crate::keys::{Key, Mods, Shortcut};
-pub use crate::keys::{bindable, format_shortcut, parse_shortcut};
+pub use crate::keys::{bindable, format_shortcut, parse_shortcut, shortcut_label};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
@@ -296,7 +296,7 @@ impl Keymap {
             .collect();
         let hints = bindings
             .iter()
-            .map(|b| b.first().map(format_shortcut).unwrap_or_default())
+            .map(|b| b.first().map(shortcut_label).unwrap_or_default())
             .collect();
         Keymap {
             entries,
@@ -310,6 +310,12 @@ impl Keymap {
 
     pub fn index_of(&self, id: &str) -> Option<usize> {
         self.entries.iter().position(|e| e.id == id)
+    }
+
+    pub fn relabel(&mut self) {
+        for (h, b) in self.hints.iter_mut().zip(&self.bindings) {
+            *h = b.first().map(shortcut_label).unwrap_or_default();
+        }
     }
 
     pub fn hint(&self, cmd_index: usize) -> &str {

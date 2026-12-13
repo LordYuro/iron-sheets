@@ -1,6 +1,6 @@
 use crate::keymap::{Captured, FIXED_KEYS};
 use crate::keys::Shortcut;
-use crate::keys::format_shortcut;
+use crate::keys::shortcut_label;
 pub use crate::settings_model::*;
 use crate::state::AppState;
 use crate::theme_model::{Rgba, contrast_ratio, format_hex};
@@ -1821,7 +1821,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
             .waiting
             .then(|| crate::keys_egui::capture_pending(ui.ctx()))
             .flatten()
-            .map(|sc| format!("{}…", format_shortcut(&sc)));
+            .map(|sc| format!("{}…", shortcut_label(&sc)));
         let text = match &pending {
             Some(p) => p.as_str(),
             None if search.waiting => tr("Press a shortcut (Esc cancels)"),
@@ -1849,7 +1849,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
         ui.horizontal(|ui| {
             ui.label(fill(
                 tr("Commands bound to {shortcut}"),
-                &[("shortcut", &format_shortcut(&sc))],
+                &[("shortcut", &shortcut_label(&sc))],
             ));
             if ui.small_button(tr("Clear")).clicked() {
                 search.found = None;
@@ -1921,7 +1921,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
                     let conflict = state.keymap.in_conflict(i);
                     cell(ui, COL_KEYS, row_h, |ui| {
                         for (bi, b) in state.keymap.bindings[i].iter().enumerate() {
-                            let t = format_shortcut(b);
+                            let t = shortcut_label(b);
                             let txt = if conflict {
                                 RichText::new(&t).color(Color32::from_rgb(220, 140, 30))
                             } else {
@@ -1950,7 +1950,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
                         let pending = recording
                             .then(|| crate::keys_egui::capture_pending(ui.ctx()))
                             .flatten()
-                            .map(|sc| format!("{}…", format_shortcut(&sc)));
+                            .map(|sc| format!("{}…", shortcut_label(&sc)));
                         let rb = ui.selectable_label(
                             recording,
                             match &pending {

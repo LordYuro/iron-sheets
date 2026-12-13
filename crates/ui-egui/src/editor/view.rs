@@ -172,28 +172,6 @@ impl Canvas<'_> {
         self.cursor_at(pos).map(|c| c.0)
     }
 
-    pub fn drop_byte(&self, pos: Pos2, ghost: Option<(usize, &str)>) -> Option<usize> {
-        let local = pos - self.origin;
-        let i = self.lines.paragraph_at_y(local.y)?;
-        let r = self.lines.range(i)?;
-        let (y, g) = self.lines.paragraph(i)?;
-        let Some((at, t)) = ghost.filter(|&(at, t)| {
-            r.contains(&at) && g.job.text.len() == r.len() + t.len()
-        }) else {
-            return self.byte_at(pos);
-        };
-        let c = g.cursor_from_pos(local - egui::Vec2::Y * y).index.0;
-        let k = self.text[r.start..at].chars().count();
-        let n = t.chars().count();
-        Some(if c <= k {
-            r.start + byte_of(&self.text[r], c)
-        } else if c < k + n {
-            at
-        } else {
-            r.start + byte_of(&self.text[r], c - n)
-        })
-    }
-
     pub fn cursor_at(&self, pos: Pos2) -> Option<(usize, bool)> {
         let local = pos - self.origin;
         let i = self.lines.paragraph_at_y(local.y)?;
@@ -584,11 +562,9 @@ fn compose(
     let Some(r) = entry.lines.range(unit) else {
         return;
     };
-    let faint = env.ghost.as_ref().is_some_and(|g| std::ptr::eq(g, c));
     let key = rustc_hash::FxBuildHasher.hash_one((
         text.get(r.clone()),
         entry.ver,
-        faint,
         c.at,
         &c.text,
         &c.cursor,
@@ -627,7 +603,7 @@ fn compose(
     );
     let Some((unit, galley)) = src
         .as_ref()
-        .and_then(|src| entry.lines.compose(ui, src, c.at, &parts, faint))
+        .and_then(|src| entry.lines.compose(ui, src, c.at, &parts))
     else {
         return;
     };
@@ -1486,7 +1462,6 @@ struct Env<'a> {
     view_h: f32,
     end_pad: f32,
     block_w: f32,
-    ghost: Option<Composition>,
 }
 
 impl Env<'_> {
@@ -1624,18 +1599,6 @@ pub(super) fn show_tab(
         };
     let mut scroll = std::mem::take(&mut tab.editor_scroll);
     scroll.map = ScrollMap::default();
-    let ghost = editor
-        .live_ghost(tab.id, ui.ctx().cumulative_frame_nr())
-        .filter(|g| {
-            nested.is_none()
-                && tab.composition.is_none()
-                && doc.text.is_char_boundary(g.at)
-        })
-        .map(|g| Composition {
-            at: g.at,
-            text: g.text.clone(),
-            cursor: Some(0..0),
-        });
     let entry = editor
         .cache
         .entry(tab.id)
@@ -1749,7 +1712,6 @@ pub(super) fn show_tab(
         view_h,
         end_pad,
         block_w: if wrap.is_finite() { wrap } else { view_w },
-        ghost,
     };
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
@@ -2836,7 +2798,7 @@ fn lay_out(
         ui,
         env,
         decos,
-        p.composition.as_ref().or(env.ghost.as_ref()),
+        p.composition.as_ref(),
         &doc.text,
         entry,
     );

@@ -1726,3 +1726,44 @@ fn closing_the_last_tab_focuses_the_fresh_empty_page() {
     let _ = execute(&mut state, &mut TestPlatform, Command::CloseActiveTab);
     assert!(state.tabs.active_is_empty() && state.focus_empty_page);
 }
+
+#[test]
+fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
+    let (d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let wait_launch = |dir: &std::path::Path| {
+        let t0 = std::time::Instant::now();
+        loop {
+            if super::view::LAUNCHED
+                .lock()
+                .is_ok_and(|l| l.iter().any(|p| std::path::Path::new(p) == dir))
+            {
+                return;
+            }
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30), "opener never ran");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let snippets = iron_sheets_core::themes::snippets_dir(&state.dirs);
+    assert!(!snippets.exists());
+    let _ = execute(&mut state, &mut TestPlatform, Command::OpenSnippetsFolder);
+    assert!(snippets.is_dir(), "the folder is created before it is opened");
+    wait_launch(&snippets);
+    assert!(state.status.current().is_none());
+
+    state.dirs.config = d.path().join("fail-to-open");
+    let bad = iron_sheets_core::themes::snippets_dir(&state.dirs);
+    let _ = execute(&mut state, &mut TestPlatform, Command::OpenSnippetsFolder);
+    wait_launch(&bad);
+    let t0 = std::time::Instant::now();
+    while state.status.current().is_none() {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30), "no error shown");
+        poll_trash(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        state
+            .status
+            .current()
+            .is_some_and(|m| m.error && m.text.contains("no opener"))
+    );
+}

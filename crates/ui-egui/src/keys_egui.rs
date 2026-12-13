@@ -242,6 +242,188 @@ pub fn dispatch_with(
     })
 }
 
+pub fn learn_labels(events: &[egui::Event]) -> bool {
+    if events.iter().any(|e| matches!(e, egui::Event::Ime(_))) {
+        return false;
+    }
+    let mut changed = false;
+    for w in events.windows(2) {
+        if let [
+            egui::Event::Key {
+                key,
+                physical_key: Some(p),
+                pressed: true,
+                modifiers,
+                ..
+            },
+            egui::Event::Text(t),
+        ] = w
+            && key == p
+            && modifiers.is_none()
+        {
+            changed |= crate::keys::learn_key_label(key_from_egui(*p), t);
+        }
+    }
+    changed
+}
+
+pub fn layout_labels() -> Vec<(Key, String)> {
+    #[cfg(windows)]
+    {
+        windows_labels()
+    }
+    #[cfg(not(windows))]
+    {
+        crate::keys::system_layout()
+            .map(|l| crate::keys::layout_labels(&l))
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(windows)]
+fn windows_labels() -> Vec<(Key, String)> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW, ToUnicodeEx,
+    };
+    let mut out = Vec::new();
+    for (key, us) in crate::keys::LAYOUT_KEYS {
+        let Some(scan) = scan_code(key_to_egui(key)) else {
+            continue;
+        };
+        let state = [0u8; 256];
+        let mut buf = [0u16; 8];
+        // SAFETY: plain Win32 calls on stack buffers whose lengths are passed along.
+        let n = unsafe {
+            let hkl = GetKeyboardLayout(0);
+            let vk = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, hkl);
+            if vk == 0 {
+                continue;
+            }
+            ToUnicodeEx(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, hkl)
+        };
+        let n = usize::try_from(n.unsigned_abs()).unwrap_or(0).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..n]);
+        let mut c = s.chars();
+        if let (Some(ch), None) = (c.next(), c.next())
+            && ch != us
+            && !ch.is_control()
+            && egui::Key::from_name(&s).is_none()
+        {
+            out.push((key, crate::keys::label_of(ch)));
+        }
+    }
+    out
+}
+
+pub fn typing_presses(events: &mut [egui::Event]) {
+    for i in 1..events.len() {
+        if !matches!(&events[i], egui::Event::Text(t) if !t.is_empty()) {
+            continue;
+        }
+        if let egui::Event::Key {
+            pressed: true,
+            modifiers,
+            ..
+        } = &mut events[i - 1]
+            && modifiers.ctrl
+            && modifiers.alt
+        {
+            *modifiers = egui::Modifiers {
+                shift: modifiers.shift,
+                ..Default::default()
+            };
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn recover_ctrl_alt_text(events: &mut Vec<egui::Event>) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardLayout, GetKeyboardState, MAPVK_VSC_TO_VK_EX, MapVirtualKeyExW, ToUnicodeEx,
+    };
+    let mut i = 0;
+    while i < events.len() {
+        let typed = matches!(events.get(i + 1), Some(egui::Event::Text(_)));
+        let pressed = match &events[i] {
+            egui::Event::Key {
+                physical_key: Some(k),
+                pressed: true,
+                modifiers,
+                ..
+            } if modifiers.ctrl && modifiers.alt && !typed => scan_code(*k).map(|s| (s, *modifiers)),
+            _ => None,
+        };
+        i += 1;
+        let Some((scan, mods)) = pressed else { continue };
+        let mut live = [0u8; 256];
+        let mut buf = [0u16; 8];
+        // SAFETY: plain Win32 calls on stack buffers whose lengths are passed along.
+        let n = unsafe {
+            let hkl = GetKeyboardLayout(0);
+            let vk = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, hkl);
+            if vk == 0 {
+                continue;
+            }
+            GetKeyboardState(live.as_mut_ptr());
+            let state = press_state(mods, live[0x14] & 1);
+            ToUnicodeEx(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, hkl)
+        };
+        let Ok(n) = usize::try_from(n) else { continue };
+        let text = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+        if !text.is_empty() && !text.chars().any(char::is_control) {
+            events.insert(i, egui::Event::Text(text));
+            i += 1;
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn press_state(mods: egui::Modifiers, caps_toggle: u8) -> [u8; 256] {
+    let mut s = [0u8; 256];
+    let down = 0x80;
+    if mods.ctrl {
+        s[0x11] = down;
+        s[0xA2] = down;
+    }
+    if mods.alt {
+        s[0x12] = down;
+        s[0xA5] = down;
+    }
+    if mods.shift {
+        s[0x10] = down;
+        s[0xA0] = down;
+    }
+    s[0x14] = caps_toggle & 1;
+    s
+}
+
+#[cfg(windows)]
+fn scan_code(k: egui::Key) -> Option<u32> {
+    use egui::Key as K;
+    const ROW1: [K; 12] = [
+        K::Num1, K::Num2, K::Num3, K::Num4, K::Num5, K::Num6, K::Num7, K::Num8, K::Num9, K::Num0,
+        K::Minus, K::Equals,
+    ];
+    const ROW2: [K; 12] = [
+        K::Q, K::W, K::E, K::R, K::T, K::Y, K::U, K::I, K::O, K::P, K::OpenBracket,
+        K::CloseBracket,
+    ];
+    const ROW3: [K; 12] = [
+        K::A, K::S, K::D, K::F, K::G, K::H, K::J, K::K, K::L, K::Semicolon, K::Quote, K::Backtick,
+    ];
+    const ROW4: [K; 10] = [K::Z, K::X, K::C, K::V, K::B, K::N, K::M, K::Comma, K::Period, K::Slash];
+    let at = |row: &[K], base: u32| row.iter().position(|&x| x == k).map(|p| base + p as u32);
+    at(&ROW1, 0x02)
+        .or_else(|| at(&ROW2, 0x10))
+        .or_else(|| at(&ROW3, 0x1E))
+        .or_else(|| at(&ROW4, 0x2C))
+        .or(match k {
+            K::Backslash => Some(0x2B),
+            K::IntlBackslash => Some(0x56),
+            _ => None,
+        })
+}
+
 pub fn passes_terminal(sc: &Shortcut) -> bool {
     let ctrl = sc.mods.command || sc.mods.ctrl;
     (ctrl && sc.mods.shift && !matches!(sc.key, Key::C | Key::V))
@@ -405,6 +587,86 @@ mod tests {
             "editor.line_up",
             vec![press(egui::Key::ArrowUp, alt)]
         ));
+    }
+
+    #[test]
+    fn a_ctrl_alt_press_that_typed_text_loses_its_modifiers() {
+        let altgr = egui::Modifiers {
+            alt: true,
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let mut ev = vec![
+            press(egui::Key::Num8, altgr),
+            egui::Event::Text("[".into()),
+            press(egui::Key::E, altgr),
+            press(egui::Key::C, egui::Modifiers::ALT),
+            egui::Event::Text("c".into()),
+        ];
+        typing_presses(&mut ev);
+        assert_eq!(ev[0], press(egui::Key::Num8, egui::Modifiers::NONE));
+        assert_eq!(ev[2], press(egui::Key::E, altgr), "no text: still a shortcut");
+        assert_eq!(ev[3], press(egui::Key::C, egui::Modifiers::ALT), "Alt alone is kept");
+    }
+
+    #[test]
+    fn a_press_that_fell_back_to_its_physical_key_teaches_its_label() {
+        crate::keys::set_key_labels(Vec::new());
+        let key = |k: egui::Key, p: egui::Key, m: egui::Modifiers| egui::Event::Key {
+            key: k,
+            physical_key: Some(p),
+            pressed: true,
+            repeat: false,
+            modifiers: m,
+        };
+        let none = egui::Modifiers::NONE;
+        assert!(!learn_labels(&[
+            key(egui::Key::Minus, egui::Key::Slash, none),
+            egui::Event::Text("-".into())
+        ]));
+        assert!(!learn_labels(&[
+            key(egui::Key::Semicolon, egui::Key::Semicolon, egui::Modifiers::SHIFT),
+            egui::Event::Text("Ö".into())
+        ]));
+        assert!(learn_labels(&[
+            key(egui::Key::Semicolon, egui::Key::Semicolon, none),
+            egui::Event::Text("ö".into())
+        ]));
+        assert_eq!(crate::keys::key_label(Key::Semicolon), "Ö");
+        crate::keys::set_key_labels(Vec::new());
+    }
+
+    #[test]
+    fn the_windows_key_state_comes_from_the_press_not_the_live_keyboard() {
+        let altgr = egui::Modifiers {
+            alt: true,
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let s = press_state(altgr, 1);
+        assert_eq!((s[0x11], s[0xA2], s[0x12], s[0xA5]), (0x80, 0x80, 0x80, 0x80));
+        assert_eq!((s[0x10], s[0x14]), (0, 1), "no shift, CapsLock toggle kept");
+        assert_eq!(press_state(egui::Modifiers::SHIFT, 0)[0x10], 0x80);
+    }
+
+    #[test]
+    fn ime_output_teaches_no_label() {
+        crate::keys::set_key_labels(Vec::new());
+        let ev = [
+            egui::Event::Ime(egui::ImeEvent::Commit("。".into())),
+            egui::Event::Key {
+                key: egui::Key::Period,
+                physical_key: Some(egui::Key::Period),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text("。".into()),
+        ];
+        assert!(!learn_labels(&ev));
+        crate::keys::set_key_labels(Vec::new());
     }
 
     #[test]

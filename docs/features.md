@@ -530,8 +530,9 @@ and whole-word toggles apply to each match; a pattern that does not compile show
 outline) and no search runs; the pattern is compiled and the search runs on the same background thread as plain text (a crash in that thread ends the search with "Search failed: …" instead of a stuck "..."); matches never start on the line break of a CRLF file. Find in note also works in
 the rendered Markdown preview (count, marks, current match scrolled into view, replace off) and marks matches in the
 split preview; limits in [issues/uiegui-find-in-preview.md](issues/uiegui-find-in-preview.md). The marks of each galley are computed once per (galley, query) and only rows inside the clip are painted: 5000-line code block in Preview, query `e` (40 000 matches), perf profile, three runs, before -> after: idle frame 740 / 717 / 681 -> 0.90 / 0.53 / 0.55 ms, scrolling 728 / 836 / 696 -> 0.81 / 0.61 / 0.63 ms (no find: 0.36 ms). `cargo test -p iron-sheets --profile perf --test perf -- preview_perf::find_in_preview_5000_line_code_block --nocapture --test-threads 1`. Dragging a file over
-the editor shows the link to insert as faint text at the drop point (laid out like an IME preedit in that line
-only); limits in [issues/uiegui-drop-ghost.md](issues/uiegui-drop-ghost.md).
+the editor shows the drop caret under the pointer and the link to insert as faint text in a box just right of it,
+drawn over the note (the text is not moved, so the caret follows the pointer one character at a time in both
+directions); limits in [issues/uiegui-drop-ghost.md](issues/uiegui-drop-ghost.md).
 
 Search start with unsaved notes takes `Doc::shared_text` snapshots (`Arc<str>`, cached per version) instead of cloning
 each dirty text: 10 open notes with 1 MB of unsaved text each, `SearchModel::start` on the UI thread, before ->

@@ -116,11 +116,66 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
 }
 
 pub(crate) fn open_folder(state: &mut CoreMut<'_>, dir: std::path::PathBuf, failed: &str) {
-    if let Err(e) = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|_| open::that_detached(&dir).map_err(|e| e.to_string()))
-    {
-        state.status.error(fill(failed, &[("error", &e)]));
+    match std::fs::create_dir_all(&dir).and_then(|_| std::path::absolute(&dir)) {
+        Ok(abs) => open_in_background(state, abs.into_os_string(), failed),
+        Err(e) => state.status.error(fill(failed, &[("error", &e.to_string())])),
+    }
+}
+
+type OpenErrors = (
+    crossbeam_channel::Sender<String>,
+    crossbeam_channel::Receiver<String>,
+);
+
+fn open_errors() -> &'static OpenErrors {
+    static CHANNEL: std::sync::OnceLock<OpenErrors> = std::sync::OnceLock::new();
+    CHANNEL.get_or_init(crossbeam_channel::unbounded)
+}
+
+#[cfg(not(test))]
+fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    open::that_detached(target)
+}
+
+#[cfg(test)]
+pub(crate) static LAUNCHED: std::sync::Mutex<Vec<std::ffi::OsString>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    if let Ok(mut l) = LAUNCHED.lock() {
+        l.push(target.to_owned());
+    }
+    if target.to_string_lossy().contains("fail-to-open") {
+        return Err(std::io::Error::other("no opener"));
+    }
+    Ok(())
+}
+
+pub(crate) fn open_in_background(
+    state: &mut CoreMut<'_>,
+    target: std::ffi::OsString,
+    failed: &str,
+) {
+    let tx = open_errors().0.clone();
+    let waker = state.waker.clone();
+    let msg = failed.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("iron-sheets-open".into())
+        .spawn(move || {
+            if let Err(e) = launch(&target) {
+                let _ = tx.send(fill(&msg, &[("error", &e.to_string())]));
+                waker.wake();
+            }
+        });
+    if let Err(e) = spawned {
+        state.status.error(fill(failed, &[("error", &e.to_string())]));
+    }
+}
+
+pub(super) fn poll_open_errors(state: &mut CoreMut<'_>) {
+    while let Ok(msg) = open_errors().1.try_recv() {
+        state.status.error(msg);
     }
 }
 

@@ -1,7 +1,7 @@
 use crate::command::all_commands;
 use crate::i18n::{fill, tr};
 use crate::keymap::{Captured, Keymap};
-use crate::keys::{Shortcut, bindable, format_shortcut};
+use crate::keys::{Shortcut, bindable, format_shortcut, shortcut_label};
 use crate::state::{AppState, CoreMut, SidebarView};
 pub use iron_sheets_core::config::SymbolInsertMode as InsertMode;
 use iron_sheets_core::config::{AppConfig, ChoiceId, MathSyntax, SyncAlign};
@@ -3084,7 +3084,7 @@ fn handle_captured_inner(state: &mut CoreMut<'_>, captured: Captured) -> bool {
                 Err(m) => {
                     state.settings.note = fill(
                         tr("{shortcut} not set: {reason}"),
-                        &[("shortcut", &format_shortcut(&sc)), ("reason", tr(m))],
+                        &[("shortcut", &shortcut_label(&sc)), ("reason", tr(m))],
                     )
                 }
                 Ok(()) => {
@@ -3096,7 +3096,7 @@ fn handle_captured_inner(state: &mut CoreMut<'_>, captured: Captured) -> bool {
                         v.push(sc);
                     }
                     let others = state.keymap.others_with(&sc, entry);
-                    let text = format_shortcut(&sc);
+                    let text = shortcut_label(&sc);
                     set_bindings_inner(state, entry, &v);
                     state.settings.note = if others.is_empty() {
                         fill(
@@ -3134,7 +3134,10 @@ pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
                 || e.id.contains(&q)
                 || keymap.bindings[i]
                     .iter()
-                    .any(|b| format_shortcut(b).to_lowercase().contains(&q))
+                    .any(|b| {
+                        format_shortcut(b).to_lowercase().contains(&q)
+                            || shortcut_label(b).to_lowercase().contains(&q)
+                    })
         })
         .collect()
 }

@@ -331,6 +331,136 @@ pub fn format_shortcut(s: &Shortcut) -> String {
     out
 }
 
+static LABELS: std::sync::RwLock<Vec<(Key, String)>> = std::sync::RwLock::new(Vec::new());
+
+pub const LAYOUT_KEYS: [(Key, char); 11] = [
+    (Key::Backtick, '`'),
+    (Key::Minus, '-'),
+    (Key::Equals, '='),
+    (Key::OpenBracket, '['),
+    (Key::CloseBracket, ']'),
+    (Key::Backslash, '\\'),
+    (Key::Semicolon, ';'),
+    (Key::Quote, '\''),
+    (Key::Comma, ','),
+    (Key::Period, '.'),
+    (Key::Slash, '/'),
+];
+
+pub fn layout_labels(layout: &str) -> Vec<(Key, String)> {
+    let table: &[(Key, &str)] = match layout.split(['_', '-', '(', ':', '+']).next().unwrap_or("") {
+        "de" | "at" => &[
+            (Key::Backtick, "^"),
+            (Key::Minus, "ß"),
+            (Key::Equals, "´"),
+            (Key::OpenBracket, "Ü"),
+            (Key::Semicolon, "Ö"),
+            (Key::Quote, "Ä"),
+            (Key::Backslash, "#"),
+        ],
+        "ch" => &[
+            (Key::Backtick, "§"),
+            (Key::Equals, "^"),
+            (Key::OpenBracket, "Ü"),
+            (Key::Semicolon, "Ö"),
+            (Key::Quote, "Ä"),
+            (Key::Backslash, "$"),
+        ],
+        _ => &[],
+    };
+    table.iter().map(|(k, l)| (*k, (*l).to_string())).collect()
+}
+
+pub fn set_key_labels(labels: Vec<(Key, String)>) {
+    if let Ok(mut l) = LABELS.write() {
+        *l = labels;
+    }
+}
+
+pub fn learn_key_label(key: Key, typed: &str) -> bool {
+    let mut c = typed.chars();
+    let (Some(ch), None) = (c.next(), c.next()) else {
+        return false;
+    };
+    let Some(&(_, us)) = LAYOUT_KEYS.iter().find(|(k, _)| *k == key) else {
+        return false;
+    };
+    let Ok(mut l) = LABELS.write() else {
+        return false;
+    };
+    if ch == us {
+        let before = l.len();
+        l.retain(|(k, _)| *k != key);
+        return l.len() != before;
+    }
+    if ch.is_control() || ch.is_whitespace() {
+        return false;
+    }
+    let label = label_of(ch);
+    match l.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, old)) if *old == label => false,
+        Some((_, old)) => {
+            *old = label;
+            true
+        }
+        None => {
+            l.push((key, label));
+            true
+        }
+    }
+}
+
+pub fn label_of(ch: char) -> String {
+    let mut up = ch.to_uppercase();
+    match (up.next(), up.next()) {
+        (Some(u), None) => u.to_string(),
+        _ => ch.to_string(),
+    }
+}
+
+pub fn key_label(key: Key) -> String {
+    LABELS
+        .read()
+        .ok()
+        .and_then(|l| l.iter().find(|(k, _)| *k == key).map(|(_, s)| s.clone()))
+        .unwrap_or_else(|| key.name().to_string())
+}
+
+pub fn shortcut_label(s: &Shortcut) -> String {
+    let name = format_shortcut(s);
+    let key = key_label(s.key);
+    match name.strip_suffix(s.key.name()) {
+        Some(mods) => format!("{mods}{key}"),
+        None => name,
+    }
+}
+
+pub fn system_layout() -> Option<String> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(v) = env("XKB_DEFAULT_LAYOUT") {
+        return Some(v);
+    }
+    #[cfg(unix)]
+    for (file, key) in [
+        ("/etc/vconsole.conf", "XKBLAYOUT="),
+        ("/etc/default/keyboard", "XKBLAYOUT="),
+        ("/etc/X11/xorg.conf.d/00-keyboard.conf", "\"XkbLayout\""),
+    ] {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(v) = line.trim().strip_prefix(key) {
+                let v = v.trim().trim_matches('"').split(',').next().unwrap_or("").trim();
+                if !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn is_function_key(k: Key) -> bool {
     matches!(
         k,
@@ -369,6 +499,37 @@ pub fn bindable(s: &Shortcut) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_follow_the_layout_and_what_the_keys_typed() {
+        let semi = Shortcut::new(Mods::COMMAND, Key::Semicolon);
+        set_key_labels(Vec::new());
+        assert_eq!(shortcut_label(&semi), "Ctrl+Semicolon");
+        set_key_labels(layout_labels("de"));
+        assert_eq!(shortcut_label(&semi), "Ctrl+Ö");
+        assert_eq!(format_shortcut(&semi), "Ctrl+Semicolon", "stored form unchanged");
+        assert_eq!(
+            shortcut_label(&Shortcut::new(Mods::COMMAND, Key::Slash)),
+            "Ctrl+Slash"
+        );
+        assert_eq!(layout_labels("de_DE.UTF-8"), layout_labels("de"));
+        assert!(layout_labels("us").is_empty());
+        set_key_labels(Vec::new());
+        assert!(!learn_key_label(Key::Semicolon, ";"), "US key: no label");
+        set_key_labels(layout_labels("de"));
+        assert!(learn_key_label(Key::Semicolon, ";"), "a US key drops a wrong guess");
+        assert_eq!(key_label(Key::Semicolon), "Semicolon");
+        assert!(!learn_key_label(Key::Minus, "ß"), "the table already says ß");
+        set_key_labels(Vec::new());
+        assert!(learn_key_label(Key::Minus, "ß"));
+        assert_eq!(key_label(Key::Minus), "ß", "not SS");
+        set_key_labels(Vec::new());
+        assert!(!learn_key_label(Key::A, "q"), "letters are logical");
+        assert!(learn_key_label(Key::Quote, "ä"));
+        assert!(!learn_key_label(Key::Quote, "ä"), "no change");
+        assert_eq!(key_label(Key::Quote), "Ä");
+        set_key_labels(Vec::new());
+    }
 
     #[test]
     fn names_roundtrip_for_every_key() {

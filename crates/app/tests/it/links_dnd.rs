@@ -343,11 +343,28 @@ fn dragging_a_note_over_the_editor_shows_the_link_as_ghost_text_and_drop_inserts
         assert_eq!(ghost, Some((tab, at, "[[Reading]]".to_string())), "{view:?}");
         shot(&mut h, &format!("links_dnd_ghost_{view:?}"));
         let ghost_at = |h: &mut H| h.state_mut().app().state.ui.editor.drop_ghost().map(|g| g.1);
-        for _ in 0..3 {
-            h.event(Event::PointerMoved(target + egui::vec2(30.0, 0.0)));
-            h.step();
-        }
-        assert_eq!(ghost_at(&mut h), Some(at), "over the ghost: it stays");
+        let caret_x = |h: &mut H, b: usize| {
+            h.state_mut()
+                .app()
+                .state
+                .ui
+                .editor
+                .caret_rect(tab, b)
+                .expect("caret")
+                .center()
+        };
+        let next = caret_x(&mut h, at + 1);
+        h.event(Event::PointerMoved(next));
+        h.step();
+        assert_eq!(ghost_at(&mut h), Some(at + 1), "one char right: one step, the ghost is not in the way");
+        let back = caret_x(&mut h, at);
+        h.event(Event::PointerMoved(back));
+        h.step();
+        assert_eq!(ghost_at(&mut h), Some(at), "one char back: one step");
+        let left = caret_x(&mut h, at - 1);
+        h.event(Event::PointerMoved(left));
+        h.step();
+        assert_eq!(ghost_at(&mut h), Some(at - 1), "one char left: one step");
         let mut seen = Vec::new();
         for _ in 0..4 {
             h.event(Event::PointerMoved(target + egui::vec2(160.0, 0.0)));

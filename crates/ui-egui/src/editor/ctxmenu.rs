@@ -1,6 +1,6 @@
 use super::{Link, apply, link_at, md_link_at};
 use crate::command::Command;
-use crate::keymap::format_shortcut;
+use crate::keymap::shortcut_label;
 use crate::state::AppState;
 use iron_sheets_app_core::i18n::tr;
 use iron_sheets_app_core::tr_noop;
@@ -417,7 +417,7 @@ fn markdown_items(
         keymap
             .editor_bindings(id)
             .first()
-            .map(format_shortcut)
+            .map(shortcut_label)
             .unwrap_or_default()
     };
     ui.separator();

@@ -313,3 +313,5 @@ mod tier1_excalidraw_m3;
 mod tier1_git_m4;
 #[path = "e2e/tier1_ux_m2.rs"]
 mod tier1_ux_m2;
+#[path = "it/pipe_image.rs"]
+mod pipe_image;
