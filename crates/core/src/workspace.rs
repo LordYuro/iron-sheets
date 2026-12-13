@@ -105,6 +105,8 @@ pub struct Session {
     pub recent: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub focus_more: Vec<PathBuf>,
 }
 
 fn lenient_dock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DockLayout>, D::Error> {
@@ -136,6 +138,16 @@ pub struct DockLayout {
     pub geoms: Vec<crate::config::AuxWindowGeom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<DockNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trees: Vec<TreeView>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TreeView {
+    pub id: u64,
+    pub expanded: Vec<PathBuf>,
+    pub focus: Vec<PathBuf>,
 }
 
 pub const DOCK_MAX_DEPTH: usize = 8;
@@ -218,6 +230,12 @@ impl DockLayout {
         if main.is_none() && windows.is_empty() && sidebar.is_none() {
             return None;
         }
+        let trees = self
+            .trees
+            .iter()
+            .filter(|t| seen.contains(&t.id))
+            .cloned()
+            .collect();
         Some(DockLayout {
             main: main.unwrap_or(DockNode::Leaf {
                 tabs: Vec::new(),
@@ -226,6 +244,7 @@ impl DockLayout {
             windows,
             geoms,
             sidebar,
+            trees,
         })
     }
 
@@ -243,6 +262,7 @@ impl DockLayout {
         if let Some(s) = &self.sidebar {
             s.hash_into(h);
         }
+        self.trees.hash(h);
     }
 }
 
@@ -602,6 +622,7 @@ mod tests {
             windows: vec![leaf(&[2], 0)],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         });
         let json = serde_json::to_string(&ws).unwrap();
         assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), ws);
@@ -628,6 +649,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: Some(split(0.5, leaf(&[9, 8], 1), leaf(&[7], 0))),
+            trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<DockLayout>(&json).unwrap(), l);
@@ -659,6 +681,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Session>(old).unwrap().focus, None);
         let s = Session {
             focus: Some(PathBuf::from("r/a")),
+            focus_more: vec![PathBuf::from("r2")],
             ..Default::default()
         };
         let json = serde_json::to_string(&s).unwrap();
@@ -678,6 +701,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         };
         assert_eq!(
             l.map(in_range),
@@ -686,6 +710,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                trees: Vec::new(),
             })
         );
         let l = DockLayout {
@@ -693,6 +718,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         };
         assert_eq!(
             l.map(in_range).unwrap().main,
@@ -703,6 +729,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         };
         assert_eq!(
             l.map(in_range).unwrap().main,
@@ -714,6 +741,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[0, 2], 0)],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         };
         assert_eq!(
             l.map(in_range).unwrap().windows,
@@ -725,6 +753,7 @@ mod tests {
             windows: vec![leaf(&[1], 0)],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         };
         assert_eq!(
             l.map(in_range),
@@ -733,6 +762,7 @@ mod tests {
                 windows: vec![leaf(&[11], 0)],
                 geoms: vec![],
                 sidebar: None,
+                trees: Vec::new(),
             })
         );
         assert_eq!(
@@ -741,6 +771,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                trees: Vec::new(),
             }
             .map(in_range),
             None
@@ -754,6 +785,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            trees: Vec::new(),
         }
         .map(Some)
         .unwrap();
@@ -789,6 +821,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[1], 0), leaf(&[2], 0)],
             geoms: vec![g(400.0), g(500.0), g(600.0)],
             sidebar: None,
+            trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<DockLayout>(&json).unwrap(), l);

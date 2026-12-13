@@ -884,7 +884,7 @@ pub struct TreeModel {
     last_persisted_hash: Option<u64>,
     cache_needs_resave: bool,
     cache_revalidated: bool,
-    focus: Option<PathBuf>,
+    focus: Vec<PathBuf>,
     folder_notes: bool,
     folder_note_hide: bool,
     index: Option<Arc<RwLock<Index>>>,
@@ -897,6 +897,7 @@ pub struct TreeModel {
     load_gen: u64,
     next_seq: u64,
     rows_gen: u64,
+    changes: Option<Vec<Option<PathBuf>>>,
 }
 
 impl TreeModel {
@@ -922,7 +923,7 @@ impl TreeModel {
             last_persisted_hash: None,
             cache_needs_resave: false,
             cache_revalidated: false,
-            focus: None,
+            focus: Vec::new(),
             folder_notes: true,
             folder_note_hide: true,
             index: None,
@@ -935,6 +936,7 @@ impl TreeModel {
             load_gen: 0,
             next_seq: 1,
             rows_gen: 0,
+            changes: None,
         }
     }
 
@@ -1144,10 +1146,7 @@ impl TreeModel {
         if self.async_loader.is_none() {
             return;
         }
-        let shown = self
-            .focus
-            .as_ref()
-            .map_or_else(|| self.roots.clone(), |f| vec![f.clone()]);
+        let shown = self.shown_tops();
         let mut stack: Vec<(PathBuf, bool)> = Vec::new();
         for r in shown.into_iter().rev() {
             if self.expanded.contains(&r) {
@@ -1182,7 +1181,7 @@ impl TreeModel {
                 .restored_expanded
                 .iter()
                 .filter(|p| {
-                    self.focus.as_ref().is_none_or(|f| p.starts_with(f))
+                    self.in_focus(p)
                         && self.is_ancestry_expanded(p)
                         && !self.children.contains_key(p.as_path())
                         && !self.loading.contains_key(p.as_path())
@@ -1351,25 +1350,31 @@ impl TreeModel {
     }
 
     fn is_dir_visible_expanded(&self, dir: &Path) -> bool {
-        if let Some(focus) = &self.focus {
-            if !dir.starts_with(focus) {
+        if self.focus.is_empty() {
+            return self.is_ancestry_expanded(dir);
+        }
+        self.focus.iter().any(|focus| {
+            let Ok(rel) = dir.strip_prefix(focus) else {
                 return false;
-            }
+            };
             let mut cur = focus.clone();
-            if !self.expanded.contains(&cur) {
-                return false;
-            }
-            if let Ok(rel) = dir.strip_prefix(focus) {
-                for c in rel.components() {
+            self.expanded.contains(&cur)
+                && rel.components().all(|c| {
                     cur.push(c);
-                    if !self.expanded.contains(&cur) {
-                        return false;
-                    }
-                }
-            }
-            true
+                    self.expanded.contains(&cur)
+                })
+        })
+    }
+
+    fn in_focus(&self, p: &Path) -> bool {
+        self.focus.is_empty() || self.focus.iter().any(|f| p.starts_with(f))
+    }
+
+    fn shown_tops(&self) -> Vec<PathBuf> {
+        if self.focus.is_empty() {
+            self.roots.clone()
         } else {
-            self.is_ancestry_expanded(dir)
+            self.focus.clone()
         }
     }
 
@@ -1393,8 +1398,8 @@ impl TreeModel {
                     missing,
                     error,
                 } => {
-                    if missing && self.focus.as_deref() == Some(res.dir.as_path()) {
-                        self.clear_focus();
+                    if missing {
+                        self.remove_focus(&res.dir);
                     }
                     let prev_hash = self.dir_meta.get(&res.dir).map(|m| m.content_hash);
                     let same_error = self.errors.get(&res.dir) == error.as_ref();
@@ -1486,11 +1491,11 @@ impl TreeModel {
     pub fn set_roots(&mut self, roots: Vec<PathBuf>) {
         if self.roots != roots {
             self.roots = roots;
-            if self
-                .focus
-                .as_ref()
-                .is_some_and(|f| !self.roots.iter().any(|r| f.starts_with(r)))
-            {
+            let had = self.focus.len();
+            let roots = &self.roots;
+            self.focus
+                .retain(|f| roots.iter().any(|r| f.starts_with(r)));
+            if had > 0 && self.focus.is_empty() {
                 self.clear_focus();
             }
             self.sync_loader_config();
@@ -1509,24 +1514,65 @@ impl TreeModel {
     }
 
     pub fn focus(&self) -> Option<&Path> {
-        self.focus.as_deref()
+        self.focus.first().map(PathBuf::as_path)
+    }
+
+    pub fn focuses(&self) -> &[PathBuf] {
+        &self.focus
     }
 
     pub fn set_focus(&mut self, dir: Option<PathBuf>) {
         if dir
             .as_ref()
             .is_some_and(|d| !self.roots.iter().any(|r| d.starts_with(r)))
-            || self.focus == dir
+            || self.focus.as_slice() == dir.as_slice()
         {
             return;
         }
         let Some(d) = dir else {
             return self.clear_focus();
         };
+        self.focus.clear();
+        self.add_focus(d);
+    }
+
+    pub fn set_focuses(&mut self, dirs: Vec<PathBuf>) {
+        if self.focus == dirs {
+            return;
+        }
+        let had = !self.focus.is_empty();
+        self.focus.clear();
+        for d in dirs {
+            self.add_focus(d);
+        }
+        if self.focus.is_empty() && had {
+            self.clear_focus();
+        }
+        self.dirty = true;
+    }
+
+    pub fn add_focus(&mut self, d: PathBuf) {
+        if !self.roots.iter().any(|r| d.starts_with(r))
+            || self.focus.iter().any(|f| d.starts_with(f))
+        {
+            return;
+        }
+        self.focus.retain(|f| !f.starts_with(&d));
         self.restored_expanded.remove(&d);
         self.insert_expanded(&d);
-        self.focus = Some(d);
+        self.focus.push(d);
         self.dirty = true;
+    }
+
+    pub fn remove_focus(&mut self, d: &Path) {
+        let had = self.focus.len();
+        self.focus.retain(|f| f != d);
+        if self.focus.len() != had {
+            if self.focus.is_empty() {
+                self.clear_focus();
+            }
+            self.dirty = true;
+        }
     }
 
     pub fn set_show_hidden(&mut self, show: bool) {
@@ -1623,7 +1669,7 @@ impl TreeModel {
 
     fn folder_note_of(&mut self, dir: &Path) -> Option<PathBuf> {
         if !self.folder_notes
-            || self.focus.as_deref() == Some(dir)
+            || self.focus.iter().any(|f| f == dir)
             || self.roots.iter().any(|r| r == dir)
         {
             return None;
@@ -1759,7 +1805,7 @@ impl TreeModel {
         if !self.children.contains_key(dir) {
             if !self.loading.contains_key(dir) {
                 let prio = if depth <= 1
-                    && (self.focus.as_deref() == Some(dir) || self.roots.iter().any(|r| r == dir))
+                    && (self.focus.iter().any(|f| f == dir) || self.roots.iter().any(|r| r == dir))
                 {
                     LoadPriority::High
                 } else if self.restored_expanded.contains(dir) {
@@ -1796,16 +1842,14 @@ impl TreeModel {
             self.index_notes.clear();
             let is_async = self.async_loader.is_some();
             if !is_async {
-                if self.focus.as_ref().is_some_and(|f| !f.is_dir()) {
-                    self.clear_focus();
+                let gone: Vec<PathBuf> =
+                    self.focus.iter().filter(|f| !f.is_dir()).cloned().collect();
+                for f in gone {
+                    self.remove_focus(&f);
                 }
             }
             let mut out = Vec::new();
-            let shown = self
-                .focus
-                .as_ref()
-                .map_or_else(|| self.roots.clone(), |f| vec![f.clone()]);
-            for r in shown {
+            for r in self.shown_tops() {
                 let expanded = self.expanded.contains(&r);
                 out.push(TreeRow {
                     depth: 0,
@@ -1830,7 +1874,7 @@ impl TreeModel {
                     .restored_expanded
                     .iter()
                     .filter(|p| {
-                        self.focus.as_ref().is_none_or(|f| p.starts_with(f))
+                        self.in_focus(p)
                             && self.is_ancestry_expanded(p)
                             && !self.children.contains_key(p.as_path())
                             && !self.loading.contains_key(p.as_path())
@@ -1875,14 +1919,14 @@ impl TreeModel {
     }
 
     pub fn collapse_all(&mut self) {
-        if let Some(f) = self.focus.clone() {
+        if !self.focus.is_empty() {
             if self.unfocused_expanded.is_none() {
                 self.unfocused_expanded = Some(self.expanded.clone());
             }
             let inner: Vec<PathBuf> = self
                 .expanded
                 .iter()
-                .filter(|p| p.starts_with(&f) && **p != f)
+                .filter(|p| self.focus.iter().any(|f| p.starts_with(f) && *p != f))
                 .cloned()
                 .collect();
             for p in inner {
@@ -1901,7 +1945,7 @@ impl TreeModel {
     }
 
     fn clear_focus(&mut self) {
-        self.focus = None;
+        self.focus.clear();
         for p in self.unfocused_expanded.take().unwrap_or_default() {
             self.insert_expanded(&p);
         }
@@ -1935,7 +1979,50 @@ impl TreeModel {
             .clone()
     }
 
+    pub fn record_changes(&mut self, on: bool) {
+        if on != self.changes.is_some() {
+            self.changes = on.then(Vec::new);
+        }
+    }
+
+    pub fn take_changes(&mut self) -> Vec<Option<PathBuf>> {
+        self.changes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    pub fn follow(&mut self, main: &TreeModel, changes: &[Option<PathBuf>]) {
+        if self.roots != main.roots {
+            self.set_roots(main.roots.clone());
+        }
+        self.set_show_hidden(main.show_hidden);
+        self.set_hide_os_hidden(main.hide_os);
+        if self.show_other != main.show_other || self.excludes != main.excludes {
+            self.set_filter(main.show_other, main.excludes.clone());
+        }
+        self.set_folder_notes(main.folder_notes, main.folder_note_hide);
+        self.set_sort(main.sort);
+        self.filter_sig = main.filter_sig;
+        if let Some(ix) = main
+            .index
+            .as_ref()
+            .filter(|ix| !self.index.as_ref().is_some_and(|o| Arc::ptr_eq(o, ix)))
+        {
+            self.set_index(ix.clone());
+        }
+        for c in changes {
+            match c {
+                Some(dir) => self.invalidate(dir),
+                None => self.invalidate_all(),
+            }
+        }
+    }
+
     pub fn invalidate(&mut self, dir: &Path) {
+        if let Some(c) = &mut self.changes {
+            c.push(Some(dir.to_path_buf()));
+        }
         if self.async_loader.is_none() {
             self.dir_meta.remove(dir);
             if self.children.remove(dir).is_some() {
@@ -1957,6 +2044,9 @@ impl TreeModel {
     }
 
     pub fn invalidate_all(&mut self) {
+        if let Some(c) = &mut self.changes {
+            c.push(None);
+        }
         if self.async_loader.is_none() {
             self.children.clear();
             self.dir_meta.clear();
@@ -2448,6 +2538,74 @@ mod tests {
             ["adir", "f1.md", "f2.md", "f10.md"]
         );
         assert_eq!(list(SortKey::Created, false).len(), 4);
+    }
+
+    #[test]
+    fn a_second_tree_follows_the_main_trees_settings_and_changes_but_keeps_its_own_view() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("r");
+        std::fs::create_dir_all(r.join("a")).unwrap();
+        std::fs::create_dir_all(r.join("b")).unwrap();
+        let mut main = TreeModel::new(vec![r.clone()], false);
+        main.set_expanded(&r, true);
+        main.record_changes(true);
+        let mut two = TreeModel::new(vec![], false);
+        two.follow(&main, &[]);
+        two.set_focus(Some(r.join("b")));
+        assert_eq!(names(two.rows()), vec!["b", " "], "an empty folder note");
+        assert_eq!(names(main.rows()), vec!["r", " a", " b"]);
+        std::fs::write(r.join("b/new.md"), "").unwrap();
+        main.invalidate(&r.join("b"));
+        main.set_sort(TreeSort {
+            key: SortKey::Name,
+            desc: true,
+        });
+        let changes = main.take_changes();
+        assert_eq!(changes, vec![Some(r.join("b"))]);
+        assert!(main.take_changes().is_empty(), "drained");
+        two.follow(&main, &changes);
+        assert_eq!(names(two.rows()), vec!["b", " new.md"]);
+        assert_eq!(two.focus(), Some(r.join("b").as_path()), "own focus");
+        assert_eq!(names(main.rows()), vec!["r", " b", " a"], "own expansion");
+        main.record_changes(false);
+        main.invalidate_all();
+        assert!(main.take_changes().is_empty(), "not recorded when off");
+    }
+
+    #[test]
+    fn several_folders_and_whole_roots_can_be_shown_at_once() {
+        let t = tempfile::tempdir().unwrap();
+        let (r1, r2) = (t.path().join("one"), t.path().join("two"));
+        std::fs::create_dir_all(r1.join("a/b")).unwrap();
+        std::fs::create_dir_all(r1.join("c")).unwrap();
+        std::fs::write(r1.join("a/x.md"), "").unwrap();
+        std::fs::create_dir_all(r2.join("d")).unwrap();
+        let mut m = TreeModel::new(vec![r1.clone(), r2.clone()], false);
+        m.set_focus(Some(r1.join("a")));
+        m.add_focus(r2.clone());
+        assert_eq!(m.focuses(), [r1.join("a"), r2.clone()]);
+        assert_eq!(names(m.rows()), vec!["a", " b", " x.md", "two", " d"]);
+        assert!(m.rows().iter().filter(|r| r.depth == 0).all(|r| r.is_root));
+        m.add_focus(r1.join("a/b"));
+        assert_eq!(m.focuses().len(), 2, "already shown inside a");
+        m.add_focus(t.path().join("elsewhere"));
+        assert_eq!(m.focuses().len(), 2, "outside the roots");
+        m.add_focus(r1.clone());
+        assert_eq!(m.focuses(), [r2.clone(), r1.clone()], "the root replaces a");
+        m.collapse_all();
+        assert_eq!(names(m.rows()), vec!["two", " d", "one", " a", " c"]);
+        m.remove_focus(&r2);
+        assert_eq!(m.focuses(), std::slice::from_ref(&r1));
+        m.set_focuses(vec![r1.join("c"), r2.clone(), t.path().join("elsewhere")]);
+        assert_eq!(m.focuses(), [r1.join("c"), r2.clone()]);
+        m.set_focuses(vec![r1.clone()]);
+        m.set_roots(vec![r2.clone()]);
+        assert_eq!(m.focus(), None, "a focus outside the new roots goes");
+        m.set_roots(vec![r1, r2.clone()]);
+        m.set_focus(Some(r2.clone()));
+        m.remove_focus(&r2);
+        assert_eq!(m.focus(), None);
+        assert_eq!(names(m.rows())[0], "one");
     }
 
     #[test]

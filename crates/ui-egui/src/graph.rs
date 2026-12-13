@@ -93,6 +93,18 @@ impl GraphUi {
         [w.x, w.y]
     }
 
+    fn keep_view(&mut self, rect: Rect) {
+        let Some(old) = self.rect.filter(|o| o.size() != rect.size()) else {
+            return;
+        };
+        if old.width().min(old.height()) < 40.0 || rect.width().min(rect.height()) < 40.0 {
+            return;
+        }
+        let k = (rect.area() / old.area()).sqrt();
+        self.zoom = (self.zoom * k).clamp(0.02, 8.0);
+        self.pan *= k;
+    }
+
     fn fit(&mut self, pos: &[[f32; 2]]) {
         let mut b = Rect::NOTHING;
         for p in pos {
@@ -243,6 +255,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         w.poll();
     }
     let rect = ui.available_rect_before_wrap();
+    g.keep_view(rect);
     g.rect = Some(rect);
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let key = (state.config.graph_local, want.local.map(|l| l.0));
@@ -587,5 +600,27 @@ fn disc(mesh: &mut egui::Mesh, c: Pos2, r: f32, col: Color32) {
     }
     for k in 0..DISC as u32 {
         mesh.add_triangle(i, i + 1 + k, i + 1 + (k + 1) % DISC as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resizing_the_canvas_down_and_back_keeps_the_zoom() {
+        let big = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let mut g = GraphUi {
+            zoom: 1.5,
+            pan: vec2(30.0, -12.0),
+            rect: Some(big),
+            ..Default::default()
+        };
+        for r in [Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0)), big] {
+            g.keep_view(r);
+            g.rect = Some(r);
+        }
+        assert!((g.zoom - 1.5).abs() < 1e-4, "zoom {}", g.zoom);
+        assert!((g.pan - vec2(30.0, -12.0)).length() < 1e-3, "pan {:?}", g.pan);
     }
 }

@@ -1519,6 +1519,7 @@ move-to-the-main-area = Move to the main area
 move-to-the-sidebar = Move to the sidebar
 new-window = New window
 not-saved-to-a-folder-yet = Not saved to a folder yet (Ctrl+S)
+open-another-file-tree-in-a = Open another file tree in a new window
 release-to-move-to-the-sidebar = Release to move to the sidebar
 release-to-open-in-a-new = Release to open in a new window
 shared = shared
@@ -2073,6 +2074,7 @@ could-not-drag-name-out-error = Could not drag { $name } out: { $error }
 created-asc = Created, asc.
 created-date = Created: { $date }
 created-desc = Created, desc.
+ctrl-click-folders-to-pick-them = Ctrl+click folders to pick them
 date-created = Date created
 date-modified = Date modified
 descending = Descending
@@ -2099,11 +2101,13 @@ remove-folder-from-workspace = Remove folder from workspace
 rename-2 = Rename...
 reveal-active-note = Reveal active note
 share-2 = Share...
+show-only-these-n-folders = Show only these { $n } folders
 show-only-this-folder = Show only this folder
 show-the-whole-tree-esc = Show the whole tree (Esc)
 sort = Sort
 sort-by = Sort by
 sort-order = Sort: { $order }
+stop-showing-this-folder = Stop showing this folder
 
 ## crates/ui-egui/src/sidebar/git.rs
 
@@ -2240,6 +2244,10 @@ whole-word = Whole word
 ## crates/ui-egui/src/sidebar/symbols.rs
 
 typst-support-is-not-built-in-2 = Typst support is not built in (cargo feature `typst`), so the symbol panel is unavailable.
+
+## crates/ui-egui/src/sidebar/trees.rs
+
+file-tree-n = File tree { $n }
 
 ## crates/ui-egui/src/skeleton.rs
 

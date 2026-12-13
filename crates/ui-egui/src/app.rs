@@ -397,6 +397,7 @@ impl App {
         if st.tree.poll_loads() && had_pending_tree && !st.tree.has_pending_loads() {
             st.flush_tree_cache_async();
         }
+        crate::sidebar::trees::poll(st);
         while let Ok(evs) = st.fs_rx.try_recv() {
             Self::handle_fs(st, evs);
         }

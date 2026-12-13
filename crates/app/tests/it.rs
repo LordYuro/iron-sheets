@@ -225,6 +225,10 @@ mod small_ux;
 #[cfg(all(feature = "calendar", feature = "git", feature = "typst"))]
 #[path = "it/sidecollapse.rs"]
 mod sidecollapse;
+#[path = "it/narrow.rs"]
+mod narrow;
+#[path = "it/panel_windows.rs"]
+mod panel_windows;
 #[path = "it/sidepane_dock.rs"]
 mod sidepane_dock;
 #[cfg(feature = "spell")]

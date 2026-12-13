@@ -434,7 +434,7 @@ impl SymbolsPanel {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, animations: bool) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let has_strokes = !self.strokes.is_empty();
             if ui
                 .add_enabled_ui(has_strokes, |ui| {

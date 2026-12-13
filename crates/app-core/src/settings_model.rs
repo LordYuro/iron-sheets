@@ -3210,6 +3210,7 @@ fn reset_all_inner(state: &mut CoreMut<'_>) {
         window: state.config.window,
         settings_window: state.config.settings_window,
         collab_window: state.config.collab_window,
+        panel_windows: state.config.panel_windows.clone(),
         sidebar_visible: state.config.sidebar_visible,
         sidebar_width: state.config.sidebar_width,
         ..Default::default()

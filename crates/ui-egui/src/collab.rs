@@ -157,49 +157,42 @@ fn dot(ui: &mut egui::Ui, c: [u8; 3]) {
 fn me_section(ui: &mut egui::Ui, st: &mut AppState) -> bool {
     let mut changed = false;
     ui.strong(tr("You"));
-    egui::Grid::new("collab_me")
-        .num_columns(2)
-        .spacing([12.0, 6.0])
-        .show(ui, |ui| {
-            let l = ui.label(tr("Name shown to collaborators"));
-            let r = ui
-                .add(
-                    egui::TextEdit::singleline(&mut st.config.collab_name)
-                        .hint_text("Guest")
-                        .desired_width(200.0),
-                )
-                .labelled_by(l.id);
-            changed |= r.changed();
-            ui.end_row();
-            let l = ui.label(tr("Your caret colour"));
-            changed |= session::ensure_seed(&mut st.config);
-            let auto = color32(session::auto_color(&st.config));
-            ui.horizontal(|ui| {
-                changed |= crate::settings::rgb_row(ui, &mut st.config.collab_color, auto, l.id);
-            });
-            ui.end_row();
-            ui.label("");
-            changed |= ui
-                .checkbox(
-                    &mut st.config.collab_caret_anim,
-                    tr("Animate other people's carets"),
-                )
-                .on_hover_text(tr(
-                    "Off: collaborators' carets do not glide or blink; your own caret keeps its animation",
-                ))
-                .changed();
-            ui.end_row();
-        });
+    ui.horizontal_wrapped(|ui| {
+        let l = ui.label(tr("Name shown to collaborators"));
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut st.config.collab_name)
+                    .hint_text("Guest")
+                    .desired_width(ui.available_width().min(200.0)),
+            )
+            .labelled_by(l.id);
+        changed |= r.changed();
+    });
+    ui.horizontal_wrapped(|ui| {
+        let l = ui.label(tr("Your caret colour"));
+        changed |= session::ensure_seed(&mut st.config);
+        let auto = color32(session::auto_color(&st.config));
+        changed |= crate::settings::rgb_row(ui, &mut st.config.collab_color, auto, l.id);
+    });
+    changed |= ui
+        .checkbox(
+            &mut st.config.collab_caret_anim,
+            tr("Animate other people's carets"),
+        )
+        .on_hover_text(tr(
+            "Off: collaborators' carets do not glide or blink; your own caret keeps its animation",
+        ))
+        .changed();
     changed
 }
 
 fn actions(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let l = ui.label(tr("Password (optional)"));
         ui.add(
             egui::TextEdit::singleline(&mut st.collab.password)
                 .password(true)
-                .desired_width(160.0),
+                .desired_width(ui.available_width().min(160.0)),
         )
         .labelled_by(l.id)
         .on_hover_text(tr(
@@ -287,7 +280,7 @@ fn line_of(st: &AppState, path: &Path, at: usize) -> Option<usize> {
 }
 
 fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut Vec<Command>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_space(12.0);
         let item = p.item.and_then(|i| s.items.iter().find(|it| it.id == i));
         let line = item.and_then(|it| p.sel.and_then(|(_, h)| line_of(st, &it.path, h)));
@@ -354,7 +347,7 @@ fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut V
 }
 
 fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Command>) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.strong(file_name(&s.path));
         let kind = match (s.host, s.folder) {
             (true, false) => tr("Hosting: you share this note"),
@@ -413,7 +406,7 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
     if s.host && s.password.is_some() {
         ui.weak(tr("Password protected: guests need the ticket and the password"));
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some(t) = ticket {
             if ui
                 .button(tr("Copy ticket"))
@@ -468,7 +461,7 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
             .show(ui, |ui| {
                 for it in s.items.iter().take(200) {
                     let n = s.peers_in(it.id).count();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.link(&it.rel).clicked() {
                             out.push(Command::OpenPath {
                                 path: it.path.clone(),
@@ -546,7 +539,7 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
     }
     let mut enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if wire::Ticket::parse(&c.join_text).is_ok_and(|t| t.password) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let l = ui.label(tr("Password"));
             let p = ui
                 .add(
@@ -970,7 +963,7 @@ fn comment_ui(
             header(ui, first);
             match quote_of(st, s, c) {
                 Some((q, go)) => {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.weak(q);
                         if let Some(go) = go
                             && ui.small_button(tr("Go to")).clicked()
@@ -995,7 +988,7 @@ fn comment_ui(
                 ui.label(&n.text);
             });
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if !focused && ui.small_button(tr("Reply")).clicked() {
                 out.push(Command::Collab(Op::ShowComment(s.id, c.id)));
             }
@@ -1072,7 +1065,7 @@ fn draft_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     ));
     let mut cancel = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
     let n = text_size(ui, &d.text);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let ready = n > 0 && n <= wire::MAX_TEXT;
         if (ui.add_enabled(ready, egui::Button::new(tr("Comment"))).clicked() || send) && ready {
             out.push(Command::Collab(Op::PostComment));

@@ -102,6 +102,12 @@ impl SidebarView {
         Self::TAB_BASE + i as u64
     }
 
+    pub const TREE_BASE: u64 = Self::TAB_BASE + 0x80;
+
+    pub fn is_tree(id: u64) -> bool {
+        (Self::TREE_BASE..u64::MAX).contains(&id)
+    }
+
     pub fn from_tab_id(id: u64) -> Option<SidebarView> {
         let s = Self::STABLE.get(usize::try_from(id.checked_sub(Self::TAB_BASE)?).ok()?)?;
         Self::ALL.iter().copied().find(|v| v.id() == *s)
@@ -577,6 +583,9 @@ fn start_runtime(
     }
     tree.restore_expanded(&ws.session.expanded);
     tree.set_focus(ws.session.focus.clone());
+    for f in &ws.session.focus_more {
+        tree.add_focus(f.clone());
+    }
     let _ = tree.seed_from_cache(&dirs_store.tree_cache_file(&ws.name));
     tree.prefetch_startup();
     let indexer = Indexer::spawn_after(
@@ -953,7 +962,10 @@ fn session_parts(
                     .iter()
                     .position(|s| *s == id)
                     .map(|i| i as u64)
-                    .or_else(|| SidebarView::from_tab_id(id).map(|_| id))
+                    .or_else(|| {
+                        (SidebarView::from_tab_id(id).is_some() || SidebarView::is_tree(id))
+                            .then_some(id)
+                    })
             })
         }),
         tabs: tabs
@@ -1000,6 +1012,7 @@ fn session_parts(
         expanded: tree.session_expanded(),
         recent: tabs.recent.clone(),
         focus: tree.focus().map(Path::to_path_buf),
+        focus_more: tree.focuses().iter().skip(1).cloned().collect(),
     }
 }
 
@@ -1036,7 +1049,7 @@ fn compute_session_sig_parts(
         })
         .hash(&mut h);
     tree.expanded_hash().hash(&mut h);
-    tree.focus().hash(&mut h);
+    tree.focuses().hash(&mut h);
     tabs.recent.first().hash(&mut h);
     if let Some(d) = dock {
         d.hash_into(&mut h);
@@ -1168,6 +1181,7 @@ impl CoreMut<'_> {
             windows: Vec::new(),
             geoms: Vec::new(),
             sidebar: None,
+            trees: Vec::new(),
         });
         self.tabs.recent = self
             .workspace
@@ -1211,8 +1225,8 @@ impl CoreMut<'_> {
         }
         *self.dock_layout = s.dock.as_ref().and_then(|l| {
             l.map(|i| {
-                SidebarView::from_tab_id(i)
-                    .map(|_| i)
+                (SidebarView::from_tab_id(i).is_some() || SidebarView::is_tree(i))
+                    .then_some(i)
                     .or_else(|| usize::try_from(i).ok().and_then(|i| ids.get(i).copied()))
             })
         });
@@ -1614,6 +1628,7 @@ mod tests {
         for &v in SidebarView::ALL {
             assert_eq!(SidebarView::from_tab_id(v.tab_id()), Some(v));
             assert!(v.tab_id() >= SidebarView::TAB_BASE);
+            assert!(!SidebarView::is_tree(v.tab_id()));
         }
         assert_eq!(SidebarView::Search.tab_id(), SidebarView::TAB_BASE + 1);
         assert_eq!(SidebarView::from_tab_id(7), None);
@@ -1711,11 +1726,18 @@ mod tests {
             .map(|t| t.id)
             .unwrap();
         let sig = st.compute_session_sig();
+        let tree = iron_sheets_core::workspace::TreeView {
+            id: SidebarView::TREE_BASE,
+            expanded: vec![root.clone()],
+            focus: vec![root.clone()],
+        };
+        let geom = iron_sheets_core::config::AuxWindowGeom::default();
         st.dock_layout = Some(DockLayout {
             main: split(leaf(vec![c, blank]), leaf(vec![a, b])),
-            windows: vec![],
-            geoms: vec![],
+            windows: vec![leaf(vec![SidebarView::TREE_BASE])],
+            geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            trees: vec![tree.clone()],
         });
         assert_ne!(
             st.compute_session_sig(),
@@ -1749,9 +1771,10 @@ mod tests {
         let (a, b, c) = (id(&st, "a.md"), id(&st, "b.md"), id(&st, "c.md"));
         let want = Some(DockLayout {
             main: split(leaf(vec![c]), leaf(vec![a, b])),
-            windows: vec![],
-            geoms: vec![],
+            windows: vec![leaf(vec![SidebarView::TREE_BASE])],
+            geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            trees: vec![tree],
         });
         assert_eq!((&st.dock_restore, &st.dock_layout), (&want, &want));
         st.load_workspace(Workspace::new("Other"));
@@ -1763,6 +1786,7 @@ mod tests {
                     windows: vec![],
                     geoms: vec![],
                     sidebar: None,
+                    trees: Vec::new(),
                 }),
                 None
             )
