@@ -50,7 +50,7 @@ fn click_opens_file_in_tab_and_navigation_replaces() {
 fn typing_marks_dirty_and_autosave_writes() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
-    h.state_mut().app().state.config.autosave_delay_ms = 1000;
+    h.state_mut().app().state.config.autosave_delay_ms = 600_000;
     click_label(&mut h, "Welcome.md");
     h.get_by_role(Role::MultilineTextInput).type_text("ZZZ");
     settle(&mut h);
@@ -60,10 +60,24 @@ fn typing_marks_dirty_and_autosave_writes() {
         assert!(st.docs.get(&path).expect("doc").is_dirty());
     }
     shot(&mut h, "03-dirty");
-    std::thread::sleep(Duration::from_millis(1100));
-    settle(&mut h);
-    let st = &h.state_mut().app().state;
-    assert!(!st.docs.get(&path).expect("doc").is_dirty());
+    h.state_mut().app().state.config.autosave_delay_ms = 50;
+    let t0 = std::time::Instant::now();
+    while h
+        .state_mut()
+        .app()
+        .state
+        .docs
+        .get(&path)
+        .expect("doc")
+        .is_dirty()
+    {
+        assert!(
+            t0.elapsed() < Duration::from_secs(10),
+            "autosave did not finish"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
         std::fs::read_to_string(&path)
             .expect("read")
