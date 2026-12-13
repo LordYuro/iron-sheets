@@ -17232,10 +17232,10 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-=== Noto Sans Symbols 2 chess pieces subset (OFL-1.1)
+=== Noto Sans Symbols 2 subset: ballot boxes and chess pieces (OFL-1.1)
 
-Subset of NotoSansSymbols2-Regular.ttf 2.008 to U+2654-265F (crates/ui-egui/assets/fonts/NotoSansSymbols2-Chess.ttf), made with
-fontTools: pyftsubset NotoSansSymbols2-Regular.ttf --unicodes=U+2654-265F --no-hinting --desubroutinize
+Subset of NotoSansSymbols2-Regular.ttf 2.008 to U+2610-2612,U+2654-265F (crates/ui-egui/assets/fonts/NotoSansSymbols2-Subset.ttf), made with
+fontTools: pyftsubset NotoSansSymbols2-Regular.ttf --unicodes=U+2610-2612,U+2654-265F --no-hinting --desubroutinize
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
 

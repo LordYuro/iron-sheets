@@ -24,6 +24,7 @@ fn frame(h: &mut H, events: Vec<Event>) -> (Duration, bool) {
     let t = Instant::now();
     let mut out = ctx.run_ui(input, |ui| slot.app().frame(ui));
     let _ = ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+    out.textures_delta.clear();
     let d = t.elapsed();
     let again = out
         .viewport_output

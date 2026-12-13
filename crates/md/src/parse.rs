@@ -65,7 +65,7 @@ pub(crate) fn assign_slugs<'p>(blocks: &mut [Block], mut plains: impl Iterator<I
     }
 }
 
-fn options() -> Options<'static> {
+pub(crate) fn options() -> Options<'static> {
     let mut o = Options::default();
     let e = &mut o.extension;
     e.strikethrough = true;

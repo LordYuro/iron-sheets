@@ -442,7 +442,6 @@ pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
     let mut errors = Vec::new();
     let mut defs = egui::FontDefinitions::default();
     let defaults = |f: FontFamily| defs.families.get(&f).cloned().unwrap_or_default();
-    #[cfg_attr(not(any(feature = "typst", feature = "plugins")), allow(unused_mut))]
     let (mut defaults_prop, mut defaults_mono) = (
         defaults(FontFamily::Proportional),
         defaults(FontFamily::Monospace),
@@ -458,20 +457,17 @@ pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
             defaults_mono.push("math".into());
         }
     }
-    #[cfg(feature = "plugins")]
-    {
-        defs.font_data.insert(
-            "chess".to_string(),
-            Arc::new(egui::FontData::from_static(include_bytes!(
-                "../assets/fonts/NotoSansSymbols2-Chess.ttf"
-            ))),
-        );
-        for f in [FontFamily::Proportional, FontFamily::Monospace] {
-            defs.families.entry(f).or_default().push("chess".into());
-        }
-        defaults_prop.push("chess".into());
-        defaults_mono.push("chess".into());
+    defs.font_data.insert(
+        "symbols".to_string(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/NotoSansSymbols2-Subset.ttf"
+        ))),
+    );
+    for f in [FontFamily::Proportional, FontFamily::Monospace] {
+        defs.families.entry(f).or_default().push("symbols".into());
     }
+    defaults_prop.push("symbols".into());
+    defaults_mono.push("symbols".into());
     let want_lilex_explicit = (choice.editor == "lilex" && choice.editor_file.trim().is_empty())
         || (!choice.preview_same_font
             && choice.preview == "lilex"
@@ -1034,6 +1030,32 @@ mod tests {
         cfg.preview_same_font = false;
         step(&ctx, &mut theme, &cfg, 2);
         assert_eq!(ed_list(&ctx, "preview").unwrap(), pv_off);
+    }
+
+    #[test]
+    fn task_boxes_have_a_bundled_glyph_in_every_text_family() {
+        let ctx = egui::Context::default();
+        let cfg = AppConfig::default();
+        let mut theme = Theme::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            theme.refresh(ui.ctx(), &cfg, 0);
+        })
+        .textures_delta
+        .clear();
+        for f in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            FontFamily::Name("editor".into()),
+            FontFamily::Name("mono-bold".into()),
+            FontFamily::Name("mono-bold-italic".into()),
+            FontFamily::Name("preview".into()),
+            FontFamily::Name("preview-bold".into()),
+        ] {
+            assert!(
+                ctx.fonts_mut(|x| x.has_glyphs(&egui::FontId::new(14.0, f.clone()), "☐☑")),
+                "{f:?}"
+            );
+        }
     }
 
     #[test]
