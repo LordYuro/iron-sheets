@@ -367,6 +367,9 @@ pub struct AppConfig {
     pub source_code_bg: SourceCodeBg,
     pub show_line_numbers: bool,
     pub indent_guides: bool,
+    pub minimap: bool,
+    pub minimap_width: f32,
+    pub minimap_blocks: bool,
     pub end_space: f32,
     pub top_space: f32,
     pub typewriter: bool,
@@ -613,6 +616,9 @@ impl Default for AppConfig {
             source_code_bg: SourceCodeBg::Text,
             show_line_numbers: false,
             indent_guides: false,
+            minimap: false,
+            minimap_width: 80.0,
+            minimap_blocks: true,
             end_space: 0.0,
             top_space: 0.0,
             typewriter: false,
@@ -1800,6 +1806,17 @@ mod tests {
         let (back, note) = AppConfig::from_json(&json, "t");
         assert!(note.is_none() && !back.completion_on_type && !back.completion_arrow_keys);
         assert!(!back.math_autocomplete);
+    }
+
+    #[test]
+    fn minimap_defaults_off_and_old_configs_load() {
+        let (old, note) = AppConfig::from_json(br#"{"ui_zoom": 1.25}"#, "t");
+        assert!(note.is_none());
+        assert!(!old.minimap);
+        assert_eq!(old.minimap_width, 80.0);
+        assert!(old.minimap_blocks);
+        let (c, _) = AppConfig::from_json(br#"{"minimap": true, "minimap_width": 120.0}"#, "t");
+        assert!(c.minimap && c.minimap_width == 120.0 && c.minimap_blocks);
     }
 
     #[test]

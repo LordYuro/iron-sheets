@@ -308,6 +308,15 @@ impl EditorFeatures {
         self.wiki.model.is_warm(indexer)
     }
 
+    pub fn find_hits(
+        &self,
+        tab_id: u64,
+    ) -> Option<(&[iron_sheets_app_core::editor::find_model::Match], usize)> {
+        self.find
+            .shown_for(tab_id)
+            .then(|| (self.find.model.matches(), self.find.model.current_index()))
+    }
+
     pub fn before(&mut self, ui: &mut Ui, state: &mut AppState, ti: usize) {
         while let Ok(d) = self.pasting.rx.try_recv() {
             finish_paste(state, d);

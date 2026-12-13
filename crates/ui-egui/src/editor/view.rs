@@ -527,7 +527,7 @@ pub struct TabView {
     pref: Option<(usize, bool)>,
     deferred: Vec<Input>,
     closers: Closers,
-    self_scrolled: bool,
+    pub(super) self_scrolled: bool,
     live_note: bool,
     table: Option<(usize, u64, u64, bool)>,
     source_table: Option<usize>,
@@ -3055,9 +3055,9 @@ fn keep_place(
 #[cfg_attr(not(feature = "collab"), allow(dead_code))]
 pub(super) struct RemoteCaret<'a> {
     id: u64,
-    color: Color32,
+    pub(super) color: Color32,
     name: &'a str,
-    sel: Sel,
+    pub(super) sel: Sel,
 }
 
 #[cfg_attr(not(feature = "collab"), allow(dead_code))]
@@ -3088,7 +3088,7 @@ fn comment_marks(
 }
 
 #[cfg(feature = "collab")]
-fn peers<'a>(
+pub(super) fn peers<'a>(
     collab: &'a iron_sheets_app_core::collab::session::Collab,
     note: &std::path::Path,
     doc: &Doc,

@@ -407,6 +407,9 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Code block background in Source view",
                     "Show line numbers",
                     "Indent guides",
+                    "Minimap",
+                    "    Minimap width",
+                    "    Render characters as blocks",
                     "End space (fraction of viewport)",
                     "Top space (fraction of viewport)",
                     "Line spacing",
@@ -1412,6 +1415,31 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Bool(|c| &mut c.indent_guides),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("Minimap"),
+        crate::tr_noop!(
+            "A narrow overview of the whole note at the right edge of the Source and Live editor; click or drag it to scroll"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.minimap),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Minimap width"),
+        crate::tr_noop!("Width of the minimap in points"),
+        false,
+        Kind::F32(|c| &mut c.minimap_width, 40.0, 200.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Render characters as blocks"),
+        crate::tr_noop!(
+            "On: each word is a small block in its syntax colour. Off: each line is one bar in its main colour"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.minimap_blocks),
     ),
     item(
         S::Editor,
