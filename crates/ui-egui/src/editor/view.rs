@@ -1563,7 +1563,10 @@ pub(super) fn show_tab(
     let prev_ver = doc.version;
     sync_sel(tab, doc);
     let id = focus_id(tab.id, tab.nav_gen);
-    let kind: FileKind = doc.kind;
+    let kind = match doc.kind {
+        FileKind::Svg => FileKind::Other,
+        k => k,
+    };
     if kind == FileKind::Markdown && !read_only {
         let source = tab.view != ViewMode::Live;
         let at = tab.sel.primary().head;

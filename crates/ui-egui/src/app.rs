@@ -733,7 +733,10 @@ impl App {
                     .unwrap_or(false);
                 if t.view == iron_sheets_core::config::ViewMode::Split
                     && !narrow
-                    && d.kind != iron_sheets_core::FileKind::Excalidraw
+                    && !matches!(
+                        d.kind,
+                        iron_sheets_core::FileKind::Excalidraw | iron_sheets_core::FileKind::Svg
+                    )
                 {
                     let on = st.config.sync_scroll && d.kind != iron_sheets_core::FileKind::Typst;
                     crate::scrollsync::sync(t, on, st.config.sync_align);

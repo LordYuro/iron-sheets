@@ -156,10 +156,11 @@ pub(crate) fn view_controls(
     let show_modes = state.config.toolbar_view_buttons;
     let kind = FileKind::from_path(&t.path);
     let show_sync =
-        state.config.toolbar_sync_button && !matches!(kind, FileKind::Excalidraw | FileKind::Typst);
+        state.config.toolbar_sync_button
+            && !matches!(kind, FileKind::Excalidraw | FileKind::Typst | FileKind::Svg);
     if !matches!(
         kind,
-        FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw
+        FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw | FileKind::Svg
     ) || !(show_modes || show_sync)
     {
         return;

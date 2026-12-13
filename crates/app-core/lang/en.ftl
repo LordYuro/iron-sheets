@@ -1849,14 +1849,15 @@ settings-plugins = Settings > Plugins
 ## crates/ui-egui/src/preview/excalidraw.rs
 
 cannot-show-drawing-error = Cannot show drawing: { $error }
-cannot-start-excalidraw-renderer-error = Cannot start Excalidraw renderer: { $error }
+cannot-show-image-error = Cannot show image: { $error }
+cannot-start-the-renderer-error = Cannot start the renderer: { $error }
 edit-drawing-source-ctrl-e = Edit drawing source (Ctrl+E)
 edit-externally = Edit externally
 empty-excalidraw-drawing = Empty Excalidraw drawing
-excalidraw-rendering-failed-unexpectedly = Excalidraw rendering failed unexpectedly
 fit = Fit
 fit-the-drawing-to-the-pane = Fit the drawing to the pane
 render-error-showing-previous-error = Render error (showing previous): { $error }
+rendering-failed-unexpectedly = Rendering failed unexpectedly
 this-drawing-has-no-visible-elements = This drawing has no visible elements.
 view-source = View source
 
@@ -1897,7 +1898,6 @@ mermaid-is-not-built-in-cargo = Mermaid is not built in (cargo feature `mermaid`
 
 ## crates/ui-egui/src/preview/mod.rs
 
-cannot-show-image-error = Cannot show image: { $error }
 cannot-start-image-decoder-error = Cannot start image decoder: { $error }
 image-decoding-failed-unexpectedly = Image decoding failed unexpectedly
 

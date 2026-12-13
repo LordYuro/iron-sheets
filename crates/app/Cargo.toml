@@ -20,7 +20,7 @@ name = "iron-sheets"
 path = "src/main.rs"
 
 [features]
-default = ["typst", "pdf", "typst-packages", "ui-egui", "font-lilex", "calendar", "spell", "spell-download", "mermaid", "codehl", "wayland", "x11", "accesskit", "image-extra", "system-fonts", "i18n", "pdf-view", "updater", "terminal", "graph"]
+default = ["typst", "pdf", "typst-packages", "ui-egui", "font-lilex", "calendar", "spell", "spell-download", "mermaid", "codehl", "wayland", "x11", "accesskit", "image-extra", "system-fonts", "i18n", "pdf-view", "updater", "terminal", "graph", "svg"]
 # The egui frontend, the only one; required (see `lib.rs`). Kept as a feature so the minimal build stays
 # `--no-default-features --features ui-egui,...`.
 ui-egui = ["dep:iron-sheets-ui-egui"]
@@ -76,6 +76,8 @@ terminal = ["iron-sheets-app-core/terminal", "iron-sheets-ui-egui?/terminal"]
 graph = ["iron-sheets-app-core/graph", "iron-sheets-ui-egui?/graph"]
 # Built-in PDF viewer tab.
 pdf-view = ["iron-sheets-core/pdf-view", "iron-sheets-app-core/pdf-view", "iron-sheets-ui-egui?/pdf-view"]
+# `.svg` files open as XML source with a live rendered preview; SVG images in Markdown previews (resvg).
+svg = ["iron-sheets-core/svg", "iron-sheets-app-core/svg", "iron-sheets-ui-egui?/svg"]
 
 [dependencies]
 iron-sheets-core = { workspace = true }

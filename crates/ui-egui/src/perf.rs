@@ -66,9 +66,12 @@ pub fn collect_inflight(st: &mut crate::state::AppState) {
     );
     #[cfg(all(feature = "excalidraw", feature = "typst"))]
     let drawings = st.ui.excalidraw_preview.in_flight() + st.ui.to_math.in_flight();
-    #[cfg(all(feature = "excalidraw", not(feature = "typst")))]
+    #[cfg(all(
+        any(feature = "excalidraw", feature = "svg"),
+        not(all(feature = "excalidraw", feature = "typst"))
+    ))]
     let drawings = st.ui.excalidraw_preview.in_flight();
-    #[cfg(not(feature = "excalidraw"))]
+    #[cfg(not(any(feature = "excalidraw", feature = "svg")))]
     let drawings = 0;
     #[cfg(feature = "pdf-view")]
     let pdfs = st.ui.pdf_preview.in_flight();

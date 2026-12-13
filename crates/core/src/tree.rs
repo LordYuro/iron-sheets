@@ -215,6 +215,7 @@ fn kind_to_u8(k: FileKind) -> u8 {
         FileKind::Other => 3,
         FileKind::Excalidraw => 4,
         FileKind::Pdf => 5,
+        FileKind::Svg => 6,
     }
 }
 
@@ -226,6 +227,7 @@ fn kind_from_u8(v: u8) -> Option<FileKind> {
         3 => Some(FileKind::Other),
         4 => Some(FileKind::Excalidraw),
         5 => Some(FileKind::Pdf),
+        6 => Some(FileKind::Svg),
         _ => None,
     }
 }
@@ -1093,6 +1095,9 @@ impl TreeModel {
                 let Some(kind) = kind_from_u8(ce.kind) else {
                     return 0;
                 };
+                if !ce.is_dir && kind != FileKind::from_path(Path::new(&ce.path)) {
+                    return 0;
+                }
                 entries.push(TreeEntry {
                     name: ce.name,
                     path: PathBuf::from(ce.path),
@@ -2153,6 +2158,14 @@ mod tests {
     }
 
     fn synthetic_cache(n_dirs: usize, per_dir: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        synthetic_cache_of(n_dirs, per_dir, FileKind::Markdown)
+    }
+
+    fn synthetic_cache_of(
+        n_dirs: usize,
+        per_dir: usize,
+        kind: FileKind,
+    ) -> (tempfile::TempDir, PathBuf, PathBuf) {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("root");
         let m = expanded_model(&root, n_dirs);
@@ -2164,7 +2177,7 @@ mod tests {
                     name: format!("note {i:03}.md"),
                     path: dir.join(format!("note {i:03}.md")),
                     is_dir: false,
-                    kind: FileKind::Markdown,
+                    kind,
                 })
                 .collect();
             let entries_c = entries
@@ -2202,6 +2215,13 @@ mod tests {
         }
         m.set_expanded(root, true);
         m
+    }
+
+    #[test]
+    fn cache_with_kinds_of_another_build_is_not_seeded() {
+        let (_t, cache, root) = synthetic_cache_of(2, 3, FileKind::Image);
+        let mut m = expanded_model(&root, 2);
+        assert_eq!(m.seed_from_cache(&cache), 0);
     }
 
     #[test]
@@ -2467,10 +2487,11 @@ mod tests {
             FileKind::Other,
             FileKind::Excalidraw,
             FileKind::Pdf,
+            FileKind::Svg,
         ] {
             assert_eq!(kind_from_u8(kind_to_u8(kind)), Some(kind));
         }
-        assert_eq!(kind_from_u8(6), None);
+        assert_eq!(kind_from_u8(7), None);
     }
 
     #[test]

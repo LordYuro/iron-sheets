@@ -53,6 +53,9 @@ mod embeds;
 #[cfg(feature = "excalidraw")]
 #[path = "it/excalidraw.rs"]
 mod excalidraw;
+#[cfg(feature = "svg")]
+#[path = "it/svg.rs"]
+mod svg;
 #[cfg(all(feature = "excalidraw", feature = "typst"))]
 #[path = "it/to_math.rs"]
 mod to_math;

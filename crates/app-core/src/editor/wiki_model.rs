@@ -529,7 +529,7 @@ pub fn dropped_link(ix: &Index, path: &Path) -> Option<String> {
     }
     Some(format!(
         "{}[[{target}]]",
-        if matches!(kind, FileKind::Image | FileKind::Excalidraw) {
+        if matches!(kind, FileKind::Image | FileKind::Excalidraw | FileKind::Svg) {
             "!"
         } else {
             ""

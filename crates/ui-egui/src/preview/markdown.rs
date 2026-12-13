@@ -49,7 +49,7 @@ mod mermaid_render;
 #[path = "md/select.rs"]
 mod select;
 pub(crate) use select::{find_text, match_block};
-#[cfg(any(feature = "mermaid", feature = "excalidraw"))]
+#[cfg(any(feature = "mermaid", feature = "excalidraw", feature = "svg"))]
 #[path = "md/svgfonts.rs"]
 pub(crate) mod svgfonts;
 
