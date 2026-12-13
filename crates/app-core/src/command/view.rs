@@ -184,11 +184,7 @@ fn set_view_mode(state: &mut CoreMut<'_>, m: ViewMode) {
     let config = &*state.config;
     if let Some(t) = state.tabs.active_tab_mut() {
         let old = t.view;
-        t.view = if config.view_allowed(iron_sheets_core::FileKind::from_path(&t.path), m) {
-            m
-        } else {
-            ViewMode::Source
-        };
+        t.view = config.view_for(iron_sheets_core::FileKind::from_path(&t.path), m);
         keep_top_line(t, old);
     }
 }

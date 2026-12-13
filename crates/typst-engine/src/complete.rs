@@ -117,7 +117,7 @@ const LATEX_SNIPPETS: &[(&str, &str)] = &[
     ("begin{gathered}", "\\begin{gathered}\n$1\n\\end{gathered}$0"),
 ];
 
-fn drawable(c: Option<char>) -> Option<char> {
+pub(crate) fn drawable(c: Option<char>) -> Option<char> {
     static FACE: OnceLock<Option<ttf_parser::Face<'static>>> = OnceLock::new();
     let face = FACE.get_or_init(|| ttf_parser::Face::parse(crate::EMBEDDED_FONTS[0], 0).ok());
     c.filter(|&c| face.as_ref().is_some_and(|f| f.glyph_index(c).is_some()))

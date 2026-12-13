@@ -735,7 +735,8 @@ impl App {
                     && !narrow
                     && d.kind != iron_sheets_core::FileKind::Excalidraw
                 {
-                    crate::scrollsync::sync(t, st.config.sync_scroll, st.config.sync_align);
+                    let on = st.config.sync_scroll && d.kind != iron_sheets_core::FileKind::Typst;
+                    crate::scrollsync::sync(t, on, st.config.sync_align);
                     if t.editor_scroll.force.is_some() || t.preview_scroll.force.is_some() {
                         ctx.request_repaint();
                     }

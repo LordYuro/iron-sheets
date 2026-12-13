@@ -547,6 +547,10 @@ fn typst_note(mb: usize) -> String {
 }
 
 fn typing_typing_end(mb: usize) {
+    typing_typst(mb, "a", "typst end of note");
+}
+
+fn typing_typst(mb: usize, keys: &str, what: &str) {
     let fx = Fx::new();
     let text = typst_note(mb);
     let p = fx.notes().join("Big.typ");
@@ -587,16 +591,21 @@ fn typing_typing_end(mb: usize) {
         std::thread::sleep(Duration::from_millis(5));
     }
     let (mut typed, mut after) = (Vec::new(), Vec::new());
-    for _ in 0..40 {
-        typed.push(frame(&mut h, vec![Event::Text("a".into())]));
+    for c in keys.chars().cycle().take(40) {
+        typed.push(frame(&mut h, vec![Event::Text(c.to_string())]));
         after.push(frame(&mut h, vec![]));
         std::thread::sleep(Duration::from_millis(20));
     }
     eprintln!(
-        "[{mb} MB typst end of note] key frame {}; next frame {}",
+        "[{mb} MB {what}] key frame {}; next frame {}",
         med(typed),
         med(after)
     );
+}
+
+#[test]
+fn editor_typst_300kb_typing_with_completion() {
+    typing_typst(0, "#imag ", "typst completion popup");
 }
 
 #[test]

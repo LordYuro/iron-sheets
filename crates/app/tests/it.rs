@@ -274,6 +274,9 @@ mod typewriter;
 #[path = "it/typst_ui.rs"]
 mod typst_ui;
 #[cfg(feature = "typst")]
+#[path = "it/typst_ide.rs"]
+mod typst_ide;
+#[cfg(feature = "typst")]
 #[path = "it/typst_wait.rs"]
 mod typst_wait;
 #[path = "it/untitled.rs"]

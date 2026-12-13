@@ -2011,8 +2011,16 @@ heading-not-found-inserted-the-formula = Überschrift nicht gefunden; Formel am 
 the-drawing-is-closed-open-it = Die Zeichnung ist geschlossen; öffne sie erneut, um die Formel einzufügen
 the-drawing-reader-stopped = das Lesen der Zeichnung wurde beendet
 
+## crates/ui-egui/src/typst_ui/ide.rs
+
+defined-in-name = Definiert in { $name }
+name-is-part-of-typst-s = { $name } gehört zur Standardbibliothek von Typst
+no-definition-found = Keine Definition gefunden
+path-is-outside-the-workspace = { $path } liegt außerhalb des Arbeitsbereichs
+
 ## crates/ui-egui/src/typst_ui/preview.rs
 
+that-text-comes-from-name = Dieser Text stammt aus { $name }
 cannot-open-the-save-dialog = Der Speichern-Dialog kann nicht geöffnet werden
 compile-failed-n-errors =
     { $n ->

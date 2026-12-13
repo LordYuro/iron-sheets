@@ -2,6 +2,7 @@ mod complete;
 mod doc;
 mod export;
 mod highlight;
+mod ide;
 mod latex;
 mod lru;
 mod math;
@@ -32,6 +33,7 @@ use crate::world::DocFiles;
 
 pub use crate::highlight::{IncrementalTypstHighlighter, highlight, in_math};
 pub use crate::complete::{MathCompletion, math_completions};
+pub use crate::ide::{IdeAnswer, IdeAsk, IdeItem, IdeReply, IdeRequest};
 pub use crate::math_hl::math_tokens;
 pub use crate::latex::{latex_command, latex_for, latex_symbol_char, latex_to_typst};
 pub use crate::shared::EMBEDDED_FONTS;
@@ -166,6 +168,21 @@ pub struct Anchor {
     pub y_pt: f32,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum SourceTarget {
+    Main {
+        line: u32,
+        column: u32,
+    },
+    File {
+        path: PathBuf,
+        line: u32,
+        column: u32,
+    },
+    Outside(String),
+    Nothing,
+}
+
 #[derive(Clone, Debug)]
 pub enum PageState {
     Pending,
@@ -292,10 +309,15 @@ struct Docs {
     page_queue: VecDeque<PageKey>,
     page_failed: FxHashSet<(PageKey, u64)>,
     actions: VecDeque<Action>,
-    jumps: FxHashMap<DocId, (u32, u32)>,
+    jumps: FxHashMap<DocId, SourceTarget>,
     exports: FxHashMap<DocId, Result<PathBuf, String>>,
     pdfs: FxHashMap<DocId, PdfBytes>,
     pdf_pending: FxHashSet<DocId>,
+    ide_queue: VecDeque<(DocId, u64, Box<IdeRequest>)>,
+    ide_seq: u64,
+    ide_latest: FxHashMap<DocId, u64>,
+    ide: FxHashMap<DocId, IdeReply>,
+    ide_cache: FxHashMap<DocId, ide::IdeCache>,
 }
 
 enum MathEntry {
@@ -320,11 +342,13 @@ struct Inner {
     warming_lib: AtomicBool,
     docs_started: Once,
     render_started: Once,
+    ide_started: Once,
     math_started: Once,
     shutdown: AtomicBool,
     docs: Mutex<Docs>,
     cv_compile: Condvar,
     cv_render: Condvar,
+    cv_ide: Condvar,
     math: Mutex<MathQ>,
     cv_math: Condvar,
     evict_counter: AtomicUsize,
@@ -417,6 +441,7 @@ impl Drop for Engine {
         drop(self.inner.math.lock());
         self.inner.cv_compile.notify_all();
         self.inner.cv_render.notify_all();
+        self.inner.cv_ide.notify_all();
         self.inner.cv_math.notify_all();
     }
 }
@@ -440,6 +465,7 @@ impl Engine {
                 warming_lib: AtomicBool::new(false),
                 docs_started: Once::new(),
                 render_started: Once::new(),
+                ide_started: Once::new(),
                 math_started: Once::new(),
                 shutdown: AtomicBool::new(false),
                 docs: Mutex::new(Docs {
@@ -456,9 +482,15 @@ impl Engine {
                     exports: FxHashMap::default(),
                     pdfs: FxHashMap::default(),
                     pdf_pending: FxHashSet::default(),
+                    ide_queue: VecDeque::new(),
+                    ide_seq: 0,
+                    ide_latest: FxHashMap::default(),
+                    ide: FxHashMap::default(),
+                    ide_cache: FxHashMap::default(),
                 }),
                 cv_compile: Condvar::new(),
                 cv_render: Condvar::new(),
+                cv_ide: Condvar::new(),
                 math: Mutex::new(MathQ {
                     cache: Lru::new(MATH_CACHE_BYTES),
                     pending: FxHashSet::default(),
@@ -621,10 +653,14 @@ impl Engine {
         docs.page_pending.retain(|k| k.0 != id);
         docs.page_failed.retain(|(k, _)| k.0 != id);
         docs.actions.retain(|a| match a {
-            Action::Jump { id: i, .. } | Action::Export { id: i, .. } | Action::Pdf { id: i } => {
-                *i != id
-            }
+            Action::Jump { id: i, .. }
+            | Action::Export { id: i, .. }
+            | Action::Pdf { id: i } => *i != id,
         });
+        docs.ide_queue.retain(|q| q.0 != id);
+        docs.ide_latest.remove(&id);
+        docs.ide.remove(&id);
+        docs.ide_cache.remove(&id);
         docs.jumps.remove(&id);
         docs.exports.remove(&id);
         docs.pdfs.remove(&id);
@@ -689,8 +725,31 @@ impl Engine {
         self.inner.cv_render.notify_one();
     }
 
-    pub fn take_jump(&self, id: DocId) -> Option<(u32, u32)> {
+    pub fn take_jump(&self, id: DocId) -> Option<SourceTarget> {
         self.inner.docs.lock().jumps.remove(&id)
+    }
+
+    pub fn ide(&self, id: DocId, req: IdeRequest) {
+        {
+            let mut docs = self.inner.docs.lock();
+            let docs = &mut *docs;
+            docs.ide_queue.retain(|q| q.0 != id);
+            docs.ide_seq += 1;
+            let seq = docs.ide_seq;
+            docs.ide_latest.insert(id, seq);
+            docs.ide.remove(&id);
+            docs.ide_queue.push_back((id, seq, Box::new(req)));
+        }
+        self.warm();
+        self.inner.ide_started.call_once(|| {
+            let inner = self.inner.clone();
+            spawn("typst-ide", move || worker::ide_worker(inner));
+        });
+        self.inner.cv_ide.notify_one();
+    }
+
+    pub fn take_ide(&self, id: DocId) -> Option<IdeReply> {
+        self.inner.docs.lock().ide.remove(&id)
     }
 
     pub fn export_pdf(&self, id: DocId, out: PathBuf) {
