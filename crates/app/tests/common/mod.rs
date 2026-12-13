@@ -80,6 +80,7 @@ pub fn make_vault(base: &Path) -> (PathBuf, PathBuf) {
 
 impl Fx {
     pub fn new() -> Fx {
+        keep_gpu_driver_loaded();
         let dir = tempfile::tempdir().expect("tempdir");
         make_vault(dir.path());
         Fx { dir }
@@ -117,11 +118,20 @@ impl Fx {
     }
 }
 
+pub fn keep_gpu_driver_loaded() {
+    static INSTANCE: std::sync::LazyLock<egui_wgpu::wgpu::Instance> =
+        std::sync::LazyLock::new(|| {
+            pollster::block_on(egui_kittest::wgpu::default_wgpu_setup().new_instance())
+        });
+    std::sync::LazyLock::force(&INSTANCE);
+}
+
 pub fn harness(opts: AppOptions) -> Harness<'static, Slot> {
     harness_dt(opts, 0.25)
 }
 
 pub fn harness_dt(opts: AppOptions, step_dt: f32) -> Harness<'static, Slot> {
+    keep_gpu_driver_loaded();
     iron_sheets::theme::set_row_recording(true);
     let mut h = Harness::builder()
         .with_size(egui::vec2(1100.0, 720.0))
