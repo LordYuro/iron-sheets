@@ -112,6 +112,7 @@ struct Key {
     case: bool,
     regex: bool,
     query: String,
+    scope: Option<Range<usize>>,
 }
 
 struct Job {
@@ -129,10 +130,17 @@ struct Done {
     compiled: bool,
 }
 
+fn in_scope(mut matches: Vec<Match>, scope: &Option<Range<usize>>) -> Vec<Match> {
+    if let Some(r) = scope {
+        matches.retain(|m| m.b.start >= r.start && m.b.end <= r.end);
+    }
+    matches
+}
+
 fn work(job: &Job) -> Done {
     let key = job.key.clone();
     if !key.regex {
-        let matches = scan(&job.text, &key.query, key.case);
+        let matches = in_scope(scan(&job.text, &key.query, key.case), &key.scope);
         return Done {
             key,
             matches,
@@ -147,10 +155,12 @@ fn work(job: &Job) -> Done {
         .re
         .clone()
         .unwrap_or_else(|| compile(&key.query, key.case));
-    let matches = re
-        .as_ref()
-        .map(|r| scan_regex(&job.text, r))
-        .unwrap_or_default();
+    let matches = in_scope(
+        re.as_ref()
+            .map(|r| scan_regex(&job.text, r))
+            .unwrap_or_default(),
+        &key.scope,
+    );
     Done {
         key,
         matches,
@@ -216,6 +226,8 @@ pub struct FindModel {
     pub replace: String,
     pub case: bool,
     pub regex: bool,
+    scope: Option<(Range<usize>, u64)>,
+    parked: Option<(Range<usize>, u64)>,
     compiled: Option<(String, bool, Compiled)>,
     #[cfg(test)]
     compiles: usize,
@@ -228,10 +240,33 @@ pub struct FindModel {
     worker: Option<Worker>,
 }
 
+fn follow((mut r, v): (Range<usize>, u64), doc: &crate::docs::Doc) -> Option<(Range<usize>, u64)> {
+    for edits in doc.changes_since(v)? {
+        let at = |p, a| map_pos(edits.iter().cloned(), p, a);
+        let start = at(r.start, Assoc::Before);
+        r = start..at(r.end, Assoc::After).max(start);
+    }
+    let n = doc.text.len();
+    Some((r.start.min(n)..r.end.min(n), doc.version))
+}
+
 impl FindModel {
-    pub fn open_for(&mut self, tab_id: u64, selection: Option<&str>) {
-        if !self.open || self.tab != tab_id {
-            if let Some(s) = selection.filter(|s| !s.is_empty() && !s.contains('\n')) {
+    pub fn open_for(&mut self, tab_id: u64, selection: Option<(Range<usize>, &str)>, version: u64) {
+        let on_match = self.open
+            && self.tab == tab_id
+            && selection
+                .as_ref()
+                .is_some_and(|(r, _)| self.current().is_some_and(|m| m.b == *r));
+        if self.tab != tab_id {
+            self.clear_scope();
+        }
+        if let Some((r, s)) = selection.filter(|(_, s)| !s.is_empty() && !on_match) {
+            if s.contains('\n') {
+                self.scope = Some((r, version));
+                self.parked = None;
+            } else if self.regex {
+                self.query = regex::escape(s);
+            } else {
                 self.query = s.to_string();
             }
         }
@@ -243,8 +278,13 @@ impl FindModel {
         self.select_from = None;
     }
 
-    pub fn open_replace_for(&mut self, tab_id: u64, selection: Option<&str>) {
-        self.open_for(tab_id, selection);
+    pub fn open_replace_for(
+        &mut self,
+        tab_id: u64,
+        selection: Option<(Range<usize>, &str)>,
+        version: u64,
+    ) {
+        self.open_for(tab_id, selection, version);
         self.show_replace = true;
     }
 
@@ -259,6 +299,7 @@ impl FindModel {
         self.shown = None;
         self.placed = false;
         self.select_from = None;
+        self.clear_scope();
     }
 
     pub fn search_from(&mut self, at: usize, version: u64) {
@@ -275,6 +316,34 @@ impl FindModel {
     pub fn toggle_regex(&mut self) {
         self.regex = !self.regex;
         self.placed = false;
+    }
+
+    pub fn scope(&self) -> Option<Range<usize>> {
+        self.scope.as_ref().map(|s| s.0.clone())
+    }
+
+    pub fn toggle_scope(&mut self, selection: Option<Range<usize>>, version: u64) {
+        self.scope = match self.scope.take() {
+            Some(on) => {
+                self.parked = Some(on);
+                None
+            }
+            None => self
+                .parked
+                .take()
+                .or_else(|| selection.filter(|r| !r.is_empty()).map(|r| (r, version))),
+        };
+        self.placed = false;
+    }
+
+    pub fn clear_scope(&mut self) {
+        self.scope = None;
+        self.parked = None;
+    }
+
+    pub fn track_scope(&mut self, doc: &crate::docs::Doc) {
+        self.scope = self.scope.take().and_then(|s| follow(s, doc));
+        self.parked = self.parked.take().and_then(|s| follow(s, doc));
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -339,6 +408,7 @@ impl FindModel {
                 && k.case == self.case
                 && k.regex == self.regex
                 && k.query == self.query
+                && k.scope == self.scope()
         })
     }
 
@@ -363,6 +433,7 @@ impl FindModel {
             regex: self.regex,
             tab: self.tab,
             query: self.query.clone(),
+            scope: self.scope(),
         };
         let re = self
             .compiled
@@ -427,7 +498,10 @@ impl FindModel {
 
     fn apply(&mut self, done: Done, from: usize) -> bool {
         let k = &done.key;
-        let same = k.case == self.case && k.regex == self.regex && k.query == self.query;
+        let same = k.case == self.case
+            && k.regex == self.regex
+            && k.query == self.query
+            && k.scope == self.scope();
         #[cfg(test)]
         {
             self.compiles += done.compiled as usize;
@@ -741,17 +815,72 @@ mod tests {
 
     #[test]
     fn open_for_takes_one_line_selection() {
-        let mut f = FindModel::default();
-        f.open_for(7, Some("a\nb"));
-        assert_eq!(f.query, "");
-        f.open_for(7, Some("word"));
-        assert_eq!(f.query, "", "already open for this tab: keep the query");
-        f.open_for(8, Some("word"));
+        let mut f = FindModel {
+            query: "q".into(),
+            ..Default::default()
+        };
+        f.open_for(7, Some((0..3, "a\nb")), 1);
+        assert_eq!(f.query, "q", "a multi-line selection keeps the query");
+        assert_eq!(
+            f.scope(),
+            Some(0..3),
+            "a multi-line selection scopes the search"
+        );
+        f.open_for(7, Some((4..8, "word")), 1);
+        assert_eq!(f.query, "word", "a new selection replaces the query");
+        assert_eq!(f.scope(), Some(0..3), "and keeps the scope");
+        f.open_for(8, Some((0..4, "word")), 1);
         assert_eq!(f.query, "word");
         assert!(f.shown_for(8) && !f.shown_for(7));
         f.close();
         assert!(!f.shown_for(8));
         assert!(f.matches().is_empty());
+    }
+
+    #[test]
+    fn reopening_on_the_current_match_keeps_a_regex_query() {
+        let mut f = rx("a+");
+        f.open_for(1, None, 1);
+        sync(&mut f, "x aaa", 1, 0);
+        f.open_for(1, Some((2..5, "aaa")), 1);
+        assert_eq!(f.query, "a+");
+    }
+
+    #[test]
+    fn a_selection_in_regex_mode_is_escaped() {
+        let mut f = rx("");
+        f.open_for(1, Some((0..9, r"a.b\(c[*")), 1);
+        assert_eq!(f.query, r"a\.b\\\(c\[\*");
+        sync(&mut f, r"a.b\(c[* axb\(c[*", 1, 0);
+        assert_eq!(f.matches().len(), 1);
+    }
+
+    #[test]
+    fn the_scope_limits_matches_and_follows_edits() {
+        let mut f = FindModel {
+            query: "a".into(),
+            ..Default::default()
+        };
+        f.toggle_scope(Some(2..5), 1);
+        sync(&mut f, "a a a a", 1, 0);
+        assert_eq!(
+            f.matches().iter().map(|m| m.b.start).collect::<Vec<_>>(),
+            [2, 4]
+        );
+        f.toggle_scope(Some(0..1), 1);
+        assert_eq!(f.scope(), None, "the toggle turns it off");
+        sync(&mut f, "a a a a", 1, 0);
+        assert_eq!(f.matches().len(), 4);
+        f.toggle_scope(Some(3..3), 1);
+        assert_eq!(
+            f.scope(),
+            Some(2..5),
+            "toggling on again brings the last range back"
+        );
+        f.toggle_scope(None, 1);
+        f.close();
+        f.toggle_scope(Some(3..3), 1);
+        assert_eq!(f.scope(), None, "an empty selection gives no scope");
     }
 
     fn rx(query: &str) -> FindModel {
@@ -987,6 +1116,34 @@ mod tests {
             let f = rmodel(&state, "(a)", "$1", false);
             assert!(f.replace_all(&mut state, 0));
             assert_eq!(text(&state), "$1");
+        }
+
+        #[test]
+        fn replace_all_stays_in_the_scope_after_an_edit() {
+            let (_d, mut state) = setup("a a a a");
+            let mut f = model(&state, "a", "b");
+            let p = state.vault_path("n.md");
+            let v = state.docs.get(&p).expect("doc").version;
+            f.toggle_scope(Some(2..5), v);
+            state.docs.get_mut(&p).expect("doc").apply_edit(0..0, "zz");
+            f.track_scope(state.docs.get(&p).expect("doc"));
+            assert_eq!(f.scope(), Some(4..7));
+            settle(&mut f, &state);
+            assert!(f.replace_all(&mut state, 0));
+            assert_eq!(text(&state), "zza b b a");
+        }
+
+        #[test]
+        fn a_reload_without_a_change_log_drops_the_scope() {
+            let (_d, mut state) = setup("a a a a");
+            let mut f = model(&state, "a", "b");
+            let p = state.vault_path("n.md");
+            let v = state.docs.get(&p).expect("doc").version;
+            f.toggle_scope(Some(2..5), v);
+            std::fs::write(&p, "zz a a a a").expect("write");
+            state.docs.reload(&p).expect("reload");
+            f.track_scope(state.docs.get(&p).expect("doc"));
+            assert_eq!(f.scope(), None);
         }
 
         #[test]

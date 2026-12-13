@@ -123,6 +123,7 @@ test fails, printing the table to paste here, when they differ. Keys with a Sett
 | `editor_bg` | Background of text fields and of the tab strip |
 | `editor_text` | Plain text in the editor |
 | `link` | Links in the editor, the preview and the interface |
+| `vlink` | Virtual links in the editor and the preview; follows the link colour until set |
 | `heading` | Headings in the editor and the preview |
 | `emphasis` | Italic text in the editor |
 | `strong` | Bold text in the editor |
@@ -152,10 +153,12 @@ test fails, printing the table to paste here, when they differ. Keys with a Sett
 | `editor_heading` | Headings in the editor |
 | `editor_code_bg` | Background of code in the editor |
 | `editor_link` | Links in the editor |
+| `editor_vlink` | Virtual links in the editor |
 | `editor_selection` | Text selection in the editor |
 | `preview_text` | Body text in the preview |
 | `preview_heading` | Headings in the preview |
 | `preview_link` | Links in the preview |
+| `preview_vlink` | Virtual links in the preview |
 | `preview_quote_bar` | Bar beside block quotes in the preview |
 | `preview_code_bg` | Background of code blocks in the preview |
 | `preview_rule` | Horizontal rules in the preview |

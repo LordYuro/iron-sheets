@@ -50,6 +50,7 @@ pub struct EditorColors {
     pub math: Rgba,
     pub selection_bg: Rgba,
     pub line_height: f32,
+    pub vlink: Rgba,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +59,7 @@ pub struct PreviewColors {
     pub text: Rgba,
     pub heading: Rgba,
     pub link: Rgba,
+    pub vlink: Rgba,
     pub quote_bar: Rgba,
     pub code_bg: Rgba,
     pub rule: Rgba,
@@ -246,6 +248,12 @@ pub const THEME_KEYS: &[ThemeKey] = &[
         Target::Group(&["ui_link", "editor_link", "preview_link"]),
     ),
     k(
+        "vlink",
+        "Virtual link colour",
+        "Virtual links in the editor and the preview; follows the link colour until set",
+        Target::Group(&["editor_vlink", "preview_vlink"]),
+    ),
+    k(
         "heading",
         "Heading colour",
         "Headings in the editor and the preview",
@@ -385,6 +393,12 @@ pub const THEME_KEYS: &[ThemeKey] = &[
     ),
     k("editor_link", "", "Links in the editor", slot!(editor.link)),
     k(
+        "editor_vlink",
+        "",
+        "Virtual links in the editor",
+        slot!(editor.vlink),
+    ),
+    k(
         "editor_selection",
         "",
         "Text selection in the editor",
@@ -407,6 +421,12 @@ pub const THEME_KEYS: &[ThemeKey] = &[
         "",
         "Links in the preview",
         slot!(preview.link),
+    ),
+    k(
+        "preview_vlink",
+        "",
+        "Virtual links in the preview",
+        slot!(preview.vlink),
     ),
     k(
         "preview_quote_bar",
@@ -542,12 +562,19 @@ impl ThemeModel {
 
 impl ThemeModel {
     pub fn apply_overrides(&mut self, o: &BTreeMap<String, String>) {
-        for (key, value) in expand(o) {
+        let all = expand(o);
+        for (key, value) in &all {
             if let (Some(Target::Token(s)), Some(c)) =
-                (theme_key(&key).map(|k| k.target), parse_hex(&value))
+                (theme_key(key).map(|k| k.target), parse_hex(value))
             {
                 (s.set)(self, c);
             }
+        }
+        if !all.contains_key("editor_vlink") {
+            self.editor.vlink = self.editor.link;
+        }
+        if !all.contains_key("preview_vlink") {
+            self.preview.vlink = self.preview.link;
         }
     }
 
@@ -583,6 +610,7 @@ pub fn editor_colors(dark: bool, size: f32) -> EditorColors {
         math: c([0x57, 0x48, 0x8a], [225, 180, 100]),
         selection_bg: c([0xd5, 0xe3, 0xf3], [50, 80, 120]),
         line_height: size * 1.4,
+        vlink: c([0x1f, 0x5e, 0x8a], [100, 170, 255]),
     }
 }
 
@@ -596,6 +624,7 @@ pub fn preview_colors(dark: bool, size: f32) -> PreviewColors {
         text: c([0x2f, 0x35, 0x42], [215, 215, 215]),
         heading: c([0x22, 0x2a, 0x38], [240, 240, 240]),
         link: c([0x1f, 0x5e, 0x8a], [100, 170, 255]),
+        vlink: c([0x1f, 0x5e, 0x8a], [100, 170, 255]),
         quote_bar: c([0x9a, 0xb3, 0xcc], [90, 90, 95]),
         code_bg: c([0xeb, 0xef, 0xf5], [45, 45, 50]),
         rule: c([0xd5, 0xdc, 0xe6], [80, 80, 85]),
@@ -889,6 +918,27 @@ mod tests {
             (m.editor.link, m.preview.link),
             (Rgba::rgb(255, 0, 0), Rgba::rgb(0, 255, 0))
         );
+    }
+
+    #[test]
+    fn virtual_links_follow_the_link_colour_until_set() {
+        let mut m = ThemeModel::build(false, false, 14.0, 15.0, true);
+        assert_eq!(
+            (m.editor.vlink, m.preview.vlink),
+            (m.editor.link, m.preview.link)
+        );
+        m.apply_overrides(&map(&[("link", "#ff0000")]));
+        assert_eq!(m.editor.vlink, Rgba::rgb(255, 0, 0));
+        m.apply_overrides(&map(&[("link", "#ff0000"), ("vlink", "#00ff00")]));
+        assert_eq!(
+            (m.editor.link, m.editor.vlink, m.preview.vlink),
+            (
+                Rgba::rgb(255, 0, 0),
+                Rgba::rgb(0, 255, 0),
+                Rgba::rgb(0, 255, 0)
+            )
+        );
+        assert_eq!(m.color_of("vlink"), Some(Rgba::rgb(0, 255, 0)));
     }
 
     #[test]

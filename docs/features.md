@@ -90,6 +90,8 @@ Without it: no calendar code
 
 a random quote at the bottom of the empty-tab page (laid out below the page's rows and recent notes, so a small window scrolls instead of overlapping) as `quote - author` (in a quotes file the last ` - `, ` — ` or ` -- ` on a line separates the author); the quotes file is read once on a worker thread (never on the UI thread) and each tab picks its quote from its own seed (`Tab::seed`, set at creation), so a tab keeps its quote and new tabs pick again; Settings rows "New-tab quotes" and "Quotes file" (off by default: enable with `--features quotes`)
 
+Settings > Appearance > "New-tab quote" picks one fixed quote (default "Random"); the list is read from the same worker-loaded quotes file.
+
 Without it: no quote code, no Settings rows (the background images stay)
 
 ### `spell`
@@ -784,3 +786,21 @@ export_and_import_round_trip_through_postcard_and_respect_limits}`, `undo_store:
 `docs::tests::undo_history_survives_a_new_store_unless_the_file_changed_outside`, `change_history::tests::*`, UI
 `it/history.rs` (screenshots `history_timeline`, `history_step_diff`, `history_conflict_dialog`,
 `history_after_restart`, `history_files`).
+
+### Line spacing, mode-switch scroll, find in selection (ux3)
+
+Line spacing (Settings > Editor: "Line spacing", "Heading line spacing", "List line spacing", each 0.5-3, default 1) sets `TextFormat::line_height` on the laid-out sections of each editor unit (`Sections::line_factor`, `theme::stretch_rows`) and of each preview paragraph and heading (`TextOpts::line`); the unstretched path is untouched at 1.0 (`stretch_rows` returns at once), so the default look and the default cost are the same as before. Off-screen editor units are estimated from the same stretched metrics, so the scroll maps and the content height stay right. A change bumps the theme generation, which re-lays the editor out once.
+
+Typing cost (perf profile, `cargo test -p iron-sheets --profile perf --test perf -- editor_line_spacing_typing editor_100k_lines_typing_end --nocapture --test-threads 1`, medians of 40 keystrokes, key frame / next frame):
+
+| note, caret | before (main, no spacing code) | after, spacing 1 | after, spacing 1.5 |
+|-|-|-|-|
+| 2,000 lines, middle | 0.71 / 0.38 ms | 0.37 / 0.28 ms | 0.34 / 0.25 ms |
+| 100,000 lines, end | 0.80 / 0.34 ms (second run 0.64 / 0.35) | 0.43 / 0.28 ms (second run 0.61 / 0.30) | 0.43 / 0.25 ms |
+
+The differences are run-to-run noise (same machine, one run each); the spacing adds no measurable cost on the keystroke path.
+
+Switching between a writing mode (Source, Live) and Preview stores the source line at the top of the pane that was shown (`PaneScroll::restore`); the other pane scrolls to it and holds it while its line map settles (`hold_restored_line`: a new force only when the target y moves), until the user scrolls, clicks or types. Split is untouched (it syncs itself).
+
+Find in selection keeps the scope as a byte range plus the document version and maps it through `Doc::changes_since` on every frame of the find bar (start sticks before, end after inserted text), so the range follows edits; the worker filters matches to it (part of the search key).
+

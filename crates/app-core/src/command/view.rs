@@ -182,11 +182,38 @@ pub(super) fn poll_open_errors(state: &mut CoreMut<'_>) {
 fn set_view_mode(state: &mut CoreMut<'_>, m: ViewMode) {
     let config = &*state.config;
     if let Some(t) = state.tabs.active_tab_mut() {
+        let old = t.view;
         t.view = if config.view_allowed(iron_sheets_core::FileKind::from_path(&t.path), m) {
             m
         } else {
             ViewMode::Source
         };
+        keep_top_line(t, old);
+    }
+}
+
+fn keep_top_line(t: &mut crate::tabs::Tab, old: ViewMode) {
+    if old == t.view {
+        return;
+    }
+    t.editor_scroll.restore_line = None;
+    t.preview_scroll.restore_line = None;
+    if t.view == ViewMode::Split {
+        return;
+    }
+    let from = if old == ViewMode::Preview {
+        &t.preview_scroll
+    } else {
+        &t.editor_scroll
+    };
+    let line = (!from.map.is_empty()).then(|| from.map.line_for_y(from.offset));
+    let to = if t.view == ViewMode::Preview {
+        &mut t.preview_scroll
+    } else {
+        &mut t.editor_scroll
+    };
+    if let Some(line) = line {
+        to.restore(line);
     }
 }
 
@@ -213,9 +240,11 @@ fn cycle_view_mode(state: &mut CoreMut<'_>) {
                 .find(|&i| c.view_allowed(kind, ORDER[i]) && (!skip || shown[i]))
                 .map(|i| ORDER[i])
         };
+        let old = t.view;
         t.view = next(c.cycle_skips_hidden)
             .or_else(|| next(false))
             .unwrap_or(t.view);
+        keep_top_line(t, old);
     }
 }
 

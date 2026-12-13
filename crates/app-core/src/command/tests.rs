@@ -10,6 +10,38 @@ fn export_pdf_command_exists_only_with_the_pdf_feature() {
 }
 
 #[test]
+fn switching_between_preview_and_writing_keeps_the_top_line() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    let set = |state: &mut crate::state::AppState, m| {
+        let _ = execute(state, &mut TestPlatform, Command::SetViewMode(m));
+    };
+    set(&mut state, ViewMode::Source);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    set(&mut state, ViewMode::Preview);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    assert_eq!(t.preview_scroll.restore_line, Some(25.0));
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 2000.0;
+    set(&mut state, ViewMode::Live);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    assert_eq!(
+        (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+        (Some(50.0), None)
+    );
+    set(&mut state, ViewMode::Split);
+    let t = state.tabs.active_tab().expect("tab");
+    assert_eq!(
+        (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+        (None, None),
+        "split keeps both panes and syncs them itself"
+    );
+}
+
+#[test]
 fn cycle_view_mode_visits_live_only_for_markdown() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x"), ("b.typ", "x")]);
     crate::test_support::activate_tab(&mut state, "a.md");

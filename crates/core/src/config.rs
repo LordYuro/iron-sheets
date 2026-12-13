@@ -169,6 +169,10 @@ impl SearchEngine {
 }
 
 choice!(
+    WeekStart { Auto = "", Monday = "monday", Sunday = "sunday" }
+);
+
+choice!(
     UntitledView { Live = "live", Source = "source", Split = "split" }
 );
 
@@ -531,6 +535,14 @@ pub struct AppConfig {
     pub graph_tag_gravity: bool,
     pub graph_local: bool,
     pub graph_depth: u32,
+    pub line_spacing: f32,
+    pub heading_spacing: f32,
+    pub list_spacing: f32,
+    pub calendar_week_start: WeekStart,
+    pub calendar_subfolders: bool,
+    pub tree_folder_tips: bool,
+    pub newtab_quote: String,
+    pub newtab_image_pick: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -750,6 +762,14 @@ impl Default for AppConfig {
             graph_tag_gravity: false,
             graph_local: false,
             graph_depth: 1,
+            line_spacing: 1.0,
+            heading_spacing: 1.0,
+            list_spacing: 1.0,
+            calendar_week_start: WeekStart::Auto,
+            calendar_subfolders: false,
+            tree_folder_tips: false,
+            newtab_quote: String::new(),
+            newtab_image_pick: String::new(),
         }
     }
 }
@@ -1185,6 +1205,26 @@ mod tests {
         assert_eq!(AppConfig::from_json(&json, "t").0.plugins, c.plugins);
         let (c, note) = AppConfig::from_json(br#"{"plugins": 3, "theme": "Dark"}"#, "t");
         assert!(note.is_some() && c.plugins.is_empty() && c.theme == ThemePref::Dark);
+    }
+
+    #[test]
+    fn ux3_settings_load_from_old_configs_and_roundtrip() {
+        let (c, _) = AppConfig::from_json(br#"{"theme": "Dark"}"#, "t");
+        assert_eq!(
+            (c.line_spacing, c.heading_spacing, c.list_spacing),
+            (1.0, 1.0, 1.0)
+        );
+        assert_eq!(c.calendar_week_start, WeekStart::Auto);
+        assert!(!c.calendar_subfolders && !c.tree_folder_tips);
+        assert!(c.newtab_quote.is_empty() && c.newtab_image_pick.is_empty());
+        let (c, _) = AppConfig::from_json(
+            br#"{"line_spacing": 1.5, "calendar_week_start": "sunday"}"#,
+            "t",
+        );
+        assert_eq!(
+            (c.line_spacing, c.calendar_week_start),
+            (1.5, WeekStart::Sunday)
+        );
     }
 
     #[test]

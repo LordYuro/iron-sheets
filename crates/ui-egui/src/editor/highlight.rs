@@ -295,6 +295,7 @@ fn code_slot(c: CodeClass) -> F {
 
 struct Formats {
     slots: Vec<TextFormat>,
+    vlink: Color32,
     active: bool,
     all_literal: bool,
 }
@@ -369,6 +370,7 @@ fn overlay(secs: &mut Vec<LayoutSection>, decos: &mut [Deco], fmts: &Formats) {
     }
     decos.sort_by_key(|d| d.range.start);
     let link = fmts.slots[F::Link as usize].color;
+    let vlink = fmts.vlink;
     let tint = fmts.slots[F::Highlight as usize].background;
     let old = std::mem::take(secs);
     secs.reserve(old.len() + decos.len() * 2);
@@ -396,6 +398,7 @@ fn overlay(secs: &mut Vec<LayoutSection>, decos: &mut [Deco], fmts: &Formats) {
                     match d.style {
                         DecoStyle::Squiggle => format.underline = Stroke::new(0.0, SQUIGGLE),
                         DecoStyle::Underline => format.underline = Stroke::new(1.0, link),
+                        DecoStyle::VirtualLink => format.underline = Stroke::new(1.0, vlink),
                         DecoStyle::Highlight => format.background = tint,
                     }
                 }
@@ -542,6 +545,7 @@ impl Formats {
         }
         Formats {
             slots: v,
+            vlink: style.vlink,
             active: style.font_ligates && !(style.ligatures && style.ligatures_in_code),
             all_literal: !style.ligatures,
         }
@@ -894,6 +898,7 @@ pub struct BigSource<'a> {
     memo: std::cell::RefCell<Option<Memo>>,
     pending: std::cell::Cell<bool>,
     decos: Option<Decos<'a>>,
+    spacing: f32,
 }
 
 type CodeSpan = (usize, usize, Option<CodeClass>);
@@ -923,6 +928,7 @@ pub fn big_source<'a>(hl: Option<&'a WindowHighlighter>, style: &EditorStyle) ->
         memo: Default::default(),
         pending: Default::default(),
         decos: None,
+        spacing: style.spacing[0],
     }
 }
 
@@ -1174,6 +1180,7 @@ pub(super) struct IncrementalSource<'a> {
     lang: Option<&'a str>,
     known: Option<&'a (usize, Vec<usize>)>,
     chunks: RefCell<Option<Vec<usize>>>,
+    spacing: [f32; 3],
 }
 
 pub(super) fn incremental_source<'a>(
@@ -1224,6 +1231,7 @@ pub(super) fn incremental_source_lazy<'a>(
         lang: None,
         known: None,
         chunks: RefCell::default(),
+        spacing: style.spacing,
     }
 }
 
@@ -1586,6 +1594,14 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
         self.plain.clone()
     }
 
+    fn line_factor(&self, unit: &str) -> f32 {
+        if self.kind == FileKind::Markdown {
+            crate::theme::spacing_for(self.spacing, iron_sheets_md::line_kind(unit))
+        } else {
+            self.spacing[0]
+        }
+    }
+
     fn pending(&self) -> bool {
         self.pending.get()
     }
@@ -1795,6 +1811,10 @@ fn file_slot(c: CodeClass) -> F {
 impl super::paragraphs::Sections for BigSource<'_> {
     fn base_format(&self) -> TextFormat {
         self.plain.clone()
+    }
+
+    fn line_factor(&self, _unit: &str) -> f32 {
+        self.spacing
     }
 
     fn pending(&self) -> bool {
@@ -2682,6 +2702,31 @@ mod tests {
                 (12, 14, false)
             ]
         );
+    }
+
+    #[test]
+    fn virtual_links_underline_in_their_own_colour() {
+        let mut st = style();
+        st.vlink = Color32::from_rgb(1, 2, 3);
+        let fm = Formats::new(&st);
+        let f = TextFormat::simple(FontId::monospace(12.0), Color32::WHITE);
+        let mut secs = vec![LayoutSection {
+            leading_space: 0.0,
+            wrap_indent: 0.0,
+            byte_range: ByteIndex(0)..ByteIndex(4),
+            format: f,
+        }];
+        let d = |a: usize, b: usize, style| Deco { range: a..b, style };
+        overlay(
+            &mut secs,
+            &mut [
+                d(0, 2, DecoStyle::VirtualLink),
+                d(2, 4, DecoStyle::Underline),
+            ],
+            &fm,
+        );
+        let got: Vec<_> = secs.iter().map(|s| s.format.underline.color).collect();
+        assert_eq!(got, [st.vlink, fm.slots[F::Link as usize].color]);
     }
 
     #[test]

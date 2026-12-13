@@ -16,6 +16,7 @@ const DRAG_START: f32 = 8.0;
 #[derive(Default)]
 pub struct FilesPanel {
     gen_seen: u64,
+    folder_tip: Option<(PathBuf, Vec<String>)>,
     pub last_active: Option<PathBuf>,
     pub clicked_dir: Option<PathBuf>,
     pending_focus: Option<(PathBuf, u8)>,
@@ -188,6 +189,7 @@ struct TreeFrame {
     hide_exts: Vec<String>,
     ellipsis: f32,
     indent: f32,
+    folder_tips: bool,
     #[cfg(feature = "git")]
     git_snap: Option<std::sync::Arc<iron_sheets_app_core::git::GitSnapshot>>,
     #[cfg(feature = "collab")]
@@ -206,6 +208,7 @@ struct TreeOut {
     pending: Option<(PathBuf, u8)>,
     reveal_active: bool,
     escape_to_editor: bool,
+    tip_dir: Option<PathBuf>,
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
@@ -326,6 +329,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         hide_exts: state.config.tree_hide_exts.clone(),
         ellipsis: state.config.tree_ellipsis_pct.min(100) as f32 / 100.0,
         indent: state.config.tree_indent.clamp(4, 40) as f32,
+        folder_tips: state.config.tree_folder_tips,
         #[cfg(feature = "collab")]
         collab: crate::collab::marks(state),
         #[cfg(feature = "git")]
@@ -668,6 +672,22 @@ fn viewport_ui(
             item_row(ui, f, o, &mut state.ui.files, &mut state.docs, row, i, rect);
         }
     }
+    match o.tip_dir.take() {
+        Some(dir)
+            if state
+                .ui
+                .files
+                .folder_tip
+                .as_ref()
+                .is_none_or(|t| t.0 != dir) =>
+        {
+            let names = state.tree.notes_in(&dir).unwrap_or_default();
+            state.ui.files.folder_tip = Some((dir, names));
+            ui.ctx().request_repaint();
+        }
+        Some(_) => {}
+        None => state.ui.files.folder_tip = None,
+    }
     if let Some((_, b)) = o.drop_target.as_ref().filter(|(_, b)| !b.is_empty()) {
         ui.set_clip_rect(base_clip);
         let top_y = |i: usize| {
@@ -783,6 +803,25 @@ fn skeleton_row(
     ui.painter().rect_filled(bar_rect, 3.0, fill);
 }
 
+const TIP_NOTES: usize = 20;
+
+fn folder_tip(ui: &mut egui::Ui, names: &[String]) {
+    ui.separator();
+    if names.is_empty() {
+        ui.weak(tr("No notes directly in this folder"));
+        return;
+    }
+    for n in names.iter().take(TIP_NOTES) {
+        ui.label(n);
+    }
+    if names.len() > TIP_NOTES {
+        ui.weak(fill(
+            tr("and {n} more"),
+            &[("n", &(names.len() - TIP_NOTES).to_string())],
+        ));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn item_row(
     ui: &mut egui::Ui,
@@ -865,10 +904,20 @@ fn item_row(
         o.focused = Some((i, e.path.clone(), row.depth, e.is_dir, row.expanded, key));
     }
     if resp.hovered() {
+        if e.is_dir && f.folder_tips {
+            o.tip_dir = Some(e.path.clone());
+        }
         resp.clone().on_hover_ui(|ui| {
             ui.label(e.path.display().to_string());
             if let Some(d) = files.dates.hover(ui.ctx(), &e.path).filter(|d| !d.is_empty()) {
                 ui.label(d);
+            }
+            if let Some((_, names)) = files
+                .folder_tip
+                .as_ref()
+                .filter(|t| e.is_dir && f.folder_tips && t.0 == e.path)
+            {
+                folder_tip(ui, names);
             }
         });
         if !e.is_dir {

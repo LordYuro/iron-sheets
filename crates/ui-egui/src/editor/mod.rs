@@ -248,6 +248,13 @@ impl paragraphs::Sections for LazySections<'_> {
         }
     }
 
+    fn line_factor(&self, unit: &str) -> f32 {
+        match self {
+            LazySections::Big(s) => s.line_factor(unit),
+            LazySections::Inc(s) => s.line_factor(unit),
+        }
+    }
+
     fn pending(&self) -> bool {
         match self {
             LazySections::Big(s) => s.pending(),

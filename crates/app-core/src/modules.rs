@@ -13,6 +13,7 @@ pub enum DecoStyle {
     Squiggle,
     Underline,
     Highlight,
+    VirtualLink,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

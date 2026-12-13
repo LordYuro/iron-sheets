@@ -84,6 +84,8 @@ pub enum Kind {
     Action(&'static str, fn() -> crate::command::Command),
     Rgb(fn(&mut AppConfig) -> &mut String),
     Color(&'static str),
+    NewtabQuote,
+    NewtabImage,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -214,6 +216,12 @@ pub const COLLAB_ON_END: &[(&str, &str)] = &[
     ("keep", crate::tr_noop!("Keep the copy")),
 ];
 
+pub const WEEK_STARTS: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Follow the app language")),
+    ("monday", crate::tr_noop!("Monday")),
+    ("sunday", crate::tr_noop!("Sunday")),
+];
+
 pub const UNTITLED_VIEWS: &[(&str, &str)] = &[
     ("live", crate::tr_noop!("Live")),
     ("source", crate::tr_noop!("Source")),
@@ -333,6 +341,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Editor background",
                     "Editor text",
                     "Link colour",
+                    "Virtual link colour",
                     "Heading colour",
                     "Emphasis colour",
                     "Strong colour",
@@ -369,7 +378,9 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 &[
                     "New-tab quotes",
                     "Quotes file",
+                    "    New-tab quote",
                     "New-tab background images",
+                    "    New-tab background image",
                     "Show 'Open random note'",
                 ],
             ),
@@ -392,6 +403,9 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Indent guides",
                     "End space (fraction of viewport)",
                     "Top space (fraction of viewport)",
+                    "Line spacing",
+                    "    Heading line spacing",
+                    "    List line spacing",
                 ],
             ),
             (
@@ -552,6 +566,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("File tree"),
                 &[
                     "Highlight the link target in the tree",
+                    "List notes in folder tooltips",
                     "Hide extensions in file tree",
                     "Ellipsis position (%)",
                     "Folder indent (px)",
@@ -615,6 +630,8 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "    Daily notes workspace folder",
                     "    Daily note name",
                     "    Daily note template",
+                    "    First day of the week",
+                    "    Daily notes in subfolders",
                 ],
             ),
             (
@@ -1004,6 +1021,16 @@ pub static ITEMS: &[Item] = &[
         false,
         Kind::Path(|c| &mut c.newtab_quotes_file, PathKind::File),
     ),
+    #[cfg(feature = "quotes")]
+    item(
+        S::Appearance,
+        crate::tr_noop!("    New-tab quote"),
+        crate::tr_noop!(
+            "Random picks one per tab; a chosen quote shows on every new tab. Preview opens a new tab"
+        ),
+        false,
+        Kind::NewtabQuote,
+    ),
     item(
         S::Appearance,
         crate::tr_noop!("New-tab background images"),
@@ -1012,6 +1039,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::File)),
+    ),
+    item(
+        S::Appearance,
+        crate::tr_noop!("    New-tab background image"),
+        crate::tr_noop!(
+            "Random picks one per tab; a chosen image shows on every new tab. Preview opens a new tab"
+        ),
+        false,
+        Kind::NewtabImage,
     ),
     item(
         S::Appearance,
@@ -1252,6 +1288,29 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Points"),
         false,
         Kind::F32(|c| &mut c.editor_font_size, 6.0, 60.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("Line spacing"),
+        crate::tr_noop!(
+            "Line height as a multiple of the font's own, in the editor (Source and Live) and the Markdown preview; 1 = as before"
+        ),
+        false,
+        Kind::F32(|c| &mut c.line_spacing, 0.5, 3.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Heading line spacing"),
+        crate::tr_noop!("Multiplies the line spacing on heading lines"),
+        false,
+        Kind::F32(|c| &mut c.heading_spacing, 0.5, 3.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    List line spacing"),
+        crate::tr_noop!("Multiplies the line spacing on bullet, numbered and task list lines"),
+        false,
+        Kind::F32(|c| &mut c.list_spacing, 0.5, 3.0),
     ),
     item(
         S::Editor,
@@ -1707,6 +1766,15 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Appearance,
+        crate::tr_noop!("Virtual link colour"),
+        crate::tr_noop!(
+            "Virtual links in the editor and the preview; follows the link colour until set"
+        ),
+        false,
+        Kind::Color("vlink"),
+    ),
+    item(
+        S::Appearance,
         crate::tr_noop!("Heading colour"),
         crate::tr_noop!("Headings in the editor and the preview"),
         false,
@@ -1875,6 +1943,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Bool(|c| &mut c.tree_highlight_link),
+    ),
+    item(
+        S::Files,
+        crate::tr_noop!("List notes in folder tooltips"),
+        crate::tr_noop!(
+            "Hovering a folder in the tree lists the notes directly inside it (the first 20)"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.tree_folder_tips),
     ),
     item(
         S::Files,
@@ -2192,6 +2269,26 @@ pub static ITEMS: &[Item] = &[
         false,
         Kind::Path(|c| &mut c.daily_template, PathKind::WsFile),
     ),
+    #[cfg(feature = "calendar")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    First day of the week"),
+        crate::tr_noop!(
+            "Calendar: the column the weeks start with; the weekday names follow the app language"
+        ),
+        false,
+        Kind::Choice(|c| &mut c.calendar_week_start, WEEK_STARTS),
+    ),
+    #[cfg(feature = "calendar")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("    Daily notes in subfolders"),
+        crate::tr_noop!(
+            "Calendar: also mark and open daily notes in any subfolder of the daily notes folder (found in the index)"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.calendar_subfolders),
+    ),
     item(
         S::Extensions,
         crate::tr_noop!("Virtual links"),
@@ -2327,6 +2424,7 @@ pub(crate) struct Applied {
     lenient_math: bool,
     live: bool,
     soft_breaks: bool,
+    spacing: [u32; 3],
     colors: [std::collections::BTreeMap<String, String>; 2],
     theme_file: String,
     dark: iron_sheets_core::config::ThemePref,
@@ -2389,6 +2487,7 @@ impl Applied {
             lenient_math: c.math_lenient_inline,
             live: c.module_live,
             soft_breaks: c.preview_soft_breaks,
+            spacing: [c.line_spacing, c.heading_spacing, c.list_spacing].map(f32::to_bits),
             colors: [c.colors_dark.clone(), c.colors_light.clone()],
             theme_file: c.theme_file.clone(),
             dark: c.theme,
@@ -2440,6 +2539,7 @@ pub struct SettingsUi {
     pub fwd: Vec<Place>,
     pub editing: Option<LineEdit>,
     pub edits_done: Vec<LineEdit>,
+    pub defaults: Option<Box<AppConfig>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2776,6 +2876,7 @@ pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
         || old.inline_html != now.inline_html
         || old.lenient_math != now.lenient_math
         || old.soft_breaks != now.soft_breaks
+        || old.spacing != now.spacing
         || old.colors != now.colors
         || old.theme_file != now.theme_file
         || old.snippets != now.snippets
@@ -3043,6 +3144,51 @@ pub fn hide_sidebar_view<U>(state: &mut AppState<U>, v: SidebarView, name: &str)
     hidden_note(&mut state.status, name);
 }
 
+pub fn reset_item(kind: &Kind, cfg: &mut AppConfig, def: &mut AppConfig, apply: bool) -> bool {
+    fn one<T: PartialEq + Clone>(a: &mut T, b: &T, apply: bool) -> bool {
+        let d = a != b;
+        if d && apply {
+            *a = b.clone();
+        }
+        d
+    }
+    match kind {
+        Kind::Bool(f) => one(f(cfg), f(def), apply),
+        Kind::F32(f, ..) => one(f(cfg), f(def), apply),
+        Kind::U32(f, ..) => one(f(cfg), f(def), apply),
+        Kind::Slider(f, ..) => one(f(cfg), f(def), apply),
+        Kind::Lines(f, _) => one(f(cfg), f(def), apply),
+        Kind::Path(f, _) | Kind::Text(f) | Kind::Rgb(f) => one(f(cfg), f(def), apply),
+        Kind::DailyRoot => one(&mut cfg.daily_root, &def.daily_root, apply),
+        Kind::Theme => one(&mut cfg.theme_file, &def.theme_file, apply),
+        Kind::Snippets => one(&mut cfg.snippets, &def.snippets, apply),
+        Kind::View => one(&mut cfg.default_view, &def.default_view, apply),
+        Kind::MathSyntax => one(&mut cfg.math_syntax, &def.math_syntax, apply),
+        Kind::SidebarViews => one(&mut cfg.sidebar_views, &def.sidebar_views, apply),
+        Kind::NewtabQuote => one(&mut cfg.newtab_quote, &def.newtab_quote, apply),
+        Kind::NewtabImage => one(&mut cfg.newtab_image_pick, &def.newtab_image_pick, apply),
+        #[cfg(feature = "spell")]
+        Kind::SpellLangs => one(&mut cfg.spell_langs_off, &def.spell_langs_off, apply),
+        Kind::Choice(f, _) => {
+            let (c, d) = (f(cfg), f(def));
+            let differs = c.id() != d.id();
+            if differs && apply {
+                c.set_id(d.id());
+            }
+            differs
+        }
+        Kind::Color(key) => {
+            let differs = cfg.colors_dark.contains_key(*key) || cfg.colors_light.contains_key(*key);
+            if apply {
+                cfg.colors_dark.remove(*key);
+                cfg.colors_light.remove(*key);
+            }
+            differs
+        }
+        _ => false,
+    }
+}
+
 pub fn reset_all<U>(state: &mut AppState<U>) {
     reset_all_inner(&mut state.core_mut());
 }
@@ -3292,6 +3438,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn every_changed_item_resets_to_its_default_alone() {
+        let mut def = AppConfig::default();
+        for it in ITEMS {
+            let mut cfg = AppConfig::default();
+            assert!(
+                !reset_item(&it.kind, &mut cfg, &mut def, false),
+                "{} starts at its default",
+                it.label
+            );
+        }
+        let mut cfg = AppConfig::default();
+        let wrap = ITEMS
+            .iter()
+            .find(|i| matches!(i.kind, Kind::Bool(_)))
+            .expect("a checkbox");
+        let Kind::Bool(f) = wrap.kind else {
+            unreachable!()
+        };
+        *f(&mut cfg) = !*f(&mut cfg);
+        cfg.tab_width += 1;
+        assert!(reset_item(&wrap.kind, &mut cfg, &mut def, false));
+        assert!(reset_item(&wrap.kind, &mut cfg, &mut def, true));
+        assert!(!reset_item(&wrap.kind, &mut cfg, &mut def, false));
+        assert_eq!(cfg.tab_width, def.tab_width + 1, "other settings stay");
+        cfg.colors_dark.insert("accent".into(), "#ff0000".into());
+        assert!(reset_item(&Kind::Color("accent"), &mut cfg, &mut def, true));
+        assert!(cfg.colors_dark.is_empty());
+    }
 
     #[test]
     fn caret_colours_parse_like_the_colour_picker_writes_them() {

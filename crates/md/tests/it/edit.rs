@@ -411,6 +411,90 @@ fn math_multibyte() {
 }
 
 #[test]
+fn pasting_a_url_over_a_selection_makes_a_link() {
+    let t = "see the docs here";
+    let sel = 8..12;
+    assert_eq!(
+        link_paste(t, sel.clone(), " https://x.org/a "),
+        Some("[docs](https://x.org/a)".into())
+    );
+    assert_eq!(
+        link_paste(t, sel.clone(), "mailto:me@x.org"),
+        Some("[docs](mailto:me@x.org)".into())
+    );
+    assert_eq!(
+        link_paste(t, sel.clone(), "https://x.org/a_(b)"),
+        Some("[docs](<https://x.org/a_(b)>)".into())
+    );
+    for not_url in [
+        "docs",
+        "https://",
+        "https://a b",
+        "javascript:alert(1)",
+        "two\nlines",
+    ] {
+        assert_eq!(link_paste(t, sel.clone(), not_url), None, "{not_url}");
+    }
+    assert_eq!(link_paste(t, 8..8, "https://x.org"), None, "no selection");
+    assert_eq!(link_paste("a\nb", 0..3, "https://x.org"), None, "two lines");
+    assert_eq!(
+        link_paste("`code` x", 1..5, "https://x.org"),
+        None,
+        "in code"
+    );
+    assert_eq!(
+        link_paste("a `code` b", 3..7, "https://x.org"),
+        None,
+        "in code mid-line"
+    );
+    assert_eq!(
+        link_paste("a $x+y$ b", 3..6, "https://x.org"),
+        None,
+        "in math"
+    );
+    assert_eq!(
+        link_paste("a `c` docs", 6..10, "https://x.org"),
+        Some("[docs](https://x.org)".into())
+    );
+    assert_eq!(
+        link_paste(t, sel, "https://x.org/a>b"),
+        None,
+        "> cannot be written"
+    );
+    assert_eq!(
+        link_paste("[[Note]] x", 2..6, "https://x.org"),
+        None,
+        "in a wiki link"
+    );
+    assert_eq!(
+        link_paste("[text](u) x", 1..5, "https://x.org"),
+        None,
+        "in a link"
+    );
+    assert_eq!(
+        link_paste("[t](https://old) x", 4..15, "https://x.org"),
+        None,
+        "in a url"
+    );
+    assert_eq!(
+        link_paste("é docs", 3..7, "https://x.org"),
+        Some("[docs](https://x.org)".into())
+    );
+}
+
+#[test]
+fn line_kinds_for_spacing() {
+    assert_eq!(line_kind("## Title\n"), LineKind::Heading);
+    assert_eq!(line_kind("- item"), LineKind::List);
+    assert_eq!(line_kind("  * [ ] task\n"), LineKind::List);
+    assert_eq!(line_kind("12. step"), LineKind::List);
+    assert_eq!(line_kind("> - quoted item"), LineKind::List);
+    assert_eq!(line_kind("plain -text"), LineKind::Other);
+    assert_eq!(line_kind("#tag"), LineKind::Other);
+    assert_eq!(line_kind(""), LineKind::Other);
+}
+
+#[test]
 fn heading_detection() {
     assert_eq!(heading_line("# a", 0), Some(1));
     assert_eq!(heading_line("###### a", 3), Some(6));

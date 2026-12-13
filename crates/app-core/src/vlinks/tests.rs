@@ -368,7 +368,7 @@ fn the_module_builds_off_thread_decorates_and_finds_the_hit_under_a_position() {
         out,
         [Deco {
             range: 2..6,
-            style: DecoStyle::Underline
+            style: DecoStyle::VirtualLink
         }]
     );
     let text = format!("x\n{line}\n");

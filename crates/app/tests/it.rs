@@ -288,6 +288,8 @@ mod ux_w3;
 #[cfg(feature = "typst")]
 #[path = "it/ux_w3_symbols.rs"]
 mod ux_w3_symbols;
+#[path = "it/ux3.rs"]
+mod ux3;
 #[path = "it/uxfix.rs"]
 mod uxfix;
 #[path = "it/uxpolish.rs"]

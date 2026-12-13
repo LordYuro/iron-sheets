@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 pub trait Sections {
     fn base_format(&self) -> egui::text::TextFormat;
+    fn line_factor(&self, _unit: &str) -> f32 {
+        1.0
+    }
     fn sections(&self, text: &str, start: usize, end: usize, out: &mut Vec<LayoutSection>);
     fn pending(&self) -> bool {
         false
@@ -752,6 +755,7 @@ impl LineCache {
         }
         let mut secs = Vec::new();
         src.sections(&prog.job.text, start, end, &mut secs);
+        crate::theme::stretch_rows(ui.ctx(), &mut secs, src.line_factor(unit));
         let base = secs
             .iter()
             .rev()
@@ -1113,6 +1117,11 @@ impl LineCache {
         prog.paras[i].pending = src.pending();
         prog.paras[i].state = src.state(start, end);
         prog.paras[i].replaced = min_h.is_some();
+        crate::theme::stretch_rows(
+            ui.ctx(),
+            &mut secs,
+            src.line_factor(&prog.job.text[start..end]),
+        );
         let unit = shown.as_deref().unwrap_or(&prog.job.text[start..end]);
         prog.paras[i].key = key;
         let g = match self.map.get_mut(&key) {
@@ -1186,7 +1195,15 @@ impl LineCache {
             Arc::new(job)
         };
         if self.metrics.is_none() {
-            self.make_metrics(ui, base.clone());
+            let mut b = [LayoutSection {
+                leading_space: 0.0,
+                wrap_indent: 0.0,
+                byte_range: ByteIndex(0)..ByteIndex(0),
+                format: base.clone(),
+            }];
+            crate::theme::stretch_rows(ui.ctx(), &mut b, src.line_factor(""));
+            let [b] = b;
+            self.make_metrics(ui, b.format);
         }
         let anchor = old.as_ref().filter(|o| !o.ys.is_empty()).map(|o| {
             let i = o.ys.partition_point(|&y| y <= view.y).saturating_sub(1);
