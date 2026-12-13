@@ -9,6 +9,7 @@ pub enum FileKind {
     Image,
     Pdf,
     Other,
+    Svg,
 }
 
 fn strip_excalidraw_md(name: &str) -> Option<&str> {
@@ -62,7 +63,11 @@ impl FileKind {
             b"typ" => FileKind::Typst,
             #[cfg(feature = "excalidraw")]
             b"excalidraw" => FileKind::Excalidraw,
-            b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"bmp" | b"svg" => FileKind::Image,
+            b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"bmp" => FileKind::Image,
+            #[cfg(feature = "svg")]
+            b"svg" => FileKind::Svg,
+            #[cfg(not(feature = "svg"))]
+            b"svg" => FileKind::Image,
             #[cfg(feature = "pdf-view")]
             b"pdf" => FileKind::Pdf,
             _ => FileKind::Other,
@@ -78,7 +83,7 @@ impl FileKind {
 }
 
 pub fn code_lang(path: &Path, first_line: &str) -> Option<String> {
-    if FileKind::from_path(path) != FileKind::Other {
+    if !matches!(FileKind::from_path(path), FileKind::Other | FileKind::Svg) {
         return None;
     }
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -152,6 +157,22 @@ mod tests {
             FileKind::Pdf
         );
         assert!(!FileKind::Pdf.is_note());
+    }
+
+    #[test]
+    fn svg_kinds() {
+        let k = FileKind::from_path(Path::new("dir/Logo.SVG"));
+        if cfg!(feature = "svg") {
+            assert_eq!(k, FileKind::Svg);
+            assert_eq!(
+                code_lang(Path::new("a.svg"), "<svg>").as_deref(),
+                Some("svg")
+            );
+        } else {
+            assert_eq!(k, FileKind::Image);
+            assert_eq!(code_lang(Path::new("a.svg"), "<svg>"), None);
+        }
+        assert!(!FileKind::Svg.is_note());
     }
 
     #[cfg(feature = "excalidraw")]

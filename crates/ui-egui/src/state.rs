@@ -1,6 +1,6 @@
 use crate::editor::{EditorState, features::EditorFeatures};
 use crate::palette::Palette;
-#[cfg(feature = "excalidraw")]
+#[cfg(any(feature = "excalidraw", feature = "svg"))]
 use crate::preview::ExcalidrawPreview;
 use crate::preview::{ImagePreview, PerTab, markdown::MarkdownPreview, typst::TypstPreview};
 use crate::sidebar::{
@@ -40,7 +40,7 @@ pub struct EguiUi {
     pub image_preview: PerTab<ImagePreview, std::path::PathBuf>,
     pub newtab: crate::newtab::NewTabUi,
     pub eff: iron_sheets_app_core::effective::EffCache,
-    #[cfg(feature = "excalidraw")]
+    #[cfg(any(feature = "excalidraw", feature = "svg"))]
     pub excalidraw_preview: ExcalidrawPreview,
     #[cfg(all(feature = "excalidraw", feature = "typst"))]
     pub to_math: crate::to_math::ToMath,

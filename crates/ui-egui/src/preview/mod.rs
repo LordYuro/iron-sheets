@@ -1,10 +1,10 @@
-#[cfg(feature = "excalidraw")]
+#[cfg(any(feature = "excalidraw", feature = "svg"))]
 pub mod excalidraw;
 pub mod markdown;
 pub mod popup;
 pub mod typst;
 
-#[cfg(feature = "excalidraw")]
+#[cfg(any(feature = "excalidraw", feature = "svg"))]
 pub use excalidraw::ExcalidrawPreview;
 
 use crate::state::AppState;
@@ -173,6 +173,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
         }
         #[cfg(not(feature = "excalidraw"))]
         FileKind::Excalidraw => {}
+        #[cfg(feature = "svg")]
+        FileKind::Svg => {
+            let mut p = std::mem::take(&mut state.ui.excalidraw_preview);
+            p.show(ui, state, tab_index);
+            state.ui.excalidraw_preview = p;
+        }
+        #[cfg(not(feature = "svg"))]
+        FileKind::Svg => {}
         FileKind::Other => {}
     }
 }

@@ -19,6 +19,9 @@ mod preview_perf;
 #[cfg(all(feature = "terminal", unix))]
 #[path = "perf/terminal_perf.rs"]
 mod terminal_perf;
+#[cfg(feature = "svg")]
+#[path = "perf/svg_perf.rs"]
+mod svg_perf;
 #[path = "perf/uxpolish_perf.rs"]
 mod uxpolish_perf;
 #[path = "perf/vlinks_perf.rs"]

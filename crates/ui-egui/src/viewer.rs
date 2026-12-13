@@ -40,7 +40,7 @@ impl View {
     }
 
     pub fn zoom_at(&mut self, at: Pos2, factor: f32, area: Rect) {
-        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom = (self.zoom * factor).clamp(MIN_ZOOM.min(self.zoom), MAX_ZOOM);
         let k = zoom / self.zoom;
         let centre = area.center() + self.pan;
         self.pan = at - (at - centre) * k - area.center();

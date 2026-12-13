@@ -581,7 +581,7 @@ impl EditorFeatures {
         let Some(doc) = state.docs.get(&path) else {
             return;
         };
-        if doc.kind == FileKind::Other {
+        if matches!(doc.kind, FileKind::Other | FileKind::Svg) {
             return;
         }
         let (cmd, shift, clicked, middle, pos) = ui.input(|i| {

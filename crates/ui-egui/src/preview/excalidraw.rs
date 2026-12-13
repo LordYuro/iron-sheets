@@ -7,8 +7,10 @@ use crossbeam_channel::{Receiver, TryRecvError, unbounded};
 use egui::{ColorImage, Rect, Sense, TextureHandle, TextureOptions, Vec2};
 use iron_sheets_app_core::command::Command;
 use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_core::FileKind;
 use iron_sheets_core::config::ViewMode;
 use iron_sheets_core::index::Index;
+#[cfg(feature = "excalidraw")]
 use iron_sheets_md::excalidraw::{ExcalidrawError, RenderOptions, render_to_svg};
 use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
@@ -20,11 +22,15 @@ use std::time::{Duration, Instant};
 const MAX_SIDE: f32 = 2048.0;
 const ZOOM_SIDE: f32 = crate::tiles::ZOOM_SIDE as f32;
 const ZOOM_PIXELS: f32 = crate::tiles::ZOOM_PIXELS;
+#[cfg(feature = "excalidraw")]
 const MAX_EMBED_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const STACK: usize = 16 * 1024 * 1024;
 const ZOOM_DEBOUNCE: Duration = Duration::from_millis(250);
 const MAX_STUCK: isize = 2;
+const MAX_EMBED_PIXELS: u64 = 16 * 1024 * 1024;
+#[cfg(feature = "svg")]
+const MAX_SVG_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 const RUNNING: u8 = 0;
 const ENDED: u8 = 1;
@@ -41,6 +47,7 @@ enum ScaleMode {
 }
 
 #[derive(Clone)]
+#[cfg_attr(not(feature = "excalidraw"), allow(dead_code))]
 pub(crate) struct RasterJob {
     pub path: PathBuf,
     pub source: Option<String>,
@@ -49,6 +56,7 @@ pub(crate) struct RasterJob {
     pub ppp: f32,
     pub px_w: Option<f32>,
     pub index: Arc<RwLock<Index>>,
+    pub svg: bool,
 }
 
 pub(crate) struct Rasterized {
@@ -57,11 +65,13 @@ pub(crate) struct Rasterized {
     pub image: ColorImage,
 }
 
+#[cfg_attr(not(feature = "excalidraw"), allow(dead_code))]
 pub(crate) enum RenderError {
     Empty,
     Failed { message: String, transient: bool },
 }
 
+#[cfg_attr(not(feature = "excalidraw"), allow(dead_code))]
 enum EmbedMime {
     Png,
     Jpeg,
@@ -71,6 +81,7 @@ enum EmbedMime {
 
 type EmbedMap = FxHashMap<String, (EmbedMime, Arc<Vec<u8>>)>;
 
+#[cfg(feature = "excalidraw")]
 fn sniff_mime(path: &Path, bytes: &[u8]) -> Option<EmbedMime> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
         return Some(EmbedMime::Png);
@@ -98,6 +109,7 @@ fn sniff_mime(path: &Path, bytes: &[u8]) -> Option<EmbedMime> {
     }
 }
 
+#[cfg(feature = "excalidraw")]
 fn resolve_vault_embeds(
     index: &Arc<RwLock<Index>>,
     drawing_path: &Path,
@@ -135,16 +147,24 @@ fn usvg_options(
     embeds: Arc<EmbedMap>,
 ) -> resvg::usvg::Options<'static> {
     let href = resvg::usvg::ImageHrefResolver {
-        resolve_data: Box::new(|mime, data, _| match mime.to_ascii_lowercase().as_str() {
-            "image/png" => Some(resvg::usvg::ImageKind::PNG(data)),
-            "image/jpeg" | "image/jpg" => Some(resvg::usvg::ImageKind::JPEG(data)),
-            "image/webp" => Some(resvg::usvg::ImageKind::WEBP(data)),
-            "image/gif" => Some(resvg::usvg::ImageKind::GIF(data)),
-            _ => None,
+        resolve_data: Box::new(|mime, data, _| {
+            if !embed_ok(&data) {
+                return None;
+            }
+            match mime.to_ascii_lowercase().as_str() {
+                "image/png" => Some(resvg::usvg::ImageKind::PNG(data)),
+                "image/jpeg" | "image/jpg" => Some(resvg::usvg::ImageKind::JPEG(data)),
+                "image/webp" => Some(resvg::usvg::ImageKind::WEBP(data)),
+                "image/gif" => Some(resvg::usvg::ImageKind::GIF(data)),
+                _ => None,
+            }
         }),
         resolve_string: Box::new(move |href, _| {
             let id = href.strip_prefix("vault-embed://")?;
             let (mime, bytes) = embeds.get(id)?;
+            if !embed_ok(bytes) {
+                return None;
+            }
             Some(match mime {
                 EmbedMime::Png => resvg::usvg::ImageKind::PNG(bytes.clone()),
                 EmbedMime::Jpeg => resvg::usvg::ImageKind::JPEG(bytes.clone()),
@@ -160,7 +180,82 @@ fn usvg_options(
     }
 }
 
+fn embed_ok(data: &[u8]) -> bool {
+    image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok())
+        .is_some_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_EMBED_PIXELS)
+}
+
+#[cfg(feature = "svg")]
+fn root_size(src: &str) -> Option<[u32; 2]> {
+    let doc = resvg::usvg::roxmltree::Document::parse(src).ok()?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg" {
+        return None;
+    }
+    let len = |name: &str| {
+        let v = root.attribute(name)?.trim();
+        v.strip_suffix("px")
+            .unwrap_or(v)
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let vb = root.attribute("viewBox").and_then(|v| {
+        let n: Vec<f32> = v
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse().ok())
+            .collect::<Option<_>>()?;
+        (n.len() == 4 && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
+    });
+    let side = |name: &str, from_vb: Option<f32>| match root.attribute(name) {
+        Some(_) => len(name),
+        None => from_vb,
+    };
+    let (w, h) = (
+        side("width", vb.map(|v| v.0))?,
+        side("height", vb.map(|v| v.1))?,
+    );
+    Some([w.ceil() as u32, h.ceil() as u32])
+}
+
+fn failed(message: impl Into<String>) -> RenderError {
+    RenderError::Failed {
+        message: message.into(),
+        transient: false,
+    }
+}
+
 fn rasterise_now(
+    job: &RasterJob,
+    fonts: Arc<resvg::usvg::fontdb::Database>,
+) -> Result<Rasterized, RenderError> {
+    #[cfg(feature = "svg")]
+    if job.svg {
+        let source = job.source.as_deref().unwrap_or_default();
+        if source.len() as u64 > MAX_SVG_FILE_BYTES {
+            return Err(failed("SVG source too large (over 16 MB)"));
+        }
+        let opts = usvg_options(fonts, Arc::default());
+        let tree = resvg::usvg::Tree::from_str(source, &opts).map_err(|e| failed(e.to_string()))?;
+        return raster_tree(job, &tree, [0.0, 0.0]);
+    }
+    #[cfg(not(feature = "svg"))]
+    let _ = job.svg;
+    #[cfg(feature = "excalidraw")]
+    return rasterise_drawing(job, fonts);
+    #[cfg(not(feature = "excalidraw"))]
+    {
+        let _ = fonts;
+        Err(failed("Excalidraw drawings are not in this build"))
+    }
+}
+
+#[cfg(feature = "excalidraw")]
+fn rasterise_drawing(
     job: &RasterJob,
     fonts: Arc<resvg::usvg::fontdb::Database>,
 ) -> Result<Rasterized, RenderError> {
@@ -207,7 +302,14 @@ fn rasterise_now(
             message: e.to_string(),
             transient: false,
         })?;
+    raster_tree(job, &tree, rendered.origin)
+}
 
+fn raster_tree(
+    job: &RasterJob,
+    tree: &resvg::usvg::Tree,
+    origin: [f32; 2],
+) -> Result<Rasterized, RenderError> {
     let nw = tree.size().width().max(1.0);
     let nh = tree.size().height().max(1.0);
     let scale = match job.px_w {
@@ -229,7 +331,7 @@ fn rasterise_now(
         transient: false,
     })?;
     resvg::render(
-        &tree,
+        tree,
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pm.as_mut(),
     );
@@ -237,13 +339,66 @@ fn rasterise_now(
         ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
     Ok(Rasterized {
         dims: [nw.ceil() as u32, nh.ceil() as u32],
-        origin: rendered.origin,
+        origin,
         image,
     })
 }
 
 pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> {
     let fonts = crate::preview::markdown::svgfonts::fonts();
+    let job = job.clone();
+    guarded(move || rasterise_now(&job, fonts))
+}
+
+#[cfg(feature = "svg")]
+pub(crate) fn svg_file_dims(path: &Path) -> Result<[u32; 2], String> {
+    let source = load_svg(path)?;
+    if let Some(size) = root_size(&source) {
+        return Ok(size);
+    }
+    guarded(move || {
+        let opts = usvg_options(Arc::default(), Arc::default());
+        let tree =
+            resvg::usvg::Tree::from_str(&source, &opts).map_err(|e| failed(e.to_string()))?;
+        let s = tree.size();
+        Ok([s.width().ceil() as u32, s.height().ceil() as u32])
+    })
+    .map_err(message)
+}
+
+#[cfg(feature = "svg")]
+pub(crate) fn svg_file_image(path: &Path, px_w: Option<u32>) -> Result<ColorImage, String> {
+    let job = RasterJob {
+        path: path.to_path_buf(),
+        source: Some(load_svg(path)?),
+        dark: false,
+        w_pts: 0.0,
+        ppp: 1.0,
+        px_w: px_w.map(|w| w as f32),
+        index: Arc::default(),
+        svg: true,
+    };
+    rasterise_job(&job).map(|r| r.image).map_err(message)
+}
+
+#[cfg(feature = "svg")]
+fn load_svg(path: &Path) -> Result<String, String> {
+    iron_sheets_core::textio::load_text_bounded(path, MAX_SVG_FILE_BYTES)
+        .map(|l| l.text)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "svg")]
+fn message(e: RenderError) -> String {
+    match e {
+        RenderError::Empty => "nothing to draw".into(),
+        RenderError::Failed { message, .. } => message,
+    }
+}
+
+fn guarded<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, RenderError> + Send + 'static,
+) -> Result<T, RenderError> {
     if STUCK.load(Ordering::SeqCst) >= MAX_STUCK {
         return Err(RenderError::Failed {
             message: "too many drawings still rendering".into(),
@@ -252,20 +407,13 @@ pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> 
     }
     let (tx, rx) = mpsc::channel();
     let state = Arc::new(AtomicU8::new(RUNNING));
-    let (job_c, st) = (job.clone(), state.clone());
+    let st = state.clone();
     let spawned = std::thread::Builder::new()
-        .name("iron-sheets-excalidraw-resvg".into())
+        .name("iron-sheets-resvg".into())
         .stack_size(STACK)
         .spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rasterise_now(&job_c, fonts)
-            }))
-            .unwrap_or_else(|_| {
-                Err(RenderError::Failed {
-                    message: "Excalidraw renderer crashed".into(),
-                    transient: false,
-                })
-            });
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                .unwrap_or_else(|_| Err(failed("the renderer crashed")));
             let _ = tx.send(r);
             if st.swap(ENDED, Ordering::SeqCst) == TIMED_OUT {
                 STUCK.fetch_sub(1, Ordering::SeqCst);
@@ -273,7 +421,7 @@ pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> 
         });
     if spawned.is_err() {
         return Err(RenderError::Failed {
-            message: "could not start Excalidraw render thread".into(),
+            message: "could not start the render thread".into(),
             transient: true,
         });
     }
@@ -286,10 +434,7 @@ pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> 
             {
                 STUCK.fetch_add(1, Ordering::SeqCst);
             }
-            Err(RenderError::Failed {
-                message: "Excalidraw render timed out".into(),
-                transient: false,
-            })
+            Err(failed("rendering timed out"))
         }
     }
 }
@@ -303,6 +448,8 @@ struct Drawing {
     dark: bool,
     ppp: f32,
     generation: u64,
+    hash: u64,
+    retry: bool,
     natural_size: [f32; 2],
     origin: [f32; 2],
     base_tex: Option<TextureHandle>,
@@ -320,6 +467,8 @@ struct DrawingView {
     zoom_tex: Option<(u32, Tiled<TextureHandle>)>,
     pending_zoom: Option<(u32, Instant)>,
     zoom_rx: Option<(u32, ZoomRx)>,
+    zoom_failed: Option<u32>,
+    shown_px: f32,
 }
 
 #[derive(Default)]
@@ -379,20 +528,23 @@ impl Drawing {
         version: u64,
         dark: bool,
         ppp: f32,
+        px_w: Option<f32>,
         index: Arc<RwLock<Index>>,
     ) {
         self.path = Some(path.to_path_buf());
+        self.hash = text_hash(&source);
         self.doc_version = version;
         self.dark = dark;
         self.ppp = ppp;
-        self.generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
         self.error = None;
+        self.retry = false;
         self.empty = false;
         crate::preview::markdown::svgfonts::warm_fonts();
         let (tx, rx) = unbounded();
         self.rx = Some(rx);
         let ctx_c = ctx.clone();
         let p_c = path.to_path_buf();
+        let svg = FileKind::from_path(path) == FileKind::Svg;
         let spawned = std::thread::Builder::new()
             .name("iron-sheets-excalidraw".into())
             .spawn(move || {
@@ -402,8 +554,9 @@ impl Drawing {
                     dark,
                     w_pts: 0.0,
                     ppp,
-                    px_w: None,
+                    px_w,
                     index,
+                    svg,
                 };
                 let res = rasterise_job(&job);
                 let _ = tx.send(res);
@@ -412,7 +565,7 @@ impl Drawing {
         if let Err(e) = spawned {
             self.rx = None;
             self.error = Some(fill(
-                tr("Cannot start Excalidraw renderer: {error}"),
+                tr("Cannot start the renderer: {error}"),
                 &[("error", &e.to_string())],
             ));
         }
@@ -422,6 +575,7 @@ impl Drawing {
         let Some(rx) = &self.rx else { return };
         match rx.try_recv() {
             Ok(Ok(r)) => {
+                self.generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
                 self.natural_size = [r.dims[0] as f32, r.dims[1] as f32];
                 self.origin = r.origin;
                 self.base_tex =
@@ -431,17 +585,20 @@ impl Drawing {
                 self.rx = None;
             }
             Ok(Err(RenderError::Empty)) => {
+                self.generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
                 self.base_tex = None;
                 self.empty = true;
                 self.error = None;
                 self.rx = None;
             }
-            Ok(Err(RenderError::Failed { message, .. })) => {
+            Ok(Err(RenderError::Failed { message, transient })) => {
                 self.error = Some(message);
+                self.retry = transient;
                 self.rx = None;
             }
             Err(TryRecvError::Disconnected) => {
-                self.error = Some(tr("Excalidraw rendering failed unexpectedly").into());
+                self.retry = true;
+                self.error = Some(tr("Rendering failed unexpectedly").into());
                 self.rx = None;
             }
             Err(TryRecvError::Empty) => {}
@@ -455,19 +612,18 @@ impl Drawing {
         {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    fill(
-                        tr("Render error (showing previous): {error}"),
-                        &[("error", &err.clone())],
-                    ),
-                );
                 if ui.button(tr("Retry")).clicked() {
                     retry_clicked = true;
                 }
                 if ui.button(tr("View source")).clicked() {
                     cmds.push(Command::SetViewMode(ViewMode::Source));
                 }
+                let msg = fill(
+                    tr("Render error (showing previous): {error}"),
+                    &[("error", &err.clone())],
+                );
+                let text = egui::RichText::new(&msg).color(ui.visuals().error_fg_color);
+                ui.add(egui::Label::new(text).truncate()).on_hover_text(msg);
             });
             ui.separator();
         }
@@ -491,14 +647,26 @@ fn show_drawing(
     let Some((version, last_edit)) = state.docs.get(path).map(|d| (d.version, d.last_edit)) else {
         return;
     };
-    let dark = state.ui.theme.dark;
+    let svg = FileKind::from_path(path) == FileKind::Svg;
+    let dark = state.ui.theme.dark && !svg;
     let ppp = ui.ctx().pixels_per_point();
     let index = state.indexer.index();
 
     let restyle = d.path.as_deref() != Some(path) || d.dark != dark || (d.ppp - ppp).abs() > 0.01;
+    let px_w = (svg && v.path.as_deref() == Some(path) && v.shown_px > 0.0)
+        .then(|| tiles::zoom_bucket(v.shown_px, d.natural_size) as f32);
     if restyle || d.doc_version != version {
         let since = last_edit.elapsed();
-        if restyle || since >= DEBOUNCE {
+        let same = !restyle
+            && !d.retry
+            && since >= DEBOUNCE
+            && state
+                .docs
+                .get(path)
+                .is_some_and(|doc| text_hash(&doc.text) == d.hash);
+        if same {
+            d.doc_version = version;
+        } else if restyle || since >= DEBOUNCE {
             d.start_render_with_index(
                 ui.ctx(),
                 path,
@@ -506,6 +674,7 @@ fn show_drawing(
                 version,
                 dark,
                 ppp,
+                px_w,
                 index.clone(),
             );
         } else {
@@ -524,27 +693,33 @@ fn show_drawing(
         v.zoom_tex = None;
         v.zoom_rx = None;
         v.pending_zoom = None;
+        v.zoom_failed = None;
     }
     v.poll(ui.ctx());
 
     let mut cmds: Vec<Command> = Vec::new();
     let size = Vec2::from(d.natural_size).max(Vec2::splat(1.0));
-    #[cfg(feature = "typst")]
+    let max_fit = if svg { f32::INFINITY } else { 1.0 };
+    #[cfg(all(feature = "excalidraw", feature = "typst"))]
     let mut math = std::mem::take(&mut state.ui.to_math);
     let (fit_clicked, actual_clicked, zoom_step) = v.toolbar(ui, path, &mut cmds, &mut |ui| {
-        #[cfg(feature = "typst")]
-        crate::to_math::toolbar_button(ui, &mut math, path);
-        #[cfg(not(feature = "typst"))]
+        #[cfg(all(feature = "excalidraw", feature = "typst"))]
+        if !svg {
+            crate::to_math::toolbar_button(ui, &mut math, path);
+        }
+        #[cfg(not(all(feature = "excalidraw", feature = "typst")))]
         let _ = ui;
     });
-    #[cfg(feature = "typst")]
-    crate::to_math::mode_bar(ui, &ui.ctx().clone(), state, &mut math, path);
+    #[cfg(all(feature = "excalidraw", feature = "typst"))]
+    if !svg {
+        crate::to_math::mode_bar(ui, &ui.ctx().clone(), state, &mut math, path);
+    }
     ui.separator();
     let mut retry_clicked = d.error_banner(ui, &mut cmds);
 
     let area = ui.available_rect_before_wrap();
     if area.width() <= 0.0 || area.height() <= 0.0 {
-        #[cfg(feature = "typst")]
+        #[cfg(all(feature = "excalidraw", feature = "typst"))]
         {
             state.ui.to_math = math;
         }
@@ -559,9 +734,11 @@ fn show_drawing(
     if actual_clicked {
         v.mode = ScaleMode::Actual;
         let avail = (area.size() - Vec2::splat(48.0)).max(Vec2::splat(1.0));
-        let fit_scale = (avail.x / size.x).min(avail.y / size.y).clamp(0.01, 1.0);
+        let fit_scale = (avail.x / size.x)
+            .min(avail.y / size.y)
+            .clamp(0.01, max_fit);
         v.view = View {
-            zoom: (1.0 / fit_scale).clamp(0.1, 64.0),
+            zoom: (1.0 / fit_scale).clamp(1e-3, 64.0),
             pan: Vec2::ZERO,
         };
     }
@@ -585,7 +762,11 @@ fn show_drawing(
         && d.base_tex.is_none()
     {
         let msg = fill(
-            tr("Cannot show drawing: {error}"),
+            if svg {
+                tr("Cannot show image: {error}")
+            } else {
+                tr("Cannot show drawing: {error}")
+            },
             &[("error", &err.clone())],
         );
         ui.vertical_centered(|ui| {
@@ -606,26 +787,39 @@ fn show_drawing(
             );
         });
     } else if let Some(base) = &d.base_tex {
-        let r = v.canvas(ui, state, path, tab_index, area, size, base, index, &|_p| {
-            #[cfg(feature = "typst")]
-            return crate::to_math::pans(&math, path);
-            #[cfg(not(feature = "typst"))]
-            true
-        });
-        #[cfg(feature = "typst")]
-        crate::to_math::overlay(
+        let r = v.canvas(
             ui,
             state,
-            &mut math,
             path,
-            &r.0,
-            &crate::to_math::Frame {
-                image: r.1,
-                origin: d.origin,
-                size,
+            tab_index,
+            area,
+            (size, max_fit),
+            base,
+            index,
+            svg,
+            &|_p| {
+                #[cfg(all(feature = "excalidraw", feature = "typst"))]
+                return crate::to_math::pans(&math, path);
+                #[cfg(not(all(feature = "excalidraw", feature = "typst")))]
+                true
             },
         );
-        #[cfg(not(feature = "typst"))]
+        #[cfg(all(feature = "excalidraw", feature = "typst"))]
+        if !svg {
+            crate::to_math::overlay(
+                ui,
+                state,
+                &mut math,
+                path,
+                &r.0,
+                &crate::to_math::Frame {
+                    image: r.1,
+                    origin: d.origin,
+                    size,
+                },
+            );
+        }
+        #[cfg(not(all(feature = "excalidraw", feature = "typst")))]
         let _ = r;
     } else {
         let pulse = ui.style().animation_time > 0.0 && state.config.animations;
@@ -641,9 +835,18 @@ fn show_drawing(
 
     if retry_clicked {
         let idx = state.indexer.index();
-        d.start_render_with_index(ui.ctx(), path, source(state, path), version, dark, ppp, idx);
+        d.start_render_with_index(
+            ui.ctx(),
+            path,
+            source(state, path),
+            version,
+            dark,
+            ppp,
+            px_w,
+            idx,
+        );
     }
-    #[cfg(feature = "typst")]
+    #[cfg(all(feature = "excalidraw", feature = "typst"))]
     {
         state.ui.to_math = math;
     }
@@ -665,6 +868,7 @@ impl DrawingView {
         ppp: f32,
         bucket: u32,
         index: Arc<RwLock<Index>>,
+        svg: bool,
     ) {
         let (tx, rx) = unbounded();
         self.zoom_rx = Some((bucket, rx));
@@ -682,6 +886,7 @@ impl DrawingView {
                     ppp,
                     px_w: Some(bucket as f32),
                     index,
+                    svg,
                 };
                 let res = rasterise_job(&job).map(|r| tiles::split(r.image, side));
                 let _ = tx.send(res);
@@ -702,6 +907,12 @@ impl DrawingView {
                         r.load(ctx, "excalidraw_zoom", TextureOptions::LINEAR),
                     ));
                     self.zoom_rx = None;
+                }
+                Ok(Err(RenderError::Failed {
+                    transient: false, ..
+                })) => {
+                    self.zoom_rx = None;
+                    self.zoom_failed = Some(bucket);
                 }
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                     self.zoom_rx = None;
@@ -783,9 +994,10 @@ impl DrawingView {
         path: &Path,
         tab_index: usize,
         area: Rect,
-        size: Vec2,
+        (size, max_fit): (Vec2, f32),
         base: &TextureHandle,
         index: Arc<RwLock<Index>>,
+        svg: bool,
         pans: &dyn Fn(egui::Pos2) -> bool,
     ) -> (egui::Response, Rect) {
         let ppp = ui.ctx().pixels_per_point();
@@ -806,28 +1018,31 @@ impl DrawingView {
         {
             self.mode = ScaleMode::Fit;
         }
-        let r = self.view.rect(area, size, 1.0);
+        let r = self.view.rect(area, size, max_fit);
         let need_px = (r.width() * ppp).ceil();
+        self.shown_px = need_px;
         if need_px > base.resolution()[0] as f32 * 1.15 {
             let bucket = tiles::zoom_bucket(need_px, size.into());
             let have_tex = self.zoom_tex.as_ref().is_some_and(|(b, _)| *b == bucket);
-            let have_job = self.zoom_rx.as_ref().is_some_and(|(b, _)| *b == bucket);
+            let have_job = self.zoom_rx.as_ref().is_some_and(|(b, _)| *b == bucket)
+                || self.zoom_failed == Some(bucket);
             if !have_tex && !have_job {
                 if self.pending_zoom.as_ref().is_none_or(|(b, _)| *b != bucket) {
                     self.pending_zoom = Some((bucket, Instant::now()));
                 }
                 if let Some((_, since)) = self.pending_zoom {
                     let el = since.elapsed();
-                    if el >= ZOOM_DEBOUNCE {
+                    if el >= ZOOM_DEBOUNCE || self.view == View::default() {
                         self.pending_zoom = None;
                         self.start_zoom_render(
                             ui.ctx(),
                             path,
                             source(state, path),
-                            state.ui.theme.dark,
+                            state.ui.theme.dark && !svg,
                             ppp,
                             bucket,
                             index,
+                            svg,
                         );
                     } else {
                         ui.ctx().request_repaint_after(ZOOM_DEBOUNCE - el);
@@ -853,6 +1068,10 @@ impl DrawingView {
         }
         (bg, r)
     }
+}
+
+fn text_hash(text: &str) -> u64 {
+    std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, text)
 }
 
 fn source(state: &AppState, path: &Path) -> String {
@@ -913,6 +1132,7 @@ mod tests {
         assert!(!st.empty && st.base_tex.is_some() && st.rx.is_none() && st.in_flight() == 0);
     }
 
+    #[cfg(feature = "excalidraw")]
     #[test]
     fn rasterise_job_renders_non_empty_drawing_and_rejects_empty() {
         let job = RasterJob {
@@ -925,6 +1145,7 @@ mod tests {
             ppp: 1.0,
             px_w: None,
             index: Arc::new(RwLock::new(Index::new())),
+            svg: false,
         };
         let out = rasterise_job(&job).unwrap_or_else(|_| panic!("expected valid raster"));
         assert!(out.dims[0] >= 100 && out.dims[1] >= 60);
@@ -937,6 +1158,7 @@ mod tests {
         assert!(matches!(rasterise_job(&empty_job), Err(RenderError::Empty)));
     }
 
+    #[cfg(feature = "excalidraw")]
     #[test]
     fn huge_extent_drawing_stays_within_the_side_caps() {
         let far = r##"{"type":"excalidraw","elements":[
@@ -950,6 +1172,7 @@ mod tests {
             ppp: 1.0,
             px_w: None,
             index: Arc::new(RwLock::new(Index::new())),
+            svg: false,
         };
         let out = rasterise_job(&job).unwrap_or_else(|_| panic!("expected a raster"));
         assert!(
@@ -966,6 +1189,291 @@ mod tests {
         assert!(
             zoom.image.resolution()[0] * zoom.image.resolution()[1]
                 <= ZOOM_PIXELS as usize + 2 * ZOOM_SIDE as usize
+        );
+    }
+
+    #[test]
+    fn a_failed_zoom_render_is_not_retried_for_the_same_bucket() {
+        let ctx = egui::Context::default();
+        let (tx, rx) = unbounded();
+        let mut v = DrawingView {
+            zoom_rx: Some((512, rx)),
+            ..Default::default()
+        };
+        tx.send(Err(failed("broken"))).unwrap();
+        v.poll(&ctx);
+        assert!(v.zoom_rx.is_none());
+        assert_eq!(v.zoom_failed, Some(512));
+    }
+
+    #[test]
+    fn a_transient_failure_is_not_kept_by_the_same_text_skip() {
+        let ctx = egui::Context::default();
+        let (tx, rx) = unbounded();
+        let mut d = Drawing {
+            rx: Some(rx),
+            ..Default::default()
+        };
+        tx.send(Err(RenderError::Failed {
+            message: "busy".into(),
+            transient: true,
+        }))
+        .unwrap();
+        d.poll(&ctx);
+        assert!(d.retry && d.error.is_some());
+        let (tx, rx) = unbounded();
+        d.rx = Some(rx);
+        tx.send(Err(failed("bad xml"))).unwrap();
+        d.poll(&ctx);
+        assert!(!d.retry);
+    }
+
+    #[test]
+    fn a_transient_zoom_failure_is_retried() {
+        let ctx = egui::Context::default();
+        let (tx, rx) = unbounded();
+        let mut v = DrawingView {
+            zoom_rx: Some((512, rx)),
+            ..Default::default()
+        };
+        tx.send(Err(RenderError::Failed {
+            message: "busy".into(),
+            transient: true,
+        }))
+        .unwrap();
+        v.poll(&ctx);
+        assert!(v.zoom_rx.is_none());
+        assert_eq!(v.zoom_failed, None);
+        let (tx, rx) = unbounded();
+        v.zoom_rx = Some((512, rx));
+        drop(tx);
+        v.poll(&ctx);
+        assert_eq!(
+            v.zoom_failed, None,
+            "a dropped worker is not a verdict on the document"
+        );
+    }
+
+    fn jpeg(w: u16, h: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        let img = image::RgbImage::new(8, 8);
+        let _ = image::DynamicImage::ImageRgb8(img).write_to(
+            &mut std::io::Cursor::new(&mut out),
+            image::ImageFormat::Jpeg,
+        );
+        let sof = out
+            .windows(2)
+            .position(|b| b == [0xff, 0xc0])
+            .unwrap_or_else(|| panic!("no SOF0"));
+        out[sof + 5..sof + 7].copy_from_slice(&h.to_be_bytes());
+        out[sof + 7..sof + 9].copy_from_slice(&w.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn embedded_images_with_huge_dimensions_are_refused_before_decoding() {
+        assert!(embed_ok(&jpeg(8, 8)));
+        assert!(embed_ok(&jpeg(4000, 4000)));
+        assert!(!embed_ok(&jpeg(16384, 16384)));
+        assert!(!embed_ok(b"not an image"));
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_source_over_the_cap_is_not_parsed() {
+        let mut src =
+            String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">"#);
+        src.push_str(&" ".repeat(MAX_SVG_FILE_BYTES as usize));
+        src.push_str("</svg>");
+        match rasterise_job(&svg_job(&src, None)) {
+            Err(RenderError::Failed { message, .. }) => {
+                assert!(message.contains("too large"), "{message}")
+            }
+            _ => panic!("an oversized source must fail"),
+        }
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn root_size_matches_the_full_parse() {
+        let opts = usvg_options(Arc::default(), Arc::default());
+        for src in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="120px" height="80.5"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0,0,30,10" width="300"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10" height="50"/>"#,
+        ] {
+            let full = resvg::usvg::Tree::from_str(src, &opts).unwrap_or_else(|e| panic!("{e}"));
+            let s = full.size();
+            assert_eq!(
+                root_size(src),
+                Some([s.width().ceil() as u32, s.height().ceil() as u32]),
+                "{src}"
+            );
+        }
+        assert_eq!(
+            root_size(r#"<svg xmlns="http://www.w3.org/2000/svg" width="50%" height="2cm"/>"#),
+            None
+        );
+        assert_eq!(root_size("<html/>"), None);
+        assert_eq!(root_size("<svg"), None);
+    }
+
+    #[cfg(feature = "svg")]
+    fn svg_job(src: &str, px_w: Option<f32>) -> RasterJob {
+        RasterJob {
+            path: PathBuf::from("a.svg"),
+            source: Some(src.into()),
+            dark: false,
+            w_pts: 0.0,
+            ppp: 1.0,
+            px_w,
+            index: Arc::default(),
+            svg: true,
+        }
+    }
+
+    #[cfg(feature = "svg")]
+    fn alpha_at(img: &ColorImage, x: usize, y: usize) -> u8 {
+        img[(x, y)].a()
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_source_renders_at_the_asked_width() {
+        let src = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#;
+        let out = rasterise_job(&svg_job(src, None)).unwrap_or_else(|_| panic!("render"));
+        assert_eq!(out.dims, [40, 20]);
+        assert_eq!(out.image.resolution(), [40, 20]);
+        assert_eq!(alpha_at(&out.image, 20, 10), 255);
+        let big = rasterise_job(&svg_job(src, Some(400.0))).unwrap_or_else(|_| panic!("render"));
+        assert_eq!(big.image.resolution(), [400, 200]);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn malformed_svg_fails_with_a_message_and_never_panics() {
+        let bad = [
+            "",
+            "<svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect></svg>",
+            "<html/>",
+            "\u{feff}<<<>>>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"0\" height=\"0\"/>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1e30\" height=\"1e30\"><rect width=\"1e30\" height=\"1e30\"/></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 NaN 5\"/>",
+            "<!DOCTYPE svg [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;\"><!ENTITY c \"&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;\"><!ENTITY d \"&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;\"><!ENTITY e \"&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;\"><!ENTITY f \"&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;\"><!ENTITY g \"&f;&f;&f;&f;&f;&f;&f;&f;&f;&f;\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><text>&g;</text></svg>",
+        ];
+        for src in bad {
+            match rasterise_job(&svg_job(src, None)) {
+                Err(RenderError::Failed { message, .. }) => assert!(!message.is_empty(), "{src}"),
+                Err(RenderError::Empty) => panic!("svg is never Empty: {src}"),
+                Ok(r) => assert!(
+                    r.image.resolution()[0] <= MAX_SIDE as usize
+                        && r.image.resolution()[1] <= MAX_SIDE as usize,
+                    "{src}"
+                ),
+            }
+        }
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn use_fan_out_is_bounded_in_time() {
+        let mut src = String::from(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><defs><rect id="l0" width="1" height="1"/>"#,
+        );
+        for i in 1..=12 {
+            src.push_str(&format!(r#"<g id="l{i}">"#));
+            for _ in 0..10 {
+                src.push_str(&format!(r##"<use xlink:href="#l{}"/>"##, i - 1));
+            }
+            src.push_str("</g>");
+        }
+        src.push_str(r##"</defs><use xlink:href="#l12"/></svg>"##);
+        let t = Instant::now();
+        let _ = rasterise_job(&svg_job(&src, None));
+        assert!(
+            t.elapsed() < TIMEOUT + Duration::from_secs(2),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_does_not_load_files_or_urls_it_references() {
+        let dir = std::env::temp_dir().join(format!("iron-sheets-svg-href-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let png = dir.join("pic.png");
+        let mut img = image::RgbaImage::new(4, 4);
+        img.pixels_mut()
+            .for_each(|p| *p = image::Rgba([0, 0, 255, 255]));
+        let _ = img.save(&png);
+        for href in [
+            png.to_string_lossy().into_owned(),
+            "pic.png".into(),
+            "http://127.0.0.1:9/x.png".into(),
+        ] {
+            let src = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><image href="{href}" width="4" height="4"/></svg>"#
+            );
+            let mut job = svg_job(&src, None);
+            job.path = dir.join("a.svg");
+            let out = rasterise_job(&job).unwrap_or_else(|_| panic!("render"));
+            assert_eq!(alpha_at(&out.image, 2, 2), 0, "{href} was loaded");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_files_probe_and_decode_for_markdown_images() {
+        let dir = std::env::temp_dir().join(format!("iron-sheets-svg-file-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("x.svg");
+        let _ = std::fs::write(
+            &p,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><circle cx="5" cy="5" r="5"/></svg>"#,
+        );
+        assert_eq!(svg_file_dims(&p), Ok([30, 10]));
+        let img = svg_file_image(&p, Some(300)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(img.resolution(), [300, 100]);
+        assert!(svg_file_dims(&dir.join("missing.svg")).is_err());
+        let _ = std::fs::write(&p, "<svg");
+        assert!(svg_file_image(&p, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    #[ignore = "timing, run with --profile perf -- --ignored --nocapture"]
+    fn probe_time_of_a_200kb_svg() {
+        let mut src = String::from(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1200" width="1600" height="1200">"##,
+        );
+        let mut i = 0;
+        while src.len() < 200 << 10 {
+            src.push_str(&format!(
+                "<g transform=\"translate({} {})\"><path d=\"M0 0 C 20 -30, 60 -30, 80 0 S 140 30, 160 0 Z\" fill=\"#a5d8ff\"/><text x=\"10\" y=\"60\">item {i}</text></g>\n",
+                i % 1500,
+                i % 1100
+            ));
+            i += 1;
+        }
+        src.push_str("</svg>");
+        let t = Instant::now();
+        let a = root_size(&src);
+        let root = t.elapsed();
+        let t = Instant::now();
+        let opts = usvg_options(crate::preview::markdown::svgfonts::fonts(), Arc::default());
+        let fonts = t.elapsed();
+        let t = Instant::now();
+        let full = resvg::usvg::Tree::from_str(&src, &opts).map(|t| t.size());
+        eprintln!(
+            "200 KB svg: root_size {root:?} {a:?}; full usvg parse {:?} {full:?} (font db {fonts:?})",
+            t.elapsed()
         );
     }
 }

@@ -741,6 +741,10 @@ fn header(p: &Path) -> Result<[u32; 2], String> {
     if !std::fs::metadata(p).map_err(|e| e.to_string())?.is_file() {
         return Err("not a regular file".into());
     }
+    #[cfg(feature = "svg")]
+    if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
+        return crate::preview::excalidraw::svg_file_dims(p);
+    }
     image::image_dimensions(p)
         .map(|(w, h)| [w, h])
         .map_err(|e| e.to_string())
@@ -751,6 +755,16 @@ fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
         let _ = tx.send(Msg::Failed(p.to_path_buf(), e));
         ctx.request_repaint();
     };
+    #[cfg(feature = "svg")]
+    if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
+        let w = want_w.map(|w| w.min(MAX_SIDE));
+        return match crate::preview::excalidraw::svg_file_image(p, w) {
+            Ok(img) => {
+                let _ = tx.send(Msg::Done(p.to_path_buf(), split(img, ctx), None, None));
+            }
+            Err(e) => fail(e),
+        };
+    }
     let img = match image::open(p) {
         Ok(i) => i,
         Err(e) => return fail(e.to_string()),
@@ -804,6 +818,7 @@ fn render_excalidraw(key: &Path, job: &ExcalidrawEmbedJob, tx: &Sender<Msg>, ctx
         ppp: job.ppp,
         px_w: job.px_w,
         index: job.index.clone(),
+        svg: false,
     };
     let _ = match excalidraw::rasterise_job(&rjob) {
         Ok(r) => {

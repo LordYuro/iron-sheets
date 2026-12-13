@@ -1065,6 +1065,7 @@ fn default_view_for_cfg(config: &AppConfig, path: &Path, untitled: bool) -> View
     };
     match iron_sheets_core::FileKind::from_path(path) {
         Image | Excalidraw | Pdf => ViewMode::Preview,
+        Svg => ViewMode::Split,
         Other => ViewMode::Source,
         k @ (Markdown | Typst) => config.view_for(k, want),
     }
@@ -1623,6 +1624,20 @@ impl<U> AppState<U> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_files_open_in_split_view() {
+        let cfg = AppConfig::default();
+        assert_eq!(
+            default_view_for_cfg(&cfg, Path::new("a/logo.svg"), false),
+            ViewMode::Split
+        );
+        assert_eq!(
+            default_view_for_cfg(&cfg, Path::new("a/pic.png"), false),
+            ViewMode::Preview
+        );
+    }
 
     #[test]
     fn sidebar_views_have_stable_tab_ids_apart_from_note_tabs() {

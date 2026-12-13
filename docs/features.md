@@ -162,6 +162,36 @@ average, 25 ms max; an 84-stroke line 41 ms (budget was 50 ms for 60 strokes; gr
 32 ms average / 126 ms max). With the Lilex pen font alone (`tests/expr.rs`, debug): 43.3 % / 80.7 %. These are
 simulated strokes (font skeletons with distortion), not real handwriting (`docs/issues/symrec-expr-limits.md`).
 
+### `svg`
+
+`.svg` files are `FileKind::Svg` (iron-sheets-core): they load as text and open in split view, the XML source coloured by
+the code-file path (syntect XML, needs `codehl`) and the preview drawn by resvg 0.47 (already in the tree through
+typst-render, mermaid and excalidraw; no new crate). The preview is the Excalidraw viewer
+(`crates/ui-egui/src/preview/excalidraw.rs`) fed the source as SVG: 300 ms debounce after the last edit, render on a
+worker thread with a 10 s timeout and at most two stuck threads, the last good render stays with a truncated error line
+(full text on hover), Retry and View source; Fit (also scales small drawings up), 100%, zoom buttons, Ctrl+wheel and
+drag to pan. The drawing is rendered at the pane's pixel width (power-of-two buckets; a resize or zoom renders the next
+bucket, a failed zoom render is not retried for the same bucket), and an edit whose text hashes to the last render's
+(FxHash; undo back to it) renders nothing. Untrusted input: no external resources (`<image href>` to files or URLs is
+never resolved; `data:` PNG/JPEG/WebP/GIF only, and only when the header says at most 16 Mpx, so a tiny file that
+claims 16384² is refused before it is decoded), files and open sources over 16 MB are not parsed, output is capped at 2048 px base / the
+zoom texture budget, malformed or hostile documents (unclosed tags, entity expansion, `<use>` fan-out, zero/huge/NaN
+sizes) fail with a message (`preview::excalidraw::tests`). `![](x.svg)` / `![[x.svg]]` in Markdown probe the size and
+render through the same guarded path at the image's display width; the size probe reads only the root `width`,
+`height` and `viewBox` with roxmltree (re-exported by usvg) and falls back to a full parse for relative units: 1.6 ms
+instead of 119 ms for a 200 KB document (`probe_time_of_a_200kb_svg`, `--profile perf`), so one big SVG no longer
+holds up the other image placeholders on the shared probe thread. Limits:
+[issues/uiegui-svg-limits.md](issues/uiegui-svg-limits.md).
+
+Measured 2026-12-11, `--profile perf`, 12-core machine shared with other builds
+(`perf svg_200kb_typing_and_render`, 200 KB SVG with ~1 250 transformed groups of Bezier paths, gradient fill, text and
+a blur filter on every 50th): open 2.1 ms (2 frames); first preview ready 2.2 s after open, which includes loading the
+system font database once; typing in the source with the preview visible: key frame median 3.7 ms (p90 4.7, max
+5.9), next frame 3.3 ms (p90 4.3); re-render after typing 627 ms from the keystroke, of which 300 ms is the debounce
+(about 330 ms render of this document). For reference the same run's 250 KB `.rs` file with codehl: key frame 1.3 ms.
+
+Without it: `.svg` files are images that neither the image viewer nor the Markdown preview can draw.
+
 ### `pdf-view`
 
 `.pdf` viewer tab (`hayro` pure-Rust rasterizer, default on): virtualized page column sized from page metadata, background parsing and rendering, bounded LRU page and thumbnail texture caches, zoom controls (`Fit width`, `Fit height` (the tallest page fits the pane height, refitted on resize), `100%`, zoom in/out, wheel/pinch), page number input and prev/next navigation, keyboard navigation while no text field has focus (Up/Down scroll by 40 points, PageUp/PageDown and Left/Right (Left/Right scroll sideways instead when the page is wider than the pane) go to the previous/next page, Home/End to the first/last page; `pdf::pdf_arrow_keys_scroll_and_turn_pages_unless_typing`), toggleable virtualized thumbnail strip, dark-mode color invert toggle (hidden in professional mode, which shows pages and PDF embeds in their own colours and keeps the tab's choice for later), and dedicated error/encrypted PDF states. Zoom mode, invert and the position (page plus fraction, so a different window size after a restart still lands on the same page) are saved per tab with the session; the PDF itself is loaded only when the restored tab is first shown.

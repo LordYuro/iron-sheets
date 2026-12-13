@@ -58,6 +58,8 @@ terminal = ["iron-sheets-app-core/terminal"]
 graph = ["iron-sheets-app-core/graph"]
 # Built-in PDF viewer tab (pure-Rust hayro rasterizer).
 pdf-view = ["iron-sheets-core/pdf-view", "iron-sheets-app-core/pdf-view", "dep:hayro"]
+# `.svg` files as source + live preview, SVG images in Markdown (resvg, already used by mermaid/excalidraw).
+svg = ["iron-sheets-core/svg", "iron-sheets-app-core/svg", "dep:resvg"]
 
 [dependencies]
 iron-sheets-app-core = { workspace = true }

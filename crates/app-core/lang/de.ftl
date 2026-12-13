@@ -1598,11 +1598,11 @@ toggle-page-thumbnails = Miniaturansichten ein-/ausblenden
 ## crates/ui-egui/src/preview/excalidraw.rs
 
 cannot-show-drawing-error = Zeichnung kann nicht angezeigt werden: { $error }
-cannot-start-excalidraw-renderer-error = Excalidraw-Renderer kann nicht starten: { $error }
+cannot-start-the-renderer-error = Renderer kann nicht starten: { $error }
 edit-drawing-source-ctrl-e = Quelltext der Zeichnung bearbeiten (Strg+E)
 edit-externally = Extern bearbeiten
 empty-excalidraw-drawing = Leere Excalidraw-Zeichnung
-excalidraw-rendering-failed-unexpectedly = Excalidraw-Darstellung unerwartet fehlgeschlagen
+rendering-failed-unexpectedly = Darstellung unerwartet fehlgeschlagen
 fit = Einpassen
 fit-the-drawing-to-the-pane = Zeichnung in den Bereich einpassen
 render-error-showing-previous-error = Darstellungsfehler (die letzte Fassung wird gezeigt): { $error }

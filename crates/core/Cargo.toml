@@ -16,6 +16,8 @@ default = []
 excalidraw = []
 # Classifies `.pdf` files as PDF documents; off: they are plain other files.
 pdf-view = []
+# Classifies `.svg` files as SVG text notes (source + rendered preview); off: they are images.
+svg = []
 
 [dependencies]
 serde = { workspace = true }

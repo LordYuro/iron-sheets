@@ -87,6 +87,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | `image-extra` | gif, webp and bmp images |
 | `excalidraw` | `.excalidraw` viewer and embeds; with `typst`, handwritten math to Typst / LaTeX |
 | `pdf-view` | PDF viewer tab |
+| `svg` | `.svg` files as XML source with a live preview; SVG images in Markdown |
 | `terminal` | terminal tabs with your shell |
 | `webview` | browser tabs (off; Linux needs `libwebkit2gtk-4.1`) |
 | `collab` | live note and folder sharing (off) |
