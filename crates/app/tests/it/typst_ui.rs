@@ -1,5 +1,4 @@
 use crate::common::*;
-use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use iron_sheets::command::Command;
@@ -287,9 +286,9 @@ fn search_arrow_lists_matches() {
             iron_sheets::state::SidebarView::Symbols,
         ));
     settle(&mut h);
-    h.get_by_role(Role::TextInput).click();
+    h.get_by_label("Search symbols by name").click();
     settle(&mut h);
-    h.get_by_role(Role::TextInput).type_text("arrow");
+    h.get_by_label("Search symbols by name").type_text("arrow");
     settle(&mut h);
     let names = h.state_mut().app().state.ui.symbols.filtered_names();
     let q = h.state_mut().app().state.ui.symbols.query.clone();
@@ -565,7 +564,23 @@ fn a_markdown_note_previews_through_typst_when_chosen() {
         .pdf_preview
         .tab_page_rect(id, 0)
         .expect("page on screen");
-    let at = page.min + egui::vec2(page.width() * 0.2, page.height() * 0.3);
+    let text = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .pdf_preview
+        .page_text(&md, 0)
+        .expect("page text");
+    let word = text.text.find("Body of the callout").expect("callout text on the page");
+    let r = text
+        .chars
+        .iter()
+        .find(|c| c.byte_start == word)
+        .expect("glyph of the callout text")
+        .rect;
+    let at =
+        iron_sheets::pdf::text::PageText::rect_to_screen(r, page, text.page_size_pt).center();
     for pressed in [true, false] {
         h.event(egui::Event::PointerMoved(at));
         h.event(egui::Event::PointerButton {
