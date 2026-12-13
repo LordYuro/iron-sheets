@@ -140,7 +140,8 @@ pub struct Following {
     opened: Option<u32>,
     opened_at: Option<Instant>,
     on_note: bool,
-    applied: Option<(u32, u32)>,
+    seen: Option<(Option<u32>, Option<u32>)>,
+    caret: bool,
 }
 
 #[derive(Default)]
@@ -471,6 +472,21 @@ pub fn stop<U>(st: &mut AppState<U>, id: u64) {
         let s = st.collab.sessions.remove(i);
         forget(st, id);
         leave(st, s);
+    }
+}
+
+pub const EXIT_BUDGET: Duration = Duration::from_millis(300);
+
+pub fn shutdown<U>(st: &mut AppState<U>, budget: Duration) {
+    let mut hosting = false;
+    for s in std::mem::take(&mut st.collab.sessions) {
+        if s.host {
+            s.send(Frame::Ended(None));
+            hosting = true;
+        }
+    }
+    if hosting && let Some(t) = &st.collab.transport {
+        t.shutdown(budget);
     }
 }
 
@@ -1581,9 +1597,10 @@ fn follow<U>(st: &mut AppState<U>, session: u64, peer: u64) {
         peer,
         name: p.name.clone(),
         opened: None,
-        opened_at: None,
+        opened_at: Some(Instant::now()),
         on_note: false,
-        applied: None,
+        seen: None,
+        caret: false,
     });
 }
 
@@ -1607,9 +1624,10 @@ fn follow_step<U>(st: &mut AppState<U>) -> Option<Duration> {
         .find(|s| s.id == f.session && matches!(s.conn, Conn::Connected))
         .and_then(|s| {
             let p = s.peers.iter().find(|p| p.id == f.peer)?;
-            Some((p.item.and_then(|i| Some((i, s.item(i)?.path.clone()))), p.top))
+            let at = p.item.and_then(|i| Some((i, s.item(i)?.path.clone())));
+            Some((at, p.top, p.sel.map(|(_, h)| h)))
         });
-    let Some((at, top)) = peer else {
+    let Some((at, top, head)) = peer else {
         unfollow(st, Some(tr("{name} left: stopped following")));
         return None;
     };
@@ -1621,8 +1639,7 @@ fn follow_step<U>(st: &mut AppState<U>) -> Option<Duration> {
             return None;
         }
         if f.opened != Some(item) {
-            (f.opened, f.opened_at, f.on_note, f.applied) =
-                (Some(item), Some(Instant::now()), false, None);
+            (f.opened, f.opened_at, f.on_note) = (Some(item), Some(Instant::now()), false);
             st.commands.push(Command::OpenPath {
                 path,
                 new_tab: false,
@@ -1641,26 +1658,73 @@ fn follow_step<U>(st: &mut AppState<U>) -> Option<Duration> {
         }
         return Some(FOLLOW_OPEN_WAIT - waited);
     }
+    let caret = head.and_then(|h| Some(st.docs.get_mut(&path)?.line_index().line_of(h) as u32));
     let t = st.tabs.active_tab_mut()?;
-    let touched = t.editor_scroll.touched || t.preview_scroll.touched;
-    if f.on_note && f.applied.is_some() && touched {
+    if !f.on_note {
+        (f.opened, f.on_note) = (Some(item), true);
+        (t.editor_scroll.touched, t.preview_scroll.touched) = (false, false);
+    } else if t.editor_scroll.touched || t.preview_scroll.touched {
         unfollow(st, None);
         return None;
     }
-    (f.opened, f.on_note) = (Some(item), true);
-    let top = top.filter(|&l| f.applied != Some((item, l)))?;
-    let mut done = false;
-    for pane in [&mut t.editor_scroll, &mut t.preview_scroll] {
-        if !pane.map.is_empty() {
-            pane.force = Some(pane.map.y_for_line(top as f32).max(0.0));
-            done = true;
+    f.caret = match f.seen {
+        None => top.is_none(),
+        Some((_, c)) if c != caret => true,
+        Some((t, _)) if t != top => false,
+        Some(_) => f.caret,
+    };
+    f.seen = Some((top, caret));
+    let caret = caret.filter(|_| f.caret);
+    let (mut moved, mut waiting) = (false, false);
+    for (pane, on) in [&mut t.editor_scroll, &mut t.preview_scroll]
+        .into_iter()
+        .zip(shown_panes(t.view))
+    {
+        if !on || pane.force.is_some() {
+            continue;
         }
-        pane.touched = false;
+        match follow_offset(pane, top, caret) {
+            Some(y) if (y - pane.shown).abs() > 1.0 => {
+                pane.force = Some(y);
+                moved = true;
+            }
+            Some(_) => {}
+            None => waiting = true,
+        }
     }
-    if done {
-        f.applied = Some((item, top));
+    if moved {
+        Some(Duration::ZERO)
+    } else {
+        let early = f.opened_at.is_some_and(|t| t.elapsed() < FOLLOW_OPEN_WAIT);
+        (waiting && early).then_some(PACE)
     }
-    None
+}
+
+fn shown_panes(view: iron_sheets_core::config::ViewMode) -> [bool; 2] {
+    use iron_sheets_core::config::ViewMode;
+    match view {
+        ViewMode::Preview => [false, true],
+        ViewMode::Split => [true, true],
+        _ => [true, false],
+    }
+}
+
+pub fn follow_offset(
+    pane: &crate::scrollsync::PaneScroll,
+    top: Option<u32>,
+    caret: Option<u32>,
+) -> Option<f32> {
+    if pane.map.is_empty() || pane.viewport_h <= 0.0 {
+        return None;
+    }
+    let mut y = top.map_or(pane.shown, |l| pane.map.y_for_line(l as f32));
+    if let Some(c) = caret.map(|c| c as f32) {
+        let (a, b) = (pane.map.y_for_line(c), pane.map.y_for_line(c + 1.0));
+        if a < y || b > y + pane.viewport_h {
+            y = a - pane.viewport_h / 3.0;
+        }
+    }
+    Some(y.clamp(0.0, pane.max_offset()))
 }
 
 fn name(p: &std::path::Path) -> String {

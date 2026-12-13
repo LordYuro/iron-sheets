@@ -220,15 +220,19 @@ cargo run -p iron-sheets --release --features collab
 No server, account or port forwarding: the apps connect directly (encrypted; a public relay helps when a router blocks
 the direct way). The status bar shows "N people" while connected, a shared note's tab title ends in "· shared", small
 dots in the people's colours sit on the tab and on the file tree row of the note someone is in, and the panel lists
-every share with who is in it and where their caret is (**Go to** jumps there, **Follow** opens the note they are on
-and scrolls with them, also to the next note they switch to, until you scroll yourself, press Esc, click "Following
-..." in the status bar or **Stop following**). Other people's carets also show in the Markdown preview (Settings >
-General > "Show other people's carets in the preview", on by default).
+every share with who is in it and where their caret is (**Go to** or a click on their colour dot jumps there, **Follow**
+opens the note they are on and keeps their view in yours: their top line when they scroll, their caret whenever it moves,
+in Source, Live, Split and Preview, also to the next note they switch to, until you scroll, type or click in the note
+yourself, press Esc, click "Following ..." in the status bar or **Stop following**). When someone in the same note has
+their caret above or below what you see, a small tag with their name in their colour sits at the top or bottom edge of
+the editor; a click scrolls to their caret. Settings > General > "Mark other people's carets on the scroll bar" (off by
+default) adds a mark in their colour on the editor's scroll bar. Other people's carets also show in the Markdown
+preview (Settings > General > "Show other people's carets in the preview", on by default).
 **Stop sharing** (host: in the panel, **Collaboration > Stop sharing or leave this note**, or the right-click menu of
 the shared note or folder) or **Leave** (guest) ends it; the host's notes on disk are the originals, Leave deletes the
 guest's copies (and the "shared" folder once it is empty). When the host stops sharing, each guest is asked whether to
 delete the copy or keep it as their own, with "Always do this" (Settings > General > "When a host stops sharing": Ask,
-Delete the copy, Keep the copy). When the host closes one note of a shared folder, only that note stops being shared.
+Delete the copy, Keep the copy). Quitting the app while hosting does the same as Stop sharing. When the host closes one note of a shared folder, only that note stops being shared.
 
 **Chat.** Each share has a Chat section in the panel: type a message, **Enter** sends, **Shift+Enter** starts a new
 line. Everyone in the share sees it with your name, colour and the time. While the panel is not visible, its icon (and

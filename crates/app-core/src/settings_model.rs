@@ -304,6 +304,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Your caret colour",
                     "Animate other people's carets",
                     "Show other people's carets in the preview",
+                    "Mark other people's carets on the scroll bar",
                     "When a host stops sharing",
                 ],
             ),
@@ -992,6 +993,16 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Bool(|c| &mut c.collab_preview_carets),
+    ),
+    #[cfg(feature = "collab")]
+    item(
+        S::General,
+        crate::tr_noop!("Mark other people's carets on the scroll bar"),
+        crate::tr_noop!(
+            "When others are in the same note, a mark in their colour on the editor's scroll bar shows where their caret is"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.collab_scrollbar_marks),
     ),
     #[cfg(feature = "collab")]
     item(
