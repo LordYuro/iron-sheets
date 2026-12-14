@@ -74,7 +74,7 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
         {
             state
                 .status
-                .info(tr("Appearance is fixed while professional mode is on"))
+                .info(tr("Appearance is fixed while professional mode is on"));
         }
         ZoomIn => zoom(state, Some(0.1)),
         ZoomOut => zoom(state, Some(-0.1)),
@@ -117,7 +117,7 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
 }
 
 pub(crate) fn open_folder(state: &mut CoreMut<'_>, dir: std::path::PathBuf, failed: &str) {
-    match std::fs::create_dir_all(&dir).and_then(|_| std::path::absolute(&dir)) {
+    match std::fs::create_dir_all(&dir).and_then(|()| std::path::absolute(&dir)) {
         Ok(abs) => open_in_background(state, abs.into_os_string(), failed),
         Err(e) => state
             .status
@@ -135,26 +135,6 @@ fn open_errors() -> &'static OpenErrors {
     CHANNEL.get_or_init(crossbeam_channel::unbounded)
 }
 
-#[cfg(not(test))]
-fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    open::that_detached(target)
-}
-
-#[cfg(test)]
-pub(crate) static LAUNCHED: std::sync::Mutex<Vec<std::ffi::OsString>> =
-    std::sync::Mutex::new(Vec::new());
-
-#[cfg(test)]
-fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    if let Ok(mut l) = LAUNCHED.lock() {
-        l.push(target.to_owned());
-    }
-    if target.to_string_lossy().contains("fail-to-open") {
-        return Err(std::io::Error::other("no opener"));
-    }
-    Ok(())
-}
-
 pub(crate) fn open_in_background(
     state: &mut CoreMut<'_>,
     target: std::ffi::OsString,
@@ -166,7 +146,7 @@ pub(crate) fn open_in_background(
     let spawned = std::thread::Builder::new()
         .name("iron-sheets-open".into())
         .spawn(move || {
-            if let Err(e) = launch(&target) {
+            if let Err(e) = crate::opener::launch(&target) {
                 let _ = tx.send(fill(&msg, &[("error", &e.to_string())]));
                 waker.wake();
             }

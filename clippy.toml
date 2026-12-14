@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "open::that", reason = "use iron_sheets_app_core::opener::launch: it stays off in tests" },
+    { path = "open::that_detached", reason = "use iron_sheets_app_core::opener::launch: it stays off in tests" },
+]
