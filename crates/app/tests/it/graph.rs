@@ -211,7 +211,10 @@ fn switching_workspace_shows_the_new_workspace_not_the_old_one() {
             && !s.ui.graph.busy()
     });
     let n = names(&mut h);
-    assert!(!n.iter().any(|x| x == "Welcome"), "old workspace gone: {n:?}");
+    assert!(
+        !n.iter().any(|x| x == "Welcome"),
+        "old workspace gone: {n:?}"
+    );
 }
 
 #[test]
@@ -256,9 +259,12 @@ fn a_rebuild_mid_drag_pins_the_dragged_note_without_a_panic() {
     settle(&mut h);
     let g = &st(&mut h).ui.graph;
     assert!(g.is_pinned(&ideas), "the dragged note is pinned");
-    let others = g
-        .graph()
-        .map(|gr| gr.nodes.iter().filter(|n| n.path != ideas && g.is_pinned(&n.path)).count());
+    let others = g.graph().map(|gr| {
+        gr.nodes
+            .iter()
+            .filter(|n| n.path != ideas && g.is_pinned(&n.path))
+            .count()
+    });
     assert_eq!(others, Some(0), "no other note pinned");
     shot(&mut h, "graph_pinned");
 }
@@ -296,7 +302,11 @@ fn a_click_in_the_docked_graph_brings_the_note_to_the_front_and_focuses_its_grou
     settle(&mut h);
     st(&mut h).ui.dock.show_view(SidebarView::Graph, None);
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.leaves(), 1, "graph is a tab beside the notes");
+    assert_eq!(
+        st(&mut h).ui.dock.leaves(),
+        1,
+        "graph is a tab beside the notes"
+    );
     assert_eq!(shown_in_focused_group(&mut h), Some(gid));
 
     let p = at(&mut h, &welcome);
@@ -339,7 +349,12 @@ fn nodes_outside(h: &mut H, r: egui::Rect) -> Vec<String> {
         .ui
         .graph
         .graph()
-        .map(|g| g.nodes.iter().map(|n| (n.label.clone(), n.path.clone())).collect())
+        .map(|g| {
+            g.nodes
+                .iter()
+                .map(|n| (n.label.clone(), n.path.clone()))
+                .collect()
+        })
         .unwrap_or_default();
     nodes
         .into_iter()

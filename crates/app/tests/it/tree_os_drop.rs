@@ -127,9 +127,9 @@ fn an_os_file_from_the_workspace_dropped_on_the_editor_is_linked_with_a_ghost_fi
     drop_at(&mut h, target, &pic);
     let st = &mut h.state_mut().app().state;
     assert!(
-        st.docs
-            .get(&welcome)
-            .is_some_and(|d| d.text.starts_with("# Welcome\n\nStart![[picture.png]] with")),
+        st.docs.get(&welcome).is_some_and(|d| d
+            .text
+            .starts_with("# Welcome\n\nStart![[picture.png]] with")),
         "linked at the ghost"
     );
     assert_eq!(st.tabs.tabs.len(), tabs, "not opened as a tab");
@@ -193,7 +193,10 @@ fn several_os_files_on_the_editor_link_the_workspace_ones_and_open_the_rest() {
     h.input_mut().hovered_files.clear();
     h.input_mut().dropped_files = files
         .iter()
-        .map(|p| std::sync::Arc::new(OsFile(p.clone())) as std::sync::Arc<dyn egui::DroppedFile + Send + Sync>)
+        .map(|p| {
+            std::sync::Arc::new(OsFile(p.clone()))
+                as std::sync::Arc<dyn egui::DroppedFile + Send + Sync>
+        })
         .collect();
     h.step();
     settle(&mut h);
@@ -202,7 +205,8 @@ fn several_os_files_on_the_editor_link_the_workspace_ones_and_open_the_rest() {
         st.docs.get(&welcome).is_some_and(|d| d
             .text
             .starts_with("# Welcome\n\nStart![[picture.png]] [[Ideas]] with")),
-        "both workspace files linked in one edit: {:?}", st.docs.get(&welcome).map(|d| d.text.clone())
+        "both workspace files linked in one edit: {:?}",
+        st.docs.get(&welcome).map(|d| d.text.clone())
     );
     assert!(
         st.tabs.tabs.iter().any(|t| t.path == outside),

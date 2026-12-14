@@ -928,6 +928,9 @@ fn embed_lines_split_paragraphs() {
     assert_eq!(lines, [0..2, 2..3, 3..4]);
 
     let d = parse_checked("- a\n  ![[N]]\n  b\n");
-    let embed = d.blocks.iter().find(|b| matches!(b.kind, BlockKind::Embed { .. }));
+    let embed = d
+        .blocks
+        .iter()
+        .find(|b| matches!(b.kind, BlockKind::Embed { .. }));
     assert_eq!(embed.map(|b| b.lines.clone()), Some(1..2));
 }

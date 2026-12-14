@@ -545,7 +545,10 @@ fn the_caret_on_an_embed_line_is_one_text_row_tall() {
             t.pending_cursor = Some(at..at);
         }
         settle(&mut h);
-        assert!(until(&mut h, |h| view_of(h, "Target.md").is_some()), "{mode:?}: box shown");
+        assert!(
+            until(&mut h, |h| view_of(h, "Target.md").is_some()),
+            "{mode:?}: box shown"
+        );
         settle(&mut h);
         let id = st(&mut h).tabs.active_tab().map(|t| t.id).expect("tab");
         let rect = |h: &mut H, b| st(h).ui.editor.caret_rect(id, b).expect("caret");
@@ -568,7 +571,10 @@ fn an_embed_with_text_on_the_next_line_is_still_a_box_in_preview() {
     )
     .expect("typ");
     std::fs::write(fx.notes().join("Note.md"), TARGET).expect("note");
-    for (name, text) in [("Typ.md", "![[x.typ]]\ntest\n"), ("Md.md", "![[Note]]\ntext\n")] {
+    for (name, text) in [
+        ("Typ.md", "![[x.typ]]\ntest\n"),
+        ("Md.md", "![[Note]]\ntext\n"),
+    ] {
         let p = fx.notes().join(name);
         std::fs::write(&p, text).expect("write");
         let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
@@ -577,7 +583,9 @@ fn an_embed_with_text_on_the_next_line_is_still_a_box_in_preview() {
             new_tab: true,
             line: None,
         });
-        st(&mut h).commands.push(Command::SetViewMode(ViewMode::Preview));
+        st(&mut h)
+            .commands
+            .push(Command::SetViewMode(ViewMode::Preview));
         settle(&mut h);
         let typ = fx.notes().join("x.typ");
         assert!(
@@ -593,7 +601,10 @@ fn an_embed_with_text_on_the_next_line_is_still_a_box_in_preview() {
             panic!("{name}: two blocks painted: {:?}", pv.block_rects);
         };
         assert!(embed.height() > 40.0, "{name}: box {embed:?}");
-        assert!(below.min.y >= embed.max.y - 0.5, "{name}: {embed:?} {below:?}");
+        assert!(
+            below.min.y >= embed.max.y - 0.5,
+            "{name}: {embed:?} {below:?}"
+        );
     }
 }
 
@@ -673,7 +684,10 @@ fn a_plain_click_on_an_embedded_page_does_not_open_it_ctrl_click_does() {
                 .expect("pdf-embed hit"),
             ViewMode::Source => {
                 let line = caret(&mut h, at);
-                egui::pos2(line.left() + 80.0, line.bottom() + 2.0 * line.height() + 40.0)
+                egui::pos2(
+                    line.left() + 80.0,
+                    line.bottom() + 2.0 * line.height() + 40.0,
+                )
             }
             _ => {
                 let line = caret(&mut h, at);
@@ -687,10 +701,17 @@ fn a_plain_click_on_an_embedded_page_does_not_open_it_ctrl_click_does() {
         for _ in 0..10 {
             h.step();
         }
-        assert!(active_ends(&mut h, "Host.md"), "{mode:?}: a plain click stays");
+        assert!(
+            active_ends(&mut h, "Host.md"),
+            "{mode:?}: a plain click stays"
+        );
         shot(&mut h, &format!("embed-page-plain-click-{mode:?}"));
         if mode != ViewMode::Preview {
-            assert_eq!(super::own_editor::sel(&mut h).0, at..at, "caret on the embed line");
+            assert_eq!(
+                super::own_editor::sel(&mut h).0,
+                at..at,
+                "caret on the embed line"
+            );
             if let Some(t) = st(&mut h).tabs.active_tab_mut() {
                 t.pending_cursor = Some(0..0);
             }
@@ -721,7 +742,9 @@ fn a_plain_click_on_an_embedded_page_does_not_open_it_ctrl_click_does() {
         line: None,
     });
     settle(&mut h);
-    st(&mut h).commands.push(Command::SetViewMode(ViewMode::Live));
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Live));
     settle(&mut h);
     if let Some(t) = st(&mut h).tabs.active_tab_mut() {
         t.pending_cursor = Some(0..0);
@@ -735,8 +758,15 @@ fn a_plain_click_on_an_embedded_page_does_not_open_it_ctrl_click_does() {
     shot(&mut h, "embed-page-tip-live-image");
     assert!(tip, "live image page: tooltip at {page:?}");
     mod_click(&mut h, page, primary, Modifiers::NONE);
-    assert!(active_ends(&mut h, "Img.md"), "live image page: a plain click stays");
-    assert_eq!(super::own_editor::sel(&mut h).0, 0..0, "and is inert like a formula");
+    assert!(
+        active_ends(&mut h, "Img.md"),
+        "live image page: a plain click stays"
+    );
+    assert_eq!(
+        super::own_editor::sel(&mut h).0,
+        0..0,
+        "and is inert like a formula"
+    );
     let tabs = st(&mut h).tabs.tabs.len();
     mod_click(&mut h, page, primary, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(
@@ -1109,7 +1139,9 @@ fn a_selection_on_the_embed_line_stays_on_that_line() {
     let host_text = "top\n\n![[Target]]\n\nafter\n";
     let mut h = open(&fx, "Host.md", host_text, true);
     let at = host_text.find("Target").unwrap_or(0);
-    st(&mut h).commands.push(Command::SetViewMode(ViewMode::Source));
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
     settle(&mut h);
     assert!(
         until(&mut h, |h| view_of(h, "Target.md").is_some()),

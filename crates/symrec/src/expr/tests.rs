@@ -15,8 +15,18 @@ fn both(syms: Vec<Symbol>) -> (String, String) {
 
 #[test]
 fn place_rotates_around_the_element_centre() {
-    let s = place(10.0, 20.0, 10.0, 0.0, std::f64::consts::FRAC_PI_2, &[[0.0, 0.0], [10.0, 0.0]]);
-    let r: Vec<[i32; 2]> = s.iter().map(|p| [p[0].round() as i32, p[1].round() as i32]).collect();
+    let s = place(
+        10.0,
+        20.0,
+        10.0,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        &[[0.0, 0.0], [10.0, 0.0]],
+    );
+    let r: Vec<[i32; 2]> = s
+        .iter()
+        .map(|p| [p[0].round() as i32, p[1].round() as i32])
+        .collect();
     assert_eq!(r, vec![[15, 15], [15, 25]]);
     assert!(place(0.0, 0.0, 1.0, 1.0, 0.0, &[[f64::NAN, 0.0]]).is_empty());
 }
@@ -39,10 +49,14 @@ fn segment_groups_touching_strokes_and_never_far_ones() {
     assert_eq!(got, vec![(0..2, '='), (2..3, 'x')]);
 
     let mut asked = Vec::new();
-    segment(&[[0.0, 0.0, 10.0, 10.0], [30.0, 0.0, 40.0, 10.0]], 10.0, |r| {
-        asked.push(r);
-        vec![('a', 0.8)]
-    });
+    segment(
+        &[[0.0, 0.0, 10.0, 10.0], [30.0, 0.0, 40.0, 10.0]],
+        10.0,
+        |r| {
+            asked.push(r);
+            vec![('a', 0.8)]
+        },
+    );
     assert!(!asked.contains(&(0..2)), "{asked:?}");
 }
 
@@ -139,7 +153,10 @@ fn digits_join_and_names_map() {
     ];
     assert_eq!(
         both(syms),
-        ("12 alpha <= infinity".into(), "12 \\alpha \\leq \\infty".into())
+        (
+            "12 alpha <= infinity".into(),
+            "12 \\alpha \\leq \\infty".into()
+        )
     );
 }
 
@@ -193,7 +210,6 @@ fn empty_input_gives_an_empty_formula() {
     assert!(f.is_empty());
     assert_eq!(f.typst(), "");
 }
-
 
 #[test]
 fn a_bar_under_less_than_becomes_less_or_equal() {
@@ -254,7 +270,10 @@ fn commas_in_arguments_and_empty_roots() {
         both(frac),
         ("frac(a comma b, c)".into(), "\\frac{a , b}{c}".into())
     );
-    let root = vec![sym('\u{221A}', [0.0, 0.0, 20.0, 16.0]), sym('x', [30.0, 5.0, 38.0, 14.0])];
+    let root = vec![
+        sym('\u{221A}', [0.0, 0.0, 20.0, 16.0]),
+        sym('x', [30.0, 5.0, 38.0, 14.0]),
+    ];
     assert_eq!(both(root), ("\u{221A} x".into(), "\\surd x".into()));
 }
 

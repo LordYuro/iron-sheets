@@ -21,14 +21,46 @@ const SKIP: &[&str] = &[
     "head", "script", "style", "title", "template", "noscript", "svg", "button", "select",
 ];
 const BLOCK: &[&str] = &[
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "pre",
-    "blockquote", "hr", "section", "article", "main", "header", "footer", "figure", "body",
-    "html", "dl", "dt", "dd", "nav", "aside", "details", "summary", "figcaption", "address",
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "pre",
+    "blockquote",
+    "hr",
+    "section",
+    "article",
+    "main",
+    "header",
+    "footer",
+    "figure",
+    "body",
+    "html",
+    "dl",
+    "dt",
+    "dd",
+    "nav",
+    "aside",
+    "details",
+    "summary",
+    "figcaption",
+    "address",
     "center",
 ];
 
 fn fragment(html: &str) -> &str {
-    if let (Some(a), Some(b)) = (html.find("<!--StartFragment-->"), html.find("<!--EndFragment-->")) {
+    if let (Some(a), Some(b)) = (
+        html.find("<!--StartFragment-->"),
+        html.find("<!--EndFragment-->"),
+    ) {
         if a < b {
             return &html[a + "<!--StartFragment-->".len()..b];
         }
@@ -45,14 +77,15 @@ fn closes(open: &str, new: &str) -> bool {
         "dt" | "dd" => matches!(open, "dt" | "dd"),
         "tr" => matches!(open, "tr" | "td" | "th"),
         "td" | "th" => matches!(open, "td" | "th"),
-        "thead" | "tbody" | "tfoot" => matches!(open, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"),
+        "thead" | "tbody" | "tfoot" => {
+            matches!(open, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th")
+        }
         _ => open == "p" && BLOCK.contains(&new),
     }
 }
 
 fn parse(html: &str) -> Vec<Node> {
-    let mut stack: Vec<Open> =
-        vec![(String::new(), Vec::new(), Vec::new())];
+    let mut stack: Vec<Open> = vec![(String::new(), Vec::new(), Vec::new())];
     let mut rest = html;
     let mut skip: Option<String> = None;
     let mut next_gt = html.find('>');
@@ -158,14 +191,13 @@ fn crosses(stack: &[Open], new: &str) -> bool {
         "dt" | "dd" => &["dl"],
         _ => &[],
     };
-    stack
-        .last()
-        .is_some_and(|e| scope.contains(&e.0.as_str()))
+    stack.last().is_some_and(|e| scope.contains(&e.0.as_str()))
 }
 
 fn text(stack: &mut [Open], s: &str) {
     if let Some(top) = stack.last_mut() {
-        top.2.push(Node::Text(decode_entities(s).replace('\u{a0}', " ")));
+        top.2
+            .push(Node::Text(decode_entities(s).replace('\u{a0}', " ")));
     }
 }
 
@@ -217,7 +249,8 @@ fn style_has(attrs: &[(String, String)], key: &str, vals: &[&str]) -> bool {
     attr(attrs, "style").is_some_and(|s| {
         s.split(';').any(|d| {
             d.split_once(':').is_some_and(|(k, v)| {
-                k.trim().eq_ignore_ascii_case(key) && vals.contains(&v.trim().to_ascii_lowercase().as_str())
+                k.trim().eq_ignore_ascii_case(key)
+                    && vals.contains(&v.trim().to_ascii_lowercase().as_str())
             })
         })
     })
@@ -259,19 +292,29 @@ fn inline(nodes: &[Node], out: &mut String) {
                         match attr(attrs, "href").map(str::trim).filter(|h| {
                             !h.is_empty()
                                 && !h.starts_with('#')
-                                && !h.get(..11).is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
+                                && !h
+                                    .get(..11)
+                                    .is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
                         }) {
                             Some(h) if !t.trim().is_empty() => {
                                 let lead = if t.starts_with(' ') { " " } else { "" };
                                 let trail = if t.ends_with(' ') { " " } else { "" };
-                                out.push_str(&format!("{lead}[{}]({}){trail}", t.trim(), target(h)));
+                                out.push_str(&format!(
+                                    "{lead}[{}]({}){trail}",
+                                    t.trim(),
+                                    target(h)
+                                ));
                             }
                             _ => out.push_str(&t),
                         }
                     }
                     _ => {
                         let s = inner();
-                        let bold = style_has(attrs, "font-weight", &["bold", "bolder", "600", "700", "800", "900"]);
+                        let bold = style_has(
+                            attrs,
+                            "font-weight",
+                            &["bold", "bolder", "600", "700", "800", "900"],
+                        );
                         let italic = style_has(attrs, "font-style", &["italic"]);
                         let s = if bold { wrap(s, "**") } else { s };
                         out.push_str(&if italic { wrap(s, "*") } else { s });
@@ -355,7 +398,13 @@ fn blocks(nodes: &[Node], out: &mut Vec<String>) {
                 if !q.is_empty() {
                     out.push(
                         q.lines()
-                            .map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") })
+                            .map(|l| {
+                                if l.is_empty() {
+                                    ">".to_string()
+                                } else {
+                                    format!("> {l}")
+                                }
+                            })
                             .collect::<Vec<_>>()
                             .join("\n"),
                     );
@@ -376,7 +425,10 @@ fn code_lang(attrs: &[(String, String)], kids: &[Node]) -> String {
     let class = |a: &[(String, String)]| {
         attr(a, "class").and_then(|c| {
             c.split_whitespace()
-                .find_map(|w| w.strip_prefix("language-").or_else(|| w.strip_prefix("lang-")))
+                .find_map(|w| {
+                    w.strip_prefix("language-")
+                        .or_else(|| w.strip_prefix("lang-"))
+                })
                 .map(str::to_string)
         })
     };
@@ -391,7 +443,9 @@ fn code_lang(attrs: &[(String, String)], kids: &[Node]) -> String {
 }
 
 fn list(ordered: bool, attrs: &[(String, String)], kids: &[Node]) -> String {
-    let mut n: usize = attr(attrs, "start").and_then(|s| s.trim().parse().ok()).unwrap_or(1);
+    let mut n: usize = attr(attrs, "start")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(1);
     let mut items: Vec<String> = Vec::new();
     for k in kids {
         let Node::El { name, kids, .. } = k else {
@@ -424,7 +478,13 @@ fn list(ordered: bool, attrs: &[(String, String)], kids: &[Node]) -> String {
 
 fn indent(s: &str, pad: &str) -> String {
     s.lines()
-        .map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") })
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{pad}{l}")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -484,8 +544,26 @@ fn table(kids: &[Node]) -> Option<String> {
 }
 
 const RICH: &[&str] = &[
-    "table", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "a", "b", "strong", "i", "em",
-    "blockquote", "img", "del", "s", "strike", "hr",
+    "table",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "a",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "blockquote",
+    "img",
+    "del",
+    "s",
+    "strike",
+    "hr",
 ];
 
 fn rich(nodes: &[Node]) -> bool {
@@ -493,7 +571,11 @@ fn rich(nodes: &[Node]) -> bool {
         Node::El { name, attrs, kids } => {
             RICH.contains(&name.as_str())
                 && !(name == "b" && style_has(attrs, "font-weight", &["normal", "400"]))
-                || style_has(attrs, "font-weight", &["bold", "bolder", "600", "700", "800", "900"])
+                || style_has(
+                    attrs,
+                    "font-weight",
+                    &["bold", "bolder", "600", "700", "800", "900"],
+                )
                 || style_has(attrs, "font-style", &["italic"])
                 || rich(kids)
         }
@@ -535,12 +617,17 @@ mod tests {
     #[test]
     fn headings_paragraphs_and_inline_styles() {
         assert_eq!(
-            md("<h1>Title</h1><p>Some <b>bold</b>, <em>it</em> and <a href=\"https://x.org\">a link</a>.</p><h3>Sub</h3>"),
+            md(
+                "<h1>Title</h1><p>Some <b>bold</b>, <em>it</em> and <a href=\"https://x.org\">a link</a>.</p><h3>Sub</h3>"
+            ),
             "# Title\n\nSome **bold**, *it* and [a link](https://x.org).\n\n### Sub"
         );
         assert_eq!(md("<p><b>plain</b> &amp; simple</p>"), "**plain** & simple");
         assert_eq!(md("<p><i>a</i><br>b</p>"), "*a*\nb");
-        assert_eq!(md("<p><code>x = 1</code> and <s>gone</s></p>"), "`x = 1` and ~~gone~~");
+        assert_eq!(
+            md("<p><code>x = 1</code> and <s>gone</s></p>"),
+            "`x = 1` and ~~gone~~"
+        );
     }
 
     #[test]
@@ -561,7 +648,9 @@ mod tests {
     #[test]
     fn lists_nest_and_number() {
         assert_eq!(
-            md("<ul><li>one</li><li>two<ul><li>inner</li></ul></li></ul><ol start=\"3\"><li>c<li>d</ol>"),
+            md(
+                "<ul><li>one</li><li>two<ul><li>inner</li></ul></li></ul><ol start=\"3\"><li>c<li>d</ol>"
+            ),
             "- one\n- two\n  - inner\n\n3. c\n4. d"
         );
     }
@@ -590,10 +679,15 @@ mod tests {
     #[test]
     fn code_blocks_quotes_and_rules() {
         assert_eq!(
-            md("<h4>Code</h4><pre><code class=\"language-rust\">fn main() {\n    let a = 1 &lt; 2;\n}</code></pre>"),
+            md(
+                "<h4>Code</h4><pre><code class=\"language-rust\">fn main() {\n    let a = 1 &lt; 2;\n}</code></pre>"
+            ),
             "#### Code\n\n```rust\nfn main() {\n    let a = 1 < 2;\n}\n```"
         );
-        assert_eq!(md("<blockquote><p>q</p><p>r</p></blockquote><hr>"), "> q\n>\n> r\n\n---");
+        assert_eq!(
+            md("<blockquote><p>q</p><p>r</p></blockquote><hr>"),
+            "> q\n>\n> r\n\n---"
+        );
     }
 
     #[test]
@@ -616,7 +710,10 @@ mod tests {
 
     #[test]
     fn link_targets_are_filtered_and_wrapped() {
-        assert_eq!(md("<a href=\" JavaScript:alert(1)\">x</a> <b>y</b>"), "x **y**");
+        assert_eq!(
+            md("<a href=\" JavaScript:alert(1)\">x</a> <b>y</b>"),
+            "x **y**"
+        );
         assert_eq!(
             md("<a href=\"https://x.org/a b(c)\">x</a> <img src=\"my pic.png\" alt=\"p\">"),
             "[x](<https://x.org/a b(c)>) ![p](<my pic.png>)"
@@ -625,7 +722,8 @@ mod tests {
 
     #[test]
     fn the_visible_text_must_match_the_plain_paste() {
-        let html = "<h2>Title</h2><ul><li>one</li></ul><table><tr><td>a</td><td>b</td></tr></table>";
+        let html =
+            "<h2>Title</h2><ul><li>one</li></ul><table><tr><td>a</td><td>b</td></tr></table>";
         assert!(super::html_matches_text(html, "Title\n\n• one\na\tb\n"));
         assert!(super::html_matches_text(html, "Title one a b"));
         assert!(!super::html_matches_text(html, "something copied later"));

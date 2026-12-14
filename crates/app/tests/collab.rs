@@ -554,8 +554,15 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
         "iron-sheets://join?ticket={ticket}"
     )));
     settle(&mut g);
-    assert_eq!(st(&mut g).collab.join_text, ticket, "the link became the ticket");
-    assert!(g.query_by_label("Password").is_some(), "a password field for this ticket");
+    assert_eq!(
+        st(&mut g).collab.join_text,
+        ticket,
+        "the link became the ticket"
+    );
+    assert!(
+        g.query_by_label("Password").is_some(),
+        "a password field for this ticket"
+    );
     shot(&mut g, "collab_join_link_password");
     st(&mut g).collab.join_password = "s3cret-pass".into();
     st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
@@ -584,11 +591,19 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
     settle(&mut h);
     let sidebar_w = st(&mut h).config.sidebar_width;
     assert!(
-        has_color_in(&mut h, GUS, egui::Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(sidebar_w, 760.0))),
+        has_color_in(
+            &mut h,
+            GUS,
+            egui::Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(sidebar_w, 760.0))
+        ),
         "Gus's dot next to Long.md in the file tree"
     );
     assert!(
-        has_color_in(&mut h, GUS, egui::Rect::from_min_max(egui::pos2(sidebar_w, 0.0), egui::pos2(1100.0, 45.0))),
+        has_color_in(
+            &mut h,
+            GUS,
+            egui::Rect::from_min_max(egui::pos2(sidebar_w, 0.0), egui::pos2(1100.0, 45.0))
+        ),
         "and on the tab title"
     );
     shot(&mut h, "collab_presence_dots");
@@ -600,13 +615,21 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
     let mid = sidebar_w + (1100.0 - sidebar_w) / 2.0 + 20.0;
     shot(&mut h, "collab_preview_peer_caret");
     assert!(
-        has_color_in(&mut h, GUS, egui::Rect::from_min_max(egui::pos2(mid, 45.0), egui::pos2(1100.0, 740.0))),
+        has_color_in(
+            &mut h,
+            GUS,
+            egui::Rect::from_min_max(egui::pos2(mid, 45.0), egui::pos2(1100.0, 740.0))
+        ),
         "Gus's caret in the preview"
     );
     st(&mut h).config.collab_preview_carets = false;
     settle(&mut h);
     assert!(
-        !has_color_in(&mut h, GUS, egui::Rect::from_min_max(egui::pos2(mid, 45.0), egui::pos2(1100.0, 740.0))),
+        !has_color_in(
+            &mut h,
+            GUS,
+            egui::Rect::from_min_max(egui::pos2(mid, 45.0), egui::pos2(1100.0, 740.0))
+        ),
         "off in Settings"
     );
 
@@ -614,16 +637,30 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
         let s = &st(&mut g).collab.sessions[0];
         (s.id, s.peers[0].id)
     };
-    st(&mut g).commands.push(Command::Collab(Op::Follow(sid, pid)));
-    st(&mut h).tabs.active_tab_mut().expect("tab").editor_scroll.force = Some(3000.0);
-    until(&mut h, &mut g, "the guest scrolled with the host", |_, g| {
-        st(g)
-            .tabs
-            .active_tab()
-            .is_some_and(|t| t.editor_scroll.offset > 1500.0 || t.preview_scroll.offset > 1500.0)
-    });
+    st(&mut g)
+        .commands
+        .push(Command::Collab(Op::Follow(sid, pid)));
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .editor_scroll
+        .force = Some(3000.0);
+    until(
+        &mut h,
+        &mut g,
+        "the guest scrolled with the host",
+        |_, g| {
+            st(g).tabs.active_tab().is_some_and(|t| {
+                t.editor_scroll.offset > 1500.0 || t.preview_scroll.offset > 1500.0
+            })
+        },
+    );
     assert!(st(&mut g).collab.follow.is_some());
-    assert!(g.query_by_label("Following Hana").is_some(), "the status bar says so");
+    assert!(
+        g.query_by_label("Following Hana").is_some(),
+        "the status bar says so"
+    );
     shot(&mut g, "collab_following");
     g.key_press(egui::Key::Escape);
     settle(&mut g);
@@ -632,7 +669,9 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
     let copy = st(&mut g).collab.sessions[0].path.clone();
     let id = st(&mut h).collab.sessions[0].id;
     st(&mut h).commands.push(Command::Collab(Op::Stop(id)));
-    until(&mut h, &mut g, "the end", |_, g| conn(g) == Some(Conn::Ended));
+    until(&mut h, &mut g, "the end", |_, g| {
+        conn(g) == Some(Conn::Ended)
+    });
     hide_panel(&mut g);
     settle(&mut g);
     assert!(g.query_by_label("Always do this").is_some());
@@ -689,7 +728,11 @@ fn tree_and_tab_menus_share_and_stop_and_the_panel_is_a_dock_view() {
 
     let tab = h
         .query_all_by_role(egui::Role::Tab)
-        .find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("Ideas")))
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.starts_with("Ideas"))
+        })
         .expect("tab")
         .rect()
         .center();
@@ -734,8 +777,13 @@ fn host_and_guest(fh: &Fx, fg: &Fx, note: &str) -> (H, H) {
     });
     settle(&mut h);
     st(&mut h).commands.push(Command::Collab(Op::Share));
-    until(&mut h, &mut g, "the ticket", |h, _| conn(h) == Some(Conn::Waiting));
-    let ticket = st(&mut h).collab.sessions[0].ticket.clone().expect("ticket");
+    until(&mut h, &mut g, "the ticket", |h, _| {
+        conn(h) == Some(Conn::Waiting)
+    });
+    let ticket = st(&mut h).collab.sessions[0]
+        .ticket
+        .clone()
+        .expect("ticket");
     st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
     until(&mut h, &mut g, "connected", |h, g| {
         conn(h) == Some(Conn::Connected)
@@ -769,7 +817,10 @@ fn chat_in_the_panel_with_enter_shift_enter_and_an_unread_badge() {
     hide_panel(&mut h);
     st(&mut g).commands.push(Command::Collab(Op::OpenPanel));
     settle(&mut g);
-    assert!(g.query_by_label_contains("No messages yet").is_some(), "the empty state says chat is not saved");
+    assert!(
+        g.query_by_label_contains("No messages yet").is_some(),
+        "the empty state says chat is not saved"
+    );
     let sid = st(&mut g).collab.sessions[0].id;
     let input = egui::Id::NULL.with(("collab_chat_input", sid));
     type_into(&mut g, input, "first line");
@@ -777,29 +828,50 @@ fn chat_in_the_panel_with_enter_shift_enter_and_an_unread_badge() {
     g.event(egui::Event::Text("second line".into()));
     g.step();
     g.key_press(egui::Key::Enter);
-    until(&mut h, &mut g, "the host's echo", |_, g| !chat_texts(g).is_empty());
-    assert_eq!(chat_texts(&mut g), ["first line\nsecond line"], "Shift+Enter is a new line, Enter sends");
+    until(&mut h, &mut g, "the host's echo", |_, g| {
+        !chat_texts(g).is_empty()
+    });
+    assert_eq!(
+        chat_texts(&mut g),
+        ["first line\nsecond line"],
+        "Shift+Enter is a new line, Enter sends"
+    );
     assert!(
-        st(&mut g).collab.chat_input.get(&sid).is_none_or(|t| t.is_empty()),
+        st(&mut g)
+            .collab
+            .chat_input
+            .get(&sid)
+            .is_none_or(|t| t.is_empty()),
         "the field is emptied"
     );
-    until(&mut h, &mut g, "the message at the host", |h, _| chat_texts(h).len() == 1);
+    until(&mut h, &mut g, "the message at the host", |h, _| {
+        chat_texts(h).len() == 1
+    });
     assert_eq!(st(&mut h).collab.unread(), 1);
     shot(&mut h, "collab_chat_unread_badge");
     for i in 0..30 {
         let hid = st(&mut h).collab.sessions[0].id;
-        st(&mut h)
-            .commands
-            .push(Command::Collab(Op::Chat(hid, format!("reply {i}: a longer message that wraps in the narrow sidebar panel"))));
+        st(&mut h).commands.push(Command::Collab(Op::Chat(
+            hid,
+            format!("reply {i}: a longer message that wraps in the narrow sidebar panel"),
+        )));
     }
     settle(&mut h);
     st(&mut h).commands.push(Command::Collab(Op::OpenPanel));
     settle(&mut h);
     assert_eq!(st(&mut h).collab.unread(), 0, "read once the panel shows");
-    until(&mut h, &mut g, "the replies at the guest", |_, g| chat_texts(g).len() == 31);
+    until(&mut h, &mut g, "the replies at the guest", |_, g| {
+        chat_texts(g).len() == 31
+    });
     settle(&mut g);
-    assert!(g.query_by_label_contains("reply 29").is_some(), "sticks to the newest");
-    assert!(g.query_by_label_contains("reply 0:").is_none(), "older rows are not laid out");
+    assert!(
+        g.query_by_label_contains("reply 29").is_some(),
+        "sticks to the newest"
+    );
+    assert!(
+        g.query_by_label_contains("reply 0:").is_none(),
+        "older rows are not laid out"
+    );
     shot(&mut g, "collab_chat");
     shot(&mut h, "collab_chat_host");
 }
@@ -823,7 +895,10 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     st(&mut h).commands.push(Command::Collab(Op::StartComment));
     settle(&mut h);
     assert!(st(&mut h).collab.draft.is_some());
-    assert!(h.query_by_label_contains("disappears when the share ends").is_some());
+    assert!(
+        h.query_by_label_contains("disappears when the share ends")
+            .is_some()
+    );
     shot(&mut h, "collab_comment_draft");
     h.event(egui::Event::Text("Is this the right word?".into()));
     h.step();
@@ -831,7 +906,10 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     settle(&mut h);
     assert!(st(&mut h).collab.draft.is_none(), "Enter posts");
     until(&mut h, &mut g, "the comment at the guest", |_, g| {
-        st(g).collab.sessions[0].comments.first().is_some_and(|c| c.range.is_some())
+        st(g).collab.sessions[0]
+            .comments
+            .first()
+            .is_some_and(|c| c.range.is_some())
     });
     let c = st(&mut g).collab.sessions[0].comments[0].clone();
     let (a, b) = c.range.expect("range");
@@ -843,7 +921,8 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     st(&mut g).tabs.active_tab_mut().expect("tab").view = iron_sheets_core::config::ViewMode::Live;
     settle(&mut g);
     shot(&mut g, "collab_comment_live");
-    st(&mut g).tabs.active_tab_mut().expect("tab").view = iron_sheets_core::config::ViewMode::Preview;
+    st(&mut g).tabs.active_tab_mut().expect("tab").view =
+        iron_sheets_core::config::ViewMode::Preview;
     settle(&mut g);
     let hit = st(&mut g)
         .ui
@@ -856,10 +935,16 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     shot(&mut g, "collab_comment_preview");
 
     let sid = st(&mut g).collab.sessions[0].id;
-    st(&mut g).commands.push(Command::Collab(Op::ShowComment(sid, c.id)));
+    st(&mut g)
+        .commands
+        .push(Command::Collab(Op::ShowComment(sid, c.id)));
     settle(&mut g);
     assert!(panel_open(&mut g));
-    type_into(&mut g, egui::Id::NULL.with("collab_reply_input"), "Yes, keep it");
+    type_into(
+        &mut g,
+        egui::Id::NULL.with("collab_reply_input"),
+        "Yes, keep it",
+    );
     g.key_press(egui::Key::Enter);
     settle(&mut g);
     until(&mut h, &mut g, "the reply at the host", |h, _| {
@@ -899,8 +984,11 @@ fn one_page_pdf(text: &str) -> Vec<u8> {
         out.extend(format!("{off:010} 00000 n \n").as_bytes());
     }
     out.extend(
-        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1)
-            .as_bytes(),
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
     );
     out
 }
@@ -917,7 +1005,11 @@ fn open_pdf_selected(h: &mut H, path: &std::path::Path) {
         h.step();
         let s = st(h);
         let id = s.tabs.active_tab().map(|t| t.id).unwrap_or(0);
-        if s.ui.pdf_preview.tab_selection(id).is_some_and(|x| !x.is_empty()) {
+        if s.ui
+            .pdf_preview
+            .tab_selection(id)
+            .is_some_and(|x| !x.is_empty())
+        {
             break;
         }
         assert!(Instant::now() < end, "the PDF and its selection");
@@ -939,7 +1031,12 @@ fn pdf_highlights_and_comments_reach_everyone_with_the_same_pdf() {
     open_pdf_selected(&mut g, &gp);
     hide_panel(&mut g);
     let end = Instant::now() + Duration::from_secs(10);
-    while !st(&mut h).collab.pdf_keys.values().any(|k| matches!(k, iron_sheets::core::collab::session::PdfKey::Ready(_))) {
+    while !st(&mut h)
+        .collab
+        .pdf_keys
+        .values()
+        .any(|k| matches!(k, iron_sheets::core::collab::session::PdfKey::Ready(_)))
+    {
         assert!(Instant::now() < end, "hashed");
         h.step();
     }
@@ -952,12 +1049,21 @@ fn pdf_highlights_and_comments_reach_everyone_with_the_same_pdf() {
     let sel = s.ui.pdf_preview.tab_selection(id).expect("selection");
     let rects = iron_sheets::collab::pdf_rects(sel, |p| s.ui.pdf_preview.page_text(&path, p));
     assert!(!rects.is_empty());
-    s.commands.push(Command::Collab(Op::CommentPdf(path, rects, true)));
+    s.commands
+        .push(Command::Collab(Op::CommentPdf(path, rects, true)));
     settle(&mut h);
-    assert_eq!(st(&mut h).collab.sessions[0].comments.len(), 1, "a highlight without a share would be an error");
+    assert_eq!(
+        st(&mut h).collab.sessions[0].comments.len(),
+        1,
+        "a highlight without a share would be an error"
+    );
     st(&mut g).commands.push(Command::Collab(Op::StartComment));
     settle(&mut g);
-    let d = st(&mut g).collab.draft.as_mut().expect("a draft from the PDF selection");
+    let d = st(&mut g)
+        .collab
+        .draft
+        .as_mut()
+        .expect("a draft from the PDF selection");
     d.text = "Typo in the title".into();
     st(&mut g).commands.push(Command::Collab(Op::PostComment));
     settle(&mut g);
@@ -994,7 +1100,10 @@ fn shown_lines(h: &mut H) -> (f32, f32) {
     } else {
         &t.editor_scroll
     };
-    (p.map.line_for_y(p.shown), p.map.line_for_y(p.shown + p.viewport_h))
+    (
+        p.map.line_for_y(p.shown),
+        p.map.line_for_y(p.shown + p.viewport_h),
+    )
 }
 
 fn host_goes_to(h: &mut H, line: u32) {
@@ -1019,11 +1128,16 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         let s = &st(&mut g).collab.sessions[0];
         (s.id, s.peers[0].id)
     };
-    st(&mut g).commands.push(Command::Collab(Op::Follow(sid, pid)));
+    st(&mut g)
+        .commands
+        .push(Command::Collab(Op::Follow(sid, pid)));
     host_goes_to(&mut h, 500);
-    until(&mut h, &mut g, "the guest shows the host's caret line", |_, g| {
-        sees_line(g, 500.0)
-    });
+    until(
+        &mut h,
+        &mut g,
+        "the guest shows the host's caret line",
+        |_, g| sees_line(g, 500.0),
+    );
     shot(&mut g, "collab_follow_editor");
 
     assert!(st(&mut g).collab.follow.is_some(), "still following");
@@ -1033,9 +1147,12 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
     ));
     settle(&mut g);
     host_goes_to(&mut h, 40);
-    until(&mut h, &mut g, "the guest's preview shows the host's caret line", |_, g| {
-        sees_line(g, 40.0)
-    });
+    until(
+        &mut h,
+        &mut g,
+        "the guest's preview shows the host's caret line",
+        |_, g| sees_line(g, 40.0),
+    );
     shot(&mut g, "collab_follow_preview");
     assert!(st(&mut g).collab.follow.is_some(), "still following");
 
@@ -1043,7 +1160,10 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         iron_sheets_core::config::ViewMode::Source,
     ));
     settle(&mut g);
-    assert!(st(&mut g).collab.follow.is_some(), "a view switch is not a scroll of yours");
+    assert!(
+        st(&mut g).collab.follow.is_some(),
+        "a view switch is not a scroll of yours"
+    );
     let track = egui::pos2(1073.0, 690.0);
     g.event(egui::Event::PointerMoved(track));
     g.step();
@@ -1057,9 +1177,14 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         g.step();
     }
     settle(&mut g);
-    assert!(st(&mut g).collab.follow.is_none(), "a click on the scroll bar track stops following");
+    assert!(
+        st(&mut g).collab.follow.is_none(),
+        "a click on the scroll bar track stops following"
+    );
     assert!(!sees_line(&mut g, 40.0), "and its jump stays");
-    st(&mut g).commands.push(Command::Collab(Op::Follow(sid, pid)));
+    st(&mut g)
+        .commands
+        .push(Command::Collab(Op::Follow(sid, pid)));
     until(&mut h, &mut g, "following again", |_, g| sees_line(g, 40.0));
     assert!(st(&mut g).collab.follow.is_some());
     g.event(egui::Event::PointerMoved(egui::pos2(700.0, 400.0)));
@@ -1071,17 +1196,34 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         source: egui::MouseWheelSource::Unknown,
     });
     settle(&mut g);
-    assert!(st(&mut g).collab.follow.is_none(), "your own scroll stops following");
+    assert!(
+        st(&mut g).collab.follow.is_none(),
+        "your own scroll stops following"
+    );
 
-    st(&mut g).tabs.active_tab_mut().expect("tab").editor_scroll.force = Some(1.0e6);
+    st(&mut g)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .editor_scroll
+        .force = Some(1.0e6);
     settle(&mut g);
-    assert!(!sees_line(&mut g, 40.0), "the host's caret is above the view");
+    assert!(
+        !sees_line(&mut g, 40.0),
+        "the host's caret is above the view"
+    );
     let strip = egui::Rect::from_min_max(egui::pos2(1066.0, 45.0), egui::pos2(1100.0, 720.0));
-    assert!(!has_color_in(&mut g, HANA, strip), "no scroll bar marks by default");
+    assert!(
+        !has_color_in(&mut g, HANA, strip),
+        "no scroll bar marks by default"
+    );
     st(&mut g).config.collab_scrollbar_marks = true;
     settle(&mut g);
     shot(&mut g, "collab_peer_edge_and_marks");
-    assert!(has_color_in(&mut g, HANA, strip), "Hana's caret marked on the scroll bar");
+    assert!(
+        has_color_in(&mut g, HANA, strip),
+        "Hana's caret marked on the scroll bar"
+    );
     let caret = st(&mut g).tabs.active_tab().expect("tab").sel.clone();
     g.get_by_label("Show Hana's caret").click();
     settle(&mut g);
@@ -1091,7 +1233,10 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         caret,
         "the chip only scrolls, your caret stays"
     );
-    assert!(g.query_by_label("Show Hana's caret").is_none(), "no chip while it is in view");
+    assert!(
+        g.query_by_label("Show Hana's caret").is_none(),
+        "no chip while it is in view"
+    );
     st(&mut g).commands.push(Command::Collab(Op::OpenPanel));
     settle(&mut g);
     g.get_by_label("Show Hana's caret").click();
@@ -1099,11 +1244,18 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
     let gs = st(&mut g);
     let t = gs.tabs.active_tab().expect("tab");
     let (head, path) = (t.sel.primary().head, t.path.clone());
-    let line = gs.docs.get_mut(&path).expect("doc").line_index().line_of(head);
+    let line = gs
+        .docs
+        .get_mut(&path)
+        .expect("doc")
+        .line_index()
+        .line_of(head);
     assert_eq!(line, 40, "the colour dot in the panel goes to Hana's caret");
 
     h.state_mut().app().on_quit();
-    until(&mut h, &mut g, "the host quitting", |_, g| conn(g) == Some(Conn::Ended));
+    until(&mut h, &mut g, "the host quitting", |_, g| {
+        conn(g) == Some(Conn::Ended)
+    });
     assert!(
         g.query_by_label("Always do this").is_some(),
         "asked what to do with the copy, as when the host stops sharing"

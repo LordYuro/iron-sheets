@@ -748,7 +748,11 @@ mod tests {
         let moved = TSTransform::from_translation(vec2(10.0, 20.0));
         assert_eq!(child_bounds(tab, Some(moved), 1.0), (210, 85, 700, 635));
         assert_eq!(
-            child_bounds(Rect::from_min_size(pos2(5.0, 5.0), vec2(0.0, 0.0)), None, 2.0),
+            child_bounds(
+                Rect::from_min_size(pos2(5.0, 5.0), vec2(0.0, 0.0)),
+                None,
+                2.0
+            ),
             (10, 10, 1, 1)
         );
     }

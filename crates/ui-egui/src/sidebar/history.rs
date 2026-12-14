@@ -5,8 +5,7 @@ use crate::theme::{RowKind, focus_ring, row_text_color, selected_bg};
 use crossbeam_channel::Receiver;
 use egui::{Align2, Key, Modifiers, Sense, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::change_history::{
-    self as ch, FileEvent, LoadState, Row, StepDiff, ago, origin_label, row_at, row_count,
-    summary,
+    self as ch, FileEvent, LoadState, Row, StepDiff, ago, origin_label, row_at, row_count, summary,
 };
 use iron_sheets_app_core::editor::history::wall_ms;
 use iron_sheets_app_core::i18n::{fill, tr};
@@ -15,7 +14,11 @@ use std::path::{Path, PathBuf};
 const ROW_H: f32 = 22.0;
 
 type DiffKey = (PathBuf, u64, usize);
-type DiffState = (DiffKey, Option<Receiver<Option<StepDiff>>>, Option<Option<StepDiff>>);
+type DiffState = (
+    DiffKey,
+    Option<Receiver<Option<StepDiff>>>,
+    Option<Option<StepDiff>>,
+);
 
 #[derive(Default)]
 pub struct HistoryPanel {
@@ -127,7 +130,8 @@ impl HistoryPanel {
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
                 let current = self.sel == Some(i);
                 if current {
-                    ui.painter().rect_filled(rect, 2.0, selected_bg(ui.visuals()));
+                    ui.painter()
+                        .rect_filled(rect, 2.0, selected_bg(ui.visuals()));
                 } else if resp.hovered() {
                     ui.painter()
                         .rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
@@ -143,7 +147,9 @@ impl HistoryPanel {
                     focus_ring(ui, rect, &resp);
                 }
                 let label = paint(ui, i, rect, current, resp.hovered());
-                resp.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, current, &label));
+                resp.widget_info(|| {
+                    WidgetInfo::selected(egui::Role::Button, true, current, &label)
+                });
                 if resp.clicked() {
                     clicked = Some(i);
                 }
@@ -167,7 +173,9 @@ impl HistoryPanel {
             self.sel = None;
             self.diff = None;
         }
-        ui.label(egui::RichText::new(fill(tr("History of {name}"), &[("name", &name(&path))])).strong());
+        ui.label(
+            egui::RichText::new(fill(tr("History of {name}"), &[("name", &name(&path))])).strong(),
+        );
         let pending = state.docs.undo_loads_pending() > 0;
         let Some(doc) = state.docs.get(&path) else {
             return empty(ui, tr("Loading the note…"));
@@ -175,7 +183,10 @@ impl HistoryPanel {
         let version = doc.version;
         let dropped = doc.history_dropped;
         let Some(h) = doc.history() else {
-            return empty(ui, tr("This note's undo steps are kept by the collaboration session."));
+            return empty(
+                ui,
+                tr("This note's undo steps are kept by the collaboration session."),
+            );
         };
         let (redo, undo) = (h.redo_groups(), h.undo_groups());
         if redo + undo == 0 && dropped.is_none() {
@@ -194,7 +205,8 @@ impl HistoryPanel {
         let n = row_count(redo, undo, dropped.is_some());
         let nav = self.keys(ui, pid, n);
         let now = wall_ms();
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(10));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(10));
         let mut out = Vec::new();
         let row_of = |i: usize| row_at(i, redo, undo, dropped);
         let diff_h = if self.diff.is_some() {
@@ -264,7 +276,8 @@ impl HistoryPanel {
                 Some(Row::Undo(j)) => {
                     let key = (path.clone(), version, j);
                     if self.diff.as_ref().is_none_or(|d| d.0 != key) {
-                        let rx = ch::spawn_diff(doc.shared_text(), h.newer_than(j), state.waker.clone());
+                        let rx =
+                            ch::spawn_diff(doc.shared_text(), h.newer_than(j), state.waker.clone());
                         self.diff = Some((key, Some(rx), None));
                     }
                 }
@@ -344,18 +357,32 @@ impl HistoryPanel {
                         ui.ctx().copy_text(d.added.join("\n"));
                     }
                 });
-                ui.weak(fill(tr("From line {line}"), &[("line", &d.line.to_string())]));
-                let (red, green) = (ui.visuals().error_fg_color, crate::theme::git_green(ui.visuals()));
+                ui.weak(fill(
+                    tr("From line {line}"),
+                    &[("line", &d.line.to_string())],
+                ));
+                let (red, green) = (
+                    ui.visuals().error_fg_color,
+                    crate::theme::git_green(ui.visuals()),
+                );
                 egui::ScrollArea::both()
                     .id_salt("history_diff")
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         let mono = egui::TextStyle::Monospace;
                         for l in &d.removed {
-                            ui.label(egui::RichText::new(format!("- {l}")).text_style(mono.clone()).color(red));
+                            ui.label(
+                                egui::RichText::new(format!("- {l}"))
+                                    .text_style(mono.clone())
+                                    .color(red),
+                            );
                         }
                         for l in &d.added {
-                            ui.label(egui::RichText::new(format!("+ {l}")).text_style(mono.clone()).color(green));
+                            ui.label(
+                                egui::RichText::new(format!("+ {l}"))
+                                    .text_style(mono.clone())
+                                    .color(green),
+                            );
                         }
                         if d.more {
                             ui.weak("…");
@@ -372,7 +399,9 @@ impl HistoryPanel {
         }
         state.journal.load(&state.waker);
         match &state.journal.state {
-            LoadState::Idle | LoadState::Loading => return empty(ui, tr("Loading the file history…")),
+            LoadState::Idle | LoadState::Loading => {
+                return empty(ui, tr("Loading the file history…"));
+            }
             LoadState::Failed(e) => {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
@@ -388,14 +417,20 @@ impl HistoryPanel {
         let entries = state.journal.entries();
         let n = entries.len();
         if n == 0 {
-            return empty(ui, tr("No file changes recorded yet: creating, renaming and deleting notes shows up here."));
+            return empty(
+                ui,
+                tr(
+                    "No file changes recorded yet: creating, renaming and deleting notes shows up here.",
+                ),
+            );
         }
         if state.journal.restoring > 0 {
             ui.weak(tr("Restoring from the trash…"));
         }
         let nav = self.keys(ui, pid, n);
         let now = wall_ms();
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(10));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(10));
         let at = |i: usize| &entries[n - 1 - i];
         let max_h = ui.available_height();
         let clicked = self.rows(ui, pid, n, max_h, |ui, i, rect, current, hovered| {
@@ -406,28 +441,51 @@ impl HistoryPanel {
                     tr("Renamed {from} to {to}"),
                     &[("from", &name(a)), ("to", &name(b))],
                 ),
-                FileEvent::Trashed(p) => fill(tr("Moved {name} to the trash"), &[("name", &name(p))]),
-                FileEvent::Removed(p) => fill(tr("{name} was deleted outside"), &[("name", &name(p))]),
+                FileEvent::Trashed(p) => {
+                    fill(tr("Moved {name} to the trash"), &[("name", &name(p))])
+                }
+                FileEvent::Removed(p) => {
+                    fill(tr("{name} was deleted outside"), &[("name", &name(p))])
+                }
                 FileEvent::Restored(p) => fill(tr("Restored {name}"), &[("name", &name(p))]),
             };
             let text = format!("{} · {what}", ago(now, e.at_ms));
             let color = row_text_color(
                 ui.visuals(),
-                if current { RowKind::Active } else { RowKind::Normal },
+                if current {
+                    RowKind::Active
+                } else {
+                    RowKind::Normal
+                },
                 hovered,
             );
             let font = egui::TextStyle::Body.resolve(ui.style());
             let p = ui.painter().with_clip_rect(rect);
-            p.text(pos2(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, &text, font.clone(), color);
+            p.text(
+                pos2(rect.left() + 6.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                &text,
+                font.clone(),
+                color,
+            );
             if current || hovered {
                 let hint = action(&e.event).0;
-                let w = p.layout_no_wrap(hint.to_string(), font.clone(), color).size().x;
+                let w = p
+                    .layout_no_wrap(hint.to_string(), font.clone(), color)
+                    .size()
+                    .x;
                 p.rect_filled(
                     egui::Rect::from_min_max(pos2(rect.right() - w - 12.0, rect.top()), rect.max),
                     2.0,
                     ui.visuals().panel_fill,
                 );
-                p.text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, hint, font, ui.visuals().hyperlink_color);
+                p.text(
+                    pos2(rect.right() - 6.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    hint,
+                    font,
+                    ui.visuals().hyperlink_color,
+                );
             }
             format!("{text} {}", e.event.path().display())
         });
@@ -444,9 +502,10 @@ impl HistoryPanel {
 
 fn action(e: &FileEvent) -> (&'static str, Command) {
     match e {
-        FileEvent::Trashed(p) | FileEvent::Removed(p) => {
-            (tr("Restore from trash"), Command::RestoreFromTrash(p.clone()))
-        }
+        FileEvent::Trashed(p) | FileEvent::Removed(p) => (
+            tr("Restore from trash"),
+            Command::RestoreFromTrash(p.clone()),
+        ),
         FileEvent::Renamed(from, to) => (
             tr("Rename back"),
             Command::Move {

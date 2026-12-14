@@ -73,7 +73,10 @@ fn find_in_the_rendered_preview_counts_highlights_and_scrolls() {
     let (_fx, mut h) = open(ViewMode::Preview);
     find(&mut h, "needle");
     shot(&mut h, "find_preview_first");
-    assert!(h.query_by_label("1/4").is_some(), "heading, bold, cell, code");
+    assert!(
+        h.query_by_label("1/4").is_some(),
+        "heading, bold, cell, code"
+    );
     assert_eq!(current_hits(&mut h), 1, "the current match is painted");
     let top = preview_offset(&mut h);
     h.key_press(Key::Enter);
@@ -82,7 +85,10 @@ fn find_in_the_rendered_preview_counts_highlights_and_scrolls() {
     h.key_press(Key::Enter);
     settle(&mut h);
     assert!(h.query_by_label("3/4").is_some());
-    assert!(preview_offset(&mut h) > top + 200.0, "scrolled to the table");
+    assert!(
+        preview_offset(&mut h) > top + 200.0,
+        "scrolled to the table"
+    );
     assert_eq!(current_hits(&mut h), 1, "the table match is on screen");
     shot(&mut h, "find_preview_table");
     h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
@@ -103,6 +109,9 @@ fn find_works_in_live_mode_and_highlights_the_split_preview() {
         .push(Command::SetViewMode(ViewMode::Split));
     settle(&mut h);
     shot(&mut h, "find_split");
-    assert!(hits(&mut h, "find") >= 2, "the split preview marks the matches");
+    assert!(
+        hits(&mut h, "find") >= 2,
+        "the split preview marks the matches"
+    );
     assert_eq!(current_hits(&mut h), 0, "the editor owns the current match");
 }

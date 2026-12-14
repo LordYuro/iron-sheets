@@ -209,7 +209,13 @@ impl Transport for Memory {
         let peers: MemPeers = Arc::default();
         self.listeners.lock().insert(
             addr.clone(),
-            (events.clone(), peers.clone(), 0, auth.admit(), Arc::default()),
+            (
+                events.clone(),
+                peers.clone(),
+                0,
+                auth.admit(),
+                Arc::default(),
+            ),
         );
         events.send(NetEvent::Listening(addr.clone()));
         Box::new(MemLink {
@@ -483,7 +489,9 @@ async fn run_conn(
     });
     let (why, clean) = read_frames(recv, peer, &events).await;
     let closed = if clean {
-        tokio::time::timeout(FLUSH_TIMEOUT, conn.closed()).await.ok()
+        tokio::time::timeout(FLUSH_TIMEOUT, conn.closed())
+            .await
+            .ok()
     } else {
         conn.close_reason()
     };

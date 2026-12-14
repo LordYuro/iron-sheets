@@ -2,9 +2,9 @@ use crate::command::Command;
 use crate::state::AppState;
 use egui::{Color32, Pos2, Rect, Sense, Vec2, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::graph::{Graph, Msg, NodeKind, Opts, Worker};
+use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_core::index::Index;
 use parking_lot::RwLock;
-use iron_sheets_app_core::i18n::{fill, tr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,7 +39,14 @@ pub struct GraphUi {
     mesh: Option<MeshCache>,
 }
 
-type MeshKey = (Vec2, f32, Option<u32>, Option<(u32, Pos2)>, Rect, [Color32; 4]);
+type MeshKey = (
+    Vec2,
+    f32,
+    Option<u32>,
+    Option<(u32, Pos2)>,
+    Rect,
+    [Color32; 4],
+);
 type MeshCache = (Arc<[[f32; 2]]>, MeshKey, Arc<egui::Mesh>);
 
 impl GraphUi {
@@ -318,7 +325,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         v.selection.stroke.color,
         v.warn_fg_color,
     ];
-    let key: MeshKey = (g.pan, g.zoom, g.hover, drag_index(&g, &graph), g.rect(), colors);
+    let key: MeshKey = (
+        g.pan,
+        g.zoom,
+        g.hover,
+        drag_index(&g, &graph),
+        g.rect(),
+        colors,
+    );
     let mesh = match &g.mesh {
         Some((p, k, m)) if Arc::ptr_eq(p, &snap_pos) && *k == key => m.clone(),
         _ => Arc::new(mesh(ui, &g, &graph, &adj, &pos, &pinned)),
@@ -510,7 +524,10 @@ fn mesh(
     let clip = g.rect().expand(40.0);
     let scr: Vec<Pos2> = pos.iter().map(|p| g.to_screen(*p)).collect();
     let near = g.hover.and_then(|h| adj.get(h as usize));
-    let lit = |i: u32| g.hover.is_none_or(|h| h == i || near.is_some_and(|n| n.contains(&i)));
+    let lit = |i: u32| {
+        g.hover
+            .is_none_or(|h| h == i || near.is_some_and(|n| n.contains(&i)))
+    };
     let mut mesh = egui::Mesh::default();
     let edge = v.weak_text_color().gamma_multiply(0.35);
     let dim = |c: Color32, on: bool| if on { c } else { c.gamma_multiply(0.2) };
@@ -536,8 +553,18 @@ fn mesh(
             continue;
         }
         if pinned.get(i).copied().unwrap_or(false) {
-            disc(&mut mesh, p, r + 2.5, dim(v.selection.stroke.color, lit(i as u32)));
-            disc(&mut mesh, p, r + 1.0, dim(v.extreme_bg_color, lit(i as u32)));
+            disc(
+                &mut mesh,
+                p,
+                r + 2.5,
+                dim(v.selection.stroke.color, lit(i as u32)),
+            );
+            disc(
+                &mut mesh,
+                p,
+                r + 1.0,
+                dim(v.extreme_bg_color, lit(i as u32)),
+            );
         }
         disc(&mut mesh, p, r, dim(node_color(v, graph, i), lit(i as u32)));
     }
@@ -552,7 +579,12 @@ fn labels(ui: &egui::Ui, g: &GraphUi, graph: &Graph, adj: &[Vec<u32>], pos: &[[f
     let mut labels: Vec<usize> = Vec::new();
     if let Some(h) = g.hover.filter(|&h| (h as usize) < scr.len()) {
         labels.push(h as usize);
-        labels.extend(adj.get(h as usize).into_iter().flatten().map(|&j| j as usize));
+        labels.extend(
+            adj.get(h as usize)
+                .into_iter()
+                .flatten()
+                .map(|&j| j as usize),
+        );
     } else {
         let seen: Vec<usize> = (0..scr.len())
             .filter(|&i| g.rect().contains(scr[i]))
@@ -621,6 +653,10 @@ mod tests {
             g.rect = Some(r);
         }
         assert!((g.zoom - 1.5).abs() < 1e-4, "zoom {}", g.zoom);
-        assert!((g.pan - vec2(30.0, -12.0)).length() < 1e-3, "pan {:?}", g.pan);
+        assert!(
+            (g.pan - vec2(30.0, -12.0)).length() < 1e-3,
+            "pan {:?}",
+            g.pan
+        );
     }
 }

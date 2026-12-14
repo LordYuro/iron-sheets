@@ -55,7 +55,10 @@ fn open_split(text: &str, align: SyncAlign) -> (Fx, H, PathBuf) {
         .push(Command::SetViewMode(ViewMode::Split));
     steps(&mut h, 700);
     settle(&mut h);
-    assert_eq!(st(&mut h).tabs.active_tab().expect("tab").view, ViewMode::Split);
+    assert_eq!(
+        st(&mut h).tabs.active_tab().expect("tab").view,
+        ViewMode::Split
+    );
     (fx, h, path)
 }
 
@@ -109,7 +112,10 @@ fn caret_align_syncs_preview_to_caret_viewport_fraction() {
     steps(&mut h, 500);
 
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
-    let target_pos = egui::pos2(ed_rect.left() + 80.0, ed_rect.top() + ed_rect.height() * 0.72);
+    let target_pos = egui::pos2(
+        ed_rect.left() + 80.0,
+        ed_rect.top() + ed_rect.height() * 0.72,
+    );
     click_at(&mut h, target_pos);
     let (ef0, pf0, eo0, po0) = alignment_fractions(&mut h);
     assert!(
@@ -256,11 +262,7 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                 let ye = m.y_for_line(e);
                 t.editor_scroll.force = Some(ys + frac * (ye - ys));
                 steps(&mut h, 100);
-                st(&mut h)
-                    .tabs
-                    .active_tab_mut()
-                    .expect("tab")
-                    .resync = true;
+                st(&mut h).tabs.active_tab_mut().expect("tab").resync = true;
                 steps(&mut h, 400);
                 if tag == "typ" {
                     for _ in 0..400 {
@@ -271,7 +273,12 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                     }
                 }
                 let (top, ht, _, _) = block_box(&mut h, &path, line);
-                let po = st(&mut h).tabs.active_tab().expect("tab").preview_scroll.offset;
+                let po = st(&mut h)
+                    .tabs
+                    .active_tab()
+                    .expect("tab")
+                    .preview_scroll
+                    .offset;
                 off = (po - (top + frac * ht), top, ht);
                 if off.0.abs() < line_px {
                     break;
@@ -282,11 +289,18 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                 off.0, off.1, off.2
             ));
             worst = worst.max(off.0.abs() / line_px);
-            let _ = shot(&mut h, &format!("scroll-align-{tag}-{}", (frac * 100.0) as u32));
+            let _ = shot(
+                &mut h,
+                &format!("scroll-align-{tag}-{}", (frac * 100.0) as u32),
+            );
         }
     }
     eprintln!("{}", report.join("\n"));
-    assert!(worst < 1.0, "worst misalignment {worst} lines:\n{}", report.join("\n"));
+    assert!(
+        worst < 1.0,
+        "worst misalignment {worst} lines:\n{}",
+        report.join("\n")
+    );
 }
 
 #[test]
@@ -318,17 +332,32 @@ fn caret_align_composes_with_typewriter_and_preview_wheel_scroll() {
     );
     let _ = shot(&mut h, "scroll-align-typewriter");
 
-    let ed_before = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_before = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
     let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
     wheel_over(&mut h, preview_pos, -600.0);
-    let ed_after = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_after = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         ed_after - ed_before > 100.0,
         "preview wheel scroll drove editor: {ed_before} -> {ed_after}"
     );
     steps(&mut h, 250);
-    let ed_held = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_held = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         (ed_held - ed_after).abs() < 1.0,
         "no coast-back or feedback loop after preview scroll: {ed_after} -> {ed_held}"

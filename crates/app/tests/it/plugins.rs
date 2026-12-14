@@ -638,15 +638,24 @@ fn build_plugin(name: &str) -> std::path::PathBuf {
         .join("lib/rustlib/wasm32-unknown-unknown")
         .is_dir();
     let mut cmd = std::process::Command::new(env!("CARGO"));
-    cmd.args(["build", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path"])
-        .arg(dir.join("Cargo.toml"))
-        .arg("--target-dir")
-        .arg(&target);
+    cmd.args([
+        "build",
+        "--release",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--manifest-path",
+    ])
+    .arg(dir.join("Cargo.toml"))
+    .arg("--target-dir")
+    .arg(&target);
     if !has_target {
         cmd.env("RUSTC_BOOTSTRAP", "1")
             .arg("-Zbuild-std=std,panic_abort");
     }
-    assert!(cmd.status().expect("cargo runs").success(), "{name} builds for wasm32");
+    assert!(
+        cmd.status().expect("cargo runs").success(),
+        "{name} builds for wasm32"
+    );
     target
         .join("wasm32-unknown-unknown/release")
         .join(format!("{}.wasm", name.replace('-', "_")))
@@ -667,7 +676,11 @@ fn click_at(h: &mut H, pos: egui::Pos2) {
 }
 
 fn pane_seq(s: &mut AppState, plugin: &str) -> u64 {
-    match s.modules.get::<PluginHost>(PLUGINS).map(|p| p.pane(plugin, "board")) {
+    match s
+        .modules
+        .get::<PluginHost>(PLUGINS)
+        .map(|p| p.pane(plugin, "board"))
+    {
         Some(iron_sheets::core::plugins::PaneState::Ready(m)) => m.seq,
         _ => 0,
     }
@@ -676,7 +689,11 @@ fn pane_seq(s: &mut AppState, plugin: &str) -> u64 {
 fn grid_reply(title: &str) -> String {
     let cells: Vec<String> = (0..64)
         .map(|i| {
-            let bg = if (i / 8 + i % 8) % 2 == 0 { "#f0d9b5" } else { "#b58863" };
+            let bg = if (i / 8 + i % 8) % 2 == 0 {
+                "#f0d9b5"
+            } else {
+                "#b58863"
+            };
             let text = match i {
                 4 => "♚",
                 60 => "♔",
@@ -721,7 +738,10 @@ fn a_plugin_pane_shows_a_grid_in_a_dock_tab_and_sends_cell_clicks() {
     );
     h.get_by_label("Board pane");
     let rect = h.get_by_role(egui::accesskit::Role::Grid).rect();
-    assert!((rect.width() - rect.height()).abs() < 1.0, "square cells: {rect:?}");
+    assert!(
+        (rect.width() - rect.height()).abs() < 1.0,
+        "square cells: {rect:?}"
+    );
     shot(&mut h, "plugin_pane_grid");
     let seq = pane_seq(st(&mut h), "grid");
     let cell = rect.width() / 8.0;
@@ -765,9 +785,11 @@ fn a_pane_of_a_plugin_that_is_not_enabled_says_so() {
             .get::<PluginHost>(PLUGINS)
             .is_some_and(|p| p.plugins().is_some())
     });
-    let i = st(&mut h)
-        .tabs
-        .push_tab(std::path::PathBuf::new(), iron_sheets_core::config::ViewMode::Source, false);
+    let i = st(&mut h).tabs.push_tab(
+        std::path::PathBuf::new(),
+        iron_sheets_core::config::ViewMode::Source,
+        false,
+    );
     st(&mut h).tabs.tabs[i].pane = Some("grid/board".into());
     st(&mut h).tabs.active = Some(i);
     settle(&mut h);
@@ -792,9 +814,11 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
     let mut h = harness(o);
     h.set_size(vec2(1100.0, 760.0));
     wait(&mut h, "chess listed", |s| {
-        s.modules
-            .get::<PluginHost>(PLUGINS)
-            .is_some_and(|p| p.commands().iter().any(|c| &*c.id == "sample-chess/@pane/board"))
+        s.modules.get::<PluginHost>(PLUGINS).is_some_and(|p| {
+            p.commands()
+                .iter()
+                .any(|c| &*c.id == "sample-chess/@pane/board")
+        })
     });
     open_note(&mut h, &note);
     st(&mut h).commands.push(Command::Plugin {
@@ -808,7 +832,12 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
         )
     });
     settle(&mut h);
-    let text = |s: &mut AppState| s.docs.get(&note).map(|d| d.text.clone()).unwrap_or_default();
+    let text = |s: &mut AppState| {
+        s.docs
+            .get(&note)
+            .map(|d| d.text.clone())
+            .unwrap_or_default()
+    };
     let play = |h: &mut H, moves: &[(&str, &str)], want: &str| {
         for (from, to) in moves {
             for sq in [from, to] {
@@ -818,13 +847,18 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
                 let (c, r) = ((b[0] - b'a') as f32, (b'8' - b[1]) as f32);
                 let seq = pane_seq(st(h), "sample-chess");
                 click_at(h, rect.min + vec2((c + 0.5) * cell, (r + 0.5) * cell));
-                wait(h, "the board answered", |s| pane_seq(s, "sample-chess") > seq);
+                wait(h, "the board answered", |s| {
+                    pane_seq(s, "sample-chess") > seq
+                });
             }
         }
         wait(h, want, |s| text(s).contains(want));
     };
     play(&mut h, &[("e2", "e4")], "1. e4 *");
-    assert!(st(&mut h).docs.get(&note).is_some_and(|d| d.is_dirty()), "the move is an unsaved edit");
+    assert!(
+        st(&mut h).docs.get(&note).is_some_and(|d| d.is_dirty()),
+        "the move is an unsaved edit"
+    );
     play(&mut h, &[("e7", "e5"), ("g1", "f3")], "1. e4 e5 2. Nf3 *");
     let rect = h.get_by_role(egui::accesskit::Role::Grid).rect();
     let cell = rect.width() / 8.0;
@@ -838,13 +872,19 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
     });
     settle(&mut h);
     shot(&mut h, "plugins_chess_board");
-    let doc = st(&mut h).docs.get(&note).map(|d| d.text.clone()).unwrap_or_default();
+    let doc = st(&mut h)
+        .docs
+        .get(&note)
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
     assert!(
         doc.contains("[Result \"*\"]\n\n1. e4 e5 2. Nf3 *\n```"),
         "{doc}"
     );
     let v = st(&mut h).docs.get(&note).map_or(0, |d| d.version);
-    let bad = doc.replace("2. Nf3 *", "2. Nf3 Ke7?? Qxe5 *").replace("Ke7??", "Kd5");
+    let bad = doc
+        .replace("2. Nf3 *", "2. Nf3 Ke7?? Qxe5 *")
+        .replace("Ke7??", "Kd5");
     st(&mut h).commands.push(Command::Apply(
         note.clone(),
         iron_sheets::core::editor::transaction::Transaction {

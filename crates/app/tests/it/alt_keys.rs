@@ -177,7 +177,11 @@ fn alt_x_and_alt_c_without_selection_take_the_whole_line() {
     assert_eq!(text(&mut h, &p), "one\nthree", "line removed, no x typed");
     select(&mut h, 6..6);
     let last = alt_press(&mut h, Modifiers::ALT, Key::C, Some("c"));
-    assert_eq!(last.as_deref(), Some("three\n"), "the last line gets a newline");
+    assert_eq!(
+        last.as_deref(),
+        Some("three\n"),
+        "the last line gets a newline"
+    );
     shot(&mut h, "alt-keys-cut-line");
 }
 
@@ -264,7 +268,11 @@ fn ctrl_alt_keys_that_type_a_character_insert_it_and_run_nothing() {
             format!("{want}x\n"),
             "Ctrl+Alt+{key:?} types {ch}"
         );
-        assert_eq!(h.state_mut().app().state.tabs.tabs.len(), tabs, "no command ran");
+        assert_eq!(
+            h.state_mut().app().state.tabs.tabs.len(),
+            tabs,
+            "no command ran"
+        );
     }
     shot(&mut h, "alt-keys-altgr");
 }

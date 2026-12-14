@@ -202,7 +202,11 @@ pub fn flip_lightness(hex: &str, to_dark: bool, bg: bool) -> Option<String> {
     };
     let byte = |i: usize| u8::from_str_radix(wide.get(i..i + 2)?, 16).ok();
     let [r, g, b] = [byte(0)?, byte(2)?, byte(4)?].map(|v| f32::from(v) / 255.0);
-    let alpha = if wide.len() == 8 { Some(byte(6)?) } else { None };
+    let alpha = if wide.len() == 8 {
+        Some(byte(6)?)
+    } else {
+        None
+    };
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
     let d = max - min;
@@ -417,7 +421,11 @@ mod tests {
         .unwrap();
         assert!(!t.both && !t.dark);
         assert_eq!(t.theme_layers(false)[1]["link"], "#000000");
-        assert_eq!(t.layers(true)[0]["editor_bg"], "#ffffff", "snippets never derive");
+        assert_eq!(
+            t.layers(true)[0]["editor_bg"],
+            "#ffffff",
+            "snippets never derive"
+        );
         let [derived, rest] = t.theme_layers(true);
         assert!(rest.is_empty());
         assert_eq!(
@@ -428,8 +436,11 @@ mod tests {
             ),
             ("#000000", "#ffffff", "warm")
         );
-        let both = parse("b", "[colors.dark]\nlink = \"#111111\"\n[colors.light]\nlink = \"#eeeeee\"\n")
-            .unwrap();
+        let both = parse(
+            "b",
+            "[colors.dark]\nlink = \"#111111\"\n[colors.light]\nlink = \"#eeeeee\"\n",
+        )
+        .unwrap();
         assert!(both.derived.is_empty() && both.theme_layers(false)[1]["link"] == "#eeeeee");
     }
 

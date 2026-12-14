@@ -11,7 +11,11 @@ fn doc(h: &mut H) -> String {
         .active_tab()
         .map(|t| t.path.clone())
         .unwrap_or_default();
-    st(h).docs.get(&p).map(|d| d.text.clone()).unwrap_or_default()
+    st(h)
+        .docs
+        .get(&p)
+        .map(|d| d.text.clone())
+        .unwrap_or_default()
 }
 
 fn live_at(fx: &Fx, text: &str, at: usize) -> H {
@@ -82,14 +86,18 @@ fn a_double_click_in_a_cell_selects_the_word_and_keeps_the_grid_unless_the_setti
     click(&mut h, at);
     settle(&mut h);
     assert!(
-        is_grid(&mut h, head) && sel(&mut h).0.end <= text.find(" |").map_or(0, |e| e.max(beta + 4)),
+        is_grid(&mut h, head)
+            && sel(&mut h).0.end <= text.find(" |").map_or(0, |e| e.max(beta + 4)),
         "a click that egui counts as the third selects the cell, not the row: {:?}",
         sel(&mut h)
     );
     let c = text.find(" c ").unwrap_or(0) + 3;
     let at = caret(&mut h, c).center() + egui::vec2(6.0, 0.0);
     double_click(&mut h, at);
-    assert!(is_grid(&mut h, head), "a double click on a cell's padding keeps the grid");
+    assert!(
+        is_grid(&mut h, head),
+        "a double click on a cell's padding keeps the grid"
+    );
     let p = caret(&mut h, end).center();
     click(&mut h, p);
     settle(&mut h);
@@ -105,7 +113,8 @@ fn a_double_click_in_a_cell_selects_the_word_and_keeps_the_grid_unless_the_setti
 #[test]
 fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
     let fx = Fx::new();
-    let text = "top\n\n| first cell with a long text in it | second |\n|---|---|\n| 1 | 2 |\n\nend\n";
+    let text =
+        "top\n\n| first cell with a long text in it | second |\n|---|---|\n| 1 | 2 |\n\nend\n";
     let (fst, sec) = (
         text.find("first").unwrap_or(0),
         text.find("second").unwrap_or(0),
@@ -118,7 +127,10 @@ fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
         let mut px = Vec::new();
         for y in (row.top() + 1.0) as i32..(row.bottom() - 1.0) as i32 {
             for x in (row.left() - 4.0) as i32..(first.left() - 1.0) as i32 {
-                px.push(img.get_pixel((x as f32 * ppp) as u32, (y as f32 * ppp) as u32).0);
+                px.push(
+                    img.get_pixel((x as f32 * ppp) as u32, (y as f32 * ppp) as u32)
+                        .0,
+                );
             }
         }
         px
@@ -145,9 +157,8 @@ fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
 fn a_wide_table_in_a_narrow_pane_keeps_its_buttons_inside_the_pane() {
     let fx = Fx::new();
     let long = "words in a long cell ".repeat(4);
-    let text = format!(
-        "top\n\n| key | {long}| more {long}|\n|---|---|---|\n| a | {long}| b |\n\nend\n"
-    );
+    let text =
+        format!("top\n\n| key | {long}| more {long}|\n|---|---|---|\n| a | {long}| b |\n\nend\n");
     let mut h = live_at(&fx, &text, 0);
     h.set_size(egui::vec2(640.0, 720.0));
     wait_background_idle(&mut h);
@@ -176,7 +187,10 @@ fn a_wide_table_in_a_narrow_pane_keeps_its_buttons_inside_the_pane() {
     click(&mut h, p);
     settle(&mut h);
     assert!(
-        doc(&mut h).lines().nth(2).is_some_and(|l| l.matches('|').count() == 5),
+        doc(&mut h)
+            .lines()
+            .nth(2)
+            .is_some_and(|l| l.matches('|').count() == 5),
         "the button works: {:?}",
         doc(&mut h)
     );
@@ -229,7 +243,9 @@ fn delete_and_backspace_clear_a_block_of_cells_however_it_was_selected() {
         settle(&mut h);
         let t = doc(&mut h);
         let ok = match how {
-            "shift arrows" => t.contains("| 1   |     | 3   |") && t.contains("| 4   |     | 6   |"),
+            "shift arrows" => {
+                t.contains("| 1   |     | 3   |") && t.contains("| 4   |     | 6   |")
+            }
             _ => cleared(&t),
         };
         assert!(ok, "{how} + {key:?}: {t:?}");
@@ -255,7 +271,10 @@ fn arrow_down_and_a_click_below_a_table_at_the_note_end_open_a_new_line() {
 
     let fx = Fx::new();
     let mut h = live_at(&fx, text, one);
-    let below = egui::pos2(editor_rect(&mut h).center().x, caret(&mut h, one).bottom() + 80.0);
+    let below = egui::pos2(
+        editor_rect(&mut h).center().x,
+        caret(&mut h, one).bottom() + 80.0,
+    );
     click(&mut h, below);
     settle(&mut h);
     let t = doc(&mut h);
@@ -335,7 +354,11 @@ fn leaving_an_embed_box_on_the_last_line_downwards_opens_a_new_line() {
         .get(&host)
         .map(|d| d.text.clone())
         .unwrap_or_default();
-    assert_eq!(t, format!("{text}\n"), "a click below the box opens the line");
+    assert_eq!(
+        t,
+        format!("{text}\n"),
+        "a click below the box opens the line"
+    );
     assert_eq!(sel(&mut h).0, t.len()..t.len());
 }
 
@@ -361,7 +384,9 @@ fn caret_band(h: &mut H) -> Option<f32> {
     }
     let line = shapes.iter().find_map(|s| match s {
         egui::Shape::LineSegment { points, stroke }
-            if same(stroke.color) && points[0].x == points[1].x && points[1].y - points[0].y > 8.0 =>
+            if same(stroke.color)
+                && points[0].x == points[1].x
+                && points[1].y - points[0].y > 8.0 =>
         {
             Some(Rect::from_two_pos(points[0], points[1]))
         }
@@ -381,7 +406,10 @@ fn caret_band(h: &mut H) -> Option<f32> {
             egui::Shape::LineSegment { points, stroke }
                 if same(stroke.color) && band.contains(points[0]) =>
             {
-                add(points[0].x - stroke.width / 2.0, points[0].x + stroke.width / 2.0);
+                add(
+                    points[0].x - stroke.width / 2.0,
+                    points[0].x + stroke.width / 2.0,
+                );
             }
             egui::Shape::Mesh(m)
                 if m.vertices
@@ -402,7 +430,8 @@ fn caret_band(h: &mut H) -> Option<f32> {
 #[test]
 fn the_caret_keeps_its_width_while_it_moves_types_and_trails() {
     let fx = Fx::new();
-    let text = "plain words here\n中文 text\n# Head x\n\n| a b | c |\n|---|---|\n| 1 | 2 |\n\nend\n";
+    let text =
+        "plain words here\n中文 text\n# Head x\n\n| a b | c |\n|---|---|\n| 1 | 2 |\n\nend\n";
     let mut h = open_dt(&fx, "C.md", text, true, 1.0 / 60.0);
     let width = h.ctx.global_style().visuals.text_cursor.stroke.width;
     let at = caret(&mut h, 6).center();
@@ -468,7 +497,9 @@ fn ctrl_v_pastes_rich_html_as_markdown_and_ctrl_shift_v_as_plain_text() {
     }
     settle(&mut h);
     st(&mut h).ui.editor.clip_html = Some(|| Some(RICH.to_string()));
-    h.event(Event::Paste("Title\nSome bold text\nName\tQty\napple\t3".into()));
+    h.event(Event::Paste(
+        "Title\nSome bold text\nName\tQty\napple\t3".into(),
+    ));
     settle(&mut h);
     assert_eq!(
         doc(&mut h),
@@ -486,9 +517,8 @@ fn ctrl_v_pastes_rich_html_as_markdown_and_ctrl_shift_v_as_plain_text() {
         format!("{before}Title plain"),
         "Ctrl+Shift+V: the clipboard's plain text"
     );
-    st(&mut h).ui.editor.clip_html = Some(|| {
-        Some("<div><span style=\"color:red\">fn</span> main()</div>".to_string())
-    });
+    st(&mut h).ui.editor.clip_html =
+        Some(|| Some("<div><span style=\"color:red\">fn</span> main()</div>".to_string()));
     h.event(Event::Paste("\nfn main()".into()));
     settle(&mut h);
     assert!(
@@ -520,7 +550,11 @@ fn markdown_pasted_as_plain_text_in_live_mode_becomes_a_table_and_a_heading() {
     settle(&mut h);
     h.event(Event::Paste("## Heading".into()));
     settle(&mut h);
-    assert!(doc(&mut h).ends_with("end\n## Heading\n"), "{:?}", doc(&mut h));
+    assert!(
+        doc(&mut h).ends_with("end\n## Heading\n"),
+        "{:?}",
+        doc(&mut h)
+    );
     shot(&mut h, "tables_paste_markdown_live");
 
     let fx = Fx::new();
@@ -540,7 +574,10 @@ fn markdown_pasted_as_plain_text_in_live_mode_becomes_a_table_and_a_heading() {
     h.event(Event::Paste("## h".into()));
     settle(&mut h);
     let t = doc(&mut h);
-    assert!(t.contains("| x## h"), "a heading pasted into a cell stays in the cell: {t:?}");
+    assert!(
+        t.contains("| x## h"),
+        "a heading pasted into a cell stays in the cell: {t:?}"
+    );
 }
 
 #[test]
@@ -550,7 +587,10 @@ fn rich_html_is_not_converted_in_code_in_source_table_rows_or_when_it_is_stale()
     let mut h = open(&fx, "R2.md", text, true);
     st(&mut h).ui.editor.clip_html = Some(|| Some(RICH.to_string()));
     let plain = "Title\nSome bold text\nName\tQty\napple\t3";
-    for at in [text.find("code").unwrap_or(0), text.find("| a").unwrap_or(0) + 2] {
+    for at in [
+        text.find("code").unwrap_or(0),
+        text.find("| a").unwrap_or(0) + 2,
+    ] {
         let before = doc(&mut h);
         if let Some(t) = st(&mut h).tabs.active_tab_mut() {
             t.pending_cursor = Some(at..at);
@@ -560,7 +600,9 @@ fn rich_html_is_not_converted_in_code_in_source_table_rows_or_when_it_is_stale()
         settle(&mut h);
         let now = doc(&mut h);
         assert!(
-            now.contains(plain) && !now.contains("## Title") && now.len() == before.len() + plain.len(),
+            now.contains(plain)
+                && !now.contains("## Title")
+                && now.len() == before.len() + plain.len(),
             "pasted as plain text at {at}: {now:?}"
         );
     }

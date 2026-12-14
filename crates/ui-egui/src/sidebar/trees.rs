@@ -128,7 +128,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, id: u64) {
     crate::sidebar::files::show(ui, state);
     let pushed = state.commands.split_off(n0);
     let n = pushed.len();
-    let kept = pushed.into_iter().filter(|c| !matches!(c, Command::CollapseTree));
+    let kept = pushed
+        .into_iter()
+        .filter(|c| !matches!(c, Command::CollapseTree));
     state.commands.extend(kept);
     if state.commands.len() - n0 < n {
         state.tree.collapse_all();

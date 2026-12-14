@@ -751,17 +751,21 @@ impl DocStore {
         let shared = doc.collab.is_some();
         #[cfg(not(feature = "collab"))]
         let shared = false;
-        let hist = self.undo.as_ref().filter(|_| !untitled && !shared).map(|u| {
-            Box::new(crate::undo_store::HistJob {
-                gate: self.undo_gate.clone(),
-                epoch: self.undo_gate.epoch(),
-                file: crate::undo_store::sidecar(&u.dir, path),
-                saved: doc
-                    .history()
-                    .map(|h| h.export(crate::undo_store::limits()))
-                    .unwrap_or_default(),
-            })
-        });
+        let hist = self
+            .undo
+            .as_ref()
+            .filter(|_| !untitled && !shared)
+            .map(|u| {
+                Box::new(crate::undo_store::HistJob {
+                    gate: self.undo_gate.clone(),
+                    epoch: self.undo_gate.epoch(),
+                    file: crate::undo_store::sidecar(&u.dir, path),
+                    saved: doc
+                        .history()
+                        .map(|h| h.export(crate::undo_store::limits()))
+                        .unwrap_or_default(),
+                })
+            });
         Some(SaveJob {
             hist,
             path: path.to_path_buf(),
@@ -1179,7 +1183,10 @@ mod tests {
         s.open(&note).expect("open");
         s.wait_undo();
         let doc = s.get_mut(&note).expect("doc");
-        assert_eq!((doc.history.undo_groups(), doc.history.redo_groups()), (0, 2));
+        assert_eq!(
+            (doc.history.undo_groups(), doc.history.redo_groups()),
+            (0, 2)
+        );
         doc.redo().expect("redo after a restart");
         assert_eq!(doc.text, "1a\nb");
         assert!(s.save(&note).expect("save"));
@@ -1220,7 +1227,10 @@ mod tests {
         assert!(!file.exists());
         assert_eq!(s.get(&note).map(|d| d.history.undo_groups()), Some(0));
         saver::run(late);
-        assert!(!file.exists(), "a save queued before the clear writes no sidecar");
+        assert!(
+            !file.exists(),
+            "a save queued before the clear writes no sidecar"
+        );
     }
 
     #[test]

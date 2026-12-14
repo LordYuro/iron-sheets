@@ -163,7 +163,13 @@ impl Find {
             .preview
             .as_ref()
             .filter(|_| preview_only)
-            .and_then(|r| crate::preview::markdown::match_block(&r.starts, self.model.matches(), self.model.current_index()));
+            .and_then(|r| {
+                crate::preview::markdown::match_block(
+                    &r.starts,
+                    self.model.matches(),
+                    self.model.current_index(),
+                )
+            });
         let reveal = current
             .map(|c| c.0)
             .filter(|_| std::mem::take(&mut self.reveal));
@@ -214,10 +220,11 @@ impl Find {
             self.model.toggle_scope(selection, version);
         }
         if a.changed || a.scope {
-            let select = source(&self.preview, state, ti, preview).is_some_and(|(text, version, _)| {
-                self.model.search_from(from, version);
-                self.model.refresh(text, version, from, &state.waker)
-            });
+            let select =
+                source(&self.preview, state, ti, preview).is_some_and(|(text, version, _)| {
+                    self.model.search_from(from, version);
+                    self.model.refresh(text, version, from, &state.waker)
+                });
             if select && ui.memory(|m| m.has_focus(field_id()) || m.has_focus(replace_id())) {
                 self.select_current(ui, state, ti, preview);
             }

@@ -65,7 +65,10 @@ fn typst_prefix_opens_the_popup_and_tab_fills_the_snippet() {
     let (_fx, mut h, p) = setup("Formula $x + $ end\n", true);
     at(&mut h, "Formula $x + ".len());
     typ(&mut h, "fra");
-    assert!(h.query_by_label_contains("frac").is_some(), "popup lists frac");
+    assert!(
+        h.query_by_label_contains("frac").is_some(),
+        "popup lists frac"
+    );
     shot(&mut h, "math-complete-typst");
     key(&mut h, Modifiers::NONE, Key::Tab);
     assert_eq!(text(&mut h, &p), "Formula $x + frac(, )$ end\n");
@@ -82,12 +85,21 @@ fn latex_command_shows_glyphs_and_escape_closes() {
     let (_fx, mut h, p) = setup("Formula $\\beta + $ end\n", true);
     at(&mut h, "Formula $\\beta + ".len());
     typ(&mut h, "\\alp");
-    assert!(h.query_by_label_contains("\\alpha").is_some(), "popup lists \\alpha");
+    assert!(
+        h.query_by_label_contains("\\alpha").is_some(),
+        "popup lists \\alpha"
+    );
     shot(&mut h, "math-complete-latex");
     key(&mut h, Modifiers::NONE, Key::Escape);
-    assert!(h.query_by_label_contains("\\alpha").is_none(), "Esc closes it");
+    assert!(
+        h.query_by_label_contains("\\alpha").is_none(),
+        "Esc closes it"
+    );
     typ(&mut h, "h");
-    assert!(h.query_by_label_contains("\\alpha").is_none(), "stays closed for this word");
+    assert!(
+        h.query_by_label_contains("\\alpha").is_none(),
+        "stays closed for this word"
+    );
     assert_eq!(text(&mut h, &p), "Formula $\\beta + \\alph$ end\n");
 }
 
@@ -96,7 +108,10 @@ fn outside_math_or_switched_off_no_popup() {
     let (_fx, mut h, _p) = setup("Plain text\n", true);
     at(&mut h, "Plain text".len());
     typ(&mut h, " fra");
-    assert!(h.query_by_label_contains("frac").is_none(), "no math, no popup");
+    assert!(
+        h.query_by_label_contains("frac").is_none(),
+        "no math, no popup"
+    );
     let (_fx, mut h, p) = setup("Formula $x + $ end\n", false);
     at(&mut h, "Formula $x + ".len());
     typ(&mut h, "fra");
@@ -128,12 +143,19 @@ fn shift_tab_goes_back_a_stop_and_shift_enter_does_not_accept() {
     typ(&mut h, "2");
     key(&mut h, Modifiers::SHIFT, Key::Tab);
     typ(&mut h, "1");
-    assert_eq!(text(&mut h, &p), "Formula $x + frac(1, 2)$ end\n", "Shift+Tab went back to $1");
+    assert_eq!(
+        text(&mut h, &p),
+        "Formula $x + frac(1, 2)$ end\n",
+        "Shift+Tab went back to $1"
+    );
 
     let (_fx, mut h, p) = setup("Formula $x + $ end\n", true);
     at(&mut h, "Formula $x + ".len());
     typ(&mut h, "fra");
     assert!(h.query_by_label_contains("frac").is_some());
     key(&mut h, Modifiers::SHIFT, Key::Enter);
-    assert!(!text(&mut h, &p).contains("frac"), "Shift+Enter does not accept");
+    assert!(
+        !text(&mut h, &p).contains("frac"),
+        "Shift+Enter does not accept"
+    );
 }

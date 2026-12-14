@@ -31,7 +31,12 @@ fn ink(img: &MathImage, x: usize, y: usize) -> bool {
 fn text_box(img: &MathImage) -> [f32; 4] {
     let a = &img.glyphs[0].rect;
     let b = &img.glyphs[1].rect;
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 fn line_rows(img: &MathImage, rows: std::ops::Range<f32>) -> usize {
@@ -72,11 +77,17 @@ fn overline_and_strike_are_never_cut() {
             let src = format!("#overline[ab]{tail}");
             let img = render(&shared, &src, display);
             let above = 0.0..text_box(&img)[1];
-            assert!(line_rows(&img, above) > 0, "{src} display={display}: {img:?}");
+            assert!(
+                line_rows(&img, above) > 0,
+                "{src} display={display}: {img:?}"
+            );
             let src = format!("#strike[ab]{tail}");
             let img = render(&shared, &src, display);
             let [_, y0, _, y1] = text_box(&img);
-            assert!(line_rows(&img, y0..y1) > 0, "{src} display={display}: {img:?}");
+            assert!(
+                line_rows(&img, y0..y1) > 0,
+                "{src} display={display}: {img:?}"
+            );
         }
     }
 }
@@ -110,7 +121,10 @@ fn accents_limits_and_descenders_stay_inside() {
             for g in &img.glyphs {
                 let [x0, y0, x1, y1] = g.rect;
                 assert!(
-                    x0 >= -0.5 && y0 >= -0.5 && x1 <= img.size_pt[0] + 0.5 && y1 <= img.size_pt[1] + 0.5,
+                    x0 >= -0.5
+                        && y0 >= -0.5
+                        && x1 <= img.size_pt[0] + 0.5
+                        && y1 <= img.size_pt[1] + 0.5,
                     "{src} display={display}: {:?} outside {:?}",
                     g.rect,
                     img.size_pt
@@ -119,4 +133,3 @@ fn accents_limits_and_descenders_stay_inside() {
         }
     }
 }
-

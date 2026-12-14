@@ -71,8 +71,13 @@ fn indent_guides_paint_in_source_and_live_only_when_on() {
         let _ = shot(&mut h, &format!("indent_guides_{name}_off"));
         let again = toggle(&mut h, true);
         let (changed, left) = (diff(&on, &off), diff(&on, &again));
-        eprintln!("{name}: guides change {changed} pixels, {left} differ after turning them on again");
-        assert!(changed > 100 && left * 4 < changed, "{name}: {changed} / {left}");
+        eprintln!(
+            "{name}: guides change {changed} pixels, {left} differ after turning them on again"
+        );
+        assert!(
+            changed > 100 && left * 4 < changed,
+            "{name}: {changed} / {left}"
+        );
     }
 }
 

@@ -588,20 +588,27 @@ pub fn address(input: &str, search: &str) -> Result<String, String> {
     if s.is_empty() || has_scheme(s) {
         return normalize(s);
     }
-    let Some((head, tail)) = search.split_once("%s").filter(|_| {
-        protocol::is_web_url(search) && !search.contains(char::is_whitespace)
-    }) else {
-        return Err(tr(
-            "Set a search address with %s for the search words in Settings, General",
-        )
-        .into());
+    let Some((head, tail)) = search
+        .split_once("%s")
+        .filter(|_| protocol::is_web_url(search) && !search.contains(char::is_whitespace))
+    else {
+        return Err(
+            tr("Set a search address with %s for the search words in Settings, General").into(),
+        );
     };
     Ok(format!("{head}{}{tail}", encode_query(s)))
 }
 
 fn has_scheme(s: &str) -> bool {
     const KNOWN: [&str; 8] = [
-        "javascript", "data", "file", "mailto", "ftp", "about", "blob", "view-source",
+        "javascript",
+        "data",
+        "file",
+        "mailto",
+        "ftp",
+        "about",
+        "blob",
+        "view-source",
     ];
     !s.contains(char::is_whitespace)
         && s.split_once(':').is_some_and(|(scheme, rest)| {
@@ -822,7 +829,10 @@ mod tests {
         for bad in ["", "https://s.example/?q=", "file:///%s", "s.example/?q=%s"] {
             assert!(address("x", bad).is_err(), "template {bad}");
         }
-        assert_eq!(address("example.org", "").as_deref(), Ok("https://example.org"));
+        assert_eq!(
+            address("example.org", "").as_deref(),
+            Ok("https://example.org")
+        );
     }
 
     #[test]

@@ -84,8 +84,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let m: Manifest =
-        toml::from_str(text).map_err(|e| format!("{MANIFEST}: {}", e.message()))?;
+    let m: Manifest = toml::from_str(text).map_err(|e| format!("{MANIFEST}: {}", e.message()))?;
     if !valid_id(&m.id) {
         return Err(format!(
             "id \"{}\" must be 1-40 characters a-z, 0-9 or -",
@@ -120,7 +119,10 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
             ));
         }
     }
-    if m.events.doc_changed_ms.is_some_and(|ms| ms < MIN_DOC_CHANGED_MS) {
+    if m.events
+        .doc_changed_ms
+        .is_some_and(|ms| ms < MIN_DOC_CHANGED_MS)
+    {
         return Err(format!(
             "doc_changed_ms must be at least {MIN_DOC_CHANGED_MS}"
         ));
@@ -210,8 +212,7 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
     let dest = plugins_dir(dirs).join(&manifest.id);
     std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let wasm_dest = dest.join(&manifest.wasm);
-    std::fs::write(&wasm_dest, &wasm_bytes)
-        .map_err(|e| format!("{}: {e}", wasm_dest.display()))?;
+    std::fs::write(&wasm_dest, &wasm_bytes).map_err(|e| format!("{}: {e}", wasm_dest.display()))?;
     let manifest_dest = dest.join(MANIFEST);
     std::fs::write(&manifest_dest, text.as_bytes())
         .map_err(|e| format!("{}: {e}", manifest_dest.display()))?;
@@ -370,7 +371,10 @@ mod tests {
         let with = GOOD.replace("save = true", "save = true\ndoc_changed_ms = 50")
             + "[[panes]]\nid = \"board\"\ntitle = \"Chess\"\n";
         let m = parse_manifest(&with).unwrap();
-        assert_eq!((m.panes[0].id.as_str(), m.panes[0].title.as_str()), ("board", "Chess"));
+        assert_eq!(
+            (m.panes[0].id.as_str(), m.panes[0].title.as_str()),
+            ("board", "Chess")
+        );
         assert_eq!(m.events.doc_changed_ms, Some(50));
         assert_eq!(
             found[0].as_ref().unwrap().wasm_path(),
@@ -429,7 +433,9 @@ mod tests {
             ),
             (
                 "word-count",
-                format!("{GOOD}[[panes]]\nid = \"b\"\ntitle = \"B\"\n[[panes]]\nid = \"b\"\ntitle = \"C\"\n"),
+                format!(
+                    "{GOOD}[[panes]]\nid = \"b\"\ntitle = \"B\"\n[[panes]]\nid = \"b\"\ntitle = \"C\"\n"
+                ),
                 Some(1),
                 "pane id \"b\" is listed twice",
             ),
@@ -633,7 +639,10 @@ mod tests {
                 b"\0asm\x01\0\0\0\x00\xff\xff\xff\xff\x7f",
                 "LEB128 integer overflow",
             ),
-            (b"\0asm\x01\0\0\0\x01\x05\x00", "truncated WebAssembly section"),
+            (
+                b"\0asm\x01\0\0\0\x01\x05\x00",
+                "truncated WebAssembly section",
+            ),
             (
                 b"\0asm\x01\0\0\0\x00\x02\x05a",
                 "truncated WebAssembly custom section name",

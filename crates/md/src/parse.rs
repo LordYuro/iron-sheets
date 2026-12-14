@@ -484,9 +484,7 @@ impl<'t> Cx<'t> {
                     self.paragraph(node, sp);
                     Act::Leaf
                 }
-                NodeValue::Heading(h)
-                    if h.setext && h.level == 2 && self.empty_sub_bullet(sp) =>
-                {
+                NodeValue::Heading(h) if h.setext && h.level == 2 && self.empty_sub_bullet(sp) => {
                     drop(data);
                     let (mut text, mut bullet) = (sp, sp);
                     text.end.line = sp.end.line.saturating_sub(1);
@@ -691,9 +689,7 @@ impl<'t> Cx<'t> {
             }
         }
         let is_break = |n: Option<Node<'a>>| {
-            n.is_none_or(|n| {
-                matches!(n.data().value, NodeValue::SoftBreak | NodeValue::LineBreak)
-            })
+            n.is_none_or(|n| matches!(n.data().value, NodeValue::SoftBreak | NodeValue::LineBreak))
         };
         let embed_line = |n: Node<'a>| {
             matches!(&n.data().value, NodeValue::WikiLink(w) if w.embed && !is_image_target(&w.url))

@@ -1,9 +1,9 @@
 use super::own_editor::{own_opts, st};
-use std::time::Duration;
 use crate::common::*;
 use egui::Event;
 use iron_sheets::command::Command;
 use iron_sheets_core::config::ViewMode;
+use std::time::Duration;
 
 type H = egui_kittest::Harness<'static, Slot>;
 
@@ -46,7 +46,12 @@ fn pipe_wrapped_remote_image_renders_in_every_mode() {
     for (i, text) in cases().into_iter().enumerate() {
         let text = format!("{text}\n\nend\n");
         let mut h = open(&fx, &format!("Pipe{i}.md"), &text);
-        for mode in [ViewMode::Source, ViewMode::Live, ViewMode::Preview, ViewMode::Split] {
+        for mode in [
+            ViewMode::Source,
+            ViewMode::Live,
+            ViewMode::Preview,
+            ViewMode::Split,
+        ] {
             st(&mut h).commands.push(Command::SetViewMode(mode));
             settle(&mut h);
             for at in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
@@ -125,7 +130,12 @@ fn narrow_panes_wrap_the_image_cell_without_crashing() {
         let mut h = open(&fx, &format!("Narrow{i}.md"), &text);
         for w in [900.0, 600.0, 420.0, 330.0] {
             h.set_size(egui::vec2(w, 500.0));
-            for mode in [ViewMode::Live, ViewMode::Preview, ViewMode::Split, ViewMode::Source] {
+            for mode in [
+                ViewMode::Live,
+                ViewMode::Preview,
+                ViewMode::Split,
+                ViewMode::Source,
+            ] {
                 st(&mut h).commands.push(Command::SetViewMode(mode));
                 let end = text.len();
                 if let Some(t) = st(&mut h).tabs.active_tab_mut() {

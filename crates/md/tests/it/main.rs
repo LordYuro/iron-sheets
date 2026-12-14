@@ -5,7 +5,7 @@ mod hl_incremental;
 mod hl_window;
 mod math_dollar;
 mod parse;
+mod pipe_image;
 mod sections;
 mod table;
 mod typst_out;
-mod pipe_image;

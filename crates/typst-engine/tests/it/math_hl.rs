@@ -52,7 +52,9 @@ fn latex_environments_and_escapes() {
 
 #[test]
 fn broken_input_never_panics() {
-    for s in ["", "\\", "{", "frac(", "\"", "x^", "é\\é", "% only", "\\begin{"] {
+    for s in [
+        "", "\\", "{", "frac(", "\"", "x^", "é\\é", "% only", "\\begin{",
+    ] {
         toks(s, true);
         toks(s, false);
     }
@@ -74,7 +76,10 @@ fn tokenizing_a_formula_is_fast() {
                 t.elapsed().as_secs_f64() * 1e6 / n as f64
             })
             .fold(f64::MAX, f64::min);
-        eprintln!("math_tokens latex={latex}: {us:.2} us per {}-byte formula", src.len());
+        eprintln!(
+            "math_tokens latex={latex}: {us:.2} us per {}-byte formula",
+            src.len()
+        );
         assert!(us < 200.0, "{us} us");
     }
 }

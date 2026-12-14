@@ -119,7 +119,9 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
 pub(crate) fn open_folder(state: &mut CoreMut<'_>, dir: std::path::PathBuf, failed: &str) {
     match std::fs::create_dir_all(&dir).and_then(|_| std::path::absolute(&dir)) {
         Ok(abs) => open_in_background(state, abs.into_os_string(), failed),
-        Err(e) => state.status.error(fill(failed, &[("error", &e.to_string())])),
+        Err(e) => state
+            .status
+            .error(fill(failed, &[("error", &e.to_string())])),
     }
 }
 
@@ -170,7 +172,9 @@ pub(crate) fn open_in_background(
             }
         });
     if let Err(e) = spawned {
-        state.status.error(fill(failed, &[("error", &e.to_string())]));
+        state
+            .status
+            .error(fill(failed, &[("error", &e.to_string())]));
     }
 }
 

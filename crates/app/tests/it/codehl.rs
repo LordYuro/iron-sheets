@@ -201,7 +201,10 @@ fn code_files_open_highlighted_in_the_source_view() {
     for (name, text) in [
         ("conf.toml", "[package]\nname = \"x\" # c\nversion = 1\n"),
         ("run.py", "def f(x):\n    # c\n    return \"s\" + str(42)\n"),
-        ("tool", "#!/bin/sh\nif [ -n \"$X\" ]; then echo \"x\"; fi # c\n"),
+        (
+            "tool",
+            "#!/bin/sh\nif [ -n \"$X\" ]; then echo \"x\"; fi # c\n",
+        ),
     ] {
         let (_fx, mut h) = open_file(name, text, true, ViewMode::Live);
         let (_fx2, mut p) = open_file(name, text, false, ViewMode::Live);
@@ -275,7 +278,11 @@ fn an_edit_recolours_the_following_lines_of_its_block() {
     edit_and_wait(&mut h, RS.find("    let s").expect("let"), "/*");
     let after = unit_colors(&mut h, println + 2);
     shot(&mut h, "codehl-file-block-comment");
-    assert_eq!(after.len(), 1, "the line below is all comment now: {after:?}");
+    assert_eq!(
+        after.len(),
+        1,
+        "the line below is all comment now: {after:?}"
+    );
 }
 
 #[test]

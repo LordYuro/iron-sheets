@@ -17,7 +17,10 @@ fn elements_keep_strokes_and_text_in_scene_order() {
     assert_eq!(el[0].text.as_deref(), Some("a"));
     assert_eq!(el[1].bbox, [-5.0, 25.0, 15.0, 25.0]);
     let b = el[2].bbox;
-    assert!((b[0] - 105.0).abs() < 0.01 && (b[1] + 5.0).abs() < 0.01 && (b[3] - 5.0).abs() < 0.01, "{b:?}");
+    assert!(
+        (b[0] - 105.0).abs() < 0.01 && (b[1] + 5.0).abs() < 0.01 && (b[3] - 5.0).abs() < 0.01,
+        "{b:?}"
+    );
     assert!(elements("nope").is_err());
 }
 
@@ -25,7 +28,10 @@ fn elements_keep_strokes_and_text_in_scene_order() {
 fn rectangle_lasso_and_click_selection() {
     let el = elements(DRAWING).unwrap();
     assert_eq!(select_rect(&el, [20.0, 30.0, -10.0, -1.0]), vec![0, 1]);
-    assert_eq!(select_rect(&el, [-10.0, 20.0, 0.0, 30.0]), Vec::<usize>::new());
+    assert_eq!(
+        select_rect(&el, [-10.0, 20.0, 0.0, 30.0]),
+        Vec::<usize>::new()
+    );
     assert_eq!(select_rect(&el, [-10.0, 20.0, 6.0, 30.0]), vec![1]);
     let tri = [[-20.0, -10.0], [60.0, -10.0], [-20.0, 60.0]];
     assert_eq!(select_lasso(&el, &tri), vec![0, 1]);
@@ -56,7 +62,10 @@ fn heading_insertion_in_markdown_and_typst() {
     let mut out = typ.to_string();
     out.insert_str(at, &ins);
     assert_eq!(out, "= A\ntext\n== Sub\nmore\n\n$ x $\n\n= B\n");
-    assert_eq!(insert_at_heading("", None, false, "$$\nx\n$$\n").1, "$$\nx\n$$\n");
+    assert_eq!(
+        insert_at_heading("", None, false, "$$\nx\n$$\n").1,
+        "$$\nx\n$$\n"
+    );
 }
 
 #[test]
@@ -96,7 +105,10 @@ fn symbol_names_agree_with_the_typst_and_latex_tables() {
             let back = iron_sheets_typst::latex_to_typst(&l);
             let alias = c == '\u{221E}' && back.as_deref() == Ok("oo");
             if l.starts_with('\\') && back.as_deref() != Ok(t.as_str()) && !alias {
-                bad.push(format!("latex {l} -> {:?}, want {t}", iron_sheets_typst::latex_to_typst(&l)));
+                bad.push(format!(
+                    "latex {l} -> {:?}, want {t}",
+                    iron_sheets_typst::latex_to_typst(&l)
+                ));
             }
         }
     }
@@ -114,7 +126,10 @@ fn recognising_typed_text_and_bars_gives_a_fraction() {
     )
     .unwrap();
     let f = recognize(&input(&el, &[0, 1, 2])).unwrap();
-    assert_eq!((f.typst().as_str(), f.latex().as_str()), ("frac(a, b)", "\\frac{a}{b}"));
+    assert_eq!(
+        (f.typst().as_str(), f.latex().as_str()),
+        ("frac(a, b)", "\\frac{a}{b}")
+    );
 }
 
 #[test]

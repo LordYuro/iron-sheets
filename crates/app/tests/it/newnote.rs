@@ -45,7 +45,10 @@ fn the_new_note_name_starts_empty_with_a_faint_hint_and_an_extension_picker() {
     new_note(&mut h);
     h.get_by_label("OK").click();
     settle(&mut h);
-    assert!(fx.notes().join("Untitled.md").exists(), "an empty name takes the hint");
+    assert!(
+        fx.notes().join("Untitled.md").exists(),
+        "an empty name takes the hint"
+    );
 }
 
 #[test]
@@ -53,7 +56,8 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     new_note(&mut h);
-    h.get_by_role_and_label(Role::ComboBox, "File extension").click();
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
     settle(&mut h);
     h.get_by_label(".txt");
     shot(&mut h, "newnote_ext_open");
@@ -77,7 +81,8 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
 
     new_note(&mut h);
     assert_eq!(ext_shown(&h), ".log", "the last extension is preselected");
-    h.get_by_role_and_label(Role::ComboBox, "File extension").click();
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
     settle(&mut h);
     h.get_by_label(".txt").click();
     settle(&mut h);
@@ -108,7 +113,10 @@ fn closing_the_last_tab_leaves_one_fresh_new_tab_also_in_a_split_dock() {
     settle(&mut h);
     let after = blank_ids(&mut h);
     assert_eq!(after.len(), 1);
-    assert_ne!(after, before, "the old tab is gone, a fresh one replaced it");
+    assert_ne!(
+        after, before,
+        "the old tab is gone, a fresh one replaced it"
+    );
     assert!(st(&mut h).tabs.tabs[0].is_blank());
     shot(&mut h, "newnote_last_tab_closed");
 
@@ -125,12 +133,21 @@ fn closing_the_last_tab_leaves_one_fresh_new_tab_also_in_a_split_dock() {
     assert_eq!(blank_ids(&mut h).len(), 2);
     st(&mut h).ui.dock.split_off(welcome);
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.leaves(), 2, "{:?}", st(&mut h).ui.dock.order());
+    assert_eq!(
+        st(&mut h).ui.dock.leaves(),
+        2,
+        "{:?}",
+        st(&mut h).ui.dock.order()
+    );
     shot(&mut h, "newnote_dock_split");
     h.get_by_label("Close New tab").click();
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.leaves(), 1, "the emptied pane goes away");
-    assert_eq!(blank_ids(&mut h), vec![welcome], "no new tab while one is left");
+    assert_eq!(
+        blank_ids(&mut h),
+        vec![welcome],
+        "no new tab while one is left"
+    );
     h.get_by_label("Close Welcome.md").click();
     settle(&mut h);
     let last = blank_ids(&mut h);
@@ -152,7 +169,9 @@ fn shown_quote(h: &H) -> String {
 fn every_new_tab_keeps_its_own_quote() {
     let fx = Fx::new();
     let file = fx.journal().join("quotes.txt");
-    let lines: String = (0..40).map(|i| format!("Quote {i} - Author {i}\n")).collect();
+    let lines: String = (0..40)
+        .map(|i| format!("Quote {i} - Author {i}\n"))
+        .collect();
     std::fs::write(&file, lines).expect("write");
     let mut o = fx.opts(vec![fx.notes()]);
     o.config.newtab_quotes_file = file.display().to_string();
@@ -178,7 +197,11 @@ fn every_new_tab_keeps_its_own_quote() {
     assert!(seen.len() > 1, "new tabs pick again: {seen:?}");
     st(&mut h).commands.push(Command::ActivateTab(0));
     settle(&mut h);
-    assert_eq!(shown_quote(&h), first, "switching back shows the tab's quote");
+    assert_eq!(
+        shown_quote(&h),
+        first,
+        "switching back shows the tab's quote"
+    );
     shot(&mut h, "newnote_tab_quote");
 }
 
@@ -205,12 +228,22 @@ fn typing_right_after_closing_the_last_tab_starts_a_note_in_the_fresh_tab() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
     settle(&mut h);
     assert!(st(&mut h).tabs.active_is_empty());
-    assert!(!h.ctx.text_edit_focused(), "the fresh page has the keyboard");
+    assert!(
+        !h.ctx.text_edit_focused(),
+        "the fresh page has the keyboard"
+    );
     h.event(egui::Event::Text("hello".into()));
     settle(&mut h);
     let s = st(&mut h);
-    let path = s.tabs.active_path().map(|p| p.to_path_buf()).expect("an untitled note");
+    let path = s
+        .tabs
+        .active_path()
+        .map(|p| p.to_path_buf())
+        .expect("an untitled note");
     assert!(s.tabs.is_untitled(&path));
-    assert_eq!(s.docs.get(&path).map(|d| d.text.clone()).as_deref(), Some("hello"));
+    assert_eq!(
+        s.docs.get(&path).map(|d| d.text.clone()).as_deref(),
+        Some("hello")
+    );
     shot(&mut h, "newnote_typed_after_close");
 }

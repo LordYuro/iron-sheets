@@ -45,7 +45,13 @@ fn hidden(c: char) -> bool {
 
 pub fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| if matches!(c, '\u{2028}' | '\u{2029}') { '\n' } else { c })
+        .map(|c| {
+            if matches!(c, '\u{2028}' | '\u{2029}') {
+                '\n'
+            } else {
+                c
+            }
+        })
         .filter(|&c| {
             (c == '\n' || !c.is_control())
                 && c != '\u{061C}'
@@ -358,7 +364,9 @@ fn done(p: &[u8], what: &str) -> Result<(), String> {
 }
 
 fn take<'a>(p: &mut &'a [u8], n: usize) -> Result<&'a [u8], String> {
-    let b = p.get(..n).ok_or_else(|| format!("cut frame: {n} bytes wanted"))?;
+    let b = p
+        .get(..n)
+        .ok_or_else(|| format!("cut frame: {n} bytes wanted"))?;
     *p = &p[n..];
     Ok(b)
 }
@@ -512,7 +520,9 @@ pub fn ticket_text(s: &str) -> &str {
     let s = s.trim();
     let n = JOIN_LINK.len();
     match s.get(..n) {
-        Some(head) if head.eq_ignore_ascii_case(JOIN_LINK) => s[n..].split(['&', '#']).next().unwrap_or("").trim(),
+        Some(head) if head.eq_ignore_ascii_case(JOIN_LINK) => {
+            s[n..].split(['&', '#']).next().unwrap_or("").trim()
+        }
         _ => s,
     }
 }
@@ -768,7 +778,10 @@ impl Auth {
         Admit {
             note: self.note,
             token: self.token,
-            key: self.password.as_deref().map(|p| password_key(p, &self.note)),
+            key: self
+                .password
+                .as_deref()
+                .map(|p| password_key(p, &self.note)),
         }
     }
 }
@@ -1034,7 +1047,11 @@ mod tests {
         let Ok(Incoming::Chat(n)) = decode(&b[4..]) else {
             panic!("chat")
         };
-        assert_eq!(n, note("hi\nthere x"), "controls and bidi overrides go, newlines stay");
+        assert_eq!(
+            n,
+            note("hi\nthere x"),
+            "controls and bidi overrides go, newlines stay"
+        );
         assert_eq!(
             clean_text(" a\u{200D}b\u{200C}c\u{061C}d\u{2028}e\u{2029}f\u{200B} "),
             "a\u{200D}b\u{200C}cd\ne\nf",
@@ -1044,10 +1061,16 @@ mod tests {
         let Ok(Incoming::Chat(n)) = decode(&long[4..]) else {
             panic!("long chat")
         };
-        assert!(n.text.len() <= MAX_TEXT && n.text.len() >= MAX_TEXT - 1, "cut on a char boundary");
+        assert!(
+            n.text.len() <= MAX_TEXT && n.text.len() >= MAX_TEXT - 1,
+            "cut on a char boundary"
+        );
         let mut d = crate::docs::Doc::scratch("hello world");
         d.share().expect("share");
-        let (a, z) = (d.collab_sticky(0).expect("a"), d.collab_sticky(5).expect("z"));
+        let (a, z) = (
+            d.collab_sticky(0).expect("a"),
+            d.collab_sticky(5).expect("z"),
+        );
         let ops = [
             CommentOp::New(9, Anchor::Text(3, a, z), note("look")),
             CommentOp::New(
@@ -1135,7 +1158,10 @@ mod tests {
             );
         }
         assert_eq!(ticket_text("iron-sheets://join?ticket=abc&x=1"), "abc");
-        assert_eq!(ticket_text("iron-sheets://open?path=a.md"), "iron-sheets://open?path=a.md");
+        assert_eq!(
+            ticket_text("iron-sheets://open?path=a.md"),
+            "iron-sheets://open?path=a.md"
+        );
         let s = t.encode();
         for bad in [
             "",
@@ -1181,13 +1207,20 @@ mod tests {
         v3.extend([1; 16]);
         v3.extend([2; 16]);
         assert_eq!(v3.len(), OLD_HELLO_FRAME);
-        assert_eq!(check_hello(&v3, &open, &ekm), Err(OLD_PEER), "a clear reason for old guests");
+        assert_eq!(
+            check_hello(&v3, &open, &ekm),
+            Err(OLD_PEER),
+            "a clear reason for old guests"
+        );
         assert_eq!(
             check_hello(&hello(4, 1, 2), &open, &ekm),
             Err(OLD_PEER),
             "wire 4 (no chat or comments) is told to update too"
         );
-        assert_eq!(hello_len(v3[..4].try_into().expect("head")), Some(OLD_HELLO_FRAME));
+        assert_eq!(
+            hello_len(v3[..4].try_into().expect("head")),
+            Some(OLD_HELLO_FRAME)
+        );
         assert_eq!(hello_len([9, 0, 0, 0]), None);
         let mut sv = Frame::Sv(0, vec![0; 61]).encode();
         assert_eq!(check_hello(&sv, &open, &ekm), Err(NOT_A_HELLO));
@@ -1217,7 +1250,10 @@ mod tests {
             "a proof recorded in another session is useless"
         );
         let wrong = auth(Some("correct hors")).admit();
-        assert_eq!(check_hello(&enc(wrong.hello(&ekm)), &host, &ekm), Err(WRONG_PASSWORD));
+        assert_eq!(
+            check_hello(&enc(wrong.hello(&ekm)), &host, &ekm),
+            Err(WRONG_PASSWORD)
+        );
         assert_eq!(
             check_hello(&enc(auth(None).admit().hello(&ekm)), &host, &ekm),
             Err(WRONG_PASSWORD)
@@ -1253,20 +1289,29 @@ mod tests {
             }
         };
         flood(&mut all, now);
-        assert!(all.blocked(b"new", now), "a flood of new endpoint ids is capped too");
+        assert!(
+            all.blocked(b"new", now),
+            "a flood of new endpoint ids is capped too"
+        );
         let s = std::time::Duration::from_secs;
         assert!(all.blocked(b"new", now + s(59)));
         let later = now + s(61);
         assert!(!all.blocked(b"new", later), "one minute the first time");
         flood(&mut all, later);
         assert!(all.blocked(b"new", later));
-        assert!(all.blocked(b"new", later + s(119)), "two minutes the second time");
+        assert!(
+            all.blocked(b"new", later + s(119)),
+            "two minutes the second time"
+        );
         let after = later + s(121);
         assert!(!all.blocked(b"new", after));
         all.ok();
         flood(&mut all, after);
         assert!(all.blocked(b"new", after));
-        assert!(!all.blocked(b"new", after + s(61)), "a guest let in resets the back-off");
+        assert!(
+            !all.blocked(b"new", after + s(61)),
+            "a guest let in resets the back-off"
+        );
     }
 
     #[test]

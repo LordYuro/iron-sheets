@@ -305,16 +305,15 @@ impl Canvas<'_> {
     }
 
     fn hidden(&self, r: &Range<usize>) -> bool {
-        self.live.is_some_and(|l| {
-            matches!(
-                l.unit(r.start, r.end),
-                super::live::UnitLook::Hidden(_)
-            )
-        })
+        self.live
+            .is_some_and(|l| matches!(l.unit(r.start, r.end), super::live::UnitLook::Hidden(_)))
     }
 }
 
-pub(super) fn append_line(path: &std::path::Path, len: usize) -> iron_sheets_app_core::command::Command {
+pub(super) fn append_line(
+    path: &std::path::Path,
+    len: usize,
+) -> iron_sheets_app_core::command::Command {
     iron_sheets_app_core::command::Command::Apply(
         path.to_path_buf(),
         Transaction {
@@ -1889,7 +1888,15 @@ pub(super) fn show_tab(
     #[cfg(feature = "collab")]
     if nested.is_none() && !peers.is_empty() {
         let marks = state.config.collab_scrollbar_marks;
-        peer_edges(ui, &doc.text, entry, &peers, &mut tab.editor_scroll, area, marks);
+        peer_edges(
+            ui,
+            &doc.text,
+            entry,
+            &peers,
+            &mut tab.editor_scroll,
+            area,
+            marks,
+        );
     }
     #[cfg(not(feature = "collab"))]
     let _ = area;
@@ -2816,14 +2823,7 @@ fn lay_out(
         entry, ui, &view, kind, style, code_hl, decos, &doc.text, live, relaid,
     )
     .unwrap_or_default();
-    compose(
-        ui,
-        env,
-        decos,
-        p.composition.as_ref(),
-        &doc.text,
-        entry,
-    );
+    compose(ui, env, decos, p.composition.as_ref(), &doc.text, entry);
     if entry.lines.needs_focus(&view) {
         shift += refocus(entry, ui, &view, kind, style, code_hl, decos).unwrap_or_default();
     }
@@ -3167,16 +3167,28 @@ fn peer_edges(
         x[side] = chip.left() - 4.0;
         let tip = fill(tr("Show {name}'s caret"), &[("name", p.name)]);
         let resp = ui
-            .interact(chip, ui.scope_id().with(("peer_edge", p.id)), Sense::click())
+            .interact(
+                chip,
+                ui.scope_id().with(("peer_edge", p.id)),
+                Sense::click(),
+            )
             .on_hover_text(tip.clone())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tip.clone()));
         painter.rect_filled(chip, 4.0, p.color);
         let (c, h) = (pos2(chip.left() + 9.0, chip.center().y), 4.0);
         let tri = if up {
-            vec![pos2(c.x - h, c.y + h / 2.0), pos2(c.x + h, c.y + h / 2.0), pos2(c.x, c.y - h)]
+            vec![
+                pos2(c.x - h, c.y + h / 2.0),
+                pos2(c.x + h, c.y + h / 2.0),
+                pos2(c.x, c.y - h),
+            ]
         } else {
-            vec![pos2(c.x - h, c.y - h / 2.0), pos2(c.x + h, c.y - h / 2.0), pos2(c.x, c.y + h)]
+            vec![
+                pos2(c.x - h, c.y - h / 2.0),
+                pos2(c.x + h, c.y - h / 2.0),
+                pos2(c.x, c.y + h),
+            ]
         };
         painter.add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
         painter.galley(pos2(chip.left() + 17.0, chip.top() + 2.0), g, ink);
@@ -3778,7 +3790,13 @@ fn paint_peers(
         let (color, sel) = (p.color, p.sel);
         let r = sel.range();
         if !r.is_empty() {
-            paint_range(&painter, canvas, visible.clone(), r, color.gamma_multiply(0.25));
+            paint_range(
+                &painter,
+                canvas,
+                visible.clone(),
+                r,
+                color.gamma_multiply(0.25),
+            );
         }
         let i = match carets.iter().position(|(id, _)| *id == p.id) {
             Some(i) => i,
@@ -4549,7 +4567,10 @@ mod tests {
         };
         assert!(pinned_at_bottom(&s));
         s.force = Some(900.0);
-        assert!(!pinned_at_bottom(&s), "the sync's target wins over the old offset");
+        assert!(
+            !pinned_at_bottom(&s),
+            "the sync's target wins over the old offset"
+        );
         s.force = Some(1500.0);
         assert!(pinned_at_bottom(&s));
     }

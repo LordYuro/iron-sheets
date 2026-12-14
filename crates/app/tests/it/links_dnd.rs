@@ -340,9 +340,21 @@ fn dragging_a_note_over_the_editor_shows_the_link_as_ghost_text_and_drop_inserts
             .editor
             .drop_ghost()
             .map(|(t, a, s)| (t, a, s.to_string()));
-        assert_eq!(ghost, Some((tab, at, "[[Reading]]".to_string())), "{view:?}");
+        assert_eq!(
+            ghost,
+            Some((tab, at, "[[Reading]]".to_string())),
+            "{view:?}"
+        );
         shot(&mut h, &format!("links_dnd_ghost_{view:?}"));
-        let ghost_at = |h: &mut H| h.state_mut().app().state.ui.editor.drop_ghost().map(|g| g.1);
+        let ghost_at = |h: &mut H| {
+            h.state_mut()
+                .app()
+                .state
+                .ui
+                .editor
+                .drop_ghost()
+                .map(|g| g.1)
+        };
         let caret_x = |h: &mut H, b: usize| {
             h.state_mut()
                 .app()
@@ -356,7 +368,11 @@ fn dragging_a_note_over_the_editor_shows_the_link_as_ghost_text_and_drop_inserts
         let next = caret_x(&mut h, at + 1);
         h.event(Event::PointerMoved(next));
         h.step();
-        assert_eq!(ghost_at(&mut h), Some(at + 1), "one char right: one step, the ghost is not in the way");
+        assert_eq!(
+            ghost_at(&mut h),
+            Some(at + 1),
+            "one char right: one step, the ghost is not in the way"
+        );
         let back = caret_x(&mut h, at);
         h.event(Event::PointerMoved(back));
         h.step();
@@ -389,7 +405,10 @@ fn dragging_a_note_over_the_editor_shows_the_link_as_ghost_text_and_drop_inserts
                 .map(|d| d.text.clone())
                 .unwrap_or_default()
         };
-        assert!(!text(&mut h).contains("[[Reading]]"), "nothing inserted while dragging");
+        assert!(
+            !text(&mut h).contains("[[Reading]]"),
+            "nothing inserted while dragging"
+        );
         button(&mut h, target, false);
         settle(&mut h);
         assert_eq!(
@@ -437,7 +456,14 @@ fn the_ghost_shows_in_either_editor_of_a_split_view() {
             h.event(Event::PointerMoved(target));
             h.step();
         }
-        let ghost = h.state_mut().app().state.ui.editor.drop_ghost().map(|g| (g.0, g.1));
+        let ghost = h
+            .state_mut()
+            .app()
+            .state
+            .ui
+            .editor
+            .drop_ghost()
+            .map(|g| (g.0, g.1));
         assert_eq!(ghost, Some((pane, at)), "pane {n}");
         shot(&mut h, &format!("links_dnd_ghost_split_{n}"));
         button(&mut h, target, false);

@@ -120,7 +120,13 @@ fn context(text: &str, cursor: usize, syntax: MathSyntax, manual: bool) -> Optio
     }
     let latex_cmd = start > 0
         && b[start - 1] == b'\\'
-        && b[..start - 1].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0;
+        && b[..start - 1]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == b'\\')
+            .count()
+            % 2
+            == 0;
     if latex_cmd {
         return (manual || cursor > start).then_some(Ctx {
             start: start - 1,
@@ -245,7 +251,10 @@ impl MathComplete {
         self.dismissed = None;
         let t = table(ctx.latex);
         let query = text[ctx.start..ctx.end].trim_start_matches('\\');
-        let same = self.ctx.as_ref().is_some_and(|c| c.start == ctx.start && c.latex == ctx.latex);
+        let same = self
+            .ctx
+            .as_ref()
+            .is_some_and(|c| c.start == ctx.start && c.latex == ctx.latex);
         let keep = same.then(|| self.items.get(self.sel).copied()).flatten();
         self.items = rank(t, query);
         self.sel = keep
@@ -322,7 +331,10 @@ mod tests {
     #[test]
     fn snippets_expand_to_ordered_tab_stops() {
         assert_eq!(expand("frac($1, $2)$0"), ("frac(, )".into(), vec![5, 7, 8]));
-        assert_eq!(expand("\\sum_{$2}^{$1}"), ("\\sum_{}^{}".into(), vec![9, 6, 10]));
+        assert_eq!(
+            expand("\\sum_{$2}^{$1}"),
+            ("\\sum_{}^{}".into(), vec![9, 6, 10])
+        );
         assert_eq!(expand("x"), ("x".into(), vec![1]));
         assert_eq!(expand("cost $ 5"), ("cost $ 5".into(), vec![8]));
     }
@@ -343,8 +355,14 @@ mod tests {
             "a bare word in a LaTeX formula is no command"
         );
         let t = "$x + a$";
-        assert!(context(t, 6, MathSyntax::Typst, false).is_none(), "one letter waits");
-        assert!(context(t, 6, MathSyntax::Typst, true).is_some(), "unless asked");
+        assert!(
+            context(t, 6, MathSyntax::Typst, false).is_none(),
+            "one letter waits"
+        );
+        assert!(
+            context(t, 6, MathSyntax::Typst, true).is_some(),
+            "unless asked"
+        );
         let t = "$arrow.r$";
         let c = context(t, 8, MathSyntax::Typst, false).expect("dotted");
         assert_eq!(&t[c.start..c.end], "arrow.r");
@@ -370,7 +388,11 @@ mod tests {
         m.update(&text, 11, 4, MathSyntax::Typst, false);
         assert!(!m.active(), "a + b offers nothing for one letter");
         assert!(m.in_session());
-        assert_eq!(m.tab(false), Some(13..13), "the second stop moved with the typing");
+        assert_eq!(
+            m.tab(false),
+            Some(13..13),
+            "the second stop moved with the typing"
+        );
         text.insert(13, '2');
         m.update(&text, 14, 5, MathSyntax::Typst, false);
         assert_eq!(m.tab(false), Some(15..15), "the end stop");
@@ -384,7 +406,10 @@ mod tests {
         let mut m = MathComplete::default();
         let text = "$\\alp$";
         m.update(text, 5, 1, MathSyntax::Auto, true);
-        assert_eq!(m.item(0).map(|e| (e.label.as_str(), e.glyph)), Some(("\\alpha", Some('α'))));
+        assert_eq!(
+            m.item(0).map(|e| (e.label.as_str(), e.glyph)),
+            Some(("\\alpha", Some('α')))
+        );
         let op = m.accept(0).expect("op");
         assert_eq!((op.insert.as_str(), op.select), ("\\alpha", 7..7));
         assert!(!m.in_session(), "a plain symbol has no stops");
@@ -424,7 +449,12 @@ mod tests {
     #[cfg(feature = "typst")]
     #[test]
     fn ranking_is_fast() {
-        for (latex, q) in [(false, "ar"), (false, "arrow.r"), (true, "le"), (false, "xyzq")] {
+        for (latex, q) in [
+            (false, "ar"),
+            (false, "arrow.r"),
+            (true, "le"),
+            (false, "xyzq"),
+        ] {
             let t = table(latex);
             let n = 200;
             let us = (0..5)

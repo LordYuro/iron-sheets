@@ -191,7 +191,10 @@ fn draw_quote(ui: &mut egui::Ui, q: &Quote, full: Rect) {
     let mut text = egui::RichText::new(line(q));
     if crate::theme::has_italic_face(false) {
         let size = egui::TextStyle::Body.resolve(ui.style()).size;
-        text = text.font(egui::FontId::new(size, crate::theme::families().preview_italic));
+        text = text.font(egui::FontId::new(
+            size,
+            crate::theme::families().preview_italic,
+        ));
     }
     let h = egui::WidgetText::from(text.clone())
         .into_galley(ui, Some(egui::TextWrapMode::Wrap), w, egui::TextStyle::Body)

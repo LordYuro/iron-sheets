@@ -470,7 +470,10 @@ impl EditorFeatures {
         let Some(tab) = state.tabs.tabs.get(ti) else {
             return;
         };
-        let Some(doc) = state.docs.get(&tab.path).filter(|_| math_on && !self.wiki.active())
+        let Some(doc) = state
+            .docs
+            .get(&tab.path)
+            .filter(|_| math_on && !self.wiki.active())
         else {
             self.math.close();
             return;

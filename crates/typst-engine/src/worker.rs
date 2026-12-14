@@ -217,8 +217,9 @@ pub(crate) fn render_worker(inner: Arc<Inner>) {
                     inner.docs.lock().pdf_pending.remove(&id);
                     continue;
                 };
-                let result = catch_unwind(AssertUnwindSafe(|| export::pdf_bytes(&good, None, None)))
-                    .unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))));
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| export::pdf_bytes(&good, None, None)))
+                        .unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))));
                 let mut docs = inner.docs.lock();
                 docs.pdf_pending.remove(&id);
                 let same_doc = docs

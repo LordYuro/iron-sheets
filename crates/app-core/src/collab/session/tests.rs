@@ -991,15 +991,18 @@ fn share_path(st: &mut AppState, rel: &str) -> String {
     run(st, Op::ShareFile(p));
     let i = st.collab.sessions.len() - 1;
     let mut idle = state_with(&[]).1;
-    assert!(pump(st, &mut idle, 20, |h, _| h.collab.sessions[i].conn == Conn::Waiting));
+    assert!(pump(st, &mut idle, 20, |h, _| h.collab.sessions[i].conn
+        == Conn::Waiting));
     st.collab.sessions[i].ticket.clone().expect("ticket")
 }
 
 #[test]
 fn closing_one_note_of_a_shared_folder_ends_only_that_note() {
     let net: Arc<dyn Transport> = Arc::new(Memory::default());
-    let ((_hd, mut h), dir, ticket) =
-        host_folder(net.clone(), &[("Project/a.md", "a\n"), ("Project/b.md", "b\n")]);
+    let ((_hd, mut h), dir, ticket) = host_folder(
+        net.clone(),
+        &[("Project/a.md", "a\n"), ("Project/b.md", "b\n")],
+    );
     let (_gd, mut g) = joined(&net, &ticket, "G");
     let root = g.collab.sessions[0].path.clone();
     assert!(pump(&mut h, &mut g, 10, |_, g| conn(g) == Conn::Connected
@@ -1018,7 +1021,8 @@ fn closing_one_note_of_a_shared_folder_ends_only_that_note() {
     assert!(said(&g).contains("stopped sharing a.md"), "{}", said(&g));
     assert!(!g.docs.get(&root.join("a.md")).expect("doc").is_shared());
     type_in(&mut h, &dir.join("b.md"), 0, "still ");
-    assert!(pump(&mut h, &mut g, 10, |_, g| text(g, &root.join("b.md")) == "still b\n"));
+    assert!(pump(&mut h, &mut g, 10, |_, g| text(g, &root.join("b.md"))
+        == "still b\n"));
     let gb = root.join("b.md");
     g.docs.remove(&gb);
     poll(&mut g);
@@ -1046,15 +1050,18 @@ fn several_notes_one_ends(net: Arc<dyn Transport>) {
     let (_gd, mut g) = joined(&net, &ta, "G");
     run(&mut g, Op::Join(tb));
     let all = |st: &AppState, c: Conn| st.collab.sessions.iter().all(|s| s.conn == c);
-    assert!(pump(&mut h, &mut g, 10, |h, g| g.collab.sessions.len() == 2
+    assert!(pump(&mut h, &mut g, 10, |h, g| g.collab.sessions.len()
+        == 2
         && all(g, Conn::Connected)
         && all(h, Conn::Connected)));
     let ga = g.collab.sessions[0].id;
     let a = h.collab.sessions[0].id;
     run(&mut h, Op::Stop(a));
-    assert!(pump(&mut h, &mut g, 10, |_, g| g.collab.sessions[0].conn == Conn::Ended));
+    assert!(pump(&mut h, &mut g, 10, |_, g| g.collab.sessions[0].conn
+        == Conn::Ended));
     assert!(
-        !pump(&mut h, &mut g, 1, |_, g| g.collab.sessions[1].conn != Conn::Connected),
+        !pump(&mut h, &mut g, 1, |_, g| g.collab.sessions[1].conn
+            != Conn::Connected),
         "B goes on"
     );
     assert_eq!(g.collab.ask_end, [ga], "asked about A only");
@@ -1068,8 +1075,7 @@ fn several_notes_one_ends(net: Arc<dyn Transport>) {
 #[test]
 fn a_stopped_share_keeps_or_deletes_the_copy_as_the_setting_says() {
     for choice in ["keep", "delete", ""] {
-        let ((_hd, mut h), (_gd, mut g), _hp, ticket) =
-            host_and_guest(Arc::new(Memory::default()));
+        let ((_hd, mut h), (_gd, mut g), _hp, ticket) = host_and_guest(Arc::new(Memory::default()));
         g.config.collab_on_end = choice.into();
         run(&mut g, Op::Join(ticket));
         let gp = g.collab.sessions[0].path.clone();
@@ -1110,7 +1116,10 @@ fn a_password_protected_share_takes_the_right_password_only_and_limits_guesses()
     h.collab.password = " open sesame ".into();
     let ticket = share_path(&mut h, "Plan.md");
     assert!(h.collab.password.is_empty(), "used once");
-    assert_eq!(h.collab.sessions[0].password.as_deref(), Some("open sesame"));
+    assert_eq!(
+        h.collab.sessions[0].password.as_deref(),
+        Some("open sesame")
+    );
     assert!(Ticket::parse(&ticket).is_ok_and(|t| t.password));
     let link = wire::join_link(&ticket);
 
@@ -1118,8 +1127,16 @@ fn a_password_protected_share_takes_the_right_password_only_and_limits_guesses()
     g.collab.transport = Some(net.clone());
     run(&mut g, Op::Join(link.clone()));
     assert!(g.collab.sessions.is_empty());
-    assert!(g.collab.join_error.as_deref().is_some_and(|e| e.contains("needs a password")));
-    assert_eq!(g.collab.join_text, ticket, "the link becomes the bare ticket");
+    assert!(
+        g.collab
+            .join_error
+            .as_deref()
+            .is_some_and(|e| e.contains("needs a password"))
+    );
+    assert_eq!(
+        g.collab.join_text, ticket,
+        "the link becomes the bare ticket"
+    );
 
     join_with(&mut g, &link, "open sesam");
     let copy = g.collab.sessions[0].path.clone();
@@ -1128,7 +1145,12 @@ fn a_password_protected_share_takes_the_right_password_only_and_limits_guesses()
         "{:?}",
         g.collab.sessions.first().map(|s| s.conn.clone())
     );
-    assert!(g.collab.join_error.as_deref().is_some_and(|e| e.contains("wrong password")));
+    assert!(
+        g.collab
+            .join_error
+            .as_deref()
+            .is_some_and(|e| e.contains("wrong password"))
+    );
     assert_eq!(g.collab.join_text, ticket, "ready to try again");
     assert!(!copy.exists(), "the empty copy is gone");
     assert_eq!(conn(&h), Conn::Waiting);
@@ -1144,12 +1166,21 @@ fn a_password_protected_share_takes_the_right_password_only_and_limits_guesses()
     x.collab.transport = Some(net);
     for _ in 0..3 {
         join_with(&mut x, &ticket, "guess");
-        assert!(pump(&mut h, &mut x, 10, |_, x| x.collab.sessions.is_empty()));
+        assert!(pump(&mut h, &mut x, 10, |_, x| x
+            .collab
+            .sessions
+            .is_empty()));
     }
     join_with(&mut x, &ticket, "open sesame");
-    assert!(pump(&mut h, &mut x, 10, |_, x| x.collab.sessions.is_empty()));
+    assert!(pump(&mut h, &mut x, 10, |_, x| x
+        .collab
+        .sessions
+        .is_empty()));
     assert!(
-        x.collab.join_error.as_deref().is_some_and(|e| e.contains("too many")),
+        x.collab
+            .join_error
+            .as_deref()
+            .is_some_and(|e| e.contains("too many")),
         "three wrong passwords in a minute since the last guest got in: {:?}",
         x.collab.join_error
     );
@@ -1166,9 +1197,15 @@ fn iroh_on_loopback_binds_the_password_to_the_session() {
     let (_gd, mut g) = state_with(&[]);
     g.collab.transport = Some(net);
     join_with(&mut g, &ticket, "nope");
-    assert!(pump(&mut h, &mut g, 20, |_, g| g.collab.sessions.is_empty()));
+    assert!(pump(&mut h, &mut g, 20, |_, g| g
+        .collab
+        .sessions
+        .is_empty()));
     assert!(
-        g.collab.join_error.as_deref().is_some_and(|e| e.contains("wrong password")),
+        g.collab
+            .join_error
+            .as_deref()
+            .is_some_and(|e| e.contains("wrong password")),
         "{:?}",
         g.collab.join_error
     );
@@ -1176,11 +1213,15 @@ fn iroh_on_loopback_binds_the_password_to_the_session() {
     join_with(&mut g, &ticket, "pw-long-enough");
     let copy = g.collab.sessions[0].path.clone();
     assert!(
-        pump(&mut h, &mut g, 20, |_, g| conn(g) == Conn::Connected && text(g, &copy) == "loop\n"),
+        pump(&mut h, &mut g, 20, |_, g| conn(g) == Conn::Connected
+            && text(g, &copy) == "loop\n"),
         "{:?}",
         conn(&g)
     );
-    println!("iroh loopback with a password: joined in {:?}", t0.elapsed());
+    println!(
+        "iroh loopback with a password: joined in {:?}",
+        t0.elapsed()
+    );
     let hid = h.collab.sessions[0].id;
     run(&mut h, Op::Stop(hid));
     assert!(
@@ -1222,16 +1263,25 @@ fn following_a_peer_opens_their_note_scrolls_with_them_and_stops_when_you_scroll
         "{:?}",
         g.commands
     );
-    let i = g.tabs.push_tab(gp, iron_sheets_core::config::ViewMode::Source, true);
+    let i = g
+        .tabs
+        .push_tab(gp, iron_sheets_core::config::ViewMode::Source, true);
     g.tabs.active = Some(i);
     let pane = &mut g.tabs.tabs[i].editor_scroll;
     (pane.map, pane.viewport_h, pane.content_h) = (scroll_map(), 400.0, 2400.0);
     poll(&mut g);
-    assert_eq!(g.tabs.tabs[i].editor_scroll.force, Some(200.0), "scrolled to line 10");
+    assert_eq!(
+        g.tabs.tabs[i].editor_scroll.force,
+        Some(200.0),
+        "scrolled to line 10"
+    );
     let pane = &mut g.tabs.tabs[i].editor_scroll;
     (pane.shown, pane.force) = (200.0, None);
     poll(&mut g);
-    assert_eq!(g.tabs.tabs[i].editor_scroll.force, None, "on target: nothing to do");
+    assert_eq!(
+        g.tabs.tabs[i].editor_scroll.force, None,
+        "on target: nothing to do"
+    );
     g.tabs.tabs[i].editor_scroll.shown = 0.0;
     poll(&mut g);
     assert_eq!(
@@ -1242,7 +1292,10 @@ fn following_a_peer_opens_their_note_scrolls_with_them_and_stops_when_you_scroll
     let pane = &mut g.tabs.tabs[i].editor_scroll;
     (pane.shown, pane.force) = (200.0, None);
     h.tabs.active_tab_mut().expect("tab").editor_scroll.shown = 1000.0;
-    assert!(pump(&mut h, &mut g, 10, |_, g| g.tabs.tabs[i].editor_scroll.force == Some(1000.0)));
+    assert!(pump(&mut h, &mut g, 10, |_, g| g.tabs.tabs[i]
+        .editor_scroll
+        .force
+        == Some(1000.0)));
     assert!(g.collab.follow.is_some());
     g.tabs.tabs[i].editor_scroll.touched = true;
     poll(&mut g);
@@ -1276,7 +1329,10 @@ fn following_shows_the_peers_top_line_and_keeps_their_caret_in_view() {
         "a caret already in view does not move it"
     );
     let y = follow_offset(&pane(0.0), Some(10), Some(60)).expect("laid out");
-    assert!(y <= 1200.0 && 1220.0 <= y + 400.0, "the caret line is shown: {y}");
+    assert!(
+        y <= 1200.0 && 1220.0 <= y + 400.0,
+        "the caret line is shown: {y}"
+    );
     let y = follow_offset(&pane(0.0), Some(10), Some(2)).expect("laid out");
     assert!(y <= 40.0 && 60.0 <= y + 400.0, "above the view too: {y}");
     assert_eq!(
@@ -1284,12 +1340,26 @@ fn following_shows_the_peers_top_line_and_keeps_their_caret_in_view() {
         Some(300.0),
         "no top line: stays while the caret is visible"
     );
-    assert_eq!(follow_offset(&pane(0.0), Some(99), None), Some(1600.0), "clamped to the end");
+    assert_eq!(
+        follow_offset(&pane(0.0), Some(99), None),
+        Some(1600.0),
+        "clamped to the end"
+    );
     let mut empty = pane(0.0);
     empty.map = Default::default();
-    assert_eq!(follow_offset(&empty, Some(10), None), None, "not laid out yet");
-    assert_eq!(shown_panes(iron_sheets_core::config::ViewMode::Preview), [false, true]);
-    assert_eq!(shown_panes(iron_sheets_core::config::ViewMode::Live), [true, false]);
+    assert_eq!(
+        follow_offset(&empty, Some(10), None),
+        None,
+        "not laid out yet"
+    );
+    assert_eq!(
+        shown_panes(iron_sheets_core::config::ViewMode::Preview),
+        [false, true]
+    );
+    assert_eq!(
+        shown_panes(iron_sheets_core::config::ViewMode::Live),
+        [true, false]
+    );
 }
 
 #[test]
@@ -1307,14 +1377,22 @@ fn a_refused_reconnect_keeps_the_copy_and_its_offline_edits() {
         && text(g, &copy) == "plan\n"));
     let hid = h.collab.sessions[0].id;
     run(&mut h, Op::Retry(hid));
-    assert!(pump(&mut h, &mut g, 10, |_, g| matches!(conn(g), Conn::PeerLeft(_))));
+    assert!(pump(&mut h, &mut g, 10, |_, g| matches!(
+        conn(g),
+        Conn::PeerLeft(_)
+    )));
     type_in(&mut g, &copy, 0, "offline ");
     g.collab.sessions[0].password = Some("wrong guess".into());
     g.commands.clear();
     let gid = g.collab.sessions[0].id;
     run(&mut g, Op::Retry(gid));
     assert!(
-        pump(&mut h, &mut g, 10, |_, g| matches!(conn(g), Conn::Failed(ref w) if w.contains("wrong password"))),
+        pump(
+            &mut h,
+            &mut g,
+            10,
+            |_, g| matches!(conn(g), Conn::Failed(ref w) if w.contains("wrong password"))
+        ),
         "{:?}",
         g.collab.sessions.first().map(|s| s.conn.clone())
     );
@@ -1322,7 +1400,9 @@ fn a_refused_reconnect_keeps_the_copy_and_its_offline_edits() {
     assert_eq!(g.collab.sessions.len(), 1, "the session stays, with Retry");
     assert!(copy.exists() && text(&g, &copy) == "offline plan\n");
     assert!(
-        !g.commands.iter().any(|c| matches!(c, Command::CloseTabByPath { .. })),
+        !g.commands
+            .iter()
+            .any(|c| matches!(c, Command::CloseTabByPath { .. })),
         "{:?}",
         g.commands
     );
@@ -1338,7 +1418,11 @@ fn a_short_password_is_refused_before_sharing() {
     assert!(h.collab.sessions.is_empty());
     assert!(said(&h).contains("at least 8"), "{}", said(&h));
     assert_eq!(h.collab.password, "short", "kept to lengthen");
-    assert!(!h.docs.get(&h.vault_path("Plan.md")).is_some_and(|d| d.is_shared()));
+    assert!(
+        !h.docs
+            .get(&h.vault_path("Plan.md"))
+            .is_some_and(|d| d.is_shared())
+    );
 }
 
 #[test]
@@ -1354,7 +1438,12 @@ fn following_gives_up_when_the_note_never_opens() {
     g.tabs.active = None;
     run(&mut g, Op::Follow(sid, pid));
     poll(&mut g);
-    assert!(g.collab.follow.as_ref().is_some_and(|f| f.opened_at.is_some()));
+    assert!(
+        g.collab
+            .follow
+            .as_ref()
+            .is_some_and(|f| f.opened_at.is_some())
+    );
     assert!(poll(&mut g).is_some(), "polled again to check");
     if let Some(f) = g.collab.follow.as_mut() {
         f.opened_at = Some(Instant::now() - FOLLOW_OPEN_WAIT - Duration::from_millis(1));
@@ -1380,27 +1469,47 @@ fn chat_reaches_everyone_through_the_host_and_counts_unread() {
     let (_ad, mut a) = joined(&net, &ticket, "Ann");
     let sid = a.collab.sessions[0].id;
     run(&mut a, Op::Chat(sid, "too early".into()));
-    assert!(chat_of(&a).is_empty(), "nothing is sent before the host answers");
+    assert!(
+        chat_of(&a).is_empty(),
+        "nothing is sent before the host answers"
+    );
     assert!(said(&a).contains("not connected"), "{}", said(&a));
     let (_bd, mut b) = joined(&net, &ticket, "Ben");
     assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| s
         .iter()
-        .all(|x| conn(x) == Conn::Connected && x.collab.sessions[0].peers.len() == 2)));
+        .all(
+            |x| conn(x) == Conn::Connected && x.collab.sessions[0].peers.len() == 2
+        )));
     run(&mut a, Op::Chat(sid, "  hello\nall \u{7} ".into()));
     run(&mut a, Op::Chat(sid, "   ".into()));
     run(&mut a, Op::Chat(sid, "x".repeat(wire::MAX_TEXT + 1)));
     assert!(said(&a).contains("too long"), "{}", said(&a));
-    assert!(chat_of(&a).is_empty(), "a guest shows its message once the host took it");
-    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(s[1]).len() == 1));
+    assert!(
+        chat_of(&a).is_empty(),
+        "a guest shows its message once the host took it"
+    );
+    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(
+        s[1]
+    )
+    .len()
+        == 1));
     assert_eq!(chat_of(&a), [("Ann".into(), "hello\nall".into(), true)]);
     assert_eq!(a.collab.unread(), 0, "own messages are read");
-    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(s[0]).len() == 1
+    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(
+        s[0]
+    )
+    .len()
+        == 1
         && chat_of(s[2]).len() == 1));
     assert_eq!(chat_of(&b), [("Ann".into(), "hello\nall".into(), false)]);
     assert_eq!((h.collab.unread(), b.collab.unread()), (1, 1));
     let hid = h.collab.sessions[0].id;
     run(&mut h, Op::Chat(hid, "hi Ann".into()));
-    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(s[1]).len() == 2
+    assert!(pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| chat_of(
+        s[1]
+    )
+    .len()
+        == 2
         && chat_of(s[2]).len() == 2));
     assert_eq!(chat_of(&a)[1], ("Host".into(), "hi Ann".into(), false));
     let m = &a.collab.sessions[0].chat[1];
@@ -1410,9 +1519,16 @@ fn chat_reaches_everyone_through_the_host_and_counts_unread() {
     for i in 0..MAX_CHAT + 5 {
         run(&mut h, Op::Chat(hid, format!("m{i}")));
     }
-    assert_eq!(h.collab.sessions[0].chat.len(), MAX_CHAT, "only the newest are kept");
     assert_eq!(
-        h.collab.sessions[0].chat.back().map(|m| m.note.text.as_str()),
+        h.collab.sessions[0].chat.len(),
+        MAX_CHAT,
+        "only the newest are kept"
+    );
+    assert_eq!(
+        h.collab.sessions[0]
+            .chat
+            .back()
+            .map(|m| m.note.text.as_str()),
         Some(format!("m{}", MAX_CHAT + 4).as_str())
     );
 }
@@ -1478,10 +1594,21 @@ fn chat_and_comments_from_a_guest_are_rate_limited_checked_and_capped() {
     x.send(0, &new(1, 99));
     x.send(0, &new(2, 0));
     x.send(0, &new(2, 0));
-    x.send(0, &Frame::Comment(wire::CommentOp::Reply(55, wire_note(7, "to nothing"))));
-    x.send(0, &Frame::Comment(wire::CommentOp::Reply(2, wire_note(9, "not me"))));
-    assert!(pump(&mut h, &mut g, 5, |h, _| !h.collab.sessions[0].comments.is_empty()));
-    assert!(!pump(&mut h, &mut g, 1, |h, _| h.collab.sessions[0].comments.len() > 1));
+    x.send(
+        0,
+        &Frame::Comment(wire::CommentOp::Reply(55, wire_note(7, "to nothing"))),
+    );
+    x.send(
+        0,
+        &Frame::Comment(wire::CommentOp::Reply(2, wire_note(9, "not me"))),
+    );
+    assert!(pump(&mut h, &mut g, 5, |h, _| !h.collab.sessions[0]
+        .comments
+        .is_empty()));
+    assert!(!pump(&mut h, &mut g, 1, |h, _| h.collab.sessions[0]
+        .comments
+        .len()
+        > 1));
     let c = &h.collab.sessions[0].comments;
     assert_eq!(
         (c.len(), c[0].id, c[0].thread.len()),
@@ -1500,7 +1627,10 @@ fn chat_and_comments_from_a_guest_are_rate_limited_checked_and_capped() {
     run(&mut h, Op::PostComment);
     assert!(said(&h).contains("too many comments"), "{}", said(&h));
     x.send(0, &new(3, 0));
-    assert!(!pump(&mut h, &mut g, 1, |h, _| h.collab.sessions[0].comments.len() > MAX_COMMENTS));
+    assert!(!pump(&mut h, &mut g, 1, |h, _| h.collab.sessions[0]
+        .comments
+        .len()
+        > MAX_COMMENTS));
 }
 
 fn select(st: &mut AppState, p: &std::path::Path, a: usize, b: usize) {
@@ -1549,7 +1679,9 @@ fn a_comment_follows_edits_and_its_replies_and_resolve_reach_everyone() {
     assert!(h.collab.draft.is_none());
     poll(&mut h);
     assert_eq!(ranges(&h), [("why first?".into(), Some("first".into()), 1)]);
-    assert!(pump(&mut h, &mut a, 10, |_, a| !a.collab.sessions[0].comments.is_empty()));
+    assert!(pump(&mut h, &mut a, 10, |_, a| !a.collab.sessions[0]
+        .comments
+        .is_empty()));
     assert_eq!(ranges(&a), [("why first?".into(), Some("first".into()), 1)]);
 
     type_in(&mut h, &hp, 0, "HOST ");
@@ -1571,7 +1703,10 @@ fn a_comment_follows_edits_and_its_replies_and_resolve_reach_everyone() {
 
     let (_bd, mut b) = joined(&net, &ticket, "Ben");
     assert!(
-        pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| ranges(s[2]).first().map(|r| r.2) == Some(2)),
+        pump_all(&mut [&mut h, &mut a, &mut b], 10, |s| ranges(s[2])
+            .first()
+            .map(|r| r.2)
+            == Some(2)),
         "a late guest gets the open comments"
     );
     let bid = b.collab.sessions[0].id;
@@ -1594,7 +1729,10 @@ fn a_comment_follows_edits_and_its_replies_and_resolve_reach_everyone() {
         d.text = "gone at the end".into();
     }
     run(&mut h, Op::PostComment);
-    assert!(pump(&mut h, &mut a, 10, |_, a| a.collab.sessions[0].comments.len() == 1));
+    assert!(pump(&mut h, &mut a, 10, |_, a| a.collab.sessions[0]
+        .comments
+        .len()
+        == 1));
     run(&mut h, Op::Stop(hid));
     assert!(pump(&mut h, &mut a, 10, |_, a| conn(a) == Conn::Ended));
     assert!(
@@ -1621,8 +1759,7 @@ fn key_of(st: &mut AppState, p: &std::path::Path) -> [u8; 32] {
 #[test]
 fn pdf_highlights_and_comments_match_the_same_file_on_both_sides() {
     let net: Arc<dyn Transport> = Arc::new(Memory::default());
-    let ((_hd, mut h), dir, ticket) =
-        host_folder(net.clone(), &[("Project/a.md", "a\n")]);
+    let ((_hd, mut h), dir, ticket) = host_folder(net.clone(), &[("Project/a.md", "a\n")]);
     let hpdf = dir.join("paper.pdf");
     std::fs::write(&hpdf, PDF).expect("pdf");
     let (gd, mut g) = joined(&net, &ticket, "Ann");
@@ -1646,7 +1783,9 @@ fn pdf_highlights_and_comments_match_the_same_file_on_both_sides() {
     run(&mut g, Op::CommentPdf(gpdf.clone(), rects, false));
     g.collab.draft.as_mut().expect("draft").text = "see page 2".into();
     run(&mut g, Op::PostComment);
-    assert!(pump(&mut h, &mut g, 10, |h, g| pdf_comments(&h.collab, &k).count() == 2
+    assert!(pump(&mut h, &mut g, 10, |h, g| pdf_comments(&h.collab, &k)
+        .count()
+        == 2
         && pdf_comments(&g.collab, &k).count() == 2));
     let mut texts: Vec<String> = pdf_comments(&g.collab, &k)
         .map(|(_, c)| c.thread[0].text.clone())
@@ -1672,8 +1811,12 @@ fn iroh_on_loopback_carries_chat_and_comments() {
     h.collab.draft.as_mut().expect("draft").text = "title".into();
     run(&mut h, Op::PostComment);
     assert!(pump(&mut h, &mut g, 20, |h, g| chat_of(h).len() == 1
-        && ranges(g).first().and_then(|r| r.1.clone()).as_deref() == Some("# Plan")));
-    println!("iroh loopback: join, one chat message and one comment in {:?}", t0.elapsed());
+        && ranges(g).first().and_then(|r| r.1.clone()).as_deref()
+            == Some("# Plan")));
+    println!(
+        "iroh loopback: join, one chat message and one comment in {:?}",
+        t0.elapsed()
+    );
 }
 
 #[test]
@@ -1703,10 +1846,16 @@ fn placing_100_comments_on_a_1_mb_note_timing() {
     let t0 = Instant::now();
     while h.collab.sessions[0].place_comments(&mut h.docs) {}
     let resolved = t0.elapsed();
-    assert!(h.collab.sessions[0].comments.iter().all(|c| c.range.is_some()));
-    println!("100 comments on a 1 MB note: mapped through an edit {mapped:?}, placed from their CRDT positions (arrival) {resolved:?}");
+    assert!(
+        h.collab.sessions[0]
+            .comments
+            .iter()
+            .all(|c| c.range.is_some())
+    );
+    println!(
+        "100 comments on a 1 MB note: mapped through an edit {mapped:?}, placed from their CRDT positions (arrival) {resolved:?}"
+    );
 }
-
 
 #[test]
 fn a_guest_cannot_speak_as_another_and_names_come_from_its_presence() {
@@ -1728,12 +1877,19 @@ fn a_guest_cannot_speak_as_another_and_names_come_from_its_presence() {
     x.send(0, &Frame::Chat(fake));
     assert!(pump(&mut h, &mut g, 5, |h, _| !chat_of(h).is_empty()));
     assert!(!pump(&mut h, &mut g, 1, |h, _| chat_of(h).len() > 1));
-    assert_eq!(chat_of(&h), [("raw".into(), "labelled".into(), false)], "the id another connection holds is refused; the name is the presence's");
+    assert_eq!(
+        chat_of(&h),
+        [("raw".into(), "labelled".into(), false)],
+        "the id another connection holds is refused; the name is the presence's"
+    );
     assert_eq!(h.collab.sessions[0].chat[0].note.color, [1, 1, 1]);
     let echoed = xrx.try_iter().any(|e| {
         matches!(e, NetEvent::Frame(_, Incoming::Chat(n)) if n.name == "raw" && n.text == "labelled")
     });
-    assert!(echoed, "relayed with the corrected name, back to the sender too");
+    assert!(
+        echoed,
+        "relayed with the corrected name, back to the sender too"
+    );
 }
 
 #[test]
@@ -1747,9 +1903,13 @@ fn a_guest_over_the_rate_is_told_and_sends_nothing() {
         run(&mut a, Op::Chat(sid, format!("m{i}")));
     }
     assert!(said(&a).contains("Slow down"), "{}", said(&a));
-    assert!(pump(&mut h, &mut a, 10, |h, a| chat_of(h).len() == TALK_PER_SEC
+    assert!(pump(&mut h, &mut a, 10, |h, a| chat_of(h).len()
+        == TALK_PER_SEC
         && chat_of(a).len() == TALK_PER_SEC));
-    assert!(!pump(&mut h, &mut a, 1, |h, _| chat_of(h).len() > TALK_PER_SEC), "the guest and the host agree");
+    assert!(
+        !pump(&mut h, &mut a, 1, |h, _| chat_of(h).len() > TALK_PER_SEC),
+        "the guest and the host agree"
+    );
 }
 
 #[test]
@@ -1766,19 +1926,33 @@ fn placing_comments_from_their_positions_is_spread_over_polls() {
         run(&mut h, Op::StartComment);
         run(&mut h, Op::PostComment);
     }
-    let placed = |h: &AppState| h.collab.sessions[0].comments.iter().filter(|c| c.range.is_some()).count();
+    let placed = |h: &AppState| {
+        h.collab.sessions[0]
+            .comments
+            .iter()
+            .filter(|c| c.range.is_some())
+            .count()
+    };
     let t0 = Instant::now();
     let more = h.collab.sessions[0].place_comments(&mut h.docs);
     let one = t0.elapsed();
     let first = placed(&h);
-    assert!(more && (1..40).contains(&first), "one poll places a few: {first} in {one:?}");
+    assert!(
+        more && (1..40).contains(&first),
+        "one poll places a few: {first} in {one:?}"
+    );
     let mut polls = 1;
     while h.collab.sessions[0].place_comments(&mut h.docs) {
         polls += 1;
         assert!(polls < 1000);
     }
     assert_eq!(placed(&h), 40);
-    assert!(h.collab.sessions[0].comments.iter().all(|c| c.line == Some(0)));
+    assert!(
+        h.collab.sessions[0]
+            .comments
+            .iter()
+            .all(|c| c.line == Some(0))
+    );
     println!("first poll placed {first} of 40 in {one:?}; all placed after {polls} polls");
 }
 
@@ -1813,7 +1987,11 @@ fn comment_lines_at_the_end_of_a_5_mb_note_timing() {
     h.collab.sessions[0].place_comments(&mut h.docs);
     let placed = t0.elapsed();
     let t0 = Instant::now();
-    let after: usize = h.collab.sessions[0].comments.iter().filter_map(|c| c.line).sum();
+    let after: usize = h.collab.sessions[0]
+        .comments
+        .iter()
+        .filter_map(|c| c.line)
+        .sum();
     let read = t0.elapsed();
     assert_eq!(after, before + MAX_COMMENTS);
     println!(
@@ -1831,7 +2009,10 @@ fn host_quits(net_h: Arc<dyn Transport>, net_g: Arc<dyn Transport>) {
     let t0 = Instant::now();
     shutdown(&mut h, EXIT_BUDGET);
     let took = t0.elapsed();
-    assert!(took < EXIT_BUDGET + Duration::from_millis(100), "exit waited {took:?}");
+    assert!(
+        took < EXIT_BUDGET + Duration::from_millis(100),
+        "exit waited {took:?}"
+    );
     assert!(h.collab.sessions.is_empty());
     drop(h);
     let t0 = Instant::now();
@@ -1840,9 +2021,20 @@ fn host_quits(net_h: Arc<dyn Transport>, net_g: Arc<dyn Transport>) {
         poll(&mut g);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(conn(&g), Conn::Ended, "the same as Stop sharing, not a lost connection");
-    assert!(said(&g).contains("the host stopped sharing"), "{}", said(&g));
-    println!("host quit: exit took {took:?}, the guest knew after {:?}", t0.elapsed());
+    assert_eq!(
+        conn(&g),
+        Conn::Ended,
+        "the same as Stop sharing, not a lost connection"
+    );
+    assert!(
+        said(&g).contains("the host stopped sharing"),
+        "{}",
+        said(&g)
+    );
+    println!(
+        "host quit: exit took {took:?}, the guest knew after {:?}",
+        t0.elapsed()
+    );
 }
 
 #[test]

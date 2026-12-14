@@ -39,11 +39,15 @@ fn pipe_wrapped_image_never_panics_while_typing() {
 
 #[test]
 fn wikipedia_math_table_html_converts() {
-    let img = format!(r#"<img src="{URL}" class="mwe-math-fallback-image-inline" aria-hidden="true" style="vertical-align: -0.338ex; width:1.33ex; height:2.176ex;" alt="{{\displaystyle x}}">"#);
+    let img = format!(
+        r#"<img src="{URL}" class="mwe-math-fallback-image-inline" aria-hidden="true" style="vertical-align: -0.338ex; width:1.33ex; height:2.176ex;" alt="{{\displaystyle x}}">"#
+    );
     let math = r#"<span class="mwe-math-element"><span class="mwe-math-mathml-inline mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" alttext="{\displaystyle x}"><semantics><mrow class="MJX-TeXAtom-ORD"><mstyle displaystyle="true" scriptlevel="0"><mi>x</mi></mstyle></mrow><annotation encoding="application/x-tex">{\displaystyle x}</annotation></semantics></math></span>"#;
     for html in [
         format!("<table><tr><td>{img}</td></tr></table>"),
-        format!("<table><tr><th>a</th><th>b</th></tr><tr><td>{math}{img}</span></td><td>x</td></tr></table>"),
+        format!(
+            "<table><tr><th>a</th><th>b</th></tr><tr><td>{math}{img}</span></td><td>x</td></tr></table>"
+        ),
         format!("<p>|{img}|</p>"),
         format!("<table><tbody><tr><td>{img}</td><td>|</td></tr></tbody></table>"),
     ] {

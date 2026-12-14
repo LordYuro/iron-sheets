@@ -1183,13 +1183,24 @@ fn callouts_have_colours_fold_and_italic_slants() {
         rects.iter().find(|r| r.0 == i).map(|r| r.1.height())
     };
     let closed = 1;
-    assert_eq!(height(&rects, closed + 1), Some(0.0), "the folded body takes no room");
-    let title = rects.iter().find(|r| r.0 == closed).map(|r| r.1).expect("closed callout");
+    assert_eq!(
+        height(&rects, closed + 1),
+        Some(0.0),
+        "the folded body takes no room"
+    );
+    let title = rects
+        .iter()
+        .find(|r| r.0 == closed)
+        .map(|r| r.1)
+        .expect("closed callout");
     click(&mut h, title.left_top() + vec2(30.0, 8.0), Modifiers::NONE);
     laid(&mut h);
     shot(&mut h, "callouts_preview_unfolded");
     let rects = prev(&mut h).block_rects.clone();
-    assert!(height(&rects, closed + 1).is_some_and(|y| y > 0.0), "unfolded: {rects:?}");
+    assert!(
+        height(&rects, closed + 1).is_some_and(|y| y > 0.0),
+        "unfolded: {rects:?}"
+    );
     assert!(n > 2, "later blocks still paint");
 }
 

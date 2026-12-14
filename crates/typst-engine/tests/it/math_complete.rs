@@ -6,7 +6,10 @@ fn typst_table_has_symbols_with_glyphs_and_function_snippets() {
     let alpha = t.iter().find(|c| c.label == "alpha").expect("alpha");
     assert_eq!(alpha.glyph, Some('α'));
     assert!(alpha.snippet.is_none());
-    assert!(t.iter().any(|c| c.label == "arrow.r" && c.glyph == Some('→')));
+    assert!(
+        t.iter()
+            .any(|c| c.label == "arrow.r" && c.glyph == Some('→'))
+    );
     let frac = t.iter().find(|c| c.label == "frac").expect("frac");
     assert_eq!(frac.snippet.as_deref(), Some("frac($1, $2)$0"));
     assert!(t.iter().all(|c| !c.label.is_empty()));

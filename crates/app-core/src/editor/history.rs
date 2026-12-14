@@ -663,7 +663,10 @@ impl History {
     }
 
     pub fn newer_than(&self, k: usize) -> Vec<Arc<Transaction>> {
-        self.undo.range(k.min(self.undo.len())..).map(|e| e.tx.clone()).collect()
+        self.undo
+            .range(k.min(self.undo.len())..)
+            .map(|e| e.tx.clone())
+            .collect()
     }
 
     fn trim(&mut self) {

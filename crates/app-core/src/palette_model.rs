@@ -3,9 +3,9 @@ use crate::i18n::{Lang, fill, tr, trn};
 use crate::keymap::Keymap;
 use crate::state::AppState;
 use crate::tabs::Tabs;
+use iron_sheets_core::FileKind;
 use iron_sheets_core::fuzzy::{fuzzy_rank, fuzzy_rank_words, joined_words, query_words};
 use iron_sheets_core::glob::ExcludeSet;
-use iron_sheets_core::FileKind;
 use iron_sheets_core::index::{Index, Indexer};
 use iron_sheets_core::tree::TreeModel;
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -1510,10 +1510,7 @@ mod tests {
 
     #[test]
     fn code_files_are_found_when_the_tree_shows_other_files() {
-        let (_d, mut state) = state_with(&[
-            ("src/main.rs", "fn main() {}\n"),
-            ("Notes.md", "x\n"),
-        ]);
+        let (_d, mut state) = state_with(&[("src/main.rs", "fn main() {}\n"), ("Notes.md", "x\n")]);
         let mut m = PaletteModel::default();
         m.begin(PaletteMode::Files);
         query(&mut m, &state, "main");

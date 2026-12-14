@@ -581,8 +581,14 @@ fn tab_width_sets_the_indent() {
 #[test]
 fn block_markdown_pasted_after_text_starts_its_own_line() {
     let t = "abc def\n";
-    assert_eq!(paste_on_line(t, 3..3, "## Head").as_deref(), Some("\n## Head\n"));
-    assert_eq!(paste_on_line(t, 7..7, "## Head").as_deref(), Some("\n## Head"));
+    assert_eq!(
+        paste_on_line(t, 3..3, "## Head").as_deref(),
+        Some("\n## Head\n")
+    );
+    assert_eq!(
+        paste_on_line(t, 7..7, "## Head").as_deref(),
+        Some("\n## Head")
+    );
     assert_eq!(
         paste_on_line(t, 7..7, "| a | b |\n|---|---|\n| 1 | 2 |").as_deref(),
         Some("\n| a | b |\n|---|---|\n| 1 | 2 |")
@@ -598,9 +604,20 @@ fn block_markdown_pasted_after_text_starts_its_own_line() {
         "text after the table goes to the next line"
     );
     assert_eq!(paste_on_line(t, 3..3, "plain words"), None);
-    assert_eq!(paste_on_line(t, 3..3, "#hashtag"), None, "a tag, not a heading");
-    assert_eq!(paste_on_line("  \n", 2..2, "# H"), None, "only blanks before");
-    assert_eq!(paste_on_line(t, 3..3, "```\ncode\n```").as_deref(), Some("\n```\ncode\n```\n"));
+    assert_eq!(
+        paste_on_line(t, 3..3, "#hashtag"),
+        None,
+        "a tag, not a heading"
+    );
+    assert_eq!(
+        paste_on_line("  \n", 2..2, "# H"),
+        None,
+        "only blanks before"
+    );
+    assert_eq!(
+        paste_on_line(t, 3..3, "```\ncode\n```").as_deref(),
+        Some("\n```\ncode\n```\n")
+    );
 }
 
 #[test]
@@ -610,8 +627,14 @@ fn code_and_table_rows_take_pasted_text_as_is() {
     assert!(paste_as_text(t, at("de"), false), "inline code");
     assert!(!paste_as_text(t, at(" b"), false), "after the code span");
     assert!(paste_as_text(t, at("fn x"), false), "fenced code");
-    assert!(!paste_as_text(t, at("| c") + 2, false), "a table row in Live");
-    assert!(paste_as_text(t, at("| c") + 2, true), "a table row in Source");
+    assert!(
+        !paste_as_text(t, at("| c") + 2, false),
+        "a table row in Live"
+    );
+    assert!(
+        paste_as_text(t, at("| c") + 2, true),
+        "a table row in Source"
+    );
     assert!(paste_as_text(t, t.len(), false), "an unclosed fence");
     assert!(!paste_as_text("a\n", 1, false));
 }

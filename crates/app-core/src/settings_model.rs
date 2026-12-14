@@ -847,7 +847,9 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Keep the tab of a deleted note"),
-        crate::tr_noop!("A note deleted while open leaves its tab showing the new-tab page instead of closing it"),
+        crate::tr_noop!(
+            "A note deleted while open leaves its tab showing the new-tab page instead of closing it"
+        ),
         false,
         Kind::Bool(|c| &mut c.keep_tab_on_delete),
     ),
@@ -1966,7 +1968,9 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Hide files hidden by the OS"),
-        crate::tr_noop!("Files and folders with the hidden or system attribute, such as desktop.ini"),
+        crate::tr_noop!(
+            "Files and folders with the hidden or system attribute, such as desktop.ini"
+        ),
         false,
         Kind::Bool(|c| &mut c.hide_os_hidden_files),
     ),
@@ -3441,12 +3445,10 @@ pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
                 || e.title.to_lowercase().contains(&q)
                 || tr(e.title).to_lowercase().contains(&q)
                 || e.id.contains(&q)
-                || keymap.bindings[i]
-                    .iter()
-                    .any(|b| {
-                        format_shortcut(b).to_lowercase().contains(&q)
-                            || shortcut_label(b).to_lowercase().contains(&q)
-                    })
+                || keymap.bindings[i].iter().any(|b| {
+                    format_shortcut(b).to_lowercase().contains(&q)
+                        || shortcut_label(b).to_lowercase().contains(&q)
+                })
         })
         .collect()
 }
@@ -3659,7 +3661,10 @@ mod tests {
             "Repositories in the Git panel",
         ] {
             let k = kind(label);
-            assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, false), "{label}");
+            assert!(
+                reset_item(k, (&mut cfg, &mut def), &mut ws, false),
+                "{label}"
+            );
             assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, true));
             assert!(!reset_item(k, (&mut cfg, &mut def), &mut ws, false));
         }
@@ -3784,7 +3789,10 @@ mod tests {
         s.editing.as_mut().expect("editing").fresh = false;
         let tx = s.start_browse("    Only these folders");
         tx.send(Pick::Cancelled).expect("send");
-        assert_eq!(poll_browse(&mut s, &mut cfg, &mut Workspace::default()), Ok(false));
+        assert_eq!(
+            poll_browse(&mut s, &mut cfg, &mut Workspace::default()),
+            Ok(false)
+        );
         assert!(s.editing.as_ref().is_some_and(|e| e.fresh));
     }
 

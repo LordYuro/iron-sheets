@@ -410,7 +410,16 @@ mod tests {
             Outcome::Missing,
             "another note's sidecar is never used"
         );
-        write(&HistJob { saved: Snapshot::default(), ..job }, &note, "", None).expect("remove");
+        write(
+            &HistJob {
+                saved: Snapshot::default(),
+                ..job
+            },
+            &note,
+            "",
+            None,
+        )
+        .expect("remove");
         assert!(!sidecar(&dir, &note).exists());
     }
 
@@ -428,14 +437,20 @@ mod tests {
         let to = d.path().join("m.md");
         let old = j.gate.epoch();
         j.gate.bump();
-        assert_eq!(j.gate.run_if(old, || move_sidecar(d.path(), &note, &to)), None);
+        assert_eq!(
+            j.gate.run_if(old, || move_sidecar(d.path(), &note, &to)),
+            None
+        );
         assert!(j.file.exists() && !sidecar(d.path(), &to).exists());
         assert_eq!(j.gate.clear(d.path()), 1);
     }
 
     fn job_saved_at(file: &Path) -> u64 {
         let bytes = std::fs::read(file).expect("read");
-        postcard::from_bytes::<File>(&bytes).expect("decode").header.saved_at_ms
+        postcard::from_bytes::<File>(&bytes)
+            .expect("decode")
+            .header
+            .saved_at_ms
     }
 
     #[test]
@@ -446,7 +461,10 @@ mod tests {
         write(&ja, &a, "x", None).expect("sidecar");
         move_sidecar(d.path(), &a, &b);
         assert!(!ja.file.exists());
-        assert_eq!(load(&sidecar(d.path(), &b), &b, "x"), Outcome::Fresh(saved()));
+        assert_eq!(
+            load(&sidecar(d.path(), &b), &b, "x"),
+            Outcome::Fresh(saved())
+        );
         write(&ja, &a, "old", None).expect("an older sidecar for a");
         std::thread::sleep(Duration::from_millis(3));
         write(&job(sidecar(d.path(), &b)), &b, "new", None).expect("saved after the move");
@@ -466,7 +484,11 @@ mod tests {
         let mut doc = Doc::scratch(&"word ".repeat(20_000));
         for i in 0..1000usize {
             let at = (i * 97) % 90_000;
-            let insert = if i % 50 == 0 { "pasted ".repeat(500) } else { format!("e{i}") };
+            let insert = if i % 50 == 0 {
+                "pasted ".repeat(500)
+            } else {
+                format!("e{i}")
+            };
             doc.apply(Transaction::one(at..at + 3, insert, Origin::Command))
                 .expect("valid");
         }
@@ -510,7 +532,8 @@ mod tests {
             let p = d.path().join(format!("{name}.hist"));
             std::fs::write(&p, vec![0u8; len]).expect("write");
             let f = std::fs::File::options().write(true).open(&p).expect("open");
-            f.set_modified(now - Duration::from_secs(age * 24 * 3600)).expect("mtime");
+            f.set_modified(now - Duration::from_secs(age * 24 * 3600))
+                .expect("mtime");
         }
         std::fs::write(d.path().join("journal"), "keep").expect("write");
         prune(d.path(), 25, MAX_AGE);

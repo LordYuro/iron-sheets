@@ -173,7 +173,9 @@ fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats) {
     let old = std::mem::take(out);
     for sec in old {
         let (a, b) = (sec.byte_range.start.0, sec.byte_range.end.0);
-        let Some(seg) = text.get(a..b).filter(|_| sec.format.expand_bg == MATH_MARK && a < b)
+        let Some(seg) = text
+            .get(a..b)
+            .filter(|_| sec.format.expand_bg == MATH_MARK && a < b)
         else {
             out.push(sec);
             continue;
@@ -204,7 +206,9 @@ fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats) {
 pub(super) fn math_fence(info: &str, body: &str) -> Option<CodeHl> {
     use iron_sheets_app_core::services::CodeRun;
     use iron_sheets_core::config::MathSyntax;
-    let syntax = MATH_SYNTAX.with(|c| c.get()).filter(|_| info.eq_ignore_ascii_case("math"))?;
+    let syntax = MATH_SYNTAX
+        .with(|c| c.get())
+        .filter(|_| info.eq_ignore_ascii_case("math"))?;
     let latex = match syntax {
         MathSyntax::Auto => iron_sheets_md::looks_like_latex(body),
         s => s == MathSyntax::Latex,
@@ -2163,21 +2167,37 @@ mod tests {
         assert_eq!(colour_at(&job, text, "\\frac"), st.link, "LaTeX command");
         assert_eq!(colour_at(&job, text, "{k}"), st.marker, "LaTeX group");
         let fence = "```math\n\\frac{a}{2}\n```\n";
-        let spans = super::super::codehl::spans(fence, &{
-            let mut v = Vec::new();
-            iron_sheets_md::highlight(fence, &mut v);
-            v.iter().map(|s| (s.range.len() as u32, s.tok)).collect::<Vec<_>>()
-        }, |_, _| CodeHl::Plain);
+        let spans = super::super::codehl::spans(
+            fence,
+            &{
+                let mut v = Vec::new();
+                iron_sheets_md::highlight(fence, &mut v);
+                v.iter()
+                    .map(|s| (s.range.len() as u32, s.tok))
+                    .collect::<Vec<_>>()
+            },
+            |_, _| CodeHl::Plain,
+        );
         assert!(
-            spans.iter().any(|&(a, b, c)| &fence[a..b] == "\\frac" && c == Some(CodeClass::Func)),
+            spans
+                .iter()
+                .any(|&(a, b, c)| &fence[a..b] == "\\frac" && c == Some(CodeClass::Func)),
             "a math fence is highlighted as math: {spans:?}"
         );
         set_math_syntax(Some(MathSyntax::Typst));
         let job = layout(text, FileKind::Markdown, &st, 500.0);
-        assert_ne!(colour_at(&job, text, "\\frac"), st.link, "forced Typst: no LaTeX command");
+        assert_ne!(
+            colour_at(&job, text, "\\frac"),
+            st.link,
+            "forced Typst: no LaTeX command"
+        );
         set_math_syntax(None);
         let job = layout(text, FileKind::Markdown, &st, 500.0);
-        assert_eq!(colour_at(&job, text, "frac"), st.math, "math off: one colour");
+        assert_eq!(
+            colour_at(&job, text, "frac"),
+            st.math,
+            "math off: one colour"
+        );
     }
 
     #[cfg(feature = "typst")]
@@ -2192,10 +2212,18 @@ mod tests {
         let before = misses();
         text.insert_str(text.find("d$").expect("d"), "e + ");
         layout(&text, FileKind::Markdown, &st, 500.0);
-        assert_eq!(misses() - before, 1, "only the edited formula is tokenized again");
+        assert_eq!(
+            misses() - before,
+            1,
+            "only the edited formula is tokenized again"
+        );
         text.insert(0, 'w');
         layout(&text, FileKind::Markdown, &st, 500.0);
-        assert_eq!(misses() - before, 1, "typing outside formulas tokenizes nothing");
+        assert_eq!(
+            misses() - before,
+            1,
+            "typing outside formulas tokenizes nothing"
+        );
         set_math_syntax(None);
     }
 

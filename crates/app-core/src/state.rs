@@ -934,7 +934,9 @@ fn is_blank_untitled_parts(tabs: &Tabs, docs: &DocStore, path: &Path) -> bool {
 }
 
 fn stored_parts(tabs: &Tabs, docs: &DocStore, t: &crate::tabs::Tab) -> bool {
-    t.web.is_some() || t.pane.is_some() || (!t.is_empty() && !is_blank_untitled_parts(tabs, docs, &t.path))
+    t.web.is_some()
+        || t.pane.is_some()
+        || (!t.is_empty() && !is_blank_untitled_parts(tabs, docs, &t.path))
 }
 
 fn session_parts(
@@ -1831,13 +1833,19 @@ mod tests {
         st.tabs.tabs[i].pane = Some("chess/other".into());
         assert_ne!(st.compute_session_sig(), sig);
         st.tabs.tabs[i].pane = Some("chess/board".into());
-        st.tabs.open(&root.join("a.md"), false, false, ViewMode::Source);
+        st.tabs
+            .open(&root.join("a.md"), false, false, ViewMode::Source);
         assert_eq!(st.tabs.tabs[i].pane.as_deref(), Some("chess/board"));
         assert!(st.tabs.tabs[i].is_empty());
         st.flush_session();
         drop(st);
         let st = AppState::new(Arc::new(crate::test_support::NoopWaker), opts(), ());
-        let panes: Vec<_> = st.tabs.tabs.iter().filter_map(|t| t.pane.as_deref()).collect();
+        let panes: Vec<_> = st
+            .tabs
+            .tabs
+            .iter()
+            .filter_map(|t| t.pane.as_deref())
+            .collect();
         assert_eq!(panes, ["chess/board"]);
     }
 

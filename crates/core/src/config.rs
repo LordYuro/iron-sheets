@@ -1175,9 +1175,17 @@ mod tests {
             r#"{"theme": "Dark", "theme_file": "later"}"#,
         )
         .unwrap();
-        assert_eq!(AppConfig::load(&dirs).themes_rev, 0, "a broken file retries");
+        assert_eq!(
+            AppConfig::load(&dirs).themes_rev,
+            0,
+            "a broken file retries"
+        );
         std::fs::write(themes.join("later.toml"), "base = \"light\"").unwrap();
-        assert_eq!(AppConfig::load(&dirs).theme, ThemePref::Light, "and migrates once it loads");
+        assert_eq!(
+            AppConfig::load(&dirs).theme,
+            ThemePref::Light,
+            "and migrates once it loads"
+        );
         for (id, want) in [("paper", ThemePref::Light), ("duo", ThemePref::Dark)] {
             std::fs::write(
                 AppConfig::file(&dirs),
@@ -1795,7 +1803,10 @@ mod tests {
         assert!(d.completion_on_type && d.completion_arrow_keys && d.math_autocomplete);
         let (old, note) = AppConfig::from_json(br#"{"ui_zoom": 1.25}"#, "t");
         assert!(note.is_none() && old.completion_on_type && old.completion_arrow_keys);
-        assert!(old.math_autocomplete, "old configs get math autocomplete on");
+        assert!(
+            old.math_autocomplete,
+            "old configs get math autocomplete on"
+        );
         let c = AppConfig {
             completion_on_type: false,
             completion_arrow_keys: false,

@@ -1567,7 +1567,15 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         MathErr { line, full }
                     });
                     let eh = err.as_ref().map_or(0.0, |e| e.line.size().y + 4.0);
-                    (Body::Math { bm, w: mw, h: mh, err }, mh + 8.0 + eh)
+                    (
+                        Body::Math {
+                            bm,
+                            w: mw,
+                            h: mh,
+                            err,
+                        },
+                        mh + 8.0 + eh,
+                    )
                 }
                 MathResult::Error(e) => {
                     let o = TextOpts {

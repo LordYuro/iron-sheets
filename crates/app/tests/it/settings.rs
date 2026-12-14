@@ -151,7 +151,11 @@ fn recording_waits_until_every_key_is_released() {
     key(&mut h, true, Modifiers::COMMAND);
     {
         let st = &h.state_mut().app().state;
-        assert_eq!(st.settings.recording, Some(entry), "held keys do not commit");
+        assert_eq!(
+            st.settings.recording,
+            Some(entry),
+            "held keys do not commit"
+        );
         assert!(!st.keymap.bindings[entry].contains(&ctrl_k));
     }
     assert!(h.get_all_by_label_contains("Ctrl+K…").next().is_some());
@@ -609,7 +613,11 @@ fn typst_settings_are_on_the_typst_page_and_link_to_their_home() {
     settle(&mut h);
     h.state_mut().app().state.settings.section = Section::Typst;
     settle(&mut h);
-    assert!(h.query_all_by_label_contains("Typst in Markdown notes").count() >= 1);
+    assert!(
+        h.query_all_by_label_contains("Typst in Markdown notes")
+            .count()
+            >= 1
+    );
     h.get_by_label_contains("Render math in Markdown");
     shot(&mut h, "settings_typst_mirrors");
     h.query_all_by_label_contains("Also in Preview › Math")
