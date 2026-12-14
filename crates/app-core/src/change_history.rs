@@ -102,7 +102,7 @@ pub struct Journal {
 pub fn crc32(bytes: &[u8]) -> u32 {
     let mut c = !0u32;
     for &b in bytes {
-        c ^= b as u32;
+        c ^= u32::from(b);
         for _ in 0..8 {
             c = if c & 1 == 1 {
                 (c >> 1) ^ 0xEDB8_8320
@@ -432,7 +432,7 @@ pub enum Row {
 }
 
 pub fn row_count(redo: usize, undo: usize, dropped: bool) -> usize {
-    redo + 1 + undo + dropped as usize
+    redo + 1 + undo + usize::from(dropped)
 }
 
 pub fn row_at(i: usize, redo: usize, undo: usize, dropped: Option<u64>) -> Option<Row> {
@@ -512,7 +512,7 @@ pub fn ago(now_ms: u64, at_ms: u64) -> String {
     )
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepDiff {
     pub line: usize,
     pub removed: Vec<String>,
@@ -592,7 +592,10 @@ pub(crate) fn selective_undo(
             .error(tr("The note changed meanwhile: pick the step again"));
         return;
     }
-    let Some(steps) = doc.history().map(|h| h.undo_steps()) else {
+    let Some(steps) = doc
+        .history()
+        .map(super::editor::history::History::undo_steps)
+    else {
         state.status.error(tr("This step can no longer be undone"));
         return;
     };
@@ -704,7 +707,7 @@ pub(crate) fn redo_steps(state: &mut CoreMut<'_>, path: &Path, version: u64, cou
         match doc.redo() {
             Some(a) => {
                 at =
-                    a.tx.and_then(|t| t.edits.first().map(|e| e.range.start + e.insert.len()))
+                    a.tx.and_then(|t| t.edits.first().map(|e| e.range.start + e.insert.len()));
             }
             None => break,
         }

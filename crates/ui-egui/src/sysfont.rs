@@ -259,7 +259,7 @@ mod tests {
         let has = |c: char| {
             let mut has = false;
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                ui.fonts_mut(|f| has = f.has_glyph(&font_id, c))
+                ui.fonts_mut(|f| has = f.has_glyph(&font_id, c));
             });
             out.textures_delta.clear();
             has
@@ -318,7 +318,7 @@ mod tests {
             let ms = t.elapsed().as_secs_f32() * 1e3;
             let mut has = false;
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                ui.fonts_mut(|f| has = f.has_glyph(&font_id, c))
+                ui.fonts_mut(|f| has = f.has_glyph(&font_id, c));
             });
             out.textures_delta.clear();
             eprintln!("{c:?} after ready: {ms:.1} ms, glyph: {has}");

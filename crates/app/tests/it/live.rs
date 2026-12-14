@@ -41,8 +41,7 @@ fn live_preview_conceals_outside_the_caret_line_and_swaps_with_the_caret() {
         .tabs
         .active_tab()
         .and_then(|t| t.cursor.clone())
-        .map(|c| c.start)
-        .unwrap_or(0);
+        .map_or(0, |c| c.start);
     assert!(
         (l3..NOTE[l3..].find('\n').map_or(NOTE.len(), |e| l3 + e)).contains(&head),
         "the caret is in the bold line: {head}"

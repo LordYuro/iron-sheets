@@ -166,8 +166,7 @@ pub(crate) fn pdf_bytes(
 fn first_error(errors: &[SourceDiagnostic]) -> String {
     errors
         .first()
-        .map(|e| e.message.to_string())
-        .unwrap_or_else(|| "export failed".to_string())
+        .map_or_else(|| "export failed".to_string(), |e| e.message.to_string())
 }
 
 fn write(out: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
@@ -518,7 +517,7 @@ impl Markdown<'_> {
     fn inline_element(&mut self, e: &HtmlElement) -> Result<String, String> {
         let wrap = |this: &mut Self, mark: &str| -> Result<String, String> {
             let inner = this.inline(&e.children)?;
-            Ok(format!("{mark}{}{mark}", inner))
+            Ok(format!("{mark}{inner}{mark}"))
         };
         if has_role(e, "doc-noteref") {
             let mut label = String::new();

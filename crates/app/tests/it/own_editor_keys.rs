@@ -578,7 +578,7 @@ fn select_all_occurrences_and_undo_last_cursor() {
             .sel
             .ranges()
             .iter()
-            .map(|s| s.range())
+            .map(iron_sheets_app_core::editor::selection::Sel::range)
             .collect::<Vec<_>>()
     };
     select(&mut h, 1..1);

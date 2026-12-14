@@ -844,7 +844,7 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
                 let rect = h.get_by_role(egui::accesskit::Role::Grid).rect();
                 let cell = rect.width() / 8.0;
                 let b = sq.as_bytes();
-                let (c, r) = ((b[0] - b'a') as f32, (b'8' - b[1]) as f32);
+                let (c, r) = (f32::from(b[0] - b'a'), f32::from(b'8' - b[1]));
                 let seq = pane_seq(st(h), "sample-chess");
                 click_at(h, rect.min + vec2((c + 0.5) * cell, (r + 0.5) * cell));
                 wait(h, "the board answered", |s| {
@@ -856,7 +856,10 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
     };
     play(&mut h, &[("e2", "e4")], "1. e4 *");
     assert!(
-        st(&mut h).docs.get(&note).is_some_and(|d| d.is_dirty()),
+        st(&mut h)
+            .docs
+            .get(&note)
+            .is_some_and(iron_sheets::docs::Doc::is_dirty),
         "the move is an unsaved edit"
     );
     play(&mut h, &[("e7", "e5"), ("g1", "f3")], "1. e4 e5 2. Nf3 *");

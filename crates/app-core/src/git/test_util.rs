@@ -28,7 +28,7 @@ pub(super) fn isolated_git(dir: &Path) -> Option<String> {
     for _ in 0..100 {
         match Command::new(&wrapper).arg("--version").output() {
             Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(Duration::from_millis(10))
+                std::thread::sleep(Duration::from_millis(10));
             }
             _ => break,
         }

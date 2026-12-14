@@ -221,10 +221,10 @@ impl Mods {
     pub fn bits(self) -> u8 {
         let mac = cfg!(target_os = "macos");
         let cmd = self.command || (!mac && self.ctrl);
-        (self.alt as u8 * ALT)
-            | (self.shift as u8 * SHIFT)
-            | (cmd as u8 * CMD)
-            | ((mac && self.ctrl) as u8 * CTRL)
+        (u8::from(self.alt) * ALT)
+            | (u8::from(self.shift) * SHIFT)
+            | (u8::from(cmd) * CMD)
+            | (u8::from(mac && self.ctrl) * CTRL)
     }
 
     pub fn from_bits(b: u8) -> Mods {
@@ -300,7 +300,7 @@ pub fn parse_shortcut(s: &str) -> Result<Shortcut, String> {
                 .next()
                 .map(|f| {
                     f.to_uppercase()
-                        .chain(c.flat_map(|x| x.to_lowercase()))
+                        .chain(c.flat_map(char::to_lowercase))
                         .collect()
                 })
                 .unwrap_or_default();

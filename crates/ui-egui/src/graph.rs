@@ -150,6 +150,7 @@ fn opts(state: &AppState, filter: &str) -> Opts {
 
 fn toolbar(ui: &mut egui::Ui, state: &mut AppState, g: &mut GraphUi) {
     let mut changed = false;
+    let take_focus = std::mem::take(&mut state.focus_sidebar);
     ui.horizontal_wrapped(|ui| {
         let c = &mut state.config;
         for (local, label) in [(false, tr("Global")), (true, tr("Local"))] {
@@ -161,19 +162,21 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, g: &mut GraphUi) {
             }
         }
         if c.graph_local {
-            ui.label(tr("Depth"));
+            let name = ui.label(tr("Depth"));
             changed |= ui
                 .add(egui::DragValue::new(&mut c.graph_depth).range(1..=3))
+                .labelled_by(name.id)
                 .changed();
         }
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut g.filter)
-                    .hint_text(tr("Filter: name, tag:x, path:x"))
-                    .desired_width(160.0),
-            )
-            .changed()
-        {
+        let filter = ui.add(
+            egui::TextEdit::singleline(&mut g.filter)
+                .hint_text(tr("Filter: name, tag:x, path:x"))
+                .desired_width(160.0),
+        );
+        if take_focus {
+            filter.request_focus();
+        }
+        if filter.changed() {
             g.filter_at = Some(Instant::now());
         }
         for (v, label) in [
@@ -224,7 +227,8 @@ fn request(ui: &egui::Ui, state: &mut AppState, g: &mut GraphUi, want: &Opts) {
             Some((sg, at)) if sg == generation => {
                 let ready = at.elapsed() >= DEBOUNCE;
                 if !ready {
-                    ui.ctx().request_repaint_after(DEBOUNCE - at.elapsed());
+                    ui.ctx()
+                        .request_repaint_after(DEBOUNCE.saturating_sub(at.elapsed()));
                 }
                 ready
             }
@@ -252,7 +256,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         if t.elapsed() >= TYPING {
             (g.applied, g.filter_at) = (g.filter.clone(), None);
         } else {
-            ui.ctx().request_repaint_after(TYPING - t.elapsed());
+            ui.ctx()
+                .request_repaint_after(TYPING.saturating_sub(t.elapsed()));
         }
     }
     let want = opts(state, &g.applied);

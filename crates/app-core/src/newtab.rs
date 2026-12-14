@@ -92,7 +92,7 @@ pub fn load(file: &str) -> (Vec<Quote>, Option<String>) {
                 err = Some(fill(
                     tr("Quotes file {file}: {error}"),
                     &[("file", file), ("error", &e.to_string())],
-                ))
+                ));
             }
         }
         if list.is_empty() && err.is_none() {

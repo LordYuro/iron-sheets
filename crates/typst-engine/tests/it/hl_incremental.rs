@@ -157,8 +157,7 @@ fn typing_touches_few_children() {
     let at = text
         .match_indices("lorem ipsum dolor sit amet ")
         .nth(30)
-        .map(|(k, m)| k + m.len())
-        .unwrap_or(0);
+        .map_or(0, |(k, m)| k + m.len());
     for k in 0..50 {
         text.insert(at + k, 'x');
         check(&mut inc, &text, "typing");

@@ -31,7 +31,7 @@ fn measure<F: FnMut()>(mut f: F) -> f64 {
         f();
         iters += 1;
     }
-    t.elapsed().as_secs_f64() / iters as f64
+    t.elapsed().as_secs_f64() / f64::from(iters)
 }
 
 fn main() {

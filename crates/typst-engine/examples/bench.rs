@@ -84,8 +84,7 @@ fn median(v: &mut [f64]) -> f64 {
 
 fn out_dir() -> PathBuf {
     let dir = std::env::var_os("BENCH_OUT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target/agents/typst/out"));
+        .map_or_else(|| PathBuf::from("target/agents/typst/out"), PathBuf::from);
     std::fs::create_dir_all(&dir).ok();
     dir
 }
@@ -218,7 +217,7 @@ fn latex_bench() {
         let t = Instant::now();
         let mut n = 0usize;
         for f in &formulas {
-            n += latex_to_typst(f).map(|s| s.len()).unwrap_or(0);
+            n += latex_to_typst(f).map_or(0, |s| s.len());
         }
         let _ = (round, n);
         per.push(t.elapsed().as_secs_f64() * 1e6 / formulas.len() as f64);
@@ -400,8 +399,11 @@ fn main() {
         );
     }
     for (threads, batch) in [(3usize, 10usize), (3, 25), (4, 10), (4, 25)] {
-        let chunks: Arc<Vec<Vec<(MathJob, u64)>>> =
-            Arc::new(jobs.chunks(batch).map(|c| c.to_vec()).collect());
+        let chunks: Arc<Vec<Vec<(MathJob, u64)>>> = Arc::new(
+            jobs.chunks(batch)
+                .map(<[(iron_sheets_typst::internals::MathJob, u64)]>::to_vec)
+                .collect(),
+        );
         let next = Arc::new(AtomicU64::new(0));
         let t = Instant::now();
         let hs: Vec<_> = (0..threads)
@@ -535,7 +537,7 @@ fn main() {
         })
         .unwrap();
         walls.push(ms(t.elapsed()));
-        v.push(snap.compile_ms as f64);
+        v.push(f64::from(snap.compile_ms));
     }
     println!(
         "one-character edit recompile: compile median {:.0} ms (min {:.0}, max {:.0}); wall median {:.0} ms",
@@ -611,7 +613,7 @@ fn main() {
     for _ in 0..n {
         highlight(&big, &mut toks);
     }
-    let per = ms(t.elapsed()) / n as f64;
+    let per = ms(t.elapsed()) / f64::from(n);
     let kinds: std::collections::BTreeSet<String> =
         toks.iter().map(|(_, k)| format!("{k:?}")).collect();
     println!(

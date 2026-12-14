@@ -186,7 +186,7 @@ fn every_table_symbol_compiles() {
             .keys()
             .filter(|n| n.chars().all(|c| c.is_ascii_alphabetic()))
             .filter(|n| iron_sheets_typst::latex_to_typst(&format!("\\{n}")).is_ok())
-            .map(|n| n.to_string()),
+            .map(std::string::ToString::to_string),
     );
     names.sort();
     names.dedup();

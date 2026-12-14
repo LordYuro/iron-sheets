@@ -406,14 +406,14 @@ impl SymbolsPanel {
                         escape: true,
                         ..Default::default()
                     },
-                )
+                );
             });
         }
         let n = self.candidates.len();
         let (step, enter, esc, undo, redo) = ui.input_mut(|i| {
             let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
-            let step = (k(egui::Key::ArrowRight) | k(egui::Key::ArrowDown)) as isize
-                - (k(egui::Key::ArrowLeft) | k(egui::Key::ArrowUp)) as isize;
+            let step = isize::from(k(egui::Key::ArrowRight) | k(egui::Key::ArrowDown))
+                - isize::from(k(egui::Key::ArrowLeft) | k(egui::Key::ArrowUp));
             let (enter, esc) = (k(egui::Key::Enter), k(egui::Key::Escape));
             let redo = i.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,

@@ -777,7 +777,7 @@ mod tests {
                 }
                 _ => {
                     let mut v = seeds[(next() % 4) as usize].to_vec();
-                    for _ in 0..1 + next() % 4 {
+                    for _ in 0..=(next() % 4) {
                         let at = next() as usize % v.len();
                         v[at] = alphabet[next() as usize % alphabet.len()];
                     }

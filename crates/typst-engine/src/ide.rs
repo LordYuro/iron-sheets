@@ -29,7 +29,7 @@ pub struct IdeRequest {
     pub ask: IdeAsk,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdeItem {
     pub label: String,
     pub insert: String,
@@ -39,7 +39,7 @@ pub struct IdeItem {
     pub glyph: Option<char>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IdeAnswer {
     Complete { from: usize, items: Vec<IdeItem> },
     Tooltip { text: String, code: bool },

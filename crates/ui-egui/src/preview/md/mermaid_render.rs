@@ -103,7 +103,11 @@ fn collect_labels(g: &resvg::usvg::Group, nodes: &[NodeBox], out: &mut Vec<Label
         match n {
             resvg::usvg::Node::Group(g) => collect_labels(g, nodes, out),
             resvg::usvg::Node::Text(t) if out.len() < MAX_LABELS => {
-                let lines: Vec<&str> = t.chunks().iter().map(|c| c.text()).collect();
+                let lines: Vec<&str> = t
+                    .chunks()
+                    .iter()
+                    .map(resvg::usvg::TextChunk::text)
+                    .collect();
                 let text = lines.join("\n");
                 let size = t
                     .chunks()
@@ -167,7 +171,7 @@ fn content_bounds(tree: &resvg::usvg::Tree) -> Option<resvg::usvg::Rect> {
         .root()
         .children()
         .iter()
-        .map(|n| n.abs_stroke_bounding_box())
+        .map(resvg::usvg::Node::abs_stroke_bounding_box)
         .filter(|b| !fills_canvas(*b));
     let first = it.next()?;
     Some(it.fold(first, |a, b| {

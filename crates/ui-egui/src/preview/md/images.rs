@@ -86,7 +86,7 @@ pub struct Mer {
     pub pending: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImgInfo {
     Unknown,
     Known([u32; 2]),
@@ -227,11 +227,7 @@ impl ImageCache {
             let dims = match (dims_pts, &text, self.entries.get(&p)) {
                 (Some(d), _, _) => d,
                 (_, Some(t), _) => [t.size[0].ceil() as u32, t.size[1].ceil() as u32],
-                (
-                    _,
-                    _,
-                    Some(Entry::Loading { dims: Some(d) }) | Some(Entry::Ready { dims: d, .. }),
-                ) => *d,
+                (_, _, Some(Entry::Loading { dims: Some(d) } | Entry::Ready { dims: d, .. })) => *d,
                 _ => [img.size[0] as u32, img.size[1] as u32],
             };
             if let Some(Entry::Ready { bytes, .. }) = self.entries.get(&p) {
@@ -312,8 +308,8 @@ impl ImageCache {
 
     pub fn info(&mut self, path: &Path) -> ImgInfo {
         match self.entries.get(path) {
-            Some(Entry::Sized(d)) | Some(Entry::Loading { dims: Some(d) }) => ImgInfo::Known(*d),
-            Some(Entry::Probing) | Some(Entry::Loading { dims: None }) => ImgInfo::Unknown,
+            Some(Entry::Sized(d) | Entry::Loading { dims: Some(d) }) => ImgInfo::Known(*d),
+            Some(Entry::Probing | Entry::Loading { dims: None }) => ImgInfo::Unknown,
             Some(Entry::Ready { dims, .. }) => ImgInfo::Known(*dims),
             Some(Entry::Failed(e)) => ImgInfo::Failed(e.clone()),
             None if is_network(path) => {
@@ -569,9 +565,11 @@ impl ImageCache {
 
     pub fn dims(&self, path: &Path) -> Option<[u32; 2]> {
         match self.entries.get(path) {
-            Some(Entry::Ready { dims, .. })
-            | Some(Entry::Sized(dims))
-            | Some(Entry::Loading { dims: Some(dims) }) => Some(*dims),
+            Some(
+                Entry::Ready { dims, .. }
+                | Entry::Sized(dims)
+                | Entry::Loading { dims: Some(dims) },
+            ) => Some(*dims),
             _ => None,
         }
     }

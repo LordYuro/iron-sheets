@@ -194,7 +194,7 @@ fn spawn<U>(st: &mut AppState<U>, job: impl FnOnce(&dyn Fn(Msg)) + Send + 'stati
             job(&|m| {
                 let _ = tx.send(m);
                 waker.wake();
-            })
+            });
         });
     if let Err(e) = r {
         st.update.phase = Phase::Failed(e.to_string());
@@ -216,7 +216,7 @@ fn check<U>(st: &mut AppState<U>, manual: bool) {
     let fetch = u.fetch.clone().unwrap_or_else(http);
     let exe = u.exe.clone().or_else(|| std::env::current_exe().ok());
     spawn(st, move |send| {
-        send(Msg::Checked(latest(&*fetch, exe.as_deref())))
+        send(Msg::Checked(latest(&*fetch, exe.as_deref())));
     });
 }
 

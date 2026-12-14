@@ -119,7 +119,7 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
     let put_rect = |b: &mut Vec<u8>, r: Rect| {
         [r.min.x, r.min.y, r.max.x, r.max.y]
             .into_iter()
-            .for_each(|v| put_f32(b, v))
+            .for_each(|v| put_f32(b, v));
     };
     b.extend_from_slice(&r.dims[0].to_le_bytes());
     b.extend_from_slice(&r.dims[1].to_le_bytes());
@@ -167,7 +167,12 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
         }
     }
     let [w, h] = r.image.resolution();
-    let rgba: Vec<u8> = r.image.pixels().iter().flat_map(|c| c.to_array()).collect();
+    let rgba: Vec<u8> = r
+        .image
+        .pixels()
+        .iter()
+        .flat_map(egui::Color32::to_array)
+        .collect();
     let enc = image::codecs::png::PngEncoder::new_with_quality(
         &mut b,
         image::codecs::png::CompressionType::Fast,

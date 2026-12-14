@@ -221,7 +221,7 @@ impl SearchModel {
             if el >= DEBOUNCE {
                 self.start_parts(waker, indexer, docs);
             } else {
-                return Some(DEBOUNCE - el);
+                return Some(DEBOUNCE.saturating_sub(el));
             }
         } else if self.pending_after_scan {
             let w = waker.clone();

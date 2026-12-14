@@ -195,7 +195,7 @@ mod tests {
         let long = "a\n".repeat(CHUNK_LINES * 2 + 1);
         assert_eq!(chunk_starts(&long), [0, CHUNK_LINES * 2, CHUNK_LINES * 4]);
         assert_eq!(chunk_starts(""), [0]);
-        let edited = t.replace("x", "x + 1");
+        let edited = t.replace('x', "x + 1");
         let e = chunk_starts(&edited);
         assert_eq!(
             &edited[e[2]..],

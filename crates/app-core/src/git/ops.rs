@@ -799,7 +799,7 @@ mod tests {
         );
         assert!(dir.join(".git/HEAD").exists());
         assert_eq!(
-            std::fs::read_dir(dir.join(".git/hooks")).map_or(0, |d| d.count()),
+            std::fs::read_dir(dir.join(".git/hooks")).map_or(0, std::iter::Iterator::count),
             0,
             "the empty template copies no hook"
         );

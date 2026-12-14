@@ -634,7 +634,7 @@ pub fn preview_colors(dark: bool, size: f32) -> PreviewColors {
 }
 
 fn lin(c: u8) -> f64 {
-    let c = c as f64 / 255.0;
+    let c = f64::from(c) / 255.0;
     if c <= 0.03928 {
         c / 12.92
     } else {
@@ -647,8 +647,8 @@ fn luminance(c: Rgba) -> f64 {
 }
 
 fn over(fg: Rgba, bg: Rgba) -> Rgba {
-    let a = fg.a() as f32 / 255.0;
-    let m = |f: u8, b: u8| (f as f32 * a + b as f32 * (1.0 - a)).round() as u8;
+    let a = f32::from(fg.a()) / 255.0;
+    let m = |f: u8, b: u8| (f32::from(f) * a + f32::from(b) * (1.0 - a)).round() as u8;
     Rgba::rgb(m(fg.r(), bg.r()), m(fg.g(), bg.g()), m(fg.b(), bg.b()))
 }
 

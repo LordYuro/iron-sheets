@@ -73,7 +73,7 @@ fn tokenizing_a_formula_is_fast() {
                 for _ in 0..n {
                     math_tokens(std::hint::black_box(src), latex, &mut out);
                 }
-                t.elapsed().as_secs_f64() * 1e6 / n as f64
+                t.elapsed().as_secs_f64() * 1e6 / f64::from(n)
             })
             .fold(f64::MAX, f64::min);
         eprintln!(

@@ -247,7 +247,7 @@ impl TypstIde {
                 IdeAnswer::Definition(t)
                     if reply.version == version && state.tabs.active == Some(ti) =>
                 {
-                    go_to(ui.ctx(), state, ti, t)
+                    go_to(ui.ctx(), state, ti, t);
                 }
                 IdeAnswer::Builtin(name) if reply.version == version => state.status.info(fill(
                     tr("{name} is part of Typst's standard library"),
@@ -366,7 +366,8 @@ impl TypstIde {
                     self.waiting = true;
                 }
             } else {
-                ui.ctx().request_repaint_after(DEBOUNCE - since);
+                ui.ctx()
+                    .request_repaint_after(DEBOUNCE.saturating_sub(since));
             }
         }
 
@@ -395,7 +396,7 @@ impl TypstIde {
                         tab: true,
                         escape: true,
                     },
-                )
+                );
             });
         }
         let caret_rect = out.cursor_rect?;

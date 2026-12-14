@@ -310,8 +310,8 @@ fn anchors_are_sorted_and_monotonic() {
     assert!(snap.pages.len() >= 3, "pages {}", snap.pages.len());
     assert!(snap.anchors.len() > 30);
     for w in snap.anchors.windows(2) {
-        assert!(w[0].line < w[1].line, "{:?}", w);
-        assert!((w[0].page, w[0].y_pt) <= (w[1].page, w[1].y_pt), "{:?}", w);
+        assert!(w[0].line < w[1].line, "{w:?}");
+        assert!((w[0].page, w[0].y_pt) <= (w[1].page, w[1].y_pt), "{w:?}");
     }
     let last = snap.anchors.last().unwrap();
     assert!(last.page as usize == snap.pages.len() - 1);

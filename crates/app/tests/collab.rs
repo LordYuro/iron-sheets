@@ -366,7 +366,9 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
 
 fn find_color(h: &mut H, c: [u8; 3]) -> Option<egui::Pos2> {
     let img = {
-        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.render().expect("render")
     };
     let ppp = h.ctx.pixels_per_point();
@@ -484,7 +486,9 @@ fn a_shared_folder_arrives_with_its_paths_and_remote_carets_wear_their_owners_co
 
 fn has_color_in(h: &mut H, c: [u8; 3], area: egui::Rect) -> bool {
     let img = {
-        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.render().expect("render")
     };
     let ppp = h.ctx.pixels_per_point();
@@ -841,7 +845,7 @@ fn chat_in_the_panel_with_enter_shift_enter_and_an_unread_badge() {
             .collab
             .chat_input
             .get(&sid)
-            .is_none_or(|t| t.is_empty()),
+            .is_none_or(std::string::String::is_empty),
         "the field is emptied"
     );
     until(&mut h, &mut g, "the message at the host", |h, _| {
@@ -1004,7 +1008,7 @@ fn open_pdf_selected(h: &mut H, path: &std::path::Path) {
     loop {
         h.step();
         let s = st(h);
-        let id = s.tabs.active_tab().map(|t| t.id).unwrap_or(0);
+        let id = s.tabs.active_tab().map_or(0, |t| t.id);
         if s.ui
             .pdf_preview
             .tab_selection(id)

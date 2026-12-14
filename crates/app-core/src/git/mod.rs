@@ -573,8 +573,7 @@ impl GitModule {
                 .cache
                 .get(path)
                 .filter(|c| c.repo_root == repo.repo_root && c.head_oid == repo.head_oid)
-                .map(|c| Arc::clone(&c.marks))
-                .unwrap_or_else(empty);
+                .map_or_else(empty, |c| Arc::clone(&c.marks));
             return (marks, None);
         }
         let head_oid = repo.head_oid.clone();
@@ -587,12 +586,11 @@ impl GitModule {
         let prev_marks = ds
             .cache
             .get(path)
-            .map(|c| Arc::clone(&c.marks))
-            .unwrap_or_else(empty);
+            .map_or_else(empty, |c| Arc::clone(&c.marks));
         if is_dirty {
             let elapsed = last_edit.elapsed();
             if elapsed < DIFF_DEBOUNCE {
-                return (prev_marks, Some(DIFF_DEBOUNCE - elapsed));
+                return (prev_marks, Some(DIFF_DEBOUNCE.saturating_sub(elapsed)));
             }
         }
         if ds
@@ -839,7 +837,7 @@ impl Module for GitModule {
                     initial_scope,
                     initial_bin,
                     initial_gen,
-                )
+                );
             }) {
             Ok(_) => {
                 self.tx = Some(cmd_tx);
@@ -1109,7 +1107,7 @@ pub fn report<U>(state: &mut AppState<U>) {
                 }
             }
             Ok(t) if matches!(o.op, "Commit" | "Amend" | "Push" | "Pull" | "Init") => {
-                state.status.info(format!("{}: {t}", tr(o.op)))
+                state.status.info(format!("{}: {t}", tr(o.op)));
             }
             Ok(t) if o.op == "Discard" => {
                 let stamp = backup_stamp(&t, &discard_backup_folder()).unwrap_or_default();
@@ -1859,7 +1857,7 @@ mod tests {
             m.snapshot().repos[0]
                 .changes
                 .first()
-                .is_some_and(|c| c.staged())
+                .is_some_and(super::model::ChangeEntry::staged)
         });
         m.on_command("git.commit", &repo, "first", &mut cx);
         assert_eq!(m.busy(&repo), Some("Commit"));
@@ -2033,7 +2031,7 @@ mod tests {
         for _ in 0..100 {
             match Command::new(&fake).arg("--version").output() {
                 Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
-                    std::thread::sleep(Duration::from_millis(10))
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 _ => break,
             }
@@ -2376,7 +2374,10 @@ mod tests {
             Ok("Staged hunk in n.md".into())
         );
         wait_for(&mut m, &|m| {
-            m.snapshot().repos[0].changes.iter().any(|c| c.staged())
+            m.snapshot().repos[0]
+                .changes
+                .iter()
+                .any(super::model::ChangeEntry::staged)
         });
         m.hunk_op(&note, mark, text.replace("l3\n", "three\n"), false);
         wait_for(&mut m, &|m| {

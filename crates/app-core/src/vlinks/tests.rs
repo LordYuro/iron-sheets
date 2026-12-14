@@ -30,7 +30,10 @@ fn meta(rel: &str, title: Option<&str>, aliases: &[&str], headings: &[&str]) -> 
             .collect(),
         links: Vec::new(),
         tags: Vec::new(),
-        aliases: aliases.iter().map(|a| a.to_string()).collect(),
+        aliases: aliases
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect(),
     }
 }
 
@@ -165,7 +168,10 @@ fn options_change_what_matches() {
 fn only_these_folders_that_match_no_folder_link_to_nothing() {
     let n = notes();
     let with = |folders: &[&str]| Opts {
-        folders: folders.iter().map(|s| s.to_string()).collect(),
+        folders: folders
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect(),
         ..opts()
     };
     for f in [&["nomatch"][..], &["/"], &["\\", " "], &["nomatch", ""]] {
@@ -590,7 +596,7 @@ fn vlinks_line_time() {
             out.clear();
             m.decorate(Path::new("/r/x.md"), line, &[], &mut out);
         }
-        let us = t.elapsed().as_secs_f64() * 1e6 / runs as f64;
+        let us = t.elapsed().as_secs_f64() * 1e6 / f64::from(runs);
         println!(
             "decorate one uncached {name} line ({} bytes): {us:.2} us ({} hits)",
             line.len(),

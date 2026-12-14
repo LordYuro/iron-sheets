@@ -92,7 +92,9 @@ fn scroll(h: &mut H) -> (f32, f32, f32) {
 }
 
 fn render(h: &mut H) -> image::RgbaImage {
-    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 
@@ -103,7 +105,7 @@ fn assert_no_blank_bands(img: &image::RgbaImage, what: &str) {
         p.0[..3]
             .iter()
             .zip(&bg.0[..3])
-            .map(|(a, b)| (*a as i32 - *b as i32).abs())
+            .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
             .sum::<i32>()
             > 120
     };

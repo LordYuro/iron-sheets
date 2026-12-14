@@ -89,7 +89,12 @@ impl IncrementalParser {
             let cut = cuts[k];
             let first = blocks.len();
             blocks.extend(sec.blocks.iter().cloned().map(|mut b| {
-                shift(&mut b, cut.line as i64, id_off as i64, cut.orig as i64);
+                shift(
+                    &mut b,
+                    i64::from(cut.line),
+                    i64::from(id_off),
+                    cut.orig as i64,
+                );
                 b
             }));
             if k > 0
@@ -156,8 +161,8 @@ impl IncrementalParser {
                 .map(|mut b| {
                     shift(
                         &mut b,
-                        -(cut.line as i64),
-                        -(id_base as i64),
+                        -i64::from(cut.line),
+                        -i64::from(id_base),
                         -(cut.orig as i64),
                     );
                     b
@@ -183,7 +188,7 @@ impl IncrementalParser {
 }
 
 fn shift(b: &mut Block, lines: i64, ids: i64, bytes: i64) {
-    let add = |v: u32, d: i64| (v as i64 + d).max(0) as u32;
+    let add = |v: u32, d: i64| (i64::from(v) + d).max(0) as u32;
     b.lines = add(b.lines.start, lines)..add(b.lines.end, lines);
     for c in &mut b.containers {
         c.id = add(c.id, ids);

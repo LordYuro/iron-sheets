@@ -231,7 +231,7 @@ mod tests {
         };
         let rects: Vec<Rect> = t
             .layout(Rect::from_min_size(pos2(10.0, 20.0), [500.0, 30.0].into()))
-            .map(|(r, _)| r)
+            .map(|(r, ())| r)
             .collect();
         assert_eq!(rects.len(), 2);
         assert_eq!(

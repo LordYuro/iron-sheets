@@ -148,7 +148,7 @@ impl GitDialogs {
                         scroll_y: 0.0,
                         scroll_to: None,
                         error: None,
-                    })
+                    });
                 }
                 GitDialog::Stashes(root) => {
                     self.stashes = Some(Stashes {
@@ -159,7 +159,7 @@ impl GitDialogs {
                         focus: true,
                         scroll_y: 0.0,
                         scroll_to: None,
-                    })
+                    });
                 }
                 GitDialog::History(path) => {
                     self.history = Some(History {
@@ -169,7 +169,7 @@ impl GitDialogs {
                         scroll_to: None,
                         open: None,
                         lines: None,
-                    })
+                    });
                 }
                 GitDialog::Remotes(root) => {
                     let serial = GitModule::of(state)

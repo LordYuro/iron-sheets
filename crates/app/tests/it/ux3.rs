@@ -230,7 +230,7 @@ fn pasting_a_url_over_a_selection_makes_a_link_in_one_undo_step() {
         st(&mut h)
             .docs
             .get_mut(&path)
-            .and_then(|d| d.undo())
+            .and_then(iron_sheets::docs::Doc::undo)
             .is_some()
     );
     assert_eq!(text(&mut h), "see the docs here\n", "one undo step");

@@ -11,7 +11,7 @@ pub struct Job {
     pub px_w: Option<f32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     Url(String),
     Note(String),
@@ -34,7 +34,7 @@ pub struct DiagramText {
     pub edges: Vec<Edge>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edge {
     pub from: String,
     pub to: String,

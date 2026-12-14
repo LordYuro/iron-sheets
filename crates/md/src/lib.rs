@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 pub mod edit;
 #[cfg(feature = "excalidraw")]
 pub mod excalidraw;

@@ -46,7 +46,7 @@ pub(crate) fn push(out: &mut Vec<(Range<usize>, TypTok)>, range: Range<usize>, t
 }
 
 pub(crate) fn walk(node: &LinkedNode, inherited: TypTok, out: &mut Vec<(Range<usize>, TypTok)>) {
-    let tok = tag_of(node).map(map).unwrap_or(inherited);
+    let tok = tag_of(node).map_or(inherited, map);
     let mut any = false;
     for child in node.children() {
         any = true;
@@ -302,7 +302,7 @@ impl IncrementalTypstHighlighter {
             let before = spans.len();
             let mut covered = 0usize;
             let base = child.offset();
-            for (r, tok) in tmp.iter() {
+            for (r, tok) in &tmp {
                 let (a, b) = (r.start, r.end);
                 debug_assert_eq!(a - base, covered);
                 covered = b - base;
@@ -378,7 +378,7 @@ impl IncrementalTypstHighlighter {
             match self.reparse_region(lo, hi) {
                 Some(true) => return,
                 Some(false) => {
-                    (lo, hi) = (lo.saturating_sub(1), (hi + 1).min(self.chunks.len() - 1))
+                    (lo, hi) = (lo.saturating_sub(1), (hi + 1).min(self.chunks.len() - 1));
                 }
                 None => break,
             }
@@ -458,8 +458,8 @@ impl IncrementalTypstHighlighter {
         let consistent = a <= old_n && tail <= old_n - a && {
             let head_bytes: usize = old[..a].iter().map(|c| c.0 as usize).sum();
             let tail_bytes: usize = old[old_n - tail..].iter().map(|c| c.0 as usize).sum();
-            let new_head: usize = kids[..a].iter().map(|k| k.len()).sum();
-            let new_tail: usize = kids[b..].iter().map(|k| k.len()).sum();
+            let new_head: usize = kids[..a].iter().map(typst_syntax::SyntaxNode::len).sum();
+            let new_tail: usize = kids[b..].iter().map(typst_syntax::SyntaxNode::len).sum();
             head_bytes == new_head && tail_bytes == new_tail
         };
         let (a, b, old_b) = if consistent {

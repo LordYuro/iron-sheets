@@ -318,9 +318,12 @@ fn style_epoch(
     code: Option<&crate::preview::markdown::codehl::SyntectHighlighter>,
     decos: Option<highlight::Decos>,
 ) -> u64 {
-    code.map_or(0, |c| c.epoch())
-        .wrapping_add(decos.map_or(0, |d| d.reg.epoch()))
-        .wrapping_add(highlight::math_epoch())
+    code.map_or(
+        0,
+        super::preview::markdown::codehl::SyntectHighlighter::epoch,
+    )
+    .wrapping_add(decos.map_or(0, |d| d.reg.epoch()))
+    .wrapping_add(highlight::math_epoch())
 }
 
 fn deco_generation(decos: Option<highlight::Decos>) -> u64 {
@@ -365,7 +368,7 @@ fn relayout(
     let key = (
         text_key
             ^ (highlight::limit() as u64).rotate_left(40)
-            ^ (path as u64).rotate_left(56)
+            ^ u64::from(path).rotate_left(56)
             ^ deco_generation(decos).rotate_left(8),
         wrap.round().to_bits(),
         generation,
@@ -449,7 +452,7 @@ fn layout_version(
         wrap.round().to_bits(),
         generation,
         kind as u8,
-        (highlight::limit() | ((highlight::big_partial() as usize) << 62))
+        (highlight::limit() | (usize::from(highlight::big_partial()) << 62))
             ^ (epoch as usize).rotate_left(20),
     )
 }
@@ -537,7 +540,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
     let mini = minimap::width(state, full.width());
     let body = full.with_max_x(full.right() - mini.unwrap_or(0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-        show_body(ui, state, tab_index, &mut feats)
+        show_body(ui, state, tab_index, &mut feats);
     });
     if let Some(w) = mini {
         let strip = full.with_min_x(full.right() - w);
@@ -576,7 +579,7 @@ fn show_body(
             embed::prune(state, embed::frame_nr(ui.ctx()));
         }
         let AppState { tabs, docs, .. } = &mut *state;
-        for t in tabs.tabs.iter_mut() {
+        for t in &mut tabs.tabs {
             if let Some(d) = docs.get(&t.path) {
                 t.follow(d);
             }

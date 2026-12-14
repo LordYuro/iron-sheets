@@ -146,7 +146,7 @@ fn start_toggle(state: &mut AppState, path: &std::path::Path, now: f64, dur: f64
     {
         let p = crate::anim::ease_out(((now - a.t0) / dur) as f32);
         let q = 1.0 - p.cbrt();
-        a.t0 = now - q as f64 * dur;
+        a.t0 = now - f64::from(q) * dur;
         a.opening = !a.opening;
         return;
     }
@@ -275,7 +275,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let active_dir = state.ui.files.clicked_dir.clone().or_else(|| {
         active
             .as_ref()
-            .and_then(|a| a.parent().map(|p| p.to_path_buf()))
+            .and_then(|a| a.parent().map(std::path::Path::to_path_buf))
     });
     if take_focus && state.ui.files.pending_focus.is_none() {
         if let Some(p) = focus_target(state, active.as_ref()) {
@@ -288,7 +288,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let now = ui.input(|i| i.time);
     let dur = if crate::anim::enabled(crate::anim::Group::Tree) {
-        ui.style().animation_time as f64
+        f64::from(ui.style().animation_time)
     } else {
         0.0
     };
@@ -746,7 +746,7 @@ fn guides(ui: &egui::Ui, rect: egui::Rect, depth: u16, indent: f32) {
     let guide = ui.visuals().widgets.noninteractive.bg_stroke;
     let gap_y = ui.spacing().item_spacing.y / 2.0;
     for level in 0..depth {
-        let gx = rect.left() + PAD + level as f32 * indent + PAD;
+        let gx = rect.left() + PAD + f32::from(level) * indent + PAD;
         ui.painter().line_segment(
             [
                 pos2(gx, rect.top() - gap_y),
@@ -774,7 +774,7 @@ fn note_row(
     let font = egui::TextStyle::Body.resolve(ui.style());
     ui.painter().text(
         pos2(
-            rect.left() + PAD + depth as f32 * indent + CHEVRON_W,
+            rect.left() + PAD + f32::from(depth) * indent + CHEVRON_W,
             rect.center().y,
         ),
         egui::Align2::LEFT_CENTER,
@@ -812,7 +812,7 @@ fn skeleton_row(
         .take_while(|r| r.skeleton && r.depth == depth)
         .count()
         % SKEL_WIDTHS.len();
-    let bar_left = rect.left() + PAD + depth as f32 * indent + CHEVRON_W;
+    let bar_left = rect.left() + PAD + f32::from(depth) * indent + CHEVRON_W;
     let bar_right_limit = (rect.right() - 8.0).max(bar_left + 16.0);
     let avail_w = (bar_right_limit - bar_left).max(16.0);
     let bar_w = (avail_w * SKEL_WIDTHS[skel_slot]).max(16.0).min(avail_w);
@@ -950,7 +950,7 @@ fn item_row(
             hover_prefetch(ui.ctx(), &mut files.hover, docs, &e.path);
         }
     }
-    let x = rect.left() + PAD + row.depth as f32 * f.indent;
+    let x = rect.left() + PAD + f32::from(row.depth) * f.indent;
     let kind = if selected || is_active_dir {
         RowKind::Active
     } else if is_ignored {
@@ -968,7 +968,7 @@ fn item_row(
             .anim_arrow
             .as_ref()
             .filter(|(p, _)| *p == e.path)
-            .map_or(row.expanded as u8 as f32, |(_, t)| *t);
+            .map_or(f32::from(u8::from(row.expanded)), |(_, t)| *t);
         crate::anim::arrow(
             ui.painter(),
             c,
@@ -1245,7 +1245,7 @@ fn row_click(
     (rect, indent): (egui::Rect, f32),
 ) {
     let (e, ctx) = (&row.entry, ui.ctx());
-    let x = rect.left() + PAD + row.depth as f32 * indent;
+    let x = rect.left() + PAD + f32::from(row.depth) * indent;
     let new_tab = ui.input(|i| i.modifiers.command) || resp.middle_clicked();
     let released_here = || {
         let (press, p) = (files.press, ctx.input(|i| i.pointer.latest_pos()));
@@ -1362,7 +1362,7 @@ fn drag_end(
                 dnd: true,
             }),
             (false, None) if !d.is_dir => {
-                files.released = ctx.pointer_latest_pos().map(|p| (d.path, p, frame))
+                files.released = ctx.pointer_latest_pos().map(|p| (d.path, p, frame));
             }
             _ => {}
         }
@@ -1621,7 +1621,10 @@ impl TreeFrame {
         let dir_for_new = if e.is_dir {
             e.path.clone()
         } else {
-            e.path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+            e.path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default()
         };
         crate::anim::context_menu(resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
             let mut extra: Vec<Command> = Vec::new();

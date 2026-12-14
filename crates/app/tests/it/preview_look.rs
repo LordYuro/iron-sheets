@@ -57,15 +57,14 @@ fn block_rect(h: &mut H, i: usize) -> Rect {
         .block_rects
         .iter()
         .find(|(k, _)| *k == i)
-        .map(|(_, r)| *r)
-        .unwrap_or_else(|| panic!("block {i} not painted"))
+        .map_or_else(|| panic!("block {i} not painted"), |(_, r)| *r)
 }
 
 fn images(h: &mut H) -> Vec<(Rect, [usize; 2])> {
     fn walk(s: &egui::Shape, out: &mut Vec<(Rect, egui::TextureId)>) {
         match s {
             egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
-                out.push((m.calc_bounds(), m.texture_id))
+                out.push((m.calc_bounds(), m.texture_id));
             }
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
             _ => {}
@@ -88,7 +87,8 @@ fn ink(img: &image::RgbaImage, r: Rect, ppp: f32, text: egui::Color32) -> (f32, 
         (r.min.to_vec2() * ppp).to_pos2(),
         (r.max.to_vec2() * ppp).to_pos2(),
     );
-    let lum = |p: [u8; 3]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+    let lum =
+        |p: [u8; 3]| 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
     let bg = img.get_pixel(r.min.x as u32, r.min.y as u32).0;
     let (lb, lt) = (
         lum([bg[0], bg[1], bg[2]]),
@@ -102,7 +102,7 @@ fn ink(img: &image::RgbaImage, r: Rect, ppp: f32, text: egui::Color32) -> (f32, 
             if c > 0.1 {
                 sum += c.min(1.0);
                 n += 1;
-                full += (c >= 0.9) as usize;
+                full += usize::from(c >= 0.9);
             }
         }
     }

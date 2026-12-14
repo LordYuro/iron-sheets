@@ -99,9 +99,10 @@ impl Saver {
     }
 
     pub fn try_recv(&self) -> Result<SaveDone, TryRecvError> {
-        self.rx
-            .as_ref()
-            .map_or(Err(TryRecvError::Empty), |rx| rx.try_recv())
+        self.rx.as_ref().map_or(
+            Err(TryRecvError::Empty),
+            crossbeam_channel::Receiver::try_recv,
+        )
     }
 
     pub fn recv(&self) -> Option<SaveDone> {

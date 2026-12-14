@@ -273,7 +273,7 @@ pub(crate) fn display_blocks(text: &str) -> Vec<DisplayBlock> {
                 if line[p + 2..].trim().is_empty() {
                     let lines: Vec<&str> = text[from..start + p]
                         .split('\n')
-                        .map(|l| l.trim_end())
+                        .map(str::trim_end)
                         .filter(|l| !l.trim().is_empty())
                         .collect();
                     out.push(DisplayBlock {

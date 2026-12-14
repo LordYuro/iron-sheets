@@ -29,7 +29,7 @@ fn ready(fx: &Fx, theme: ThemePref, zoom: f32) -> H {
 }
 
 fn open_split(h: &mut H, p: PathBuf) {
-    open_split_wait(h, p, 20)
+    open_split_wait(h, p, 20);
 }
 
 fn open_split_wait(h: &mut H, p: PathBuf, wait: usize) {
@@ -60,7 +60,7 @@ fn diff_fraction(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
             let (p, q) = (a.get_pixel(x, y).0, b.get_pixel(x, y).0);
             if p.iter()
                 .zip(q.iter())
-                .any(|(u, v)| (*u as i32 - *v as i32).abs() > 24)
+                .any(|(u, v)| (i32::from(*u) - i32::from(*v)).abs() > 24)
             {
                 n += 1;
             }

@@ -93,7 +93,7 @@ fn quoted(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
         }
         match open {
             None if matches!(c, '"' | '\u{201c}' | '\u{201e}') => {
-                open = Some((i + c.len_utf8(), c))
+                open = Some((i + c.len_utf8(), c));
             }
             None => {}
             Some((s, o)) => {
@@ -152,7 +152,7 @@ fn is_prose(text: &str, start: usize, end: usize) -> bool {
             upper += 1;
         }
         prev_lower = c.is_lowercase();
-        letters += c.is_alphabetic() as usize;
+        letters += usize::from(c.is_alphabetic());
     }
     if upper == letters && letters <= 3 {
         return false;
@@ -1326,7 +1326,7 @@ mod tests {
 
     fn engine(d: &tempfile::TempDir, off: &[&str]) -> (Engine, Vec<LangInfo>) {
         let mut e = Engine::default();
-        let off: Vec<String> = off.iter().map(|s| s.to_string()).collect();
+        let off: Vec<String> = off.iter().map(std::string::ToString::to_string).collect();
         let langs = e.configure(
             &[d.path().to_string_lossy().into_owned()],
             &off,
@@ -1921,7 +1921,7 @@ mod tests {
         let mut hits = 0usize;
         for _ in 0..rounds {
             for &k in &resident {
-                hits += c.get(std::hint::black_box(k)).is_some() as usize;
+                hits += usize::from(c.get(std::hint::black_box(k)).is_some());
             }
         }
         let get = t.elapsed().as_secs_f64() * 1e9 / (rounds * resident.len()) as f64;
@@ -1931,7 +1931,7 @@ mod tests {
         let t = Instant::now();
         for _ in 0..rounds / 1000 {
             for text in &texts {
-                hits += c.get(key_of(std::hint::black_box(text), &[])).is_some() as usize;
+                hits += usize::from(c.get(key_of(std::hint::black_box(text), &[])).is_some());
             }
         }
         let keyed = t.elapsed().as_secs_f64() * 1e9 / (rounds / 1000 * 1000) as f64;
@@ -1969,7 +1969,7 @@ mod tests {
                     &mut out,
                 );
             }
-            let ns = t.elapsed().as_secs_f64() * 1e9 / rounds as f64;
+            let ns = t.elapsed().as_secs_f64() * 1e9 / f64::from(rounds);
             eprintln!(
                 "decorate, cache miss on a 60-word paragraph, {known} known bad words: {ns:.0} ns ({} squiggles kept)",
                 out.len()
@@ -2080,9 +2080,9 @@ mod tests {
             while note.len() < 100_000 {
                 let w = vocab[(i * 7919) % vocab.len()];
                 if i % 40 == 39 {
-                    note.push_str(&format!("{w}qz"))
+                    note.push_str(&format!("{w}qz"));
                 } else {
-                    note.push_str(w)
+                    note.push_str(w);
                 }
                 note.push(if i % 12 == 11 { '\n' } else { ' ' });
                 i += 1;

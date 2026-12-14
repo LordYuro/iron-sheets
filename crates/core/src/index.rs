@@ -750,7 +750,7 @@ impl Index {
     pub fn wiki_target(&self, path: &Path) -> String {
         let note = FileKind::from_path(path).is_note();
         let short = if note {
-            FileKind::note_stem(path).map(|s| s.into_owned())
+            FileKind::note_stem(path).map(std::borrow::Cow::into_owned)
         } else {
             path.file_name().map(|n| n.to_string_lossy().into_owned())
         }
@@ -986,7 +986,7 @@ impl Indexer {
             .name("iron-sheets-index".into())
             .spawn(move || {
                 if !max_wait.is_zero()
-                    && let Err(RecvTimeoutError::Disconnected) = start_rx.recv_timeout(max_wait)
+                    && start_rx.recv_timeout(max_wait) == Err(RecvTimeoutError::Disconnected)
                 {
                     return;
                 }
@@ -1026,7 +1026,9 @@ impl Indexer {
                     cache_file,
                     overrides: FxHashSet::default(),
                     notify,
-                    last_notify: Instant::now() - Duration::from_secs(1),
+                    last_notify: Instant::now()
+                        .checked_sub(NOTIFY_INTERVAL)
+                        .unwrap_or_else(Instant::now),
                     pending_notify: false,
                 };
                 worker.run(held);
@@ -1107,7 +1109,7 @@ impl Indexer {
 
 fn build_pool() -> Option<rayon::ThreadPool> {
     let n = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, std::num::NonZero::get)
         .saturating_sub(2)
         .max(2);
     let build = |n| {
@@ -2323,7 +2325,7 @@ impl Worker {
         }
         let md = std::fs::symlink_metadata(&path);
         let hidden = !is_root && md.as_ref().is_ok_and(crate::tree::os_hidden);
-        if !hidden && md.as_ref().is_ok_and(|m| m.is_dir()) {
+        if !hidden && md.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
             return Some(Found::Dir(path));
         }
         let is_file = !hidden

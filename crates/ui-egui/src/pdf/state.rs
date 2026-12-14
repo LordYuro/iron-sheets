@@ -37,7 +37,7 @@ pub fn zoom_bucket(zoom: f32, ppp: f32) -> u16 {
 }
 
 pub fn bucket_scale(bucket: u16) -> f32 {
-    (bucket as f32 / 100.0) * BASE_DPI_SCALE
+    (f32::from(bucket) / 100.0) * BASE_DPI_SCALE
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

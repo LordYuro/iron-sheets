@@ -133,7 +133,7 @@ pub fn compile(
             }
         }
     }
-    for d in warnings.iter() {
+    for d in &warnings {
         if diagnostics.len() >= MAX_DIAGNOSTICS {
             break;
         }

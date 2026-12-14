@@ -106,7 +106,7 @@ impl Palette {
         if model.rebind.is_some() {
             ctx.input_mut(|i| {
                 i.events
-                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_)))
+                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_)));
             });
         }
         model.refresh(state);

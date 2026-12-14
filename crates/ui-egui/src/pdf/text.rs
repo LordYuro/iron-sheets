@@ -369,7 +369,12 @@ pub fn extract_page_text<'a>(
         let initial_transform = page.initial_transform(true).to_kurbo();
         let mut context = Context::new(
             initial_transform,
-            Rect::new(0.0, 0.0, page_size_pt[0] as f64, page_size_pt[1] as f64),
+            Rect::new(
+                0.0,
+                0.0,
+                f64::from(page_size_pt[0]),
+                f64::from(page_size_pt[1]),
+            ),
             cache,
             page.xref(),
             InterpreterSettings::default(),
@@ -474,7 +479,7 @@ impl Device<'_> for TextCollector {
         };
         let up = total * Point::new(0.0, 1000.0);
         let font_size_pt = ((up.x - origin_pt.x).hypot(up.y - origin_pt.y) as f32).max(1.0);
-        let w_em = adv.max(1.0) as f64;
+        let w_em = f64::from(adv.max(1.0));
         let pts = [
             total * Point::new(0.0, -220.0),
             total * Point::new(w_em, -220.0),

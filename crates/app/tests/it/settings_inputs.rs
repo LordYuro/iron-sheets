@@ -44,7 +44,10 @@ fn vlinks_fx(folders: &[&str]) -> (Fx, H, PathBuf) {
     std::fs::write(&host, "# Mentions\n\nI read the plan and my ideas.\n").expect("write");
     let mut o = fx.opts(vec![fx.notes(), fx.journal()]);
     o.config.module_vlinks = true;
-    o.config.vlinks_folders = folders.iter().map(|s| s.to_string()).collect();
+    o.config.vlinks_folders = folders
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     let mut h = harness(o);
     st(&mut h).indexer.wait_idle(Duration::from_secs(10));
     st(&mut h).commands.push(Command::OpenPath {

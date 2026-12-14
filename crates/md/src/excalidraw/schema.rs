@@ -56,7 +56,7 @@ impl Default for FontFamily {
 impl<'de> Deserialize<'de> for FontFamily {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct FfVisitor;
-        impl<'de> Visitor<'de> for FfVisitor {
+        impl Visitor<'_> for FfVisitor {
             type Value = FontFamily;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a font family id or name")
@@ -337,7 +337,7 @@ fn de_bool_false<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 }
 fn de_seed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     struct SeedVisitor;
-    impl<'de> Visitor<'de> for SeedVisitor {
+    impl Visitor<'_> for SeedVisitor {
         type Value = u64;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("an integer or numeric seed")

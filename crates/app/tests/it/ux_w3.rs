@@ -59,7 +59,7 @@ fn cursor_line(h: &mut H) -> usize {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let text = s
         .docs
@@ -117,7 +117,10 @@ fn search_preselects_first_hit_and_keyboard_opens_second() {
     settle(&mut h);
     shot(&mut h, "ux-w3-02-search-keyboard");
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(second)
     );
     let _ = first;
@@ -200,7 +203,10 @@ fn links_keyboard_opens_target() {
     h.key_press(Key::Enter);
     settle(&mut h);
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(expected)
     );
 }

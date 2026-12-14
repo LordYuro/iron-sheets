@@ -95,7 +95,7 @@ pub fn week_starts_sunday(cfg: &AppConfig, lang: crate::i18n::Lang) -> bool {
 }
 
 pub fn column(d: Ymd, sunday_first: bool) -> u32 {
-    (d.weekday() + sunday_first as u32) % 7
+    (d.weekday() + u32::from(sunday_first)) % 7
 }
 
 const TOKENS: [&str; 33] = [

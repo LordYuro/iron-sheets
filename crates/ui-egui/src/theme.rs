@@ -548,7 +548,7 @@ pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
         let mut v: Vec<String> = first
             .iter()
             .filter(|n| defs.font_data.contains_key(**n))
-            .map(|n| n.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         for n in rest {
             if !v.contains(n) {
@@ -796,7 +796,7 @@ pub fn record_row(ctx: &egui::Context, key: &'static str, name: String, color: C
     let id = egui::Id::NULL.with(("ux_rows", key));
     ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<Vec<(String, Color32)>>(id)
-            .push((name, color))
+            .push((name, color));
     });
 }
 

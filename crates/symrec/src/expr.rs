@@ -489,7 +489,7 @@ const MAX_GROUP: usize = 4;
 
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let k = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, std::num::NonZero::get)
         .min(8)
         .min(items.len());
     if k <= 1 {

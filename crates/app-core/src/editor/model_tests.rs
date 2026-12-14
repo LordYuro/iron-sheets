@@ -133,7 +133,7 @@ fn transactions_agree_with_the_reference_model() {
                 }
             }
 
-            let sels: Vec<Sel> = (0..1 + r.next(4))
+            let sels: Vec<Sel> = (0..=r.next(4))
                 .map(|_| Sel::new(offs[r.next(chars.len() + 1)], offs[r.next(chars.len() + 1)]))
                 .collect();
             let mapped = Selections::new(sels.clone(), 0).map(&tx);

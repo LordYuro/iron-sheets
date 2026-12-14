@@ -111,7 +111,7 @@ impl Plan {
                     any = true;
                 }
             }
-            plan.linking += hit as usize;
+            plan.linking += usize::from(hit);
             if any {
                 plan.notes.push(n.path.clone());
             }
@@ -384,9 +384,7 @@ mod tests {
     }
 
     fn out(files: &[(&str, &str)], from: &str, to: &str, note: &str) -> String {
-        run(files, from, to, note)
-            .map(|r| r.0)
-            .unwrap_or_else(|| "UNCHANGED".into())
+        run(files, from, to, note).map_or_else(|| "UNCHANGED".into(), |r| r.0)
     }
 
     #[test]

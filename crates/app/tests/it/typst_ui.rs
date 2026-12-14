@@ -376,7 +376,9 @@ fn a_page_taller_than_the_texture_side_is_drawn_to_its_bottom() {
     assert!(wait(&mut h, 30, |h| textures(h) >= 1));
     settle(&mut h);
     let img = {
-        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.render().expect("render")
     };
     let red = img
@@ -748,7 +750,7 @@ fn a_click_jumps_into_included_files_and_leaves_the_focus_alone() {
     shot(&mut h, "typst-jump-flash");
     settle(&mut h);
     assert!(
-        h.ctx.memory(|m| m.focused()).is_none(),
+        h.ctx.memory(egui::Memory::focused).is_none(),
         "the jump moves the caret without taking the focus from the preview"
     );
     let two = page(&mut h, 1);

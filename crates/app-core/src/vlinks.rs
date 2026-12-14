@@ -555,7 +555,7 @@ impl Module for VLinks {
                 self.notice = Some(crate::i18n::fill(
                     crate::i18n::tr("Virtual links: cannot start its thread: {error}"),
                     &[("error", &e.to_string())],
-                ))
+                ));
             }
         }
     }

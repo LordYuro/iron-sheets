@@ -291,7 +291,7 @@ impl EditorFeatures {
                         tab: true,
                         escape: true,
                     },
-                )
+                );
             });
         }
     }
@@ -339,7 +339,7 @@ impl EditorFeatures {
         ui.input_mut(|i| {
             i.events.retain(
                 |e| !matches!(e, egui::Event::MiddleClickPaste { pos, .. } if on_link(*pos)),
-            )
+            );
         });
         if doc.read_only {
             self.wiki.close();

@@ -1002,7 +1002,7 @@ mod math_auto_bench {
         let mut n = 0;
         for _ in 0..200_000 {
             for f in &fs {
-                n += super::looks_like_latex(std::hint::black_box(f)) as usize;
+                n += usize::from(super::looks_like_latex(std::hint::black_box(f)));
             }
         }
         eprintln!(

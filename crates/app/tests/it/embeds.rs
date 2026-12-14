@@ -436,7 +436,10 @@ fn save_after_leaving_a_box_saves_the_active_note_and_source_links_stay_out_of_t
         "Ctrl+S saved the host"
     );
     assert!(
-        st(&mut h).docs.get(&target).is_some_and(|d| d.is_dirty()),
+        st(&mut h)
+            .docs
+            .get(&target)
+            .is_some_and(iron_sheets::docs::Doc::is_dirty),
         "the embedded note was not saved"
     );
 }
@@ -1111,8 +1114,7 @@ fn folding_an_embed_inside_an_embed_folds_only_that_one_in_preview() {
             .block_rects
             .iter()
             .find(|(k, _)| *k == i)
-            .map(|(_, r)| r.height())
-            .unwrap_or(0.0)
+            .map_or(0.0, |(_, r)| r.height())
     };
     let (b0, a0) = (height(&mut h, 1), height(&mut h, 2));
     let nested = fold_rects(&h, "Collapse B.md")[1];
@@ -1160,9 +1162,9 @@ fn a_selection_on_the_embed_line_stays_on_that_line() {
     let x = (line.center().x * ppp) as u32;
     let near = |y: f32| {
         let p = img.get_pixel(x, (y * ppp) as u32).0;
-        (p[0] as i32 - want.r() as i32).abs()
-            + (p[1] as i32 - want.g() as i32).abs()
-            + (p[2] as i32 - want.b() as i32).abs()
+        (i32::from(p[0]) - i32::from(want.r())).abs()
+            + (i32::from(p[1]) - i32::from(want.g())).abs()
+            + (i32::from(p[2]) - i32::from(want.b())).abs()
             <= 24
     };
     assert!(near(line.center().y), "the selected word is highlighted");

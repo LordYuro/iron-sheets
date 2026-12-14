@@ -368,7 +368,7 @@ fn edit_in_a_big_note_rehighlights_only_its_block() {
     let mut edited = text.clone();
     edited.insert(inside, 'X');
     let r = w.update(Some(&text), &edited);
-    eprintln!("fence edit: {:?} within {:?}", r, fence);
+    eprintln!("fence edit: {r:?} within {fence:?}");
     let (a, b) = (r.start, r.end);
     assert!(
         a + 100 >= fence.0 && b <= fence.1 + 100,

@@ -1025,11 +1025,11 @@ fn take_input(
             match e {
                 Event::Text(_) if drop_text => {}
                 Event::Text(t) if !t.is_empty() && t != "\n" && t != "\r" => {
-                    out.push(Input::Do(EditAction::Insert(t)))
+                    out.push(Input::Do(EditAction::Insert(t)));
                 }
                 Event::Paste(t) => out.push(Input::Do(EditAction::Paste(t))),
                 Event::MiddleClickPaste { pos, text } if own(pos) => {
-                    out.push(Input::PasteAt(pos, text))
+                    out.push(Input::PasteAt(pos, text));
                 }
                 Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
                     action: egui::accesskit::Action::ReplaceSelectedText,
@@ -1039,7 +1039,7 @@ fn take_input(
                 }) if target_node == id.accesskit_id()
                     && target_tree == egui::accesskit::TreeId::ROOT =>
                 {
-                    out.push(Input::Do(EditAction::Insert(t.to_string())))
+                    out.push(Input::Do(EditAction::Insert(t.to_string())));
                 }
                 Event::Copy => out.push(Input::Copy),
                 Event::Cut => out.extend([Input::Copy, Input::Do(EditAction::Cut)]),
@@ -1957,7 +1957,7 @@ fn take_pointer_sel(ui: &Ui, doc: &mut Doc, tab: &mut Tab, new: Option<Selection
     if let Some(s) = new {
         doc.close_history_group();
         if tab.composition.take().is_some() {
-            ui.memory_mut(|m| m.interrupt_ime());
+            ui.memory_mut(egui::Memory::interrupt_ime);
         }
         tab.sel = s;
     }
@@ -2023,7 +2023,7 @@ fn jump(
         }
         doc.close_history_group();
         if tab.composition.take().is_some() {
-            ui.memory_mut(|m| m.interrupt_ime());
+            ui.memory_mut(egui::Memory::interrupt_ime);
         }
     }
     pending
@@ -2096,7 +2096,7 @@ fn run_input(p: &mut Pass<'_>, jumped: bool) -> Typed {
                     tab: true,
                     escape,
                 },
-            )
+            );
         });
     } else {
         p.entry.view.deferred.clear();
@@ -2352,13 +2352,13 @@ fn run_queue(p: &mut Pass<'_>, out: &mut Typed, inputs: Vec<Input>, in_cell0: bo
                 }
             }
             Input::Preedit(text, active) if !env.read_only => {
-                Composition::preedit(p.composition, p.sel.primary_range().start, &text, active)
+                Composition::preedit(p.composition, p.sel.primary_range().start, &text, active);
             }
             Input::Preedit(..) => {}
             Input::ImeOff => *p.composition = None,
             Input::Do(a) => {
                 p.entry.view.caret_undo.clear();
-                key_edit(p, out, a, fresh, now)
+                key_edit(p, out, a, fresh, now);
             }
         }
     }
@@ -2956,7 +2956,10 @@ fn look_env<'a>(
     note: &'a std::path::Path,
 ) -> (Vec<Range<usize>>, LookEnv<'a>) {
     let mut r: Vec<Range<usize>> = if env.live_mode && (env.nested.is_none() || has_focus) {
-        sel.ranges().iter().map(|s| s.range()).collect()
+        sel.ranges()
+            .iter()
+            .map(iron_sheets_app_core::editor::selection::Sel::range)
+            .collect()
     } else {
         Vec::new()
     };
@@ -3147,7 +3150,9 @@ fn peer_edges(
         if !up && r.top() <= s.offset + s.viewport_h {
             continue;
         }
-        let ink = if p.color.r() as u32 * 299 + p.color.g() as u32 * 587 + p.color.b() as u32 * 114
+        let ink = if u32::from(p.color.r()) * 299
+            + u32::from(p.color.g()) * 587
+            + u32::from(p.color.b()) * 114
             > 150_000
         {
             Color32::BLACK
@@ -3247,7 +3252,7 @@ fn pane(
         #[cfg(feature = "collab")]
         comment: None,
     };
-    let (_, inner_rect, x_offset) = scroll_pane_viewport(
+    let ((), inner_rect, x_offset) = scroll_pane_viewport(
         ui,
         ("editor_scroll", env.tab_id),
         scroll,
@@ -3493,9 +3498,9 @@ fn paint(
         .ctx()
         .accesskit_node_builder(id, |n| {
             if env.read_only {
-                n.set_read_only()
+                n.set_read_only();
             } else {
-                n.add_action(egui::accesskit::Action::ReplaceSelectedText)
+                n.add_action(egui::accesskit::Action::ReplaceSelectedText);
             }
         })
         .is_some()
@@ -3963,7 +3968,7 @@ fn paint_comments(
 fn name_flag(ui: &Ui, id: egui::Id, top: Pos2, h: f32, pane: Rect, color: Color32, name: &str) {
     let font = egui::FontId::proportional((h * 0.7).clamp(9.0, 13.0));
     let [r, g, b, _] = color.to_array();
-    let light = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 150.0;
+    let light = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b) > 150.0;
     let fg = if light {
         Color32::BLACK
     } else {

@@ -65,7 +65,7 @@ pub(crate) struct HistJob {
     pub epoch: u64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Fresh(Saved),
     Stale(u64),

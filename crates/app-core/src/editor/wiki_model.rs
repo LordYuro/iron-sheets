@@ -284,7 +284,7 @@ fn narrow(ix: &CandIndex, base: Option<&Pool>, ql: &[char]) -> Pool {
     let q_mask = query_mask(ql);
     let q_ascii: Option<Vec<u8>> = ql
         .iter()
-        .all(|c| c.is_ascii())
+        .all(char::is_ascii)
         .then(|| ql.iter().map(|&c| c as u8).collect());
     let masks = ix.masks.as_slice();
     let cands = ix.cands.as_slice();
@@ -425,7 +425,7 @@ fn spawn_worker() -> Option<Worker> {
                 (Some(a), Some(b)) => Some(if a.0.len() >= b.0.len() { a } else { b }),
                 (a, b) => a.or(b),
             }
-            .map(|p| p.as_ref());
+            .map(std::convert::AsRef::as_ref);
             let next_pool = Arc::new(narrow(&cands, base, &ql));
             let items = rank_items(
                 next_pool.1.iter().map(|&i| &cands.cands[i as usize]),
@@ -932,7 +932,11 @@ impl WikiModel {
                 {
                     return;
                 }
-                let next_pool = Arc::new(narrow(&self.cands, base.map(|p| p.as_ref()), ql));
+                let next_pool = Arc::new(narrow(
+                    &self.cands,
+                    base.map(std::convert::AsRef::as_ref),
+                    ql,
+                ));
                 let next_items = rank_items(
                     next_pool.1.iter().map(|&i| &self.cands.cands[i as usize]),
                     query,

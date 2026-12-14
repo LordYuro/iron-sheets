@@ -473,9 +473,7 @@ fn own_editor_pending_cursor_scrolls_far_lines_into_view_and_the_bottom_is_exact
         if !matches!(line, 5 | 399) {
             assert!(
                 (c.center().y - r.center().y).abs() < 2.0,
-                "line {line}: centred: {:?} vs {:?}",
-                c,
-                r
+                "line {line}: centred: {c:?} vs {r:?}"
             );
         }
     }
@@ -888,7 +886,7 @@ fn alt_click_drag_and_double_click_add_selections() {
             .sel
             .ranges()
             .iter()
-            .map(|s| s.range())
+            .map(iron_sheets_app_core::editor::selection::Sel::range)
             .collect::<Vec<_>>()
     };
     alt(&mut h, true);

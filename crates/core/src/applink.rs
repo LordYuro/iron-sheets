@@ -30,7 +30,7 @@ pub fn is_app_link(s: &str) -> bool {
     let s = s.trim_start();
     s.len() > SCHEME.len()
         && s.is_char_boundary(SCHEME.len() + 1)
-        && s[..SCHEME.len() + 1].eq_ignore_ascii_case("iron-sheets:")
+        && s[..=SCHEME.len()].eq_ignore_ascii_case("iron-sheets:")
 }
 
 pub const OPEN_ARG: &str = "--open-link";
@@ -74,7 +74,7 @@ impl AppLink {
                             .ok()
                             .filter(|&n| n >= 1)
                             .ok_or(LinkError::BadLine)?,
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -185,7 +185,7 @@ fn encode(s: &str, keep_slash: bool) -> String {
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
+                out.push(b as char);
             }
             b'/' if keep_slash => out.push('/'),
             _ => out.push_str(&format!("%{b:02X}")),
@@ -332,7 +332,11 @@ mod tests {
 
     #[test]
     fn a_registered_launch_takes_one_link_and_no_options() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         let link = "iron-sheets://open?root=R&path=a.md";
         assert_eq!(link_argument(&a(&["notes", "--settings"])), None);
         assert_eq!(link_argument(&a(&[])), None);

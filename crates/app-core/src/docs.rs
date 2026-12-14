@@ -807,7 +807,7 @@ impl DocStore {
         let error = self.apply_done(d).err().map(|e| e.to_string());
         let mut reloaded = false;
         if self.recheck.lock().remove(&path) && self.changed_on_disk(&path) {
-            if self.docs.get(&path).is_some_and(|d| d.is_dirty()) {
+            if self.docs.get(&path).is_some_and(Doc::is_dirty) {
                 if let Some(d) = self.docs.get_mut(&path) {
                     d.external_change = true;
                 }
@@ -839,7 +839,11 @@ impl DocStore {
     }
 
     pub fn save_async(&mut self, path: &Path, force: bool, announce: bool, waker: &Arc<dyn Waker>) {
-        if self.docs.get(path).is_some_and(Doc::is_dirty) {
+        if let Some(doc) = self.docs.get(path).filter(|d| d.is_dirty()) {
+            let discarding = (path.to_path_buf(), Some(doc.version));
+            if !force && self.reloading.contains(&discarding) {
+                return;
+            }
             self.cancel_reload(path);
         }
         if let Some(flight) = self.saving.get_mut(path) {
@@ -920,7 +924,7 @@ impl DocStore {
     }
 
     pub fn wait_saved_under(&mut self, path: &Path) {
-        for (p, flight) in self.saving.iter_mut() {
+        for (p, flight) in &mut self.saving {
             if p.starts_with(path) {
                 flight.next = None;
             }
@@ -1058,7 +1062,7 @@ impl DocStore {
             return;
         }
         #[cfg(feature = "collab")]
-        if self.docs.get(path).is_some_and(|d| d.is_shared()) {
+        if self.docs.get(path).is_some_and(Doc::is_shared) {
             return;
         }
         if self.docs.get(path).is_some_and(|d| !d.is_dirty()) {
@@ -1113,7 +1117,11 @@ impl DocStore {
     }
 
     fn poll_undo(&mut self) {
-        while let Some(l) = self.undo.as_mut().and_then(|u| u.try_recv()) {
+        while let Some(l) = self
+            .undo
+            .as_mut()
+            .and_then(super::undo_store::UndoStore::try_recv)
+        {
             self.install_undo(l);
         }
     }

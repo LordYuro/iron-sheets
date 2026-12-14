@@ -34,8 +34,7 @@ fn block_rect(h: &mut H, i: usize) -> egui::Rect {
         .block_rects
         .iter()
         .find(|(k, _)| *k == i)
-        .map(|(_, r)| *r)
-        .unwrap_or_else(|| panic!("block {i} not painted"))
+        .map_or_else(|| panic!("block {i} not painted"), |(_, r)| *r)
 }
 
 fn press(h: &mut H, pos: Pos2, pressed: bool, mods: Modifiers) {

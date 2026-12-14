@@ -840,8 +840,8 @@ pub fn render_page_image(
         let w = (pw_pt * eff_scale).round().clamp(1.0, side_cap) as u16;
         let h = (ph_pt * eff_scale).round().clamp(1.0, side_cap) as u16;
         let render_settings = RenderSettings {
-            x_scale: w as f32 / pw_pt,
-            y_scale: h as f32 / ph_pt,
+            x_scale: f32::from(w) / pw_pt,
+            y_scale: f32::from(h) / ph_pt,
             width: Some(w),
             height: Some(h),
             bg_color: WHITE,

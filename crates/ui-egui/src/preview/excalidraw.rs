@@ -98,7 +98,7 @@ fn sniff_mime(path: &Path, bytes: &[u8]) -> Option<EmbedMime> {
     match path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
         .as_deref()
     {
         Some("png") => Some(EmbedMime::Png),
@@ -516,7 +516,11 @@ impl ExcalidrawPreview {
 
 impl Drawing {
     fn in_flight(&self) -> usize {
-        usize::from(self.rx.as_ref().is_some_and(|r| r.is_empty()))
+        usize::from(
+            self.rx
+                .as_ref()
+                .is_some_and(crossbeam_channel::Receiver::is_empty),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -678,7 +682,8 @@ fn show_drawing(
                 index.clone(),
             );
         } else {
-            ui.ctx().request_repaint_after(DEBOUNCE - since);
+            ui.ctx()
+                .request_repaint_after(DEBOUNCE.saturating_sub(since));
         }
     }
     d.poll(ui.ctx());
@@ -1045,7 +1050,8 @@ impl DrawingView {
                             svg,
                         );
                     } else {
-                        ui.ctx().request_repaint_after(ZOOM_DEBOUNCE - el);
+                        ui.ctx()
+                            .request_repaint_after(ZOOM_DEBOUNCE.saturating_sub(el));
                     }
                 }
             } else {
@@ -1287,7 +1293,7 @@ mod tests {
         src.push_str("</svg>");
         match rasterise_job(&svg_job(&src, None)) {
             Err(RenderError::Failed { message, .. }) => {
-                assert!(message.contains("too large"), "{message}")
+                assert!(message.contains("too large"), "{message}");
             }
             _ => panic!("an oversized source must fail"),
         }

@@ -77,7 +77,7 @@ fn git_panel_without_a_repo_offers_initialize_and_switches_to_changes() {
     let mut h = harness(fx.opts(vec![notes.clone()]));
     assert!(
         wait(&mut h, 10, |h| !GitModule::of(st(h))
-            .is_some_and(|g| g.scanning())),
+            .is_some_and(iron_sheets_app_core::git::GitModule::scanning)),
         "first scan done"
     );
     assert_eq!(availability(&mut h), GitAvailability::NotARepo);
@@ -119,7 +119,7 @@ fn git_init_failure_shows_git_line_and_keeps_the_button() {
     let notes = fx.notes();
     let mut h = harness(fx.opts(vec![notes.clone()]));
     assert!(wait(&mut h, 10, |h| !GitModule::of(st(h))
-        .is_some_and(|g| g.scanning())));
+        .is_some_and(iron_sheets_app_core::git::GitModule::scanning)));
     std::fs::write(notes.join(".git"), "not a gitdir").unwrap();
     open_git_panel(&mut h);
     h.get_by_label("Initialize repository in notes").click();
@@ -758,7 +758,7 @@ fn git_panel_lists_repos_found_below_the_workspace_folder_with_their_own_status(
 fn stash_count(h: &mut H, root: &Path) -> Option<usize> {
     GitModule::of(st(h))
         .and_then(|g| g.stash_list(root))
-        .and_then(|l| l.ok())
+        .and_then(std::result::Result::ok)
         .map(|l| l.len())
 }
 
@@ -776,7 +776,7 @@ fn open_stashes(h: &mut H, root: &Path, count: usize) {
     let fresh = |h: &mut H| {
         GitModule::of(st(h))
             .and_then(|g| g.stash_list(root))
-            .and_then(|l| l.ok())
+            .and_then(std::result::Result::ok)
             .is_some_and(|l| {
                 l.iter()
                     .map(|s| s.oid.as_str())

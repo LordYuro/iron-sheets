@@ -477,7 +477,7 @@ async fn run_conn(
         let _ = tokio::time::timeout(FLUSH_TIMEOUT, async {
             tokio::select! {
                 _ = send.stopped() => {}
-                _ = async {
+                () = async {
                     let _ = exit.wait_for(|e| *e).await;
                     tokio::time::sleep(EXIT_FLUSH).await;
                 } => {}
@@ -644,7 +644,7 @@ impl Transport for Iroh {
                 _ = &mut stopped => return,
             };
             tokio::select! {
-                _ = run_conn(conn, streams, 0, p, events, close) => {}
+                () = run_conn(conn, streams, 0, p, events, close) => {}
                 _ = stopped => {}
             }
             ep.close().await;

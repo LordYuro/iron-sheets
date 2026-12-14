@@ -467,7 +467,7 @@ mod tests {
             (seed >> 33) as usize % n.max(1)
         };
         for round in 0..400 {
-            for _ in 0..1 + rnd(3) {
+            for _ in 0..=rnd(3) {
                 let len = d.text.len();
                 let a = rnd(len + 1);
                 let b = (a + rnd(8)).min(len);

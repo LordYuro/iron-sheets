@@ -87,7 +87,7 @@ fn the_gutter_numbers_lines_not_chunks() {
     let fx = Fx::new();
     let (text, starts) = long_line_note();
     let mut h = open_cfg(&fx, "Gutter.md", &text, |o| {
-        o.config.show_line_numbers = true
+        o.config.show_line_numbers = true;
     });
     let top = painted_numbers(&mut h);
     assert_eq!(
@@ -377,7 +377,7 @@ fn a_middle_click_pastes_the_primary_selection_but_opens_a_link() {
     let fx = Fx::new();
     std::fs::write(fx.notes().join("Target.md"), "# Target\n").expect("write");
     let mut h = open_cfg(&fx, "Mid.md", "alpha beta\nGo to [[Target]] now\n", |o| {
-        o.config.middle_click_paste = true
+        o.config.middle_click_paste = true;
     });
     let middle = |h: &mut H, p: egui::Pos2, text: &str| {
         h.event(Event::PointerMoved(p));

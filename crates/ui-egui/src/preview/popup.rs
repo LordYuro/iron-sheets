@@ -16,7 +16,7 @@ const DELAY: Duration = Duration::from_millis(350);
 const POLL: Duration = Duration::from_millis(60);
 const GIVE_UP: Duration = Duration::from_secs(3);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkHover {
     pub note: String,
     pub heading: Option<String>,
@@ -226,7 +226,7 @@ impl PagePopup {
             return false;
         };
         if c.since.elapsed() < c.delay {
-            ctx.request_repaint_after(c.delay - c.since.elapsed());
+            ctx.request_repaint_after(c.delay.saturating_sub(c.since.elapsed()));
             self.cur = Some(c);
             return false;
         }

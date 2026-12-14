@@ -420,7 +420,7 @@ fn measure() {
     let inst_big = time(20, || drop(Plugin::new(&big, Box::new(NoHost)).unwrap()));
     let mut p = Plugin::new(&small, Box::new(NoHost)).unwrap();
     let empty = time(2000, || {
-        drop(p.call(&Event::IndexChanged { generation: 1 }).unwrap())
+        drop(p.call(&Event::IndexChanged { generation: 1 }).unwrap());
     });
     let mut e = Plugin::new(&echo(), Box::new(NoHost)).unwrap();
     let kb = Event::Command {
@@ -433,7 +433,7 @@ fn measure() {
     let batch = items(&[para; 50]);
     let mut d = Plugin::new(&decorate(), Box::new(NoHost)).unwrap();
     let deco = time(500, || {
-        assert_eq!(d.call(&batch).unwrap().decorations.len(), 50)
+        assert_eq!(d.call(&batch).unwrap().decorations.len(), 50);
     });
     let spin = module("", &[], "(loop $l (br $l)) (i32.const 0)");
     let fuel = time(5, || drop(run(&spin, &cmd()).unwrap_err()));

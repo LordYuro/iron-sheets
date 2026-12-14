@@ -18,7 +18,7 @@ pub enum NodeKind {
     Unresolved,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
     pub path: PathBuf,
     pub label: String,
@@ -29,7 +29,7 @@ pub struct Node {
     pub group: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub edges: Vec<(u32, u32)>,
@@ -58,7 +58,7 @@ impl Graph {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opts {
     pub local: Option<(PathBuf, u8)>,
     pub filter: String,
@@ -340,7 +340,7 @@ const SEED: u64 = 0x1505;
 
 fn pool() -> Option<rayon::ThreadPool> {
     let n = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, std::num::NonZero::get)
         .div_ceil(2)
         .clamp(1, 4);
     rayon::ThreadPoolBuilder::new()

@@ -111,7 +111,9 @@ fn source_code_block_background_fills_the_whole_line() {
         let x = (c.left() + 600.0) as u32;
         let y = c.center().y as u32;
         let img = {
-            let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _g = GPU_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             h.render().expect("render")
         };
         (

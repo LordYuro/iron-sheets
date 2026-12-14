@@ -291,7 +291,7 @@ fn poll_inner(state: &mut CoreMut<'_>) {
             Done::Rewritten(r) => r,
         };
         for p in std::mem::take(&mut done.written) {
-            match state.docs.get(&p).map(|d| d.is_dirty()) {
+            match state.docs.get(&p).map(super::super::docs::Doc::is_dirty) {
                 Some(false) => state.docs.reload_async(&p, state.waker.clone()),
                 Some(true) => done.failed.push((
                     p,

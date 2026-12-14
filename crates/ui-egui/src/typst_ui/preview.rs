@@ -136,7 +136,7 @@ fn parse_pages(s: &str) -> Result<Option<(u32, u32)>, ()> {
 impl Form {
     fn format(&self) -> Result<ExportFormat, String> {
         let pages = parse_pages(&self.pages)
-            .map_err(|_| tr("Pages: a number or a range like 2-5").to_string())?;
+            .map_err(|()| tr("Pages: a number or a range like 2-5").to_string())?;
         Ok(match self.fmt {
             Fmt::Pdf => ExportFormat::Pdf {
                 standard: self.standard,
@@ -457,7 +457,7 @@ impl TypstPreview {
                     ctx.request_repaint_after(DEBOUNCE);
                 }
             } else {
-                ctx.request_repaint_after(DEBOUNCE - since);
+                ctx.request_repaint_after(DEBOUNCE.saturating_sub(since));
             }
         }
         let fed = view.fed_version;
@@ -489,7 +489,7 @@ impl TypstPreview {
         ui.ctx()
             .data_mut(|d| d.insert_temp(crate::app::wheel_owner_id(), (rect, frame)));
         if ui.rect_contains_pointer(ui.max_rect()) {
-            let z = ui.input(|i| i.zoom_delta());
+            let z = ui.input(egui::InputState::zoom_delta);
             if (z - 1.0).abs() > 1e-3 {
                 view.zoom = Zoom::Scale((view.last_scale * z).clamp(0.1, 8.0));
             }
@@ -1179,7 +1179,7 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
             .num_columns(2)
             .show(ui, |ui| {
                 if f.fmt == Fmt::Pdf {
-                    ui.label(tr("Standard"));
+                    let label = ui.label(tr("Standard"));
                     let name = |s: Option<PdfStandardChoice>| match s {
                         None => tr("None"),
                         Some(PdfStandardChoice::A1b) => "PDF/A-1b",
@@ -1205,16 +1205,19 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
                             ] {
                                 ui.selectable_value(&mut f.standard, s, name(s));
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(label.id);
                     ui.end_row();
                 }
                 if f.fmt == Fmt::Png {
-                    ui.label(tr("Resolution (ppi)"));
+                    let label = ui.label(tr("Resolution (ppi)"));
                     ui.add(
                         egui::DragValue::new(&mut f.ppi)
                             .range(18.0..=1200.0)
                             .speed(4.0),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 }
                 if f.fmt == Fmt::Svg {
@@ -1223,12 +1226,13 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
                     ui.end_row();
                 }
                 if matches!(f.fmt, Fmt::Pdf | Fmt::Png | Fmt::Svg) {
-                    ui.label(tr("Page range"));
+                    let label = ui.label(tr("Page range"));
                     ui.add(
                         egui::TextEdit::singleline(&mut f.pages)
                             .hint_text(tr("all, or e.g. 2-5"))
                             .desired_width(120.0),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 }
             });
@@ -1360,8 +1364,7 @@ fn start_export(
     let (tx, ctx2) = (me.export.tx.clone(), waker.clone());
     let stem = path
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document".into());
+        .map_or_else(|| "document".into(), |s| s.to_string_lossy().into_owned());
     let dir = path.parent().map(Path::to_path_buf);
     let ext = format.extension();
     let fallback = free_path(&path, ext);

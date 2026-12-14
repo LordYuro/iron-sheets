@@ -144,11 +144,12 @@ fn panel(
                         vertical_arrows: true,
                         ..Default::default()
                     },
-                )
+                );
             });
             let (dx, dy, enter) = ui.input_mut(|i| {
-                let k =
-                    |i: &mut egui::InputState, key| i.consume_key(Modifiers::NONE, key) as isize;
+                let k = |i: &mut egui::InputState, key| {
+                    isize::from(i.consume_key(Modifiers::NONE, key))
+                };
                 (
                     k(i, Key::ArrowRight) - k(i, Key::ArrowLeft),
                     k(i, Key::ArrowDown) - k(i, Key::ArrowUp),

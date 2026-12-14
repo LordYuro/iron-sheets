@@ -6,10 +6,10 @@ static OUT: OnceLock<Mutex<Box<dyn Write + Send>>> = OnceLock::new();
 
 fn out(m: FromHelper) {
     if let Some(o) = OUT.get() {
-        let mut o = o.lock().unwrap_or_else(|e| e.into_inner());
+        let mut o = o.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = o
             .write_all(protocol::encode(&m).as_bytes())
-            .and_then(|_| o.flush());
+            .and_then(|()| o.flush());
     }
 }
 
@@ -223,7 +223,7 @@ mod linux {
         ST.with(|c| match c.try_borrow_mut() {
             Ok(mut s) => {
                 if let Some(s) = s.as_mut() {
-                    f(s)
+                    f(s);
                 }
             }
             Err(_) => {
@@ -269,7 +269,7 @@ mod linux {
             .with_new_window_req_handler(|url, _| {
                 if is_web_url(&url) {
                     glib::idle_add_local_once(move || {
-                        with(move |s| handle(s, ToHelper::Open { url }))
+                        with(move |s| handle(s, ToHelper::Open { url }));
                     });
                 }
                 NewWindowResponse::Deny
@@ -280,7 +280,7 @@ mod linux {
                         w.set_title(&format!("iron sheets - {t}"));
                     }
                     out(FromHelper::Title { title: t });
-                })
+                });
             })
             .with_on_page_load_handler(|ev, url| {
                 let started = matches!(ev, PageLoadEvent::Started);
@@ -345,7 +345,7 @@ mod linux {
                 cursor: "default",
                 link: None,
                 buttons: gdk::ModifierType::empty(),
-            })
+            });
         });
         out(FromHelper::Ready);
         gtk::main();
@@ -422,7 +422,7 @@ mod linux {
                     with(|s| {
                         s.queued = false;
                         s.flush();
-                    })
+                    });
                 });
             }
         }
@@ -471,7 +471,7 @@ mod linux {
             }
             let mut rects = Vec::new();
             let _ = img.with_data(|d| {
-                rects = copy_changed(&mut m.map, d, w as usize, h as usize, img.stride() as usize)
+                rects = copy_changed(&mut m.map, d, w as usize, h as usize, img.stride() as usize);
             });
             if new {
                 rects = vec![[0, 0, w as u32, h as u32]];
@@ -696,7 +696,7 @@ mod linux {
                     s.view.grab_focus();
                 }
                 s.event(gdk::EventType::FocusChange, |e| {
-                    e.focus_change.in_ = focus.into()
+                    e.focus_change.in_ = focus.into();
                 });
                 Ok(())
             }
