@@ -638,6 +638,7 @@ mod running {
             busy: Arc::new(AtomicUsize::new(0)),
             stop: Arc::default(),
             snapshots: snapshots.clone(),
+            jobs_tx: Some(jobs.clone()),
         };
         let waker: Arc<dyn Waker> = Arc::new(NoopWaker);
         std::thread::spawn(move || worker::run(jrx, mtx, waker, sp));
@@ -2303,6 +2304,7 @@ mod running {
 
     #[test]
     fn state_kv_assets_clock_and_app_info_requests_work() {
+        use crate::plugins::network::RateLimiter;
         use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
         use parking_lot::Mutex;
         let dir = tempfile::tempdir().unwrap();
@@ -2325,6 +2327,7 @@ mod running {
             perms: iron_sheets_core::plugins::Permissions::default(),
             tx,
             env,
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
             started_at: Instant::now(),
         };
         assert_eq!(b.request(HostReq::LoadState), Ok(Answer::Text(String::new())));
@@ -2415,5 +2418,137 @@ mod running {
             "{msgs:?}"
         );
         assert!(msgs.iter().any(|m| matches!(m, Msg::Settings { plugin, controls } if plugin == "boot" && controls.len() == 2)));
+    }
+
+    #[test]
+    fn network_url_validation_and_rate_limiter() {
+        use crate::plugins::network::{MAX_REQS_PER_MIN, RateLimiter, validate_url};
+        let allow = vec!["api.open-meteo.com".to_string(), "*.github.com".to_string(), "127.0.0.1".to_string()];
+        assert!(validate_url("https://api.open-meteo.com/v1/forecast", &allow).is_ok());
+        assert!(validate_url("https://raw.github.com/a/b", &allow).is_ok());
+        assert!(validate_url("http://127.0.0.1:8080/ok", &allow).is_ok());
+        for bad in [
+            "http://api.open-meteo.com/v1",
+            "https://evil-github.com/a",
+            "https://user:pass@api.open-meteo.com/",
+            "file:///etc/passwd",
+            "https://example.com/",
+        ] {
+            assert_eq!(validate_url(bad, &allow), Err(HostError::Denied), "{bad}");
+        }
+        let mut rl = RateLimiter::default();
+        let t0 = Instant::now();
+        for _ in 0..MAX_REQS_PER_MIN {
+            assert!(rl.try_sync("p", t0).is_ok());
+        }
+        assert_eq!(rl.try_sync("p", t0), Err(HostError::Unavailable));
+        assert!(rl.try_sync("p", t0 + Duration::from_secs(61)).is_ok());
+    }
+
+    #[test]
+    fn network_sync_and_async_http_round_trip_on_loopback() {
+        use crate::plugins::network::RateLimiter;
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"temp":21}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{}/wx", addr.port());
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = unbounded();
+        let mut perms = iron_sheets_core::plugins::Permissions::default();
+        perms.network = true;
+        perms.network_domains = vec!["127.0.0.1".into()];
+        let mut b = Bridge {
+            id: "syncp".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms,
+            tx,
+            env: Arc::new(Mutex::new(Env {
+                app_info: AppInfoSnap::default(),
+                ..Env::default()
+            })),
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+        let ans = b
+            .request(HostReq::HttpRequest(crate::plugins::abi::HttpRequest {
+                method: crate::plugins::abi::HttpMethod::Get,
+                url: url.clone(),
+                headers: Default::default(),
+                body: None,
+                timeout_ms: Some(2000),
+            }))
+            .unwrap();
+        assert!(matches!(ans, Answer::HttpResponse { status: 200, body, .. } if body == r#"{"temp":21}"#));
+
+        let net_toml = format!(
+            "[permissions]\nnetwork = true\nnetwork_domains = [\"127.0.0.1\"]\n{CMD}"
+        );
+        let grant = PluginGrant {
+            network: true,
+            network_domains: vec!["127.0.0.1".into()],
+            ..ON
+        };
+        let async_reply = format!(
+            r#"{{"http_requests":[{{"id":"wx1","method":"GET","url":"{url}"}}]}}"#
+        );
+        let wasm_body = format!(
+            r#"(local $i i32) (local $c i32) (local $n i32)
+    (call $args (i32.const 4096))
+    (if (i32.eq (i32.load8_u (i32.const 4105)) (i32.const 99))
+      (then (call $reply (i32.const 65536) (i32.const {})))
+      (else
+        (local.set $n (select (i32.const 180) (local.get $len) (i32.gt_u (local.get $len) (i32.const 180))))
+        (block $d (loop $l
+          (br_if $d (i32.ge_u (local.get $i) (local.get $n)))
+          (local.set $c (i32.load8_u (i32.add (i32.const 4096) (local.get $i))))
+          (local.set $c (select (i32.const 32) (local.get $c) (i32.eq (local.get $c) (i32.const 92))))
+          (i32.store8 (i32.add (i32.const 10) (local.get $i))
+            (select (i32.const 39) (local.get $c) (i32.eq (local.get $c) (i32.const 34))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $l)))
+        (i32.store16 (i32.add (i32.const 10) (local.get $n)) (i32.const 32034))
+        (call $reply (i32.const 0) (i32.add (local.get $n) (i32.const 12)))))
+    (i32.const 0)"#,
+            async_reply.len()
+        );
+        let wasm = module("", &[(0, r#"{"toast":""#), (65536, &async_reply)], &wasm_body);
+        let w = worker(&[("asyncp", &net_toml, wasm)], &[("asyncp", grant)]);
+        w.jobs.send(command("asyncp")).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        let mut saw_async = false;
+        while Instant::now() < deadline && !saw_async {
+            while let Ok(m) = w.msgs.try_recv() {
+                if let Msg::Toast { plugin, text } = &m {
+                    if plugin == "asyncp" && text.contains("http_response") && text.contains("wx1") && text.contains("200") {
+                        saw_async = true;
+                    }
+                }
+                seen.push(m);
+            }
+            if !saw_async {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let _ = srv.join();
+        assert!(saw_async, "async HTTP response event should reach plugin: {seen:?}");
     }
 }

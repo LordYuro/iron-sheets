@@ -303,6 +303,7 @@ impl PluginHost {
                 self.snapshots = Snapshots::default();
                 self.snapshots.clone()
             },
+            jobs_tx: Some(jtx.clone()),
         };
         self.busy.store(0, Ordering::Relaxed);
         self.live_sent.clear();
