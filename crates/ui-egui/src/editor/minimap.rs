@@ -285,8 +285,8 @@ pub fn show(
             let y = top + row as f32 * ROW_H;
             mesh.add_colored_rect(
                 Rect::from_min_max(
-                    pos2(x0 + a as f32 * COL_W, y),
-                    pos2(x0 + b as f32 * COL_W, y + ROW_H * 0.75),
+                    pos2(x0 + f32::from(a) * COL_W, y),
+                    pos2(x0 + f32::from(b) * COL_W, y + ROW_H * 0.75),
                 ),
                 c.gamma_multiply(0.85),
             );
@@ -394,7 +394,7 @@ fn fill(
         Reuse::Unit => mini
             .rows
             .iter()
-            .map(|&(_, u, a, b)| (u as u64, (a, b)))
+            .map(|&(_, u, a, b)| (u64::from(u), (a, b)))
             .collect(),
         Reuse::Text => mini.rows.iter().map(|&(h, _, a, b)| (h, (a, b))).collect(),
     };
@@ -423,7 +423,7 @@ fn fill(
                 src.sections(text, start, end, &mut secs);
             }
             summarize(line, &secs, cols, blocks, plain, |a, b, c| {
-                out.push((i as u32, a, b, c))
+                out.push((i as u32, a, b, c));
             });
         }
         mini.rows.push((h, i as u32, at, out.len() as u32));
@@ -540,7 +540,7 @@ mod tests {
     ) -> Vec<(u16, u16, Color32)> {
         let mut v = Vec::new();
         summarize(line, secs, (cols, 4), blocks, Color32::GRAY, |a, b, c| {
-            v.push((a, b, c))
+            v.push((a, b, c));
         });
         v
     }

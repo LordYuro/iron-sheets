@@ -335,7 +335,7 @@ mod tests {
         );
         match execute(&mut st, &mut clip, Command::OpenUrl(url)) {
             Some(Command::OpenPath { path, line, .. }) => {
-                assert_eq!((path, line), (note.clone(), Some(2)))
+                assert_eq!((path, line), (note.clone(), Some(2)));
             }
             other => panic!("{other:?}"),
         }

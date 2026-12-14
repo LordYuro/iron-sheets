@@ -1043,18 +1043,15 @@ mod tests {
         let set_roots_elapsed = t_set_start.elapsed();
 
         eprintln!(
-            "watcher timings (~360 dirs): Watcher::new_with_excludes={:?}, Watcher::set_roots={:?}",
-            new_elapsed, set_roots_elapsed
+            "watcher timings (~360 dirs): Watcher::new_with_excludes={new_elapsed:?}, Watcher::set_roots={set_roots_elapsed:?}"
         );
         assert!(
             new_elapsed < Duration::from_secs(1),
-            "Watcher::new blocked for {:?}",
-            new_elapsed
+            "Watcher::new blocked for {new_elapsed:?}"
         );
         assert!(
             set_roots_elapsed < Duration::from_secs(1),
-            "Watcher::set_roots blocked for {:?}",
-            set_roots_elapsed
+            "Watcher::set_roots blocked for {set_roots_elapsed:?}"
         );
 
         std::thread::sleep(Duration::from_millis(250));

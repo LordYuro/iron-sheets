@@ -22,7 +22,7 @@ pub const MAX_FOLDER_FILES: usize = 500;
 const PACE: Duration = Duration::from_millis(20);
 const SV_BUDGET: usize = net::MAX_QUEUED - wire::MAX_FRAME;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: u32,
     pub rel: String,
@@ -69,7 +69,7 @@ pub enum Op {
     ShowComment(u64, u64),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conn {
     Connecting,
     Waiting,
@@ -132,7 +132,7 @@ struct Sent {
     color: [u8; 3],
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Following {
     pub session: u64,
     pub peer: u64,
@@ -182,7 +182,7 @@ pub fn ensure_seed(config: &mut iron_sheets_core::config::AppConfig) -> bool {
     if config.collab_seed != 0 {
         return false;
     }
-    config.collab_seed = wire::random().map(u64::from_le_bytes).unwrap_or(1).max(1);
+    config.collab_seed = wire::random().map_or(1, u64::from_le_bytes).max(1);
     true
 }
 
@@ -792,7 +792,7 @@ fn add<U>(st: &mut AppState<U>, mut s: Session) {
     }
     let c = &mut st.collab;
     if c.me == 0 {
-        c.me = wire::random().map(u64::from_le_bytes).unwrap_or(1);
+        c.me = wire::random().map_or(1, u64::from_le_bytes);
     }
     c.next_id += 1;
     s.id = c.next_id;
@@ -920,10 +920,11 @@ fn retry<U>(st: &mut AppState<U>, id: u64) {
         }
     };
     let s = &mut st.collab.sessions[i];
-    if s.items
-        .iter()
-        .all(|it| st.docs.get(&it.path).is_some_and(|d| d.is_shared()))
-    {
+    if s.items.iter().all(|it| {
+        st.docs
+            .get(&it.path)
+            .is_some_and(super::super::docs::Doc::is_shared)
+    }) {
         return s.start(&*t, st.waker.clone());
     }
     if s.host {
@@ -1070,9 +1071,10 @@ fn ended(s: &Session, docs: &DocStore) -> Vec<(u32, String)> {
             let why = match docs.get(&it.path) {
                 Some(d) if d.is_shared() => return None,
                 None => tr("the note was closed").to_string(),
-                Some(d) => d
-                    .collab_ended()
-                    .map_or(tr("sharing ended").to_string(), |e| e.to_string()),
+                Some(d) => d.collab_ended().map_or(
+                    tr("sharing ended").to_string(),
+                    std::string::ToString::to_string,
+                ),
             };
             Some((
                 it.id,
@@ -1270,7 +1272,7 @@ fn poll_one(
                     s.fail(fill(
                         tr("the host refused: {reason}"),
                         &[("reason", &refusal(&why))],
-                    ))
+                    ));
                 }
                 Incoming::Ended(None) if !s.host => {
                     for it in &s.items {
@@ -1295,10 +1297,10 @@ fn poll_one(
                 }
                 Incoming::Presence(q) if s.conn == Conn::Connected => s.take_presence(p, q, me.id),
                 Incoming::Chat(n) if s.conn == Conn::Connected => {
-                    s.take_talk(p, Frame::Chat(n), me)
+                    s.take_talk(p, Frame::Chat(n), me);
                 }
                 Incoming::Comment(op) if s.conn == Conn::Connected => {
-                    s.take_talk(p, Frame::Comment(op), me)
+                    s.take_talk(p, Frame::Comment(op), me);
                 }
                 Incoming::Left(id) if !s.host => {
                     s.peers.retain(|q| q.id != id);
@@ -1386,7 +1388,7 @@ fn poll_one(
     for it in &s.items {
         let own = docs
             .get_mut(&it.path)
-            .map(|d| d.collab_take_updates())
+            .map(super::super::docs::Doc::collab_take_updates)
             .unwrap_or_default();
         if connected {
             for u in own {
@@ -1423,7 +1425,7 @@ fn poll_one(
             }
         }
     }
-    for r in s.peers.iter_mut() {
+    for r in &mut s.peers {
         let Some(doc) = r
             .item
             .and_then(|i| s.items.iter().find(|it| it.id == i))
@@ -1657,7 +1659,7 @@ fn follow_step<U>(st: &mut AppState<U>) -> Option<Duration> {
             st.collab.follow = None;
             return None;
         }
-        return Some(FOLLOW_OPEN_WAIT - waited);
+        return Some(FOLLOW_OPEN_WAIT.saturating_sub(waited));
     }
     let caret = head.and_then(|h| Some(st.docs.get_mut(&path)?.line_index().line_of(h) as u32));
     let t = st.tabs.active_tab_mut()?;

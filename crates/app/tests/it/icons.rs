@@ -99,7 +99,7 @@ fn sheet(dark: bool, ppp: f32) -> image::RgbaImage {
     h.run();
     let _g = crate::common::GPU_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 

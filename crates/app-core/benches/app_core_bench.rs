@@ -81,7 +81,7 @@ fn bench_frame_state(c: &mut Criterion) {
     group.measurement_time(Duration::from_secs(2));
     group.throughput(Throughput::Elements(expanded_count));
     group.bench_function("compute_session_sig_526_dirs_20_tabs", |b| {
-        b.iter(|| black_box(state.compute_session_sig()))
+        b.iter(|| black_box(state.compute_session_sig()));
     });
     group.bench_function("tick_frame_bookkeeping_526_dirs_20_docs", |b| {
         b.iter(|| {
@@ -98,7 +98,7 @@ fn bench_frame_state(c: &mut Criterion) {
             }
             let sig = state.compute_session_sig();
             black_box((dirty_count, sig))
-        })
+        });
     });
     group.finish();
 }
@@ -133,13 +133,13 @@ fn bench_palette_model(c: &mut Criterion) {
         b.iter(|| {
             pal_hit.refresh(black_box(&state));
             black_box(pal_hit.rows().len())
-        })
+        });
     });
     group.bench_function("refresh_cache_hit_empty", |b| {
         b.iter(|| {
             pal_hit_empty.refresh(black_box(&state));
             black_box(pal_hit_empty.rows().len())
-        })
+        });
     });
     group.bench_function("refresh_cache_miss_toggle", |b| {
         b.iter(|| {
@@ -148,7 +148,7 @@ fn bench_palette_model(c: &mut Criterion) {
             pal_miss.query_changed();
             pal_miss.refresh(black_box(&state));
             black_box(pal_miss.rows().len())
-        })
+        });
     });
     group.bench_function("refresh_cache_miss_narrow", |b| {
         b.iter_batched(
@@ -166,7 +166,7 @@ fn bench_palette_model(c: &mut Criterion) {
                 black_box(m.rows().len())
             },
             BatchSize::SmallInput,
-        )
+        );
     });
     group.finish();
 }

@@ -262,7 +262,7 @@ fn reduce_motion_makes_every_transition_instant() {
     let mut repaints = 0;
     for _ in 0..12 {
         h.step();
-        repaints += wants_immediate_repaint(&h) as u32;
+        repaints += u32::from(wants_immediate_repaint(&h));
     }
     eprintln!("UXPOLISH reduced-motion frames with an immediate repaint: {repaints}");
     wait_quiet_frames(&mut h, 3);

@@ -435,9 +435,9 @@ fn block_key_unfolded(e: &EmbedCache, hold: bool, g: Geom, doc: &Document, i: us
     if !matches!(&b.kind, BlockKind::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid")) {
         return Key { hash: e.hash(b), g };
     }
-    let ord = (layout::mermaid_ordinal(doc, i) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let ord = u64::from(layout::mermaid_ordinal(doc, i)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     Key {
-        hash: (e.hash(b) ^ ord) ^ (hold as u64) << 60,
+        hash: (e.hash(b) ^ ord) ^ u64::from(hold) << 60,
         g,
     }
 }
@@ -531,7 +531,7 @@ fn rebuild_heights(
         .blocks
         .iter()
         .enumerate()
-        .map(|(i, b)| b.hash ^ (is_hidden(dv, i) as u64).wrapping_mul(0x5851_F42D_4C95_7F2D))
+        .map(|(i, b)| b.hash ^ u64::from(is_hidden(dv, i)).wrapping_mul(0x5851_F42D_4C95_7F2D))
         .collect();
     let folds = folds(doc, &c.embeds.expanded);
     let reuse = reuse && folds == dv.folds;
@@ -906,9 +906,9 @@ pub(crate) fn text_weight(rgba: &[u8], tf: egui::epaint::FontColorTransferFuncti
     let mut out = rgba.to_vec();
     for p in out.as_chunks_mut::<4>().0 {
         if p[3] != 0 && p[3] != 255 {
-            let k = tf.alpha_from_coverage(p[3] as f32 / 255.0) * 255.0 / p[3] as f32;
+            let k = tf.alpha_from_coverage(f32::from(p[3]) / 255.0) * 255.0 / f32::from(p[3]);
             p.iter_mut()
-                .for_each(|c| *c = (*c as f32 * k).round().min(255.0) as u8);
+                .for_each(|c| *c = (f32::from(*c) * k).round().min(255.0) as u8);
         }
     }
     out
@@ -2604,7 +2604,10 @@ impl MarkdownPreview {
         let mut dv = self.docs.remove(&path).unwrap_or_default();
         dv.used = self.frame;
         dv.hold = state.config.mermaid_render == MermaidRender::OnSave
-            && state.docs.get(&path).is_some_and(|d| d.is_dirty());
+            && state
+                .docs
+                .get(&path)
+                .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty);
         let prefetched = if dv.doc.is_none() || dv.parsed_version != version {
             state.docs.prefetch.parsed(&path, text)
         } else {
@@ -2667,10 +2670,10 @@ impl MarkdownPreview {
         let geom = Geom {
             width: col_w as u32,
             theme: state.ui.theme.generation
-                ^ ((!state.config.math_in_markdown as u64) << 48)
+                ^ (u64::from(!state.config.math_in_markdown) << 48)
                 ^ (state.config.math_syntax as u64) << 49
-                ^ ((state.config.render_mermaid as u64) << 52)
-                ^ ((hl_on as u64) << 53),
+                ^ (u64::from(state.config.render_mermaid) << 52)
+                ^ (u64::from(hl_on) << 53),
             epoch: self.epoch,
             dir: dir_hash(&path),
             vlinks: vdict
@@ -3206,7 +3209,7 @@ impl MarkdownPreview {
             }
             if ui.input(|i| i.pointer.primary_pressed()) {
                 sel_active = bg.contains_pointer();
-                if sel_active && let Some(id) = ui.memory(|m| m.focused()) {
+                if sel_active && let Some(id) = ui.memory(egui::Memory::focused) {
                     ui.memory_mut(|m| m.surrender_focus(id));
                 }
             }
@@ -3636,7 +3639,7 @@ fn stale_badge(ui: &mut egui::Ui, ctx: &Context, dv: &DocView, pane_rect: Rect) 
     };
     let elapsed = since.elapsed();
     if elapsed < STALE_CUE_AFTER {
-        ctx.request_repaint_after(STALE_CUE_AFTER - elapsed);
+        ctx.request_repaint_after(STALE_CUE_AFTER.saturating_sub(elapsed));
         return;
     }
     let badge_rect = Rect::from_min_max(

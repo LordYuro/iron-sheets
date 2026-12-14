@@ -656,8 +656,8 @@ impl ToMath {
                 let nt = NewText {
                     id: &id,
                     text: &src,
-                    x: b[0] as f64,
-                    y: b[3] as f64 + 16.0,
+                    x: f64::from(b[0]),
+                    y: f64::from(b[3]) + 16.0,
                     font_size: 20.0,
                     seed: (now.as_nanos() as u64) ^ 0x9e37_79b9,
                     updated_ms: now.as_millis() as u64,
@@ -701,7 +701,7 @@ impl ToMath {
 
 pub fn keys(ctx: &egui::Context, state: &mut AppState) {
     let tm = &mut state.ui.to_math;
-    let focus_ok = ctx.memory(|m| m.focused()).is_none_or(|id| {
+    let focus_ok = ctx.memory(egui::Memory::focused).is_none_or(|id| {
         Some(id) != tm.note_field
             && ctx
                 .read_response(id)
@@ -1018,7 +1018,7 @@ fn note_picker(
             .map(|m| m.headings.iter().map(|h| h.text.clone()).collect())
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(tr("Under heading:"));
+            let label = ui.label(tr("Under heading:"));
             let end = tr("(end of the note)").to_string();
             egui::ComboBox::from_id_salt("to_math_heading")
                 .selected_text(tm.heading.clone().unwrap_or_else(|| end.clone()))
@@ -1027,7 +1027,9 @@ fn note_picker(
                     for h in heads {
                         ui.selectable_value(&mut tm.heading, Some(h.clone()), h);
                     }
-                });
+                })
+                .response
+                .labelled_by(label.id);
             if ui.button(tr("Insert")).clicked() {
                 out = Some((note.clone(), tm.heading.clone()));
             }

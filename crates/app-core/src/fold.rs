@@ -75,7 +75,7 @@ fn scan(text: &str, from: usize, mut f: impl FnMut(usize, u8) -> bool) {
             (Some((c, n)), Some((c2, n2)))
                 if c == c2 && n2 >= n && line.trim().bytes().all(|b| b == c) =>
             {
-                open = None
+                open = None;
             }
             (None, None) => {
                 if let Some(l) = heading_level(line)
@@ -199,7 +199,7 @@ impl Folds {
                 heads.remove(i);
             }
             Err(i) if self.is_heading(text, version, head) && section(text, head).is_some() => {
-                heads.insert(i, head)
+                heads.insert(i, head);
             }
             Err(_) => return false,
         }

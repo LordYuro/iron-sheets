@@ -202,7 +202,7 @@ fn mouse_back_button_follows_its_setting() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
     };
     h.state_mut().app().state.config.mouse_nav_buttons = false;
     assert_eq!(back(&mut h), Some(b), "off: the button does nothing");
@@ -421,7 +421,10 @@ fn keymap_dispatch_cost_old_vs_new() {
             .collect();
         order.sort_by_key(|c| {
             std::cmp::Reverse(c.shortcut.map_or(0, |s| {
-                s.mods.alt as u32 + s.mods.ctrl as u32 + s.mods.shift as u32 + s.mods.command as u32
+                u32::from(s.mods.alt)
+                    + u32::from(s.mods.ctrl)
+                    + u32::from(s.mods.shift)
+                    + u32::from(s.mods.command)
             }))
         });
         let mut n = 0;
@@ -473,8 +476,8 @@ fn keymap_dispatch_cost_old_vs_new() {
         assert_eq!(hit_old, hit_new, "{name}: same commands fire");
         results.push(format!(
             "{name}: old {:.2} us, new {:.2} us per frame",
-            t_old.as_secs_f64() * 1e6 / n as f64,
-            t_new.as_secs_f64() * 1e6 / n as f64
+            t_old.as_secs_f64() * 1e6 / f64::from(n),
+            t_new.as_secs_f64() * 1e6 / f64::from(n)
         ));
     }
     println!("DISPATCH {}", results.join(" | "));

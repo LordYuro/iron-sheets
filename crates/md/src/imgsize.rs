@@ -20,7 +20,7 @@ pub const MAX_PX: u32 = 16384;
 pub fn parse(s: &str) -> Option<ImageSize> {
     let num = |t: &str| {
         (!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()))
-            .then(|| t.parse::<u64>().unwrap_or(u64::MAX).min(MAX_PX as u64) as u32)
+            .then(|| t.parse::<u64>().unwrap_or(u64::MAX).min(u64::from(MAX_PX)) as u32)
             .filter(|n| *n > 0)
     };
     let s = s.trim();

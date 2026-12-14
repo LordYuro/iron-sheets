@@ -109,7 +109,11 @@ pub fn autosave_path<U>(state: &mut AppState<U>, path: &Path) -> bool {
 }
 
 pub(super) fn autosave_path_inner(state: &mut CoreMut<'_>, path: &Path) -> bool {
-    if state.docs.get(path).is_some_and(|d| d.autosave_blocked()) {
+    if state
+        .docs
+        .get(path)
+        .is_some_and(super::super::docs::Doc::autosave_blocked)
+    {
         return true;
     }
     save_path_inner(state, path, false)
@@ -120,7 +124,10 @@ pub fn autosave_async<U>(state: &mut AppState<U>, path: &Path) {
 }
 
 pub(super) fn autosave_async_parts(docs: &mut DocStore, waker: &Arc<dyn Waker>, path: &Path) {
-    if !docs.get(path).is_some_and(|d| d.autosave_blocked()) {
+    if !docs
+        .get(path)
+        .is_some_and(super::super::docs::Doc::autosave_blocked)
+    {
         docs.save_async(path, false, false, waker);
     }
 }
@@ -152,7 +159,11 @@ pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
                 if f.reloaded {
                     fix_cursors_parts(state.docs, state.tabs, &f.path);
                 }
-                if !state.docs.get(&f.path).is_some_and(|d| d.is_dirty()) {
+                if !state
+                    .docs
+                    .get(&f.path)
+                    .is_some_and(super::super::docs::Doc::is_dirty)
+                {
                     after_save_parts(state.docs, state.indexer, state.modules, &f.path);
                 }
                 if f.announce {
@@ -454,7 +465,7 @@ pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
                     iron_sheets_core::FileKind::Image | iron_sheets_core::FileKind::Pdf
                 ) =>
         {
-            state.status.error(tr("This file cannot be written back"))
+            state.status.error(tr("This file cannot be written back"));
         }
         Some(d) => {
             d.mark_unsaved_if_clean();

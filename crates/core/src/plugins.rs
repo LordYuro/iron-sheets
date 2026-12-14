@@ -258,7 +258,7 @@ fn read_leb_u32(bytes: &[u8], mut pos: usize) -> Result<(u32, usize), String> {
         if shift == 28 && (b & 0x70) != 0 {
             return Err("LEB128 integer overflow in WebAssembly binary".to_string());
         }
-        val |= ((b & 0x7f) as u32) << shift;
+        val |= u32::from(b & 0x7f) << shift;
         if (b & 0x80) == 0 {
             return Ok((val, pos));
         }

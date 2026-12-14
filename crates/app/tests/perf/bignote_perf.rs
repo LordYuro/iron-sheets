@@ -621,7 +621,7 @@ fn link_heavy_4m_memory() {
             text.matches("](").count() + text.matches("[[").count(),
             rss_mb(),
             status_mb("VmHWM:")
-        )
+        );
     };
     mem("harness up");
     assert!(
@@ -729,7 +729,7 @@ fn open_prefetch(kb: usize, mode: ViewMode) {
             [false, true]
         };
         for warm_run in order {
-            let p = fx.notes().join(format!("N{i}{}.md", warm_run as u8));
+            let p = fx.notes().join(format!("N{i}{}.md", u8::from(warm_run)));
             std::fs::write(&p, format!("{text}\n{i}")).expect("write");
             if warm_run {
                 let st = &mut h.state_mut().app().state;
@@ -767,8 +767,8 @@ fn open_prefetch(kb: usize, mode: ViewMode) {
     let med = |v: &[Frames]| {
         let mut a: Vec<f64> = v.iter().map(|x| ms(x.0)).collect();
         let mut b: Vec<f64> = v.iter().map(|x| ms(x.1)).collect();
-        a.sort_by(|x, y| x.total_cmp(y));
-        b.sort_by(|x, y| x.total_cmp(y));
+        a.sort_by(f64::total_cmp);
+        b.sort_by(f64::total_cmp);
         format!(
             "frame1 {:.2} ms, frame2 {:.2} ms",
             a[a.len() / 2],

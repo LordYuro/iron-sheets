@@ -1181,16 +1181,14 @@ impl PdfPreview {
         }
 
         if copy_page_link || copy_sel_link {
-            let target = state
-                .indexer
-                .index()
-                .try_read()
-                .map(|ix| ix.wiki_target(&path))
-                .unwrap_or_else(|| {
+            let target = state.indexer.index().try_read().map_or_else(
+                || {
                     path.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default()
-                });
+                },
+                |ix| ix.wiki_target(&path),
+            );
             let target = match path.extension().and_then(|e| e.to_str()) {
                 Some(ext)
                     if iron_sheets_core::FileKind::from_path(&path)
@@ -1903,7 +1901,7 @@ fn draw_main_pages(
         d.insert_temp(crate::app::wheel_owner_id(), (pane_rect, frame_nr));
     });
     if ui.rect_contains_pointer(pane_rect) {
-        let z = ui.input(|i| i.zoom_delta());
+        let z = ui.input(egui::InputState::zoom_delta);
         if (z - 1.0).abs() > 1e-3 {
             let next = (tab_st.last_eff_zoom * z).clamp(MIN_ZOOM, MAX_ZOOM);
             tab_st.zoom = ZoomMode::Scale(next);
@@ -1933,7 +1931,7 @@ fn draw_main_pages(
                 tab_st.active_bucket = Some(b);
                 b
             } else {
-                ui.ctx().request_repaint_after(wait - el);
+                ui.ctx().request_repaint_after(wait.saturating_sub(el));
                 tab_st.active_bucket.unwrap_or(target_bucket)
             }
         }
@@ -2109,7 +2107,7 @@ fn draw_main_pages(
 
         if ui.input(|i| i.pointer.primary_pressed())
             && bg.contains_pointer()
-            && let Some(id) = ui.memory(|m| m.focused())
+            && let Some(id) = ui.memory(egui::Memory::focused)
         {
             ui.memory_mut(|m| m.surrender_focus(id));
         }
@@ -2427,7 +2425,7 @@ fn draw_main_pages(
                 force_x,
                 |ui| {
                     let vp = ui.clip_rect().translate(-ui.min_rect().min.to_vec2());
-                    body(ui, vp)
+                    body(ui, vp);
                 },
             );
             s.click = click;

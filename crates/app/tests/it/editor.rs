@@ -368,7 +368,7 @@ fn layout_time_100kb() {
     for _ in 0..n {
         std::hint::black_box(md());
     }
-    let per = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+    let per = t.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
     println!("layout() 100 KB markdown: {per:.2} ms ({} bytes)", s.len());
 }
 

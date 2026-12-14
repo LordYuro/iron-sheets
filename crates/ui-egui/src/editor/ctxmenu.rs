@@ -452,7 +452,7 @@ fn markdown_items(
                 if g > 0 {
                     ui.separator();
                 }
-                for (label, o) in group.iter() {
+                for (label, o) in *group {
                     if item(ui, true, tr(label), String::new()) {
                         p.table_op = Some(*o);
                     }

@@ -260,7 +260,7 @@ impl HunkPopup {
                                 escape: true,
                                 ..Default::default()
                             },
-                        )
+                        );
                     });
                     r.widget_info(|| {
                         WidgetInfo::labeled(egui::Role::Group, true, tr("Change in the note"))

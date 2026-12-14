@@ -168,7 +168,7 @@ fn theme_rebuild_and_startup_timing() {
     }
     eprintln!(
         "THEME rebuild (sepia): {:.3} ms",
-        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+        t.elapsed().as_secs_f64() * 1000.0 / f64::from(n)
     );
     let mut best = Duration::MAX;
     for _ in 0..5 {

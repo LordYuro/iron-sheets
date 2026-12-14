@@ -62,8 +62,7 @@ fn preview_hit(h: &mut H, prefix: &str) -> egui::Rect {
         .hits
         .iter()
         .find(|(_, l)| l.starts_with(prefix))
-        .map(|(r, _)| *r)
-        .unwrap_or_else(|| panic!("no hit starting with {prefix}"))
+        .map_or_else(|| panic!("no hit starting with {prefix}"), |(r, _)| *r)
 }
 
 #[test]
@@ -101,7 +100,10 @@ fn preview_dead_link_click_confirms_then_cancel_and_create() {
     assert!(!missing.exists(), "Cancel must not create file");
     assert!(st(&mut h).dialogs.current.is_none());
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(host)
     );
 
@@ -115,7 +117,10 @@ fn preview_dead_link_click_confirms_then_cancel_and_create() {
         "Enter on focused Create button must create note"
     );
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(missing)
     );
 }
@@ -161,7 +166,10 @@ fn links_panel_dead_link_click_and_enter_creates() {
         "Enter must confirm and create UnresolvedLink.md"
     );
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(target)
     );
 }
@@ -213,7 +221,10 @@ fn editor_open_link_dead_note_prompts_cancel_and_create() {
     settle(&mut h);
     assert!(target.exists(), "Create button creates note");
     assert_eq!(
-        st(&mut h).tabs.active_path().map(|p| p.to_path_buf()),
+        st(&mut h)
+            .tabs
+            .active_path()
+            .map(std::path::Path::to_path_buf),
         Some(target)
     );
 }

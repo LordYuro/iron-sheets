@@ -143,7 +143,7 @@ fn context(text: &str, cursor: usize, syntax: MathSyntax, manual: bool) -> Optio
     };
     let before = start.checked_sub(1).map(|i| b[i]);
     let ok = !latex
-        && !matches!(before, Some(b'#' | b'"') | Some(b'0'..=b'9'))
+        && !matches!(before, Some(b'#' | b'"' | b'0'..=b'9'))
         && (manual || cursor - start >= 2);
     ok.then_some(Ctx {
         start,
@@ -463,7 +463,7 @@ mod tests {
                     for _ in 0..n {
                         std::hint::black_box(rank(t, std::hint::black_box(q)));
                     }
-                    s.elapsed().as_secs_f64() * 1e6 / n as f64
+                    s.elapsed().as_secs_f64() * 1e6 / f64::from(n)
                 })
                 .fold(f64::MAX, f64::min);
             eprintln!("rank {q:?} over {} names: {us:.1} us", t.keys.len());

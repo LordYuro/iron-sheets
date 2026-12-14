@@ -223,7 +223,7 @@ impl DiagramView {
                         self.sel = Some(Sel {
                             anchor: h,
                             cursor: h,
-                        })
+                        });
                     }
                 }
             }

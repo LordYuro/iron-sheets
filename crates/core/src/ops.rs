@@ -195,10 +195,10 @@ fn copy_tree(from: &Path, to: &Path, top: &Path, progress: &mut dyn FnMut(u64)) 
 
 pub fn copy_size(path: &Path) -> u64 {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(path)
-            .map(|rd| rd.flatten().map(|e| copy_size(&e.path())).sum())
-            .unwrap_or(0),
-        Ok(_) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        Ok(m) if m.is_dir() => {
+            std::fs::read_dir(path).map_or(0, |rd| rd.flatten().map(|e| copy_size(&e.path())).sum())
+        }
+        Ok(_) => std::fs::metadata(path).map_or(0, |m| m.len()),
         Err(_) => 0,
     }
 }

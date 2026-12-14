@@ -162,7 +162,10 @@ fn a_shell_that_cannot_start_shows_the_error_and_retry() {
 }
 
 fn busy(h: &mut H, tab: u64) -> bool {
-    st(h).terms.get(tab).is_some_and(|s| s.busy())
+    st(h)
+        .terms
+        .get(tab)
+        .is_some_and(iron_sheets_app_core::terminal::Session::busy)
 }
 
 #[test]

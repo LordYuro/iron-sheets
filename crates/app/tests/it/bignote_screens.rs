@@ -27,8 +27,8 @@ fn coloured(img: &image::RgbaImage) -> f32 {
         for x in (320..w.min(1000)).step_by(2) {
             let p = img.get_pixel(x, y).0;
             n += 1;
-            if p[..3].iter().max().copied().unwrap_or(0) as i32
-                - p[..3].iter().min().copied().unwrap_or(0) as i32
+            if i32::from(p[..3].iter().max().copied().unwrap_or(0))
+                - i32::from(p[..3].iter().min().copied().unwrap_or(0))
                 > 60
             {
                 c += 1;
@@ -39,7 +39,9 @@ fn coloured(img: &image::RgbaImage) -> f32 {
 }
 
 fn render(h: &mut egui_kittest::Harness<'static, Slot>) -> image::RgbaImage {
-    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 

@@ -351,7 +351,7 @@ fn is_list_marker(t: &str) -> bool {
     if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
         return true;
     }
-    let d = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let d = t.bytes().take_while(u8::is_ascii_digit).count();
     d > 0 && d < 10 && (t[d..].starts_with(". ") || t[d..].starts_with(") "))
 }
 
@@ -631,7 +631,7 @@ fn scan_markdown_with(text: &str, want_spans: bool) -> NoteScan {
         let eligible = !(is_list_marker(line)
             || t.starts_with('>')
             || t.starts_with('|')
-            || t.starts_with("<"));
+            || t.starts_with('<'));
         match (&mut para, eligible) {
             (Some((_, end, _)), true) => *end = idx,
             (None, true) => para = Some((idx, idx, ln)),

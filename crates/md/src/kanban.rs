@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub text: String,
     pub done: bool,
@@ -9,7 +9,7 @@ pub struct Card {
     box_char: Option<Range<usize>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
     pub title: String,
     start: usize,
@@ -19,13 +19,13 @@ pub struct Lane {
     pub cards: Vec<Card>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Board {
     pub lanes: Vec<Lane>,
     end: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub range: Range<usize>,
     pub insert: String,
@@ -585,7 +585,7 @@ mod tests {
         let u = format!("{HEAD}## A\n\n- [ ] one\n\nstray\n");
         assert_eq!(
             parse(&u).lanes[0].cards[0].range.end,
-            u.find("one").map(|i| i + 3).unwrap_or(0)
+            u.find("one").map_or(0, |i| i + 3)
         );
     }
 

@@ -53,7 +53,9 @@ fn double_click(h: &mut H, at: Pos2) {
 }
 
 fn render(h: &mut H) -> image::RgbaImage {
-    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 
@@ -368,9 +370,9 @@ fn caret_band(h: &mut H) -> Option<f32> {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         let [wr, wg, wb, _] = want.to_srgba_unmultiplied();
         a > 2
-            && (r as i32 - wr as i32).abs() < 16
-            && (g as i32 - wg as i32).abs() < 16
-            && (b as i32 - wb as i32).abs() < 16
+            && (i32::from(r) - i32::from(wr)).abs() < 16
+            && (i32::from(g) - i32::from(wg)).abs() < 16
+            && (i32::from(b) - i32::from(wb)).abs() < 16
     };
     fn walk(s: &egui::Shape, f: &mut dyn FnMut(&egui::Shape)) {
         match s {

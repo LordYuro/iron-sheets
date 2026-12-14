@@ -111,10 +111,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     escape: true,
                     ..Default::default()
                 },
-            )
+            );
         });
         let (days, months, enter, esc) = ui.input_mut(|i| {
-            let k = |i: &mut egui::InputState, key| i.consume_key(Modifiers::NONE, key) as i64;
+            let k = |i: &mut egui::InputState, key| i64::from(i.consume_key(Modifiers::NONE, key));
             (
                 k(i, Key::ArrowRight) - k(i, Key::ArrowLeft)
                     + 7 * (k(i, Key::ArrowDown) - k(i, Key::ArrowUp)),
@@ -148,7 +148,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     );
     let font = egui::TextStyle::Body.resolve(ui.style());
     for c in 0..7 {
-        let name = WEEKDAYS[(c + 6 * sunday as usize) % 7];
+        let name = WEEKDAYS[(c + 6 * usize::from(sunday)) % 7];
         painter.text(
             pos2(
                 grid.left() + (c as f32 + 0.5) * cell_w,

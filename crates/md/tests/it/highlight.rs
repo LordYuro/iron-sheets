@@ -383,7 +383,7 @@ fn closers_inside_code_spans_are_ignored() {
     let m = marked("~~a `b~~` c~~ d");
     assert!(
         m.contains(&("~~a `b~~` c~~", Tok::Strike))
-            || m.iter().any(|(s, t)| *t == Tok::Strike && s.ends_with("c")),
+            || m.iter().any(|(s, t)| *t == Tok::Strike && s.ends_with('c')),
         "{m:?}"
     );
     assert!(

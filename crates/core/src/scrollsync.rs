@@ -41,7 +41,7 @@ impl ScrollMap {
         points.retain(|(l, y)| l.is_finite() && y.is_finite());
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut max_y = f32::NEG_INFINITY;
-        for p in points.iter_mut() {
+        for p in &mut points {
             max_y = max_y.max(p.1);
             p.1 = max_y;
         }

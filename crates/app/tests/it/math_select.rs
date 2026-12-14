@@ -312,7 +312,7 @@ fn the_preview_shows_the_editors_caret() {
     let right = glyphs(&mut h)
         .iter()
         .filter(|r| end.y_range().contains(r.center().y))
-        .map(|r| r.right())
+        .map(egui::Rect::right)
         .fold(f32::MIN, f32::max);
     assert!((end.left() - right).abs() < 2.0, "{end:?} vs {right}");
     let u = caret_at(&mut h, text.find("u\\").unwrap_or(0) + 1);

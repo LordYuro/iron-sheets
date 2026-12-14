@@ -77,7 +77,7 @@ fn clean(strokes: &[Stroke]) -> Vec<Vec<[f64; 2]>> {
         let mut v: Vec<[f64; 2]> = Vec::with_capacity(s.len());
         for p in s {
             if p[0].is_finite() && p[1].is_finite() {
-                let q = [p[0] as f64, p[1] as f64];
+                let q = [f64::from(p[0]), f64::from(p[1])];
                 if v.last() != Some(&q) {
                     v.push(q);
                 }
@@ -102,7 +102,7 @@ pub fn normalise(cfg: &Config, strokes: &[Stroke], deg: f32) -> Option<Vec<Vec<[
         return None;
     }
     if deg != 0.0 {
-        let (s, c) = (deg as f64).to_radians().sin_cos();
+        let (s, c) = f64::from(deg).to_radians().sin_cos();
         for p in st.iter_mut().flatten() {
             *p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
         }
@@ -128,8 +128,8 @@ pub fn normalise(cfg: &Config, strokes: &[Stroke], deg: f32) -> Option<Vec<Vec<[
     {
         return Some(vec![vec![[0.5, 0.5]]]);
     }
-    for s in st.iter_mut() {
-        if path_len(s) < cfg.dot_len as f64 * long {
+    for s in &mut st {
+        if path_len(s) < f64::from(cfg.dot_len) * long {
             let n = s.len() as f64;
             let c = [
                 s.iter().map(|p| p[0]).sum::<f64>() / n,
@@ -144,7 +144,7 @@ pub fn normalise(cfg: &Config, strokes: &[Stroke], deg: f32) -> Option<Vec<Vec<[
     } else {
         cfg.rho + (1.0 - cfg.rho) * ((r - cfg.rho) / (1.0 - cfg.rho)).powf(cfg.gamma)
     };
-    let k = if r > 1e-6 { (rp / r) as f64 } else { 1.0 };
+    let k = if r > 1e-6 { f64::from(rp / r) } else { 1.0 };
     let (kx, ky) = if ext[0] >= ext[1] { (1.0, k) } else { (k, 1.0) };
     let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
     let s = 1.0 / long;

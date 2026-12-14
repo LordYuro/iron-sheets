@@ -205,7 +205,7 @@ fn the_current_view_stays_visible_when_it_is_in_the_more_menu() {
 fn hidden_views_leave_the_header_but_stay_reachable() {
     let fx = Fx::new();
     let mut h = ready(&fx, 600.0, |c| {
-        c.sidebar_views = vec!["search".into(), "-outline".into()]
+        c.sidebar_views = vec!["search".into(), "-outline".into()];
     });
     let shown = header(&h);
     assert_eq!(&shown[..2], ["Search", "Files"], "the configured order");

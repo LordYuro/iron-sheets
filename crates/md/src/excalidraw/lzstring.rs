@@ -3,9 +3,9 @@ use super::ExcalidrawError;
 #[inline]
 fn base64_val(b: u8) -> Result<u32, ExcalidrawError> {
     match b {
-        b'A'..=b'Z' => Ok((b - b'A') as u32),
-        b'a'..=b'z' => Ok((b - b'a' + 26) as u32),
-        b'0'..=b'9' => Ok((b - b'0' + 52) as u32),
+        b'A'..=b'Z' => Ok(u32::from(b - b'A')),
+        b'a'..=b'z' => Ok(u32::from(b - b'a' + 26)),
+        b'0'..=b'9' => Ok(u32::from(b - b'0' + 52)),
         b'+' => Ok(62),
         b'/' => Ok(63),
         _ => Err(ExcalidrawError::DecompressionFailed(format!(
@@ -315,7 +315,7 @@ pub fn compress_to_base64(input: &str) -> String {
             w = wc;
         } else {
             if to_create.remove(&w) {
-                let first = w[0] as u32;
+                let first = u32::from(w[0]);
                 if first < 256 {
                     bw.write_bits(num_bits, 0);
                     bw.write_bits(8, first);
@@ -345,7 +345,7 @@ pub fn compress_to_base64(input: &str) -> String {
 
     if !w.is_empty() {
         if to_create.remove(&w) {
-            let first = w[0] as u32;
+            let first = u32::from(w[0]);
             if first < 256 {
                 bw.write_bits(num_bits, 0);
                 bw.write_bits(8, first);

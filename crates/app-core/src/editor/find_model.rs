@@ -504,7 +504,7 @@ impl FindModel {
             && k.scope == self.scope();
         #[cfg(test)]
         {
-            self.compiles += done.compiled as usize;
+            self.compiles += usize::from(done.compiled);
         }
         if let Some(re) = done.re {
             self.compiled = Some((k.query.clone(), k.case, re));

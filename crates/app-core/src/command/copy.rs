@@ -51,9 +51,10 @@ impl CopyJobs {
 }
 
 fn name_of(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 pub(super) fn copy_into(state: &mut CoreMut<'_>, dir: PathBuf, paths: Vec<PathBuf>) {

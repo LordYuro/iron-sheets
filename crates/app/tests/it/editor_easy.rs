@@ -129,7 +129,7 @@ fn mouse_side_buttons_and_toolbar_arrows_navigate_history() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
     };
     assert_eq!(active(&mut h), Some(b.clone()));
     let press = |h: &mut egui_kittest::Harness<'static, Slot>, button| {
@@ -318,7 +318,7 @@ fn mouse_side_buttons_are_ignored_while_a_dialog_or_settings_is_open() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf()),
+            .map(std::path::Path::to_path_buf),
         Some(b),
         "no history step behind Settings"
     );

@@ -232,8 +232,8 @@ impl Inner {
                     Some(*r)
                 } else if r.start as usize >= tail {
                     Some(CodeRun {
-                        start: (r.start as i64 + delta) as u32,
-                        end: (r.end as i64 + delta) as u32,
+                        start: (i64::from(r.start) + delta) as u32,
+                        end: (i64::from(r.end) + delta) as u32,
                         ..*r
                     })
                 } else {
@@ -468,20 +468,22 @@ fn find_syntax<'a>(ss: &'a SyntaxSet, lang: &str) -> Option<&'a SyntaxReference>
 
 fn classes() -> Vec<(Scope, Option<CodeClass>)> {
     use CodeClass::*;
-    let s = |x| Scope::new(x).expect("static scope");
-    vec![
-        (s("comment"), Some(Comment)),
-        (s("string"), Some(Str)),
-        (s("constant.numeric"), Some(Num)),
-        (s("constant.language"), Some(Kw)),
-        (s("keyword.operator"), None),
-        (s("keyword"), Some(Kw)),
-        (s("storage"), Some(Kw)),
-        (s("entity.name.function"), Some(Func)),
-        (s("support.function"), Some(Func)),
-        (s("entity.name"), Some(Type)),
-        (s("support.type"), Some(Type)),
+    [
+        ("comment", Some(Comment)),
+        ("string", Some(Str)),
+        ("constant.numeric", Some(Num)),
+        ("constant.language", Some(Kw)),
+        ("keyword.operator", None),
+        ("keyword", Some(Kw)),
+        ("storage", Some(Kw)),
+        ("entity.name.function", Some(Func)),
+        ("support.function", Some(Func)),
+        ("entity.name", Some(Type)),
+        ("support.type", Some(Type)),
     ]
+    .into_iter()
+    .filter_map(|(name, class)| Some((Scope::new(name).ok()?, class)))
+    .collect()
 }
 
 fn class_of(table: &[(Scope, Option<CodeClass>)], st: &ScopeStack) -> Option<CodeClass> {

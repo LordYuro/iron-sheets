@@ -515,11 +515,11 @@ impl Worker {
         }
         match result {
             Ok(()) => {
-                let ms = t.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                let ms = t.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
                 self.send(Msg::Ran { plugin, ms });
             }
             Err(Failure(reason)) if host_side => {
-                self.log(&plugin, format!("event not sent: {reason}"))
+                self.log(&plugin, format!("event not sent: {reason}"));
             }
             Err(Failure(reason)) => self.send(Msg::Failed { plugin, reason }),
         }

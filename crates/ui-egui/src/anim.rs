@@ -35,7 +35,7 @@ pub fn set_groups(c: &iron_sheets_core::config::AppConfig) {
     ]
     .iter()
     .enumerate()
-    .fold(0, |m, (i, on)| m | (*on as u8) << i);
+    .fold(0, |m, (i, on)| m | u8::from(*on) << i);
     GROUPS.with(|g| g.set(bits));
 }
 
@@ -113,7 +113,7 @@ pub fn menu_button_with<R>(
         let t = bool_t(ui, id.with("chev"), was_open, Group::Menus);
         let color = ui.visuals().weak_text_color();
         let chev = egui::Atom::paint(vec2(CHEVRON_SIZE, CHEVRON_SIZE), move |ui, args| {
-            arrow(ui.painter(), args.rect.center(), t, color)
+            arrow(ui.painter(), args.rect.center(), t, color);
         });
         egui::containers::menu::MenuButton::new((chev, label))
             .config(cfg)
@@ -182,7 +182,7 @@ pub fn context_menu(
 pub fn popup_fade(ui: &Ui, id: Id) -> f32 {
     let now = ui.input(|i| i.time);
     let t0: f64 = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
-    let dur = ui.style().animation_time as f64;
+    let dur = f64::from(ui.style().animation_time);
     if dur <= 0.0 || !enabled(Group::Menus) {
         return 1.0;
     }
@@ -239,7 +239,7 @@ mod tests {
             let mut repaint_frames = 0;
             for frame in 0..30 {
                 let raw = egui::RawInput {
-                    time: Some(frame as f64 / 60.0),
+                    time: Some(f64::from(frame) / 60.0),
                     predicted_dt: 1.0 / 60.0,
                     ..Default::default()
                 };

@@ -279,7 +279,7 @@ fn page_view(
                     }
                 }
                 _ if img.resolution() == size => {
-                    tex = Some(tiles::split(img, side).load(ui.ctx(), "web-page", nearest))
+                    tex = Some(tiles::split(img, side).load(ui.ctx(), "web-page", nearest));
                 }
                 _ => {}
             }
@@ -333,7 +333,7 @@ fn page_view(
                     vertical_arrows: true,
                     escape: true,
                 },
-            )
+            );
         });
     }
     let mut held = ui.data(|d| d.get_temp::<u32>(key("held"))).unwrap_or(0);
@@ -482,7 +482,7 @@ fn page_view(
                 }
             }
             Event::Text(t) | Event::Paste(t) if focused && !menu_open => {
-                msgs.push(ToHelper::Text { text: t.clone() })
+                msgs.push(ToHelper::Text { text: t.clone() });
             }
             Event::Ime(ImeEvent::Commit(t)) if focused => {
                 preedit.clear();
@@ -674,7 +674,7 @@ fn page_view(
                 rect,
                 cursor_rect: caret,
                 should_interrupt_composition: clicked,
-            })
+            });
         });
     } else {
         preedit.clear();

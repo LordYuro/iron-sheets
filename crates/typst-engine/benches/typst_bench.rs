@@ -34,7 +34,7 @@ fn bench_typst_highlight(c: &mut Criterion) {
         b.iter(|| {
             highlight(black_box(&text_a), &mut out);
             black_box(out.len())
-        })
+        });
     });
 
     let mut inc = IncrementalTypstHighlighter::new();
@@ -46,7 +46,7 @@ fn bench_typst_highlight(c: &mut Criterion) {
             flip = !flip;
             inc.update(black_box(next));
             black_box(inc.tokens().len())
-        })
+        });
     });
 
     let big_a = corpus(1_000_000);
@@ -65,7 +65,7 @@ fn bench_typst_highlight(c: &mut Criterion) {
             flip = !flip;
             inc.update(black_box(next));
             black_box(inc.tokens().len())
-        })
+        });
     });
 
     group.finish();

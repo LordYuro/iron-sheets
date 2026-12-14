@@ -109,7 +109,7 @@ fn write_png(dir: &Path, img: &ColorImage, stamp: &str) -> Result<String, String
     let rgba: Vec<u8> = img
         .pixels()
         .iter()
-        .flat_map(|c| c.to_srgba_unmultiplied())
+        .flat_map(egui::Color32::to_srgba_unmultiplied)
         .collect();
     let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or("bad image size")?;
     buf.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

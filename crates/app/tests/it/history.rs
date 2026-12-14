@@ -144,7 +144,7 @@ fn undo_history_survives_a_restart() {
         edit(&mut h, &p, 9..9, " two");
         st(&mut h).commands.push(Command::Save);
         wait(&mut h, "saved", |s| {
-            !s.docs.get(&p).is_some_and(|d| d.is_dirty())
+            !s.docs.get(&p).is_some_and(iron_sheets::docs::Doc::is_dirty)
         });
         wait(&mut h, "save finished", |s| !s.docs.is_saving(&p));
     }

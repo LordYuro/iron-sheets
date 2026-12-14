@@ -419,7 +419,7 @@ pub fn nav_keys(ctx: &egui::Context, ui_state: &mut SettingsUi, mouse: bool) {
         )
     });
     let typing = ctx.text_edit_focused()
-        && !(ui_state.search.is_empty() && ctx.memory(|m| m.focused()) == Some(search_id()));
+        && !(ui_state.search.is_empty() && ctx.memory(egui::Memory::focused) == Some(search_id()));
     if ui_state.recording.is_some() || kb_search(ctx).waiting {
         return;
     }
@@ -774,7 +774,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     changed |= r.changed();
                 }
                 Kind::U32(f, lo, hi) => {
-                    let speed = ((*hi - *lo) as f64 / 200.0).max(1.0);
+                    let speed = (f64::from(*hi - *lo) / 200.0).max(1.0);
                     let r = ui
                         .add(
                             egui::DragValue::new(f(cfg))

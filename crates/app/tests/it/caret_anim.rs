@@ -140,7 +140,7 @@ fn idle_repaints_and_glide_frame_time() {
         let mut now = 0;
         for _ in 0..180 {
             h.step();
-            now += wants_immediate_repaint(&h) as u32;
+            now += u32::from(wants_immediate_repaint(&h));
         }
         let t = Instant::now();
         let mut n = 0;
@@ -156,7 +156,7 @@ fn idle_repaints_and_glide_frame_time() {
                 );
             }
         }
-        let ms = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
         eprintln!(
             "CARET smooth={smooth}: idle 3 s: {now} of 180 frames repaint at once; typing+glide frame {ms:.2} ms"
         );
@@ -172,9 +172,9 @@ fn switches_off_leave_only_the_still_caret() {
     for off in [0, 1] {
         let (_fx, mut h) = setup(|c| {
             if off == 0 {
-                c.animations = false
+                c.animations = false;
             } else {
-                c.anim_caret = false
+                c.anim_caret = false;
             }
         });
         h.get_by_role(Role::MultilineTextInput).type_text("X");

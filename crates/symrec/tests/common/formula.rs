@@ -250,12 +250,12 @@ impl<'a> Pen<'a> {
         let face = &self.faces[fi];
         let gid = face.glyph_index(c).expect("glyph");
         let gb = face.glyph_bounding_box(gid).expect("bbox");
-        let k = size / face.units_per_em() as f32;
+        let k = size / f32::from(face.units_per_em());
         let target = [
-            gb.x_min as f32 * k,
-            -(gb.y_max as f32) * k,
-            gb.x_max as f32 * k,
-            -(gb.y_min as f32) * k,
+            f32::from(gb.x_min) * k,
+            -f32::from(gb.y_max) * k,
+            f32::from(gb.x_max) * k,
+            -f32::from(gb.y_min) * k,
         ];
         let q = if self.distort {
             let d = Distortion {
@@ -410,7 +410,11 @@ pub fn line(a: [f32; 2], b: [f32; 2], n: usize) -> Stroke {
 pub fn symbol_hits(spec: &str, got: &expr::Formula) -> (usize, usize) {
     let mut want = Vec::new();
     chars(&parse(spec), &mut want);
-    let mut have: Vec<char> = got.symbols.iter().filter_map(|s| s.label()).collect();
+    let mut have: Vec<char> = got
+        .symbols
+        .iter()
+        .filter_map(iron_sheets_symrec::expr::Symbol::label)
+        .collect();
     let n = want.len();
     let mut hit = 0;
     for c in want {

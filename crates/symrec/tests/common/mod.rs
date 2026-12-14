@@ -145,7 +145,7 @@ pub struct Opts {
 
 pub fn rotate(strokes: &[Stroke], deg: f32) -> Vec<Stroke> {
     let (s, c) = deg.to_radians().sin_cos();
-    let n = strokes.iter().map(|v| v.len()).sum::<usize>().max(1) as f32;
+    let n = strokes.iter().map(std::vec::Vec::len).sum::<usize>().max(1) as f32;
     let m = strokes
         .iter()
         .flatten()
@@ -164,7 +164,7 @@ pub fn rotate(strokes: &[Stroke], deg: f32) -> Vec<Stroke> {
 }
 
 pub fn query(strokes: &[Stroke], id: u32, t: usize, o: &Opts) -> Vec<Stroke> {
-    let mut rng = Rng::new(o.seed ^ ((id as u64) << 8) ^ t as u64);
+    let mut rng = Rng::new(o.seed ^ (u64::from(id) << 8) ^ t as u64);
     let q = if o.distort {
         let d = Distortion {
             rot_deg: if o.rot.is_some() {
@@ -236,8 +236,8 @@ pub fn pair_order(
             };
             let (ra, rb) = (rank(a), rank(b));
             n += 1;
-            ok += (ra < rb) as usize;
-            top1 += (ra == 0) as usize;
+            ok += usize::from(ra < rb);
+            top1 += usize::from(ra == 0);
         }
     }
     (ok, top1, n)

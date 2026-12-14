@@ -768,7 +768,7 @@ fn a_shared_folder_arrives_as_a_folder_with_paths_and_extensions_and_grows() {
         "unchanged notes opened only for sharing are released"
     );
     assert!(
-        h.docs.get(&later).is_some_and(|d| d.is_dirty()),
+        h.docs.get(&later).is_some_and(crate::docs::Doc::is_dirty),
         "edited ones wait for their save"
     );
 }
@@ -819,7 +819,7 @@ fn a_typ_note_keeps_its_extension_and_closing_its_tab_keeps_sharing() {
     assert_eq!(gp.file_name().and_then(|n| n.to_str()), Some("main.typ"));
     assert!(pump(&mut h, &mut g, 10, |_, g| text(g, &gp) == "= Hi\n"));
     h.docs.close_if_unused(&hp, |_| false);
-    assert!(h.docs.get(&hp).is_some_and(|d| d.is_shared()));
+    assert!(h.docs.get(&hp).is_some_and(crate::docs::Doc::is_shared));
     type_in(&mut h, &hp, 0, "x");
     assert!(pump(&mut h, &mut g, 10, |_, g| text(g, &gp) == "x= Hi\n"));
     drop(hd);
@@ -1421,7 +1421,7 @@ fn a_short_password_is_refused_before_sharing() {
     assert!(
         !h.docs
             .get(&h.vault_path("Plan.md"))
-            .is_some_and(|d| d.is_shared())
+            .is_some_and(crate::docs::Doc::is_shared)
     );
 }
 

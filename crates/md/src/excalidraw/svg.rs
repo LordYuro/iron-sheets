@@ -1293,7 +1293,7 @@ fn adapt_color(raw: &str, dark: bool) -> Option<String> {
         return Some(clean);
     };
     let inv = |c: f64| c * (1.0 - 0.93) + (255.0 - c) * 0.93;
-    let (ir, ig, ib) = (inv(r as f64), inv(g as f64), inv(b as f64));
+    let (ir, ig, ib) = (inv(f64::from(r)), inv(f64::from(g)), inv(f64::from(b)));
     let nr = (-0.574 * ir + 1.430 * ig + 0.144 * ib)
         .clamp(0.0, 255.0)
         .round() as u8;
@@ -1332,7 +1332,7 @@ fn parse_rgb(s: &str) -> Option<(u8, u8, u8, f64)> {
                 nibble(bytes[0])? * 17,
                 nibble(bytes[1])? * 17,
                 nibble(bytes[2])? * 17,
-                (nibble(bytes[3])? * 17) as f64 / 255.0,
+                f64::from(nibble(bytes[3])? * 17) / 255.0,
             )),
             6 => Some((
                 byte(bytes[0], bytes[1])?,
@@ -1344,7 +1344,7 @@ fn parse_rgb(s: &str) -> Option<(u8, u8, u8, f64)> {
                 byte(bytes[0], bytes[1])?,
                 byte(bytes[2], bytes[3])?,
                 byte(bytes[4], bytes[5])?,
-                byte(bytes[6], bytes[7])? as f64 / 255.0,
+                f64::from(byte(bytes[6], bytes[7])?) / 255.0,
             )),
             _ => None,
         };

@@ -50,8 +50,7 @@ fn text_rect(h: &mut H, k: usize) -> Rect {
         .iter()
         .filter(|(_, l)| l == "diagram-text")
         .nth(k)
-        .map(|(r, _)| *r)
-        .unwrap_or_else(|| panic!("no text {k}"))
+        .map_or_else(|| panic!("no text {k}"), |(r, _)| *r)
 }
 
 fn wait(h: &mut H, what: &str, cond: impl Fn(&mut H) -> bool) {
@@ -147,7 +146,7 @@ fn on_save_the_render_waits_for_the_save() {
             .state
             .docs
             .get(&p)
-            .is_some_and(|d| d.is_dirty())
+            .is_some_and(iron_sheets::docs::Doc::is_dirty)
     );
     run(&mut h, 1200);
     assert_eq!(
@@ -265,7 +264,7 @@ fn text_is_selectable_and_links_work() {
         .state
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf());
+        .map(std::path::Path::to_path_buf);
     assert_eq!(
         active
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -433,7 +432,7 @@ fn the_whole_node_shape_is_a_link_not_only_its_text() {
         .state
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf());
+        .map(std::path::Path::to_path_buf);
     assert_eq!(
         active
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))

@@ -164,7 +164,7 @@ fn native_wheel_at(h: &mut H, at: egui::Pos2, dy: f32) {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
             },
-        ])
+        ]);
     });
     for _ in 0..8 {
         h.step();
@@ -399,7 +399,7 @@ fn an_open_settings_window_grows_no_state_while_it_sits_in_the_background() {
             h.step();
         }
         let probe = |h: &mut H| {
-            let n = h.ctx.data(|d| d.len());
+            let n = h.ctx.data(egui::util::IdTypeMap::len);
             let st = &h.state_mut().app().state;
             (
                 n,
@@ -536,7 +536,7 @@ fn the_topic_list_scrolls_in_a_short_separate_window() {
                 pressed: true,
                 modifiers: egui::Modifiers::NONE,
             },
-        ])
+        ]);
     });
     h.step();
     NATIVE.with(|n| {
@@ -545,7 +545,7 @@ fn the_topic_list_scrolls_in_a_short_separate_window() {
             button: egui::PointerButton::Primary,
             pressed: false,
             modifiers: egui::Modifiers::NONE,
-        })
+        });
     });
     settle(&mut h);
     let st = &h.state_mut().app().state;

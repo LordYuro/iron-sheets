@@ -161,7 +161,7 @@ impl DetHasher {
 
     fn write_bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 ^= b as u64;
+            self.0 ^= u64::from(b);
             self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
         }
     }
@@ -238,7 +238,7 @@ fn entries_content_hash(entries: &[TreeEntry]) -> u64 {
     for e in entries {
         h.write_str(&e.name);
         h.write_path(&e.path);
-        h.write_u8(e.is_dir as u8);
+        h.write_u8(u8::from(e.is_dir));
         h.write_u8(kind_to_u8(e.kind));
     }
     h.finish()
@@ -375,9 +375,7 @@ fn read_dir_with_meta(
         .ok()
         .and_then(|m| m.modified().ok())
         .and_then(system_time_ms);
-    let mut has_symlinks = std::fs::symlink_metadata(dir)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false);
+    let mut has_symlinks = std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink());
     let mut v: Vec<(String, Option<SystemTime>, TreeEntry)> = Vec::new();
     let mut rel_buf = String::new();
     if !excludes.is_empty() && !rel_base.is_empty() {
@@ -409,7 +407,7 @@ fn read_dir_with_meta(
             Ok(t) if t.is_symlink() => {
                 has_symlinks = true;
                 let p = e.path();
-                let d = std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false);
+                let d = std::fs::metadata(&p).is_ok_and(|m| m.is_dir());
                 (d, Some(p))
             }
             _ => (false, None),
@@ -1024,15 +1022,15 @@ impl TreeModel {
 
     fn config_hash(&self) -> u64 {
         let mut h = DetHasher::new();
-        h.write_u8(self.show_hidden as u8);
-        h.write_u8(self.hide_os as u8);
-        h.write_u8(self.show_other as u8);
+        h.write_u8(u8::from(self.show_hidden));
+        h.write_u8(u8::from(self.hide_os));
+        h.write_u8(u8::from(self.show_other));
         h.write_u8(match self.sort.key {
             SortKey::Name => 0,
             SortKey::Modified => 1,
             SortKey::Created => 2,
         });
-        h.write_u8(self.sort.desc as u8);
+        h.write_u8(u8::from(self.sort.desc));
         h.write_u64(exclude_sig(&self.excludes));
         h.write_u64(self.filter_sig);
         h.finish()
@@ -1291,7 +1289,7 @@ impl TreeModel {
                 None => h.write_u8(0),
             }
             h.write_u64(d.content_hash);
-            h.write_u8(d.has_symlinks as u8);
+            h.write_u8(u8::from(d.has_symlinks));
         }
         (h.finish(), dirs)
     }
@@ -1736,10 +1734,10 @@ impl TreeModel {
     }
 
     fn root_entry(p: &Path) -> TreeEntry {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string());
+        let name = p.file_name().map_or_else(
+            || p.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         TreeEntry {
             name,
             path: p.to_path_buf(),

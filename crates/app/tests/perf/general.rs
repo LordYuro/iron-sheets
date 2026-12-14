@@ -318,8 +318,7 @@ fn run_at(mode: ViewMode, text: String, label: &str, at: Option<usize>) {
         .state
         .docs
         .get(&p)
-        .map(|d| d.version)
-        .unwrap_or(0);
+        .map_or(0, |d| d.version);
     let mut key_frames = Vec::new();
     let mut next_frames = Vec::new();
     for k in 0..40 {
@@ -345,8 +344,7 @@ fn run_at(mode: ViewMode, text: String, label: &str, at: Option<usize>) {
         .state
         .docs
         .get(&p)
-        .map(|d| d.version)
-        .unwrap_or(0);
+        .map_or(0, |d| d.version);
     assert!(v1 > v0, "typing reached the document");
     eprintln!(
         "typing in {label} note, {mode:?}: keystroke frame {}",
@@ -655,8 +653,7 @@ fn perf_typing_in_an_embed_100k_live() {
         .state
         .docs
         .get(&e0)
-        .map(|d| d.version)
-        .unwrap_or(0);
+        .map_or(0, |d| d.version);
     let mut keys = Vec::new();
     for k in 0..40 {
         keys.push(frame(

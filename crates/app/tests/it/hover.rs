@@ -44,8 +44,7 @@ fn block_rect(h: &mut H, i: usize) -> egui::Rect {
         .block_rects
         .iter()
         .find(|(k, _)| *k == i)
-        .map(|(_, r)| *r)
-        .unwrap_or_else(|| panic!("block {i} not painted"))
+        .map_or_else(|| panic!("block {i} not painted"), |(_, r)| *r)
 }
 
 fn hover(h: &mut H, p: Pos2) {
@@ -299,7 +298,7 @@ fn child_open(h: &mut H) -> bool {
         .ui
         .page_popup
         .child()
-        .is_some_and(|c| c.is_open())
+        .is_some_and(iron_sheets::preview::popup::PagePopup::is_open)
 }
 
 fn popup_link(h: &mut H) -> egui::Rect {

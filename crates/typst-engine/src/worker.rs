@@ -380,7 +380,7 @@ fn nearest_glyph(
             let here = ts.pre_concat(Transform::translate(pos.x, pos.y));
             match item {
                 FrameItem::Group(group) => {
-                    walk(&group.frame, here.pre_concat(group.transform), click, best)
+                    walk(&group.frame, here.pre_concat(group.transform), click, best);
                 }
                 FrameItem::Text(text) => {
                     let mut x = Abs::zero();

@@ -68,6 +68,9 @@ pub fn frontend(st: &mut AppState, platform: &mut dyn Platform, waker: &Arc<dyn 
 
 pub fn panel(ui: &mut egui::Ui, st: &mut AppState) {
     st.collab.mark_read();
+    if std::mem::take(&mut st.focus_sidebar) {
+        ui.memory_mut(egui::Memory::stop_text_input);
+    }
     let mut out: Vec<Command> = Vec::new();
     let mut changed = false;
     egui::ScrollArea::vertical()
@@ -573,8 +576,11 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
 }
 
 pub fn session_of<'a>(st: &'a AppState, path: &Path) -> Option<&'a Session> {
-    session::session_of(&st.collab, path)
-        .filter(|_| st.docs.get(path).is_some_and(|d| d.is_shared()))
+    session::session_of(&st.collab, path).filter(|_| {
+        st.docs
+            .get(path)
+            .is_some_and(iron_sheets_app_core::docs::Doc::is_shared)
+    })
 }
 
 pub fn tab_tip(st: &AppState, path: &Path) -> Option<String> {

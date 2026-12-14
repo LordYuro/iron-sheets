@@ -105,7 +105,7 @@ fn is_sep(c: char) -> bool {
 fn boundary_bonus(prev: Option<char>, c: char) -> i32 {
     match prev {
         None => 10,
-        Some('/') | Some('\\') => 9,
+        Some('/' | '\\') => 9,
         Some(p) if is_sep(p) => 8,
         Some(p) if p.is_lowercase() && c.is_uppercase() => 7,
         Some(p) if !p.is_alphanumeric() && !is_combining_mark(p) => 6,
@@ -144,7 +144,7 @@ impl PreparedQuery {
             .filter(|&c| !c.is_whitespace() && !is_combining_mark(c))
             .map(fold)
             .collect();
-        let ascii: Option<SmallVec<[u8; 32]>> = if chars.iter().all(|c| c.is_ascii()) {
+        let ascii: Option<SmallVec<[u8; 32]>> = if chars.iter().all(char::is_ascii) {
             Some(chars.iter().map(|&c| c as u8).collect())
         } else {
             None
@@ -974,7 +974,7 @@ mod tests {
     }
 
     fn words(q: &str, c: &str) -> Option<FuzzyMatch> {
-        fuzzy_rank_words(q, [((), c, 0)], 1).pop().map(|(_, m)| m)
+        fuzzy_rank_words(q, [((), c, 0)], 1).pop().map(|((), m)| m)
     }
 
     #[test]

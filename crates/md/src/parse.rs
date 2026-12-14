@@ -244,8 +244,8 @@ fn lines_of(sp: Sourcepos) -> std::ops::Range<u32> {
     s..e
 }
 
-impl<'t> Cx<'t> {
-    fn walk<'a>(&mut self, root: Node<'a>) {
+impl Cx<'_> {
+    fn walk(&mut self, root: Node<'_>) {
         let mut node = root;
         let mut entering = true;
         loop {
@@ -292,7 +292,7 @@ impl<'t> Cx<'t> {
 
     fn emit(&mut self, kind: BlockKind, lines: std::ops::Range<u32>) {
         let mut containers: SmallVec<[Container; 2]> = SmallVec::new();
-        for f in self.stack.iter_mut() {
+        for f in &mut self.stack {
             containers.push(Container {
                 id: f.id,
                 kind: f.kind.clone(),
@@ -366,7 +366,7 @@ impl<'t> Cx<'t> {
         0
     }
 
-    fn enter<'a>(&mut self, node: Node<'a>) -> bool {
+    fn enter(&mut self, node: Node<'_>) -> bool {
         let sp;
         enum Act {
             Descend,
@@ -607,7 +607,7 @@ impl<'t> Cx<'t> {
         matches!(act, Act::Descend)
     }
 
-    fn exit<'a>(&mut self, node: Node<'a>) {
+    fn exit(&mut self, node: Node<'_>) {
         let is_frame = {
             let d = node.data();
             match &d.value {
@@ -725,7 +725,7 @@ impl<'t> Cx<'t> {
         self.emit(BlockKind::Paragraph(inl), lines);
     }
 
-    fn emit_run<'a>(&mut self, nodes: &[Node<'a>], lines: std::ops::Range<u32>) {
+    fn emit_run(&mut self, nodes: &[Node<'_>], lines: std::ops::Range<u32>) {
         let inl = inline::build_nodes(nodes);
         if !inl.is_empty() {
             self.emit(BlockKind::Paragraph(inl), lines);

@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 mod chamfer;
 pub mod expr;
 mod feat;
@@ -37,7 +49,7 @@ pub(crate) fn glyph_skeleton(
     let rules = skeleton::BlobRules {
         q: cfg.blob_q,
         dot_frac: cfg.dot_frac,
-        dot_px: cfg.dot_em * face.units_per_em() as f32 * scale,
+        dot_px: cfg.dot_em * f32::from(face.units_per_em()) * scale,
     };
     let st = skeleton::trace(&img, w, h, cfg.spur, 1.2, &rules);
     if st.is_empty() { None } else { Some(st) }

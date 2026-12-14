@@ -161,7 +161,7 @@ pub fn glyph_cursor(bm: &MathBitmap, min: Pos2, w: f32, p: Pos2) -> usize {
     glyph_rects(bm, min, w)
         .enumerate()
         .min_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1)))
-        .map_or(0, |(k, r)| k + (p.x > r.center().x) as usize)
+        .map_or(0, |(k, r)| k + usize::from(p.x > r.center().x))
 }
 
 pub fn glyph_text<'a>(bm: &'a MathBitmap, r: &Range<usize>) -> Option<&'a str> {
@@ -382,7 +382,7 @@ fn hit(g: &Geo, layout: Layouts, p: Pos2) -> Option<Pos> {
         return Some(Pos {
             blk: i,
             seg: 0,
-            ch: (p.y > top + l.height / 2.0) as usize,
+            ch: usize::from(p.y > top + l.height / 2.0),
         });
     };
     Some(Pos {
@@ -423,7 +423,7 @@ pub fn handle(
                     *sel = Some(Sel {
                         anchor: p,
                         cursor: p,
-                    })
+                    });
                 }
             }
         }

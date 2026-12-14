@@ -188,11 +188,11 @@ impl iron_sheets_core::scrollsync::LineSource for UnitLines {
     }
 }
 
-fn units<'a>(
-    text: &'a str,
+fn units(
+    text: &str,
     chunks: Option<usize>,
     final_newline: bool,
-) -> impl Iterator<Item = (usize, usize)> + 'a {
+) -> impl Iterator<Item = (usize, usize)> + '_ {
     let mut at = 0usize;
     let mut rest: Option<usize> = None;
     let mut after_break = !final_newline;
@@ -666,7 +666,7 @@ impl LineCache {
                 k += 1;
             }
             let want = ranges.get(k).is_some_and(|r| r.start <= s);
-            n += want as usize;
+            n += usize::from(want);
             if want != prog.paras[i].hidden {
                 prog.paras[i].hidden = want;
                 if want {
@@ -908,7 +908,7 @@ impl LineCache {
 
     fn holder(&mut self, text: &str, wrap: f32) -> Arc<Galley> {
         let trailing = text.ends_with('\n');
-        let n = text.chars().count() - trailing as usize;
+        let n = text.chars().count() - usize::from(trailing);
         let key = (n as u32, trailing, wrap.to_bits());
         if let Some(g) = self.holders.get(&key) {
             return g.clone();
@@ -929,7 +929,7 @@ impl LineCache {
             left -= cols;
         }
         lens.push(left as u32);
-        let mut rows: Vec<PlacedRow> = Vec::with_capacity(lens.len() + trailing as usize);
+        let mut rows: Vec<PlacedRow> = Vec::with_capacity(lens.len() + usize::from(trailing));
         let mut width = 0.0f32;
         for (i, &k) in lens.iter().enumerate() {
             let Some(row) = self.row_of(k) else {
@@ -2103,8 +2103,7 @@ mod tests {
             assert_eq!(
                 cache.len(),
                 lines - 1 + chunks,
-                "the long line is {} chunks",
-                chunks
+                "the long line is {chunks} chunks"
             );
             let mut at = 0;
             for i in 0..cache.len() {

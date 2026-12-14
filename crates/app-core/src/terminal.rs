@@ -774,7 +774,7 @@ mod shell_tests {
             Spawn {
                 cwd: std::env::temp_dir(),
                 program: Some(program.into()),
-                args: args.iter().map(|a| a.to_string()).collect(),
+                args: args.iter().map(std::string::ToString::to_string).collect(),
                 cols: 40,
                 rows: 10,
                 cell: (8, 16),

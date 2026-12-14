@@ -108,7 +108,7 @@ fn combine(base: Tok, add: Tok) -> Tok {
     }
 }
 
-impl<'a, 'o> Hl<'a, 'o> {
+impl Hl<'_, '_> {
     #[inline]
     fn emit(&mut self, end: usize, tok: Tok) {
         if end <= self.pos {

@@ -15,7 +15,7 @@ pub const PLAIN_ABOVE: usize = iron_sheets_app_core::settings_model::DEFAULT_HIG
 
 pub fn limit() -> usize {
     #[cfg(test)]
-    if let Some(l) = TEST_LIMIT.with(|c| c.get()) {
+    if let Some(l) = TEST_LIMIT.with(std::cell::Cell::get) {
         return l;
     }
     iron_sheets_app_core::settings_model::highlight_limit()
@@ -112,7 +112,10 @@ pub fn set_math_syntax(syntax: Option<iron_sheets_core::config::MathSyntax>) {
 }
 
 pub fn math_epoch() -> u64 {
-    MATH_SYNTAX.with(|c| c.get()).map_or(0, |s| s as u64 + 1) << 56
+    MATH_SYNTAX
+        .with(std::cell::Cell::get)
+        .map_or(0, |s| s as u64 + 1)
+        << 56
 }
 
 #[cfg(feature = "typst")]
@@ -161,7 +164,7 @@ fn math_toks(body: &str, latex: bool) -> MathToks {
 #[cfg(feature = "typst")]
 fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats) {
     use iron_sheets_core::config::MathSyntax;
-    let Some(syntax) = MATH_SYNTAX.with(|c| c.get()) else {
+    let Some(syntax) = MATH_SYNTAX.with(std::cell::Cell::get) else {
         return;
     };
     if !out
@@ -207,7 +210,7 @@ pub(super) fn math_fence(info: &str, body: &str) -> Option<CodeHl> {
     use iron_sheets_app_core::services::CodeRun;
     use iron_sheets_core::config::MathSyntax;
     let syntax = MATH_SYNTAX
-        .with(|c| c.get())
+        .with(std::cell::Cell::get)
         .filter(|_| info.eq_ignore_ascii_case("math"))?;
     let latex = match syntax {
         MathSyntax::Auto => iron_sheets_md::looks_like_latex(body),
@@ -646,7 +649,7 @@ fn build_job(
         }
         match job.sections.last_mut() {
             Some(sec) if last.is_some_and(|l| l as u8 == slot as u8) && bytes[at - 1] != b'\n' => {
-                sec.byte_range.end = ByteIndex(end)
+                sec.byte_range.end = ByteIndex(end);
             }
             _ => job.sections.push(LayoutSection {
                 leading_space: 0.0,
@@ -831,7 +834,7 @@ impl TypEntry {
             if len == 0 {
                 continue;
             }
-            h = h.rotate_left(5) ^ (((len as u64) << 8) | (tok as u64));
+            h = h.rotate_left(5) ^ ((u64::from(len) << 8) | (tok as u64));
             h = h.wrapping_mul(0x9e3779b97f4a7c15);
             at += len as usize;
             if bytes[at - 1] == b'\n' {
@@ -988,7 +991,7 @@ fn push_section(
     }
     match out.last_mut() {
         Some(sec) if last.is_some_and(|l| l as u8 == slot as u8) => {
-            sec.byte_range.end = ByteIndex(b)
+            sec.byte_range.end = ByteIndex(b);
         }
         _ => out.push(LayoutSection {
             leading_space: 0.0,
@@ -1076,7 +1079,7 @@ fn emit_code_sections(
         (F::Code, F::CodePlain, code_slot),
         fmts,
         out,
-    )
+    );
 }
 
 fn emit_spans(
@@ -1477,13 +1480,13 @@ fn live_style(
     for (r, m) in marks {
         match *m {
             Mark::Heading(n) => restyle_range(secs, r, |f| {
-                f.font_id.size *= HEADING_SCALE[(n.clamp(1, 6) - 1) as usize]
+                f.font_id.size *= HEADING_SCALE[(n.clamp(1, 6) - 1) as usize];
             }),
             _ if revealed => {}
             Mark::Hide => restyle_range(secs, r, conceal),
             Mark::Glyph(c) => glyphs.push((r.clone(), c)),
             Mark::Callout(g) => {
-                restyle_range(secs, r, |f| f.color = crate::theme::callout_color(g))
+                restyle_range(secs, r, |f| f.color = crate::theme::callout_color(g));
             }
             Mark::Html(st) => restyle_range(secs, r, |f| html_format(f, st, fmts)),
         }
@@ -1547,7 +1550,7 @@ fn inline_math_style(
                 tall = true;
             }
             (super::live::Look::Failed(_), _) => {
-                restyle_range(secs, &r, |f| f.color = Color32::from_rgb(220, 70, 70))
+                restyle_range(secs, &r, |f| f.color = Color32::from_rgb(220, 70, 70));
             }
             _ => {}
         }
@@ -1621,8 +1624,8 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
             out,
             self.decos.is_some().then_some(&mut skip),
             self.live
-                .filter(|l| !l.source)
-                .is_some()
+                .as_ref()
+                .is_some_and(|l| !l.source)
                 .then_some(&mut marks),
         );
         if self.kind == FileKind::Markdown {
@@ -1644,7 +1647,7 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
                     inline_math_style(live, start, end, out, &mut glyphs);
                 }
                 UnitLook::Failed => {
-                    restyle_range(out, &content, |f| f.color = Color32::from_rgb(220, 70, 70))
+                    restyle_range(out, &content, |f| f.color = Color32::from_rgb(220, 70, 70));
                 }
                 UnitLook::Source => {}
                 UnitLook::Props => {
@@ -1755,7 +1758,7 @@ impl IncrementalSource<'_> {
                 );
             }),
             FileKind::Other if self.code.is_some() && self.lang.is_some() => {
-                self.file_sections(text, start, end, out)
+                self.file_sections(text, start, end, out);
             }
             _ => out.push(LayoutSection {
                 leading_space: 0.0,
@@ -1887,7 +1890,7 @@ impl BigSource<'_> {
             let e = (at + len as usize).min(end);
             match out.last_mut() {
                 Some(sec) if last.is_some_and(|l| l as u8 == slot as u8) => {
-                    sec.byte_range.end = ByteIndex(e - start)
+                    sec.byte_range.end = ByteIndex(e - start);
                 }
                 _ => out.push(LayoutSection {
                     leading_space: 0.0,
@@ -2206,7 +2209,7 @@ mod tests {
         use iron_sheets_core::config::MathSyntax;
         let st = style();
         set_math_syntax(Some(MathSyntax::Typst));
-        let misses = || MATH_MISSES.with(|m| m.get());
+        let misses = || MATH_MISSES.with(std::cell::Cell::get);
         let mut text = String::from("x $a + b$ y $c + d$ z\n");
         layout(&text, FileKind::Markdown, &st, 500.0);
         let before = misses();

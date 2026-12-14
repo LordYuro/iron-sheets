@@ -272,7 +272,7 @@ fn search_finds_word_in_several_files_and_click_opens_hit() {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let text = s
         .docs
@@ -362,7 +362,7 @@ fn outline_lists_headings_and_click_scrolls() {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let text = s
         .docs

@@ -215,7 +215,7 @@ fn newtab_quote_and_recent(size: egui::Vec2, name: &str, fits: bool) {
             "{name}: quote {quote:?} overlaps {r:?}"
         );
     }
-    let last = page.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+    let last = page.iter().map(egui::Rect::bottom).fold(0.0, f32::max);
     assert!(quote.top() >= last, "{name}: quote below the list");
     shot(&mut h, name);
     if fits {

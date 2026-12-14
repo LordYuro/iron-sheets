@@ -11,7 +11,7 @@ pub struct PdfTarget {
     pub selection: Option<(usize, usize)>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Web {
     pub url: String,
     pub title: String,
@@ -658,7 +658,7 @@ impl Tabs {
             c.history.iter_mut().for_each(moved);
         });
         for t in &mut self.tabs {
-            for h in t.history.iter_mut() {
+            for h in &mut t.history {
                 if h.starts_with(from) {
                     *h = to.join(h.strip_prefix(from).unwrap_or(Path::new("")));
                 }

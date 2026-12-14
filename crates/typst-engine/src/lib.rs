@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 mod complete;
 mod doc;
 mod export;
@@ -168,7 +180,7 @@ pub struct Anchor {
     pub y_pt: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceTarget {
     Main {
         line: u32,
@@ -364,7 +376,10 @@ impl Inner {
         match self.shared.get() {
             Some(shared) => shared.clone(),
             None => {
-                let _guard = self.shared_init.lock().unwrap_or_else(|e| e.into_inner());
+                let _guard = self
+                    .shared_init
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 self.shared.get_or_init(|| Arc::new(Shared::new())).clone()
             }
         }
@@ -382,7 +397,7 @@ impl Inner {
                     let system = catch_unwind(AssertUnwindSafe(Shared::scan_system_fonts))
                         .unwrap_or_default();
                     let _ = catch_unwind(AssertUnwindSafe(|| {
-                        inner.shared().install_system_fonts(system)
+                        inner.shared().install_system_fonts(system);
                     }));
                     *inner.fonts_done.lock() = true;
                     inner.cv_fonts.notify_all();
@@ -512,7 +527,7 @@ impl Engine {
                 let _ = catch_unwind(AssertUnwindSafe(|| drop(inner.shared())));
                 inner.warming_lib.store(false, Ordering::Release);
                 inner.notify();
-            })
+            });
         });
     }
 
@@ -550,7 +565,7 @@ impl Engine {
             for i in 0..RENDER_THREADS {
                 let inner = self.inner.clone();
                 spawn(&format!("typst-render-{i}"), move || {
-                    worker::render_worker(inner)
+                    worker::render_worker(inner);
                 });
             }
         });
@@ -559,12 +574,12 @@ impl Engine {
     fn start_math(&self) {
         self.warm();
         self.inner.math_started.call_once(|| {
-            let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
+            let cpus = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
             let threads = cpus.saturating_sub(1).clamp(2, 4);
             for i in 0..threads {
                 let inner = self.inner.clone();
                 spawn(&format!("typst-math-{i}"), move || {
-                    worker::math_worker(inner)
+                    worker::math_worker(inner);
                 });
             }
         });

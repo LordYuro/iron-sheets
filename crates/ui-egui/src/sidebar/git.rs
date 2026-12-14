@@ -103,9 +103,9 @@ pub(crate) fn build_rows(snap: &GitSnapshot, hidden: &[PathBuf]) -> Vec<Row> {
 }
 
 pub(crate) fn step_file(rows: &[Row], from: Option<usize>, step: isize) -> Option<usize> {
-    let mut i = from
-        .map(|f| f as isize)
-        .unwrap_or(if step > 0 { -1 } else { rows.len() as isize });
+    let mut i = from.map_or(if step > 0 { -1 } else { rows.len() as isize }, |f| {
+        f as isize
+    });
     loop {
         i += step.signum();
         if i < 0 || i >= rows.len() as isize {
@@ -221,7 +221,11 @@ fn ask_discard(state: &mut AppState, path: PathBuf, untracked: bool) {
                 .to_string(),
         )],
     );
-    if state.docs.get(&path).is_some_and(|d| d.is_dirty()) {
+    if state
+        .docs
+        .get(&path)
+        .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty)
+    {
         msg.push('\n');
         msg += tr(
             "The note has unsaved edits in the editor; it will report that the file changed on disk.",
@@ -743,7 +747,7 @@ impl GitPanel {
                                     path,
                                     new_tab: false,
                                     line: None,
-                                }))
+                                }));
                             }
                         }
                         clicked = Some(i);
@@ -1111,7 +1115,10 @@ fn file_row(
     }
     if let (Some(d), true) = (
         &dresp,
-        resp.hovered() || bresp.hovered() || current || dresp.as_ref().is_some_and(|d| d.hovered()),
+        resp.hovered()
+            || bresp.hovered()
+            || current
+            || dresp.as_ref().is_some_and(egui::Response::hovered),
     ) {
         p.rect_filled(
             dbtn.shrink2(vec2(2.0, 2.0)),
@@ -1129,7 +1136,7 @@ fn file_row(
             ui.visuals().error_fg_color,
         );
     }
-    let click = if dresp.as_ref().is_some_and(|d| d.clicked()) {
+    let click = if dresp.as_ref().is_some_and(egui::Response::clicked) {
         Some(FileClick::Discard(path, letter == '?'))
     } else if bresp.clicked() {
         Some(FileClick::Toggle)
@@ -1141,7 +1148,7 @@ fn file_row(
     if bresp.hovered() {
         bresp.on_hover_text(verb);
     }
-    if let Some(d) = dresp.filter(|d| d.hovered()) {
+    if let Some(d) = dresp.filter(egui::Response::hovered) {
         d.on_hover_text(if letter == '?' {
             tr("Delete this untracked file (a copy is kept)")
         } else {

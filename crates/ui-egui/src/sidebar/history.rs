@@ -32,9 +32,10 @@ pub struct HistoryPanel {
 }
 
 fn name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 struct Nav {
@@ -225,7 +226,7 @@ impl HistoryPanel {
                     ),
                     RowKind::Dim,
                 ),
-                Some(Row::Redo(j)) | Some(Row::Undo(j)) => {
+                Some(Row::Redo(j) | Row::Undo(j)) => {
                     let redo_row = matches!(row_of(i), Some(Row::Redo(_)));
                     let step = if redo_row { h.redo_step(j) } else { h.undo_step(j) };
                     let Some(s) = step else {
@@ -271,7 +272,7 @@ impl HistoryPanel {
                         step: j,
                         version,
                         closure: false,
-                    })
+                    });
                 }
                 Some(Row::Undo(j)) => {
                     let key = (path.clone(), version, j);

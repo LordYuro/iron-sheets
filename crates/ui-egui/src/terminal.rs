@@ -11,7 +11,7 @@ pub fn id_of(tab: u64) -> egui::Id {
 }
 
 pub fn focused(ctx: &egui::Context, state: &AppState) -> bool {
-    ctx.memory(|m| m.focused()).is_some_and(|f| {
+    ctx.memory(egui::Memory::focused).is_some_and(|f| {
         state
             .tabs
             .tabs
@@ -226,7 +226,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize, interactive: bool
                     vertical_arrows: true,
                     escape: true,
                 },
-            )
+            );
         });
         let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
         for e in events {

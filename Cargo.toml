@@ -23,6 +23,21 @@ implicit_clone = "warn"
 inefficient_to_string = "warn"
 unnecessary_to_owned = "warn"
 trivially_copy_pass_by_ref = "warn"
+# Mechanical idioms, all auto-fixable (`cargo clippy --fix`).
+cast_lossless = "warn"
+derive_partial_eq_without_eq = "warn"
+elidable_lifetime_names = "warn"
+equatable_if_let = "warn"
+explicit_iter_loop = "warn"
+ignored_unit_patterns = "warn"
+manual_is_variant_and = "warn"
+map_unwrap_or = "warn"
+range_plus_one = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+single_char_pattern = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"
 
 # Shared dependency versions. Keep these aligned with what `typst` 0.15 already
 # pulls in (tiny-skia 0.12, resvg/usvg 0.47, fontdb 0.23, syntect 5 + two-face 0.4)

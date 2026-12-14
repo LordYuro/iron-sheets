@@ -1920,7 +1920,7 @@ fn table_body(
 ) -> (Body, f32) {
     let ncols = rows
         .iter()
-        .map(|r| r.len())
+        .map(std::vec::Vec::len)
         .chain([header.len(), aligns.len()])
         .max()
         .unwrap_or(0)
@@ -1943,14 +1943,12 @@ fn table_body(
         size: base.size,
         ..*base
     };
-    let mut natural: Vec<f32> = Vec::with_capacity(all.len());
     for (i, (inl, bold)) in all.iter().enumerate() {
         let tb = build_text(env, inl, &o_nowrap(*bold), pending);
         let w = tb.size().x + 2.0 * TABLE_PAD_X;
-        natural.push(w);
         cols[i % ncols] = cols[i % ncols].max(w);
     }
-    for c in cols.iter_mut() {
+    for c in &mut cols {
         *c = c.min(TABLE_COL_CAP + 2.0 * TABLE_PAD_X).ceil();
     }
     let mut cells = Vec::with_capacity(all.len());
@@ -2114,8 +2112,7 @@ fn excalidraw_body(
     let slot_key = env
         .images
         .slot_key(slot)
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| key.clone());
+        .map_or_else(|| key.clone(), Path::to_path_buf);
     let err_galley = |msg: &str| {
         let f = FontId::new(env.style.body_size * 0.9, families().preview);
         let mut job = LayoutJob::single_section(
@@ -2631,7 +2628,11 @@ fn embed_body(
             note: &path,
             images: &mut *env.images,
             mermaid: env.mermaid,
-            mermaid_hold: env.embeds.on_save && env.open.get(&path).is_some_and(|d| d.is_dirty()),
+            mermaid_hold: env.embeds.on_save
+                && env
+                    .open
+                    .get(&path)
+                    .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty),
             mermaid_ordinal: 0,
             block_index: 0,
             nbsp_ratio: env.nbsp_ratio,

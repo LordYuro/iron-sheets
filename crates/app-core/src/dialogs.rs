@@ -402,8 +402,7 @@ impl Dialogs {
         } else {
             start
                 .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."))
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
         };
         self.current = Some(Dialog::FolderBrowser {
             path_text: dir.display().to_string(),

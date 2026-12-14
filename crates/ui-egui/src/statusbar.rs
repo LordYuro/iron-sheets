@@ -115,7 +115,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             let slow = match state.docs.saving_for(&path) {
                 Some(d) if d >= SAVING_CUE_AFTER => true,
                 Some(d) => {
-                    ui.ctx().request_repaint_after(SAVING_CUE_AFTER - d);
+                    ui.ctx()
+                        .request_repaint_after(SAVING_CUE_AFTER.saturating_sub(d));
                     false
                 }
                 None => false,

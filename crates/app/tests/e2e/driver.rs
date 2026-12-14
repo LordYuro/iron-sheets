@@ -17,11 +17,15 @@ pub type H = Harness<'static, Slot>;
 pub static ENV_LOCK: RwLock<()> = RwLock::new(());
 
 pub fn read_env_lock() -> RwLockReadGuard<'static, ()> {
-    ENV_LOCK.read().unwrap_or_else(|e| e.into_inner())
+    ENV_LOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn write_env_lock() -> RwLockWriteGuard<'static, ()> {
-    ENV_LOCK.write().unwrap_or_else(|e| e.into_inner())
+    ENV_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct EnvVarGuard {
@@ -365,7 +369,9 @@ pub fn drop_files(h: &mut H, paths: Vec<PathBuf>) {
 }
 
 pub fn render_pixels(h: &mut H) -> image::RgbaImage {
-    let _g = common::GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = common::GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 
@@ -628,7 +634,7 @@ pub fn lz_compress_b64(input: &str) -> String {
             w = wc;
         } else {
             if to_create.remove(&w) {
-                let first = w[0] as u32;
+                let first = u32::from(w[0]);
                 if first < 256 {
                     bw.write_bits(num_bits, 0);
                     bw.write_bits(8, first);
@@ -656,7 +662,7 @@ pub fn lz_compress_b64(input: &str) -> String {
     }
     if !w.is_empty() {
         if to_create.remove(&w) {
-            let first = w[0] as u32;
+            let first = u32::from(w[0]);
             if first < 256 {
                 bw.write_bits(num_bits, 0);
                 bw.write_bits(8, first);

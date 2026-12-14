@@ -29,7 +29,7 @@ fn block_key(text: &str, b: &Block) -> u64 {
     let mut k = rustc_hash::FxHasher::default();
     match &b.kind {
         BlockKind::Embed { name, heading } => {
-            (&text[name.clone()], heading.clone().map(|h| &text[h])).hash(&mut k)
+            (&text[name.clone()], heading.clone().map(|h| &text[h])).hash(&mut k);
         }
         _ => text[b.range.clone()].hash(&mut k),
     }
@@ -145,7 +145,7 @@ pub(super) enum UnitLook {
 impl UnitLook {
     pub(super) fn state(self) -> u64 {
         match self {
-            UnitLook::Text { revealed } => 1 + revealed as u64,
+            UnitLook::Text { revealed } => 1 + u64::from(revealed),
             UnitLook::Failed => 3,
             UnitLook::Hidden(h) => 4 | (u64::from(h.to_bits()) << 8),
             UnitLook::Source => 5,
