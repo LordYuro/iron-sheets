@@ -597,7 +597,7 @@ pub struct DocStore {
     waker: Option<Arc<dyn Waker>>,
     recheck: parking_lot::Mutex<FxHashSet<PathBuf>>,
     finished: Vec<SaveFinished>,
-    reloading: Vec<PathBuf>,
+    reloading: Vec<(PathBuf, Option<u64>)>,
     undo: Option<crate::undo_store::UndoStore>,
     pub(crate) undo_gate: crate::undo_store::Gate,
 }
@@ -800,7 +800,7 @@ impl DocStore {
         }
     }
 
-    fn finish_background(&mut self, d: SaveDone) {
+    fn finish_background(&mut self, d: SaveDone, blocking: bool) {
         let path = d.path.clone();
         let flight = self.saving.remove(&path).unwrap_or_default();
         let hist_error = d.hist_error.clone();
@@ -811,6 +811,8 @@ impl DocStore {
                 if let Some(d) = self.docs.get_mut(&path) {
                     d.external_change = true;
                 }
+            } else if let Some(w) = self.waker.clone().filter(|_| !blocking) {
+                self.reload_async(&path, w);
             } else {
                 reloaded = self.reload(&path).is_ok();
             }
@@ -829,7 +831,17 @@ impl DocStore {
         }
     }
 
+    pub fn cancel_reload(&mut self, path: &Path) {
+        if self.reloading.iter().any(|r| r.0 == path) {
+            self.reloading.retain(|r| r.0 != path);
+            self.prefetch.invalidate(path);
+        }
+    }
+
     pub fn save_async(&mut self, path: &Path, force: bool, announce: bool, waker: &Arc<dyn Waker>) {
+        if self.docs.get(path).is_some_and(Doc::is_dirty) {
+            self.cancel_reload(path);
+        }
         if let Some(flight) = self.saving.get_mut(path) {
             let next = flight.next.get_or_insert(Next::default());
             next.force |= force;
@@ -881,7 +893,7 @@ impl DocStore {
         self.poll_undo();
         loop {
             match self.saver.try_recv() {
-                Ok(d) => self.finish_background(d),
+                Ok(d) => self.finish_background(d, false),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.reset_saver();
@@ -915,7 +927,7 @@ impl DocStore {
         }
         while self.saving.keys().any(|p| p.starts_with(path)) {
             match self.saver.recv() {
-                Some(d) => self.finish_background(d),
+                Some(d) => self.finish_background(d, true),
                 None => self.reset_saver(),
             }
         }
@@ -926,6 +938,7 @@ impl DocStore {
         let Some(job) = self.snapshot(path) else {
             return Ok(false);
         };
+        self.cancel_reload(path);
         self.apply_done(saver::run(job)).map(|()| true)
     }
 
@@ -944,6 +957,21 @@ impl DocStore {
         Ok(())
     }
 
+    pub fn reload_discarding(&mut self, path: &Path, waker: Arc<dyn Waker>) {
+        let Some(doc) = self.docs.get_mut(path) else {
+            return;
+        };
+        doc.external_change |= doc.is_dirty();
+        let version = doc.version;
+        if let Some(flight) = self.saving.get_mut(path) {
+            flight.next = None;
+        }
+        self.reload_async(path, waker);
+        if let Some(r) = self.reloading.iter_mut().find(|r| r.0 == path) {
+            r.1 = Some(version);
+        }
+    }
+
     pub fn reload_async(&mut self, path: &Path, waker: Arc<dyn Waker>) {
         let Some(doc) = self.docs.get_mut(path) else {
             return;
@@ -953,8 +981,8 @@ impl DocStore {
             doc.disk_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
             return;
         }
-        if !self.reloading.iter().any(|p| p == path) {
-            self.reloading.push(path.to_path_buf());
+        if !self.reloading.iter().any(|r| r.0 == path) {
+            self.reloading.push((path.to_path_buf(), None));
         }
         self.prefetch.request_open(path, waker);
     }
@@ -965,16 +993,22 @@ impl DocStore {
 
     pub fn poll_reloads(&mut self, waker: &Arc<dyn Waker>) -> ReloadPoll {
         let mut out = ReloadPoll::default();
-        for path in std::mem::take(&mut self.reloading) {
+        for (path, discard) in std::mem::take(&mut self.reloading) {
             let Some(doc) = self.docs.get(&path) else {
                 continue;
             };
-            if doc.is_dirty() {
+            let forced = discard == Some(doc.version);
+            if doc.is_dirty() && !forced {
                 if let Some(doc) = self.docs.get_mut(&path) {
                     doc.external_change = true;
                 }
                 self.prefetch.invalidate(&path);
                 out.kept = true;
+                continue;
+            }
+            if self.saving.contains_key(&path) {
+                self.prefetch.invalidate(&path);
+                self.reloading.push((path, discard));
                 continue;
             }
             let known = doc.disk_mtime;
@@ -983,7 +1017,7 @@ impl DocStore {
                     let Some(doc) = self.docs.get_mut(&path) else {
                         continue;
                     };
-                    if known.is_none() || l.mtime != known {
+                    if forced || known.is_none() || l.mtime != known {
                         self.loads += 1;
                         reload_doc(doc, l, Some(derived));
                         out.reloaded.push(path);
@@ -994,7 +1028,7 @@ impl DocStore {
                     if !self.prefetch.has_pending_open(&path) {
                         self.prefetch.request_open(&path, waker.clone());
                     }
-                    self.reloading.push(path);
+                    self.reloading.push((path, discard));
                 }
             }
         }
@@ -1036,7 +1070,7 @@ impl DocStore {
         self.wait_saved_under(path);
         self.docs.remove(path);
         self.prefetch.forget(path);
-        self.reloading.retain(|p| p != path);
+        self.reloading.retain(|r| r.0 != path);
     }
 
     pub fn set_undo_dir(&mut self, dir: Option<PathBuf>, waker: &Arc<dyn Waker>) {

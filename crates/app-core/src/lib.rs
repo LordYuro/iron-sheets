@@ -19,6 +19,7 @@ pub mod graph;
 pub mod i18n;
 pub mod keymap;
 pub mod keys;
+mod latest;
 pub mod modules;
 #[cfg(feature = "quotes")]
 pub mod newtab;

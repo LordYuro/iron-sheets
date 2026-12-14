@@ -442,15 +442,7 @@ pub(super) fn save_as_dirs(cwd: std::io::Result<PathBuf>) -> Vec<(String, PathBu
 }
 
 pub(super) fn reload(state: &mut CoreMut<'_>, p: PathBuf) {
-    if let Err(e) = state.docs.reload(&p) {
-        state.status.error(fill(
-            tr("Cannot reload: {error}"),
-            &[("error", &e.to_string())],
-        ));
-    } else {
-        fix_cursors_parts(state.docs, state.tabs, &p);
-        state.indexer.file_changed(p);
-    }
+    state.docs.reload_discarding(&p, state.waker.clone());
 }
 
 pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
@@ -473,6 +465,7 @@ pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
 }
 
 pub(super) fn keep_mine(state: &mut CoreMut<'_>, p: &Path) {
+    state.docs.cancel_reload(p);
     if let Some(d) = state.docs.get_mut(p) {
         d.external_change = false;
         d.disk_mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();

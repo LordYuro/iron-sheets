@@ -6,8 +6,11 @@ use crossbeam_channel::{Receiver, bounded};
 use iron_sheets_core::index::{Index, Indexer};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-type BackKey = (u64, u32);
+const DEBOUNCE: Duration = Duration::from_millis(300);
+
+type BackKey = (u64, PathBuf);
 type BackRows = Vec<(PathBuf, String, u32)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,7 @@ impl LinkRow {
 pub struct LinksModel {
     back: Option<(BackKey, BackRows)>,
     pending: Option<(BackKey, Receiver<BackRows>)>,
+    stale_since: Option<Instant>,
     epoch: u64,
     rows: Vec<LinkRow>,
     rows_key: Option<(Option<PathBuf>, u64, u64, bool, Lang)>,
@@ -62,7 +66,7 @@ pub struct LinksModel {
 
 impl LinksModel {
     pub fn is_pending(&self) -> bool {
-        self.pending.is_some() || self.waiting_for_index
+        self.pending.is_some() || self.stale_since.is_some() || self.waiting_for_index
     }
 
     pub fn rows(&self) -> &[LinkRow] {
@@ -100,7 +104,7 @@ impl LinksModel {
     fn update_parts(&mut self, waker: &Arc<dyn Waker>, indexer: &Indexer, path: Option<&Path>) {
         if let Some((k, rx)) = &self.pending {
             if let Ok(rows) = rx.try_recv() {
-                self.back = Some((*k, rows));
+                self.back = Some((k.clone(), rows));
                 self.pending = None;
                 self.epoch += 1;
             }
@@ -129,21 +133,31 @@ impl LinksModel {
         let id = path.and_then(|p| ix.by_path(p));
         self.waiting_for_index = scanning && path.is_some() && id.is_none();
 
-        if let Some(id) = id {
-            let want = (gen_, id);
-            if self.back.as_ref().map(|b| b.0) != Some(want)
-                && self.pending.is_none()
-                && !indexer.partial()
-            {
+        let want = path
+            .filter(|_| id.is_some())
+            .map(|p| (ix.link_generation(), p.to_path_buf()));
+        let have = self.back.as_ref().map(|b| &b.0);
+        if want.is_none() || want.as_ref() == have {
+            self.stale_since = None;
+        } else if let Some(want) = want
+            && self.pending.is_none()
+            && !indexer.partial()
+        {
+            let since = *self.stale_since.get_or_insert_with(Instant::now);
+            if have.is_none_or(|h| h.1 != want.1) || since.elapsed() >= DEBOUNCE {
+                self.stale_since = None;
                 let (tx, rx) = bounded(1);
                 let ix = ix_arc.clone();
+                let note = want.1.clone();
                 let waker: Arc<dyn Waker> = waker.clone();
                 let spawned = std::thread::Builder::new()
                     .name("iron-sheets-backlinks".into())
                     .spawn(move || {
                         let ix = ix.read();
                         let rows: BackRows = ix
-                            .backlinks(id)
+                            .by_path(&note)
+                            .map(|id| ix.backlinks(id))
+                            .unwrap_or_default()
                             .into_iter()
                             .filter_map(|b| {
                                 ix.get(b.from)
@@ -200,7 +214,7 @@ impl LinksModel {
         };
         let Some(meta) = ix.get(id) else { return rows };
         match &self.back {
-            Some((k, b)) if k.1 == id => {
+            Some((k, b)) if k.1 == path => {
                 rows.push(LinkRow::Header(fill(
                     tr("Backlinks ({n})"),
                     &[("n", &b.len().to_string())],
@@ -270,7 +284,6 @@ impl LinksModel {
 mod tests {
     use super::*;
     use crate::test_support::state_with;
-    use std::time::{Duration, Instant};
 
     const VAULT: &[(&str, &str)] = &[
         (
@@ -359,6 +372,63 @@ mod tests {
         ));
         assert_eq!(t[8], "Tags (2)");
         assert_eq!(&t[9..], ["intro", "shared"]);
+    }
+
+    #[test]
+    fn backlinks_are_resolved_again_only_for_new_links_and_after_a_pause() {
+        let (_d, state) = state_with(VAULT);
+        let mut m = LinksModel::default();
+        let welcome = state.vault_path("Welcome.md");
+        settle(&mut m, &state, &welcome);
+        let resolved = m.epoch;
+        let save = |text: &str| {
+            let plan = state.vault_path("Plan.md");
+            std::fs::write(&plan, text).expect("write");
+            state.indexer.file_changed(plan);
+            assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        };
+        save("# Another title #tag\n\nBack to [[Welcome]].\n");
+        m.update(&state, Some(&welcome));
+        assert!(!m.is_pending(), "a new title links to nothing new");
+        save("# Plan\n\n[[Welcome]] [[Welcome]]\n");
+        m.update(&state, Some(&welcome));
+        assert!(m.pending.is_none() && m.is_pending(), "waits for a pause");
+        assert_eq!(texts(&m)[0], "Backlinks (3)", "the old rows stay");
+        save("# Plan\n\n[[Welcome]] [[Welcome]] [[Welcome]]\n");
+        m.update(&state, Some(&state.vault_path("Ideas.md")));
+        assert!(m.pending.is_some(), "another note does not wait");
+        settle(&mut m, &state, &welcome);
+        assert_eq!(texts(&m)[0], "Backlinks (5)");
+        let t0 = Instant::now();
+        save("# Plan\n");
+        settle(&mut m, &state, &welcome);
+        assert!(t0.elapsed() >= DEBOUNCE);
+        assert_eq!(texts(&m)[0], "Backlinks (2)");
+        assert_eq!(m.epoch - resolved, 3);
+    }
+
+    #[test]
+    fn a_note_that_takes_over_an_id_does_not_show_the_old_backlinks() {
+        let (_d, state) = state_with(VAULT);
+        let id_of = |p: &Path| state.indexer.index().read().by_path(p);
+        let path_of = |id| {
+            let ix = state.indexer.index();
+            let ix = ix.read();
+            ix.get(id).map(|n| n.path.clone())
+        };
+        let welcome = state.vault_path("Welcome.md");
+        let mut m = LinksModel::default();
+        settle(&mut m, &state, &welcome);
+        let id = id_of(&welcome).expect("indexed");
+        std::fs::remove_file(&welcome).expect("remove");
+        std::fs::write(state.vault_path("Zoo.md"), "# Zoo\n").expect("write");
+        state.indexer.rescan();
+        assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        let heir = path_of(id).expect("the id is used again");
+        assert_ne!(heir, welcome);
+        m.update(&state, Some(&heir));
+        assert_eq!(texts(&m)[0], "Backlinks", "still resolving");
+        assert!(m.pending.is_some(), "at once, it is another note");
     }
 
     #[test]

@@ -178,3 +178,68 @@ fn offline_bulk_add_of_20k_non_notes() {
         );
     }
 }
+
+fn indexed(root: &Path) -> Indexer {
+    let ix = Indexer::spawn(vec![root.to_path_buf()], None, Arc::new(|| {}));
+    assert!(ix.wait_idle(Duration::from_secs(60)));
+    ix
+}
+
+fn max_hold_while(ix: &Indexer, act: impl FnOnce()) -> (f64, f64) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = poll_reader(ix.handle(), stop.clone(), Instant::now());
+    std::thread::sleep(Duration::from_millis(5));
+    let t = Instant::now();
+    act();
+    assert!(ix.wait_idle(Duration::from_secs(60)));
+    let done = t.elapsed().as_secs_f64() * 1e3;
+    stop.store(true, Ordering::Relaxed);
+    let (_, hold) = reader.join().expect("reader");
+    (done, hold.as_secs_f64() * 1e6)
+}
+
+fn notes_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(d).expect("read_dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "perf measurement"]
+fn outside_changes_of_5000_notes() {
+    let t = tempfile::tempdir().expect("tempdir");
+    let (vault, other) = (t.path().join("vault"), t.path().join("other"));
+    make_tree(&vault, 100, 10_000);
+    make_tree(&other, 50, 5_000);
+    let ix = indexed(&vault);
+    let sub = vault.join("new");
+    std::fs::rename(&other, &sub).expect("rename");
+    for label in ["appears", "unchanged"] {
+        let (done, hold) = max_hold_while(&ix, || ix.file_changed(sub.clone()));
+        println!(
+            "PERF subtree of 5000 notes {label}: done {done:.1} ms, max lock hold {hold:.0} us"
+        );
+    }
+    assert_eq!(ix.index().read().len(), 15_000);
+    let paths = notes_in(&sub);
+    for (i, p) in paths.iter().enumerate() {
+        std::fs::write(p, format!("# Changed {i}\n\nSee [[note-00001]]\n")).expect("write");
+    }
+    let (done, hold) = max_hold_while(&ix, || {
+        paths.iter().for_each(|p| ix.file_changed(p.clone()));
+    });
+    println!("PERF burst of 5000 changed notes: done {done:.1} ms, max lock hold {hold:.0} us");
+    std::fs::remove_dir_all(&sub).expect("remove");
+    let (done, hold) = max_hold_while(&ix, || ix.file_changed(sub.clone()));
+    println!("PERF subtree of 5000 notes removed: done {done:.1} ms, max lock hold {hold:.0} us");
+    assert_eq!(ix.index().read().len(), 10_000);
+}

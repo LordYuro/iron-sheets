@@ -1,6 +1,8 @@
 use crate::command::{Command, all_commands};
 use crate::i18n::{Lang, fill, tr, trn};
 use crate::keymap::Keymap;
+use crate::latest::Latest;
+use crate::platform::Waker;
 use crate::state::AppState;
 use crate::tabs::Tabs;
 use iron_sheets_core::FileKind;
@@ -8,11 +10,15 @@ use iron_sheets_core::fuzzy::{fuzzy_rank, fuzzy_rank_words, joined_words, query_
 use iron_sheets_core::glob::ExcludeSet;
 use iron_sheets_core::index::{Index, Indexer};
 use iron_sheets_core::tree::TreeModel;
+use parking_lot::RwLock;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 
 pub const LIMIT: usize = 100;
 const MAX_UNINDEXED: usize = 5_000;
+const SYNC_MAX: usize = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaletteMode {
@@ -35,7 +41,7 @@ pub enum RowKind {
     Create(String),
     Cmd(usize),
     #[cfg(feature = "plugins")]
-    PluginCmd(std::sync::Arc<str>),
+    PluginCmd(Arc<str>),
     Tag(String),
 }
 
@@ -68,13 +74,26 @@ struct Cand {
     rel_lc: Vec<char>,
 }
 
-impl Cand {
-    fn new(path: PathBuf, rel: String, stem: &str, note: bool) -> Cand {
+struct RawCand {
+    path: PathBuf,
+    rel: String,
+    stem: String,
+    note: bool,
+}
+
+impl From<RawCand> for Cand {
+    fn from(raw: RawCand) -> Cand {
+        let RawCand {
+            path,
+            rel,
+            stem,
+            note,
+        } = raw;
         Cand {
             path,
             name_off: name_off(&rel),
             note,
-            stem_words: joined_words(stem),
+            stem_words: joined_words(&stem),
             rel_lc: rel.chars().map(fold).collect(),
             rel,
         }
@@ -126,15 +145,33 @@ fn root_prefixes(roots: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-fn opts_sig(config: &iron_sheets_core::config::AppConfig) -> u64 {
-    let mut h = rustc_hash::FxHasher::default();
-    config.tree_hide_globs.hash(&mut h);
-    config.quick_open_folders.hash(&mut h);
-    config.show_other_files.hash(&mut h);
-    h.finish()
+#[derive(Clone, PartialEq, Default)]
+struct CandOpts {
+    hide: Vec<String>,
+    folders: bool,
+    other: bool,
 }
 
-fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> Vec<Cand> {
+impl CandOpts {
+    fn new(config: &iron_sheets_core::config::AppConfig) -> CandOpts {
+        CandOpts {
+            hide: config.tree_hide_globs.clone(),
+            folders: config.quick_open_folders,
+            other: config.show_other_files,
+        }
+    }
+
+    fn sig(&self) -> u64 {
+        let mut h = rustc_hash::FxHasher::default();
+        self.hide.hash(&mut h);
+        self.folders.hash(&mut h);
+        self.other.hash(&mut h);
+        h.finish()
+    }
+}
+
+fn snapshot(ix: &Index, opts: &CandOpts) -> Vec<RawCand> {
+    let hidden = ExcludeSet::new(&opts.hide);
     let prefix = root_prefixes(ix.roots());
     let with_root = |root: u16, rel: &str| match prefix.get(root as usize) {
         Some(p) if !p.is_empty() => format!("{p}{rel}"),
@@ -144,26 +181,32 @@ fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> V
     cands.extend(
         ix.notes()
             .filter(|n| !hidden.matches_within(&n.rel))
-            .map(|n| Cand::new(n.path.clone(), with_root(n.root, &n.rel), &n.stem, true)),
+            .map(|n| RawCand {
+                path: n.path.clone(),
+                rel: with_root(n.root, &n.rel),
+                stem: n.stem.clone(),
+                note: true,
+            }),
     );
-    if other {
+    if opts.other {
         cands.extend(
             ix.files()
                 .filter(|f| {
                     FileKind::from_path(f.path) == FileKind::Other && !hidden.matches_within(f.rel)
                 })
-                .map(|f| {
-                    let stem = f.path.file_stem().map(|s| s.to_string_lossy());
-                    Cand::new(
-                        f.path.to_path_buf(),
-                        with_root(f.root, f.rel),
-                        stem.as_deref().unwrap_or(""),
-                        true,
-                    )
+                .map(|f| RawCand {
+                    path: f.path.to_path_buf(),
+                    rel: with_root(f.root, f.rel),
+                    stem: f
+                        .path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    note: true,
                 }),
         );
     }
-    if folders {
+    if opts.folders {
         let mut seen = rustc_hash::FxHashSet::default();
         for f in ix.files().filter(|f| !hidden.matches_within(f.rel)) {
             let (mut rel, mut dir) = (f.rel, f.path.parent());
@@ -172,12 +215,12 @@ fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> V
                     break;
                 }
                 let name = d_rel.rsplit('/').next().unwrap_or(d_rel);
-                cands.push(Cand::new(
-                    d.to_path_buf(),
-                    with_root(f.root, d_rel),
-                    name,
-                    false,
-                ));
+                cands.push(RawCand {
+                    path: d.to_path_buf(),
+                    rel: with_root(f.root, d_rel),
+                    stem: name.to_string(),
+                    note: false,
+                });
                 (rel, dir) = (d_rel, d.parent());
             }
         }
@@ -271,11 +314,203 @@ fn row_for_path(ix: Option<&Index>, path: &Path, hint: &str, untitled: bool) -> 
     }
 }
 
+fn open_rows(ix: Option<&Index>, opts: &CandOpts, tabs: &Tabs) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut seen = rustc_hash::FxHashSet::default();
+    for t in &tabs.tabs {
+        if !t.is_empty() && seen.insert(t.path.clone()) {
+            rows.push(row_for_path(
+                ix,
+                &t.path,
+                tr("open"),
+                tabs.is_untitled(&t.path),
+            ));
+        }
+    }
+    for (p, hint) in tabs
+        .recent
+        .iter()
+        .map(|p| (p, tr("recent")))
+        .chain(tabs.closed.iter().rev().map(|c| (&c.path, tr("closed"))))
+    {
+        if rows.len() >= LIMIT {
+            break;
+        }
+        if seen.insert(p.clone()) {
+            rows.push(row_for_path(ix, p, hint, false));
+        }
+    }
+    let hidden = ExcludeSet::new(&opts.hide);
+    for n in ix.into_iter().flat_map(Index::notes) {
+        if rows.len() >= LIMIT {
+            break;
+        }
+        if !hidden.matches_within(&n.rel) && seen.insert(n.path.clone()) {
+            rows.push(row_for_path(ix, &n.path, "", false));
+        }
+    }
+    rows
+}
+
 type RankKey = (Effective, String, u64, u64, bool, Lang);
 
 const REBUILD_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
 
 const RECENT_COMMANDS: usize = 5;
+
+type Loaded = (u64, Arc<[PathBuf]>);
+
+#[derive(Clone)]
+struct Job {
+    query: String,
+    key: u64,
+    opts: CandOpts,
+    roots: Vec<PathBuf>,
+    loaded: Option<Loaded>,
+}
+
+#[derive(Default)]
+struct Ranker {
+    cands: Vec<Cand>,
+    key: Option<u64>,
+    pool: Vec<u32>,
+    pool_q: Vec<char>,
+    unindexed: Vec<(PathBuf, String, String)>,
+    unindexed_key: Option<(Option<u64>, u64)>,
+}
+
+impl Ranker {
+    fn load(&mut self, raw: Vec<RawCand>, key: u64) {
+        self.cands = raw.into_iter().map(Cand::from).collect();
+        self.key = Some(key);
+        self.pool_q.clear();
+    }
+
+    fn sync_unindexed(&mut self, job: &Job) {
+        let key = job.loaded.as_ref().map(|l| (self.key, l.0));
+        if self.unindexed_key == key {
+            return;
+        }
+        self.unindexed_key = key;
+        let files = job.loaded.as_ref().map_or(&[][..], |l| &*l.1);
+        let prefixes = root_prefixes(&job.roots);
+        let known: rustc_hash::FxHashSet<u64> = if files.is_empty() {
+            Default::default()
+        } else {
+            self.cands.iter().map(|c| path_key(&c.path)).collect()
+        };
+        self.unindexed = files
+            .iter()
+            .filter(|p| !known.contains(&path_key(p)))
+            .filter_map(|p| {
+                let rel = rel_in(&job.roots, &prefixes, p)?;
+                let stem = p.file_stem().map(|s| s.to_string_lossy());
+                let words = joined_words(stem.as_deref().unwrap_or(""));
+                Some((p.clone(), rel, words))
+            })
+            .take(MAX_UNINDEXED)
+            .collect();
+    }
+
+    fn update_pool(&mut self, q: &str) {
+        let ql: Vec<char> = q
+            .chars()
+            .map(|c| if c.is_whitespace() { ' ' } else { fold(c) })
+            .collect();
+        let words = query_words(q);
+        let hit = |c: &Cand| words.iter().all(|w| subseq(w, &c.rel_lc));
+        if !self.pool_q.is_empty() && ql.starts_with(&self.pool_q) {
+            self.pool.retain(|&i| hit(&self.cands[i as usize]));
+        } else {
+            self.pool = (0..self.cands.len() as u32)
+                .filter(|&i| hit(&self.cands[i as usize]))
+                .collect();
+        }
+        self.pool_q = ql;
+    }
+
+    fn rank(&mut self, job: &Job, resolves: impl FnOnce(&str) -> bool) -> Vec<Row> {
+        let qt = job.query.as_str();
+        self.update_pool(qt);
+        self.sync_unindexed(job);
+        let mut rows = Vec::new();
+        let nq = NameQuery::new(qt);
+        for (c, m) in fuzzy_rank_words(
+            qt,
+            self.pool
+                .iter()
+                .map(|&i| &self.cands[i as usize])
+                .map(|c| (c, c.rel.as_str(), nq.bonus(&c.stem_words))),
+            LIMIT,
+        ) {
+            let (kind, hint) = if c.note {
+                (RowKind::File(c.path.clone()), "")
+            } else {
+                (RowKind::Folder(c.path.clone()), tr("Folder"))
+            };
+            rows.push(match_row(kind, &c.rel, c.name_off, &m.positions, hint));
+        }
+        if job.loaded.is_some() && rows.len() < LIMIT {
+            let hint = tr("not indexed");
+            for ((p, rel), m) in fuzzy_rank_words(
+                qt,
+                self.unindexed
+                    .iter()
+                    .map(|(p, r, w)| ((p.as_path(), r.as_str()), r.as_str(), nq.bonus(w))),
+                LIMIT - rows.len(),
+            ) {
+                let kind = RowKind::File(p.to_path_buf());
+                rows.push(match_row(kind, rel, name_off(rel), &m.positions, hint));
+            }
+        }
+        let key = iron_sheets_core::index::fold(qt);
+        let exists = |c: &Cand| {
+            c.note
+                && FileKind::from_path(&c.path).is_note()
+                && c.stem_words == nq.joined
+                && FileKind::note_stem(&c.path)
+                    .is_some_and(|s| iron_sheets_core::index::fold(s.trim()) == key)
+        };
+        if job.loaded.is_none()
+            && !self.pool.iter().any(|&i| exists(&self.cands[i as usize]))
+            && !resolves(qt)
+        {
+            rows.push(Row {
+                kind: RowKind::Create(qt.to_string()),
+                name: fill(tr("Create note '{name}'"), &[("name", qt)]),
+                dir: String::new(),
+                name_pos: Vec::new(),
+                dir_pos: Vec::new(),
+                hint: String::new(),
+            });
+        }
+        rows
+    }
+}
+
+struct Request {
+    seq: u64,
+    job: Job,
+    index: Arc<RwLock<Index>>,
+}
+
+type Worker = Latest<Request, (u64, Vec<Row>)>;
+
+fn spawn_worker() -> Option<Worker> {
+    let mut ranker = Ranker::default();
+    Latest::spawn("quick-open", move |req: Request| {
+        let job = req.job;
+        if ranker.key != Some(job.key) {
+            let raw = snapshot(&req.index.read(), &job.opts);
+            ranker.load(raw, job.key);
+        }
+        if job.query.is_empty() {
+            return (req.seq, Vec::new());
+        }
+        let rows = ranker.rank(&job, |q| req.index.read().resolve(q, None).is_some());
+        (req.seq, rows)
+    })
+}
 
 #[derive(Default)]
 pub struct PaletteModel {
@@ -284,17 +519,20 @@ pub struct PaletteModel {
     pub query: String,
     pub open_seq: u32,
     sel: usize,
-    cands: Vec<Cand>,
-    cands_gen: Option<u64>,
-    cands_sig: u64,
-    pool: Vec<u32>,
-    pool_q: Vec<char>,
-    cands_at: Option<std::time::Instant>,
+    ranker: Ranker,
+    worker: Option<Worker>,
+    seq: u64,
+    pending: Option<(u64, String)>,
+    large: bool,
+    index_key: Option<u64>,
+    index_key_at: Option<std::time::Instant>,
+    opts: CandOpts,
     throttled: bool,
     indexing: Option<u32>,
-    unindexed: Vec<(PathBuf, String, String)>,
-    unindexed_key: Option<(Option<u64>, u64)>,
+    loaded: Option<Loaded>,
     rows: Vec<Row>,
+    shown: Option<(Effective, String)>,
+    enter: Option<bool>,
     last: Option<RankKey>,
     pub rebind: Option<usize>,
     note: Option<String>,
@@ -312,12 +550,16 @@ impl PaletteModel {
         self.query.clear();
         self.sel = 0;
         self.last = None;
+        self.pending = None;
+        self.shown = None;
+        self.enter = None;
         self.rebind = None;
         self.note = None;
     }
 
     pub fn close(&mut self) {
         self.open = false;
+        self.enter = None;
     }
 
     pub fn effective(&self) -> Effective {
@@ -417,6 +659,19 @@ impl PaletteModel {
         &self.rows
     }
 
+    pub fn press_enter(&mut self, new_tab: bool) {
+        self.enter = Some(new_tab);
+    }
+
+    pub fn take_enter(&mut self) -> Option<bool> {
+        let (eff, q) = self.eff();
+        let settled = self
+            .shown
+            .as_ref()
+            .is_some_and(|(e, shown)| *e == eff && shown == q);
+        if settled { self.enter.take() } else { None }
+    }
+
     pub fn selected(&self) -> usize {
         self.sel
     }
@@ -431,6 +686,7 @@ impl PaletteModel {
     pub fn query_changed(&mut self) {
         self.sel = 0;
         self.note = None;
+        self.enter = None;
     }
 
     pub fn nav(&mut self, nav: Nav) -> bool {
@@ -473,7 +729,7 @@ impl PaletteModel {
         }
         let st = state.indexer.status();
         self.refresh_with_parts(
-            &state.indexer,
+            (&state.indexer, &state.waker),
             &state.tabs,
             &state.keymap,
             &state.config,
@@ -485,7 +741,7 @@ impl PaletteModel {
     #[cfg(test)]
     fn refresh_with<U>(&mut self, state: &AppState<U>, scanning: Option<u32>) {
         self.refresh_with_parts(
-            &state.indexer,
+            (&state.indexer, &state.waker),
             &state.tabs,
             &state.keymap,
             &state.config,
@@ -496,56 +752,59 @@ impl PaletteModel {
 
     fn refresh_with_parts(
         &mut self,
-        indexer: &Indexer,
+        (indexer, waker): (&Indexer, &Arc<dyn Waker>),
         tabs: &Tabs,
         keymap: &Keymap,
         config: &iron_sheets_core::config::AppConfig,
         (tree, roots): (&TreeModel, &[PathBuf]),
         scanning: Option<u32>,
     ) {
+        self.poll_worker();
         let recent = &config.palette_recent;
         let (eff, q) = self.eff();
         let q = q.to_string();
         let ix_arc = indexer.index();
         let ix = ix_arc.try_read();
-        let scanning = scanning.or((ix.is_none() && self.cands_gen.is_none()).then_some(0));
-        self.indexing = scanning.map(|n| n.max(self.cands.len() as u32));
-        let gen_ = match (&ix, self.cands_gen) {
-            (Some(ix), _) => {
-                let sig = opts_sig(config);
-                let g = ix.generation() ^ sig.rotate_left(17);
-                if self.cands_gen != Some(g) {
-                    let same_query = self.last.as_ref().is_some_and(|l| l.0 == eff && l.1 == q)
-                        && self.cands_sig == sig;
-                    if same_query && self.cands_at.is_some_and(|t| t.elapsed() < REBUILD_EVERY) {
-                        self.throttled = true;
-                        return;
+        let scanning = scanning.or((ix.is_none() && self.index_key.is_none()).then_some(0));
+        self.indexing = scanning.map(|n| n.max(ix.as_ref().map_or(0, |ix| ix.len() as u32)));
+        if eff == Effective::Files && self.pending.as_ref().is_some_and(|p| p.1 == q) {
+            return;
+        }
+        let gen_ = match (&ix, self.index_key) {
+            (Some(ix), known) => {
+                self.large = ix.file_count() > SYNC_MAX;
+                let opts = CandOpts::new(config);
+                let key = ix.generation() ^ opts.sig().rotate_left(17);
+                self.throttled = known != Some(key)
+                    && self.opts == opts
+                    && self
+                        .index_key_at
+                        .is_some_and(|t| t.elapsed() < REBUILD_EVERY);
+                let same_query = self.last.as_ref().is_some_and(|l| l.0 == eff && l.1 == q);
+                match known {
+                    Some(_) if self.throttled && same_query => return,
+                    Some(old) if self.throttled && self.large && indexer.partial() => old,
+                    _ => {
+                        self.throttled = false;
+                        if known != Some(key) {
+                            self.index_key = Some(key);
+                            self.index_key_at = Some(std::time::Instant::now());
+                            self.opts = opts;
+                        }
+                        key
                     }
-                    self.cands_gen = Some(g);
-                    self.cands_sig = sig;
-                    self.cands_at = Some(std::time::Instant::now());
-                    self.pool_q.clear();
-                    self.cands = build_cands(
-                        ix,
-                        &ExcludeSet::new(&config.tree_hide_globs),
-                        config.quick_open_folders,
-                        config.show_other_files,
-                    );
                 }
-                self.throttled = false;
-                g
             }
-            (None, Some(g)) => {
-                if eff == Effective::Tags || (eff == Effective::Files && q.trim().is_empty()) {
+            (None, known) => {
+                if eff == Effective::Tags
+                    || (known.is_some()
+                        && eff == Effective::Files
+                        && (q.trim().is_empty() || (!self.large && self.ranker.key != known)))
+                {
+                    self.throttled = true;
                     return;
                 }
-                g
-            }
-            (None, None) => {
-                if eff == Effective::Tags {
-                    return;
-                }
-                0
+                known.unwrap_or(0)
             }
         };
         let sig = if q.trim().is_empty() && eff == Effective::Files {
@@ -583,33 +842,41 @@ impl PaletteModel {
             return;
         }
         self.last = Some((eff, q.clone(), gen_, sig, self.indexing.is_some(), lang));
-        self.rows = match eff {
+        self.pending = None;
+        let rows = match eff {
             Effective::Files => {
-                if !q.trim().is_empty() {
-                    self.update_pool(&q);
-                    let key = Some((self.cands_gen, tree.rows_gen()));
-                    if self.indexing.is_some() && self.unindexed_key != key {
-                        self.unindexed_key = key;
-                        let prefixes = root_prefixes(roots);
-                        let known: rustc_hash::FxHashSet<u64> =
-                            self.cands.iter().map(|c| path_key(&c.path)).collect();
-                        self.unindexed = tree
-                            .loaded_files()
-                            .filter(|e| e.kind.is_note() && !known.contains(&path_key(&e.path)))
-                            .filter_map(|e| {
-                                let rel = rel_in(roots, &prefixes, &e.path)?;
-                                let stem = e.path.file_stem().map(|s| s.to_string_lossy());
-                                let words = joined_words(stem.as_deref().unwrap_or(""));
-                                Some((e.path.clone(), rel, words))
-                            })
-                            .take(MAX_UNINDEXED)
-                            .collect();
-                    } else if self.indexing.is_none() && self.unindexed_key.is_some() {
-                        self.unindexed_key = None;
-                        self.unindexed = Vec::new();
-                    }
+                let empty = q.trim().is_empty();
+                if self.indexing.is_none() || empty {
+                    self.loaded = None;
+                } else if self.loaded.as_ref().is_none_or(|l| l.0 != sig) {
+                    let notes = tree.loaded_files().filter(|e| e.kind.is_note());
+                    self.loaded = Some((sig, notes.map(|e| e.path.clone()).collect()));
                 }
-                self.file_rows_parts(ix.as_deref(), tabs, &q)
+                let job = Job {
+                    query: q.trim().to_string(),
+                    key: gen_,
+                    opts: self.opts.clone(),
+                    roots: roots.to_vec(),
+                    loaded: self.loaded.clone(),
+                };
+                if empty {
+                    if self.large && ix.is_some() && !indexer.partial() {
+                        self.request(job, &ix_arc, waker);
+                    }
+                    open_rows(ix.as_deref(), &self.opts, tabs)
+                } else if self.large && self.request(job.clone(), &ix_arc, waker) {
+                    self.pending = Some((self.seq, q));
+                    return;
+                } else {
+                    if self.ranker.key != Some(gen_)
+                        && let Some(ix) = &ix
+                    {
+                        self.ranker.load(snapshot(ix, &self.opts), gen_);
+                    }
+                    self.ranker.rank(&job, |q| {
+                        ix.as_ref().is_some_and(|ix| ix.resolve(q, None).is_some())
+                    })
+                }
             }
             Effective::Commands => {
                 let cmds = all_commands();
@@ -689,122 +956,50 @@ impl PaletteModel {
                 })
                 .unwrap_or_default(),
         };
-        if self.sel >= self.rows.len() {
-            self.sel = self.rows.len().saturating_sub(1);
-        }
+        self.set_rows(rows, eff, q);
     }
 
-    fn update_pool(&mut self, q: &str) {
-        let ql: Vec<char> = q
-            .chars()
-            .map(|c| if c.is_whitespace() { ' ' } else { fold(c) })
-            .collect();
-        let words = query_words(q);
-        let hit = |c: &Cand| words.iter().all(|w| subseq(w, &c.rel_lc));
-        if !self.pool_q.is_empty() && ql.starts_with(&self.pool_q) {
-            self.pool.retain(|&i| hit(&self.cands[i as usize]));
-        } else {
-            self.pool = (0..self.cands.len() as u32)
-                .filter(|&i| hit(&self.cands[i as usize]))
-                .collect();
-        }
-        self.pool_q = ql;
+    fn set_rows(&mut self, rows: Vec<Row>, eff: Effective, q: String) {
+        self.rows = rows;
+        self.shown = Some((eff, q));
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
     }
 
-    fn file_rows_parts(&self, ix: Option<&Index>, tabs: &Tabs, q: &str) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let qt = q.trim();
-        if qt.is_empty() {
-            let mut seen = rustc_hash::FxHashSet::default();
-            for t in &tabs.tabs {
-                if !t.is_empty() && seen.insert(t.path.clone()) {
-                    rows.push(row_for_path(
-                        ix,
-                        &t.path,
-                        tr("open"),
-                        tabs.is_untitled(&t.path),
-                    ));
-                }
-            }
-            for (p, hint) in tabs
-                .recent
-                .iter()
-                .map(|p| (p, tr("recent")))
-                .chain(tabs.closed.iter().rev().map(|c| (&c.path, tr("closed"))))
-            {
-                if rows.len() >= LIMIT {
-                    break;
-                }
-                if seen.insert(p.clone()) {
-                    rows.push(row_for_path(ix, p, hint, false));
-                }
-            }
-            for c in self
-                .cands
-                .iter()
-                .filter(|c| c.note && FileKind::from_path(&c.path) != FileKind::Other)
-            {
-                if rows.len() >= LIMIT {
-                    break;
-                }
-                if seen.insert(c.path.clone()) {
-                    rows.push(row_for_path(ix, &c.path, "", false));
-                }
-            }
-            return rows;
+    fn request(&mut self, job: Job, index: &Arc<RwLock<Index>>, waker: &Arc<dyn Waker>) -> bool {
+        if self.worker.is_none() {
+            self.worker = spawn_worker();
         }
-        let nq = NameQuery::new(qt);
-        for (c, m) in fuzzy_rank_words(
-            qt,
-            self.pool
-                .iter()
-                .map(|&i| &self.cands[i as usize])
-                .map(|c| (c, c.rel.as_str(), nq.bonus(&c.stem_words))),
-            LIMIT,
-        ) {
-            let (kind, hint) = if c.note {
-                (RowKind::File(c.path.clone()), "")
-            } else {
-                (RowKind::Folder(c.path.clone()), tr("Folder"))
-            };
-            rows.push(match_row(kind, &c.rel, c.name_off, &m.positions, hint));
-        }
-        if self.indexing.is_some() && rows.len() < LIMIT {
-            let hint = tr("not indexed");
-            for ((p, rel), m) in fuzzy_rank_words(
-                qt,
-                self.unindexed
-                    .iter()
-                    .map(|(p, r, w)| ((p.as_path(), r.as_str()), r.as_str(), nq.bonus(w))),
-                LIMIT - rows.len(),
-            ) {
-                let kind = RowKind::File(p.to_path_buf());
-                rows.push(match_row(kind, rel, name_off(rel), &m.positions, hint));
-            }
-        }
-        let key = iron_sheets_core::index::fold(qt);
-        let exists = |c: &Cand| {
-            c.note
-                && FileKind::from_path(&c.path).is_note()
-                && c.stem_words == nq.joined
-                && FileKind::note_stem(&c.path)
-                    .is_some_and(|s| iron_sheets_core::index::fold(s.trim()) == key)
+        let Some(w) = &self.worker else {
+            return false;
         };
-        let resolves = ix.is_some_and(|ix| ix.resolve(qt, None).is_some());
-        if self.indexing.is_none()
-            && !resolves
-            && !self.pool.iter().any(|&i| exists(&self.cands[i as usize]))
-        {
-            rows.push(Row {
-                kind: RowKind::Create(qt.to_string()),
-                name: fill(tr("Create note '{name}'"), &[("name", qt)]),
-                dir: String::new(),
-                name_pos: Vec::new(),
-                dir_pos: Vec::new(),
-                hint: String::new(),
-            });
+        self.seq += 1;
+        let wake = (!job.query.is_empty()).then(|| waker.clone());
+        let req = Request {
+            seq: self.seq,
+            job,
+            index: index.clone(),
+        };
+        w.request(req, wake);
+        true
+    }
+
+    fn poll_worker(&mut self) {
+        while let Some(answer) = self.worker.as_ref().map(Latest::try_recv) {
+            match answer {
+                Ok((seq, rows)) => {
+                    if let Some((_, q)) = self.pending.take_if(|p| p.0 == seq) {
+                        self.set_rows(rows, Effective::Files, q);
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    if self.pending.take().is_some() {
+                        self.note = Some(tr("The search stopped. Type to try again.").into());
+                    }
+                }
+            }
         }
-        rows
     }
 
     pub fn activate<U>(&mut self, i: usize, new_tab: bool, state: &mut AppState<U>) {
@@ -953,23 +1148,41 @@ mod tests {
         assert!(!state.config.keybindings.contains_key("view.cycle"));
     }
 
+    fn settle(m: &mut PaletteModel, state: &AppState, scanning: Option<u32>) {
+        let t = std::time::Instant::now();
+        m.refresh_with(state, scanning);
+        while m.pending.is_some() || m.throttled {
+            assert!(t.elapsed() < Duration::from_secs(30), "no answer");
+            std::thread::sleep(Duration::from_micros(50));
+            m.refresh_with(state, scanning);
+        }
+    }
+
+    fn timed(m: &mut PaletteModel, state: &AppState, scanning: Option<u32>) -> (f64, f64) {
+        let t = std::time::Instant::now();
+        m.refresh_with(state, scanning);
+        let ui = t.elapsed().as_secs_f64() * 1000.0;
+        settle(m, state, scanning);
+        (ui, t.elapsed().as_secs_f64() * 1000.0)
+    }
+
     #[test]
     #[ignore = "perf measurement"]
     fn palette_rebuild_time_at_50k_notes() {
         let (_d, mut state) = state_with_many(50_000);
         for folders in [true, false] {
             state.config.quick_open_folders = folders;
-            let mut best = f64::MAX;
+            let mut best = (f64::MAX, f64::MAX);
             for _ in 0..5 {
                 let mut m = PaletteModel::default();
                 m.begin(PaletteMode::Files);
-                let t = std::time::Instant::now();
-                m.refresh(&state);
-                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
-                assert_eq!(m.cands.len(), if folders { 50_500 } else { 50_000 });
+                m.query = "n".into();
+                let (ui, rows) = timed(&mut m, &state, None);
+                best = (best.0.min(ui), best.1.min(rows));
             }
             println!(
-                "PERF palette cand build 50k notes, folders {folders}: best of 5 {best:.1} ms"
+                "PERF palette first query 50k notes, folders {folders}: best of 5 UI thread {:.2} ms, rows after {:.1} ms",
+                best.0, best.1
             );
         }
     }
@@ -987,21 +1200,146 @@ mod tests {
         for scanning in [None, Some(1)] {
             let mut m = PaletteModel::default();
             m.begin(PaletteMode::Files);
-            m.query = "n".into();
-            let t = std::time::Instant::now();
-            m.refresh_with(&state, scanning);
-            let first = t.elapsed().as_secs_f64() * 1000.0;
-            let mut keys = Vec::new();
-            for q in ["no", "not", "note", "note 1", "note 12", "note 123"] {
+            let open = timed(&mut m, &state, scanning);
+            let keys = ["n", "no", "not", "note", "note 1", "note 12", "note 123"].map(|q| {
                 m.query = q.into();
-                let t = std::time::Instant::now();
-                m.refresh_with(&state, scanning);
-                keys.push(t.elapsed().as_secs_f64() * 1000.0);
-            }
+                timed(&mut m, &state, scanning)
+            });
             println!(
-                "PERF quick open, 50k notes, 50k loaded tree files, scanning {scanning:?}: first query {first:.1} ms, keystrokes {keys:.1?} ms"
+                "PERF quick open, 50k notes, 50k loaded tree files, scanning {scanning:?}: open {:.2} ms, UI thread per keystroke {:.2?} ms, rows after {:.1?} ms",
+                open.0,
+                keys.map(|k| k.0),
+                keys.map(|k| k.1)
             );
         }
+    }
+
+    #[test]
+    fn a_big_workspace_ranks_on_the_worker_and_enter_waits_for_the_answer() {
+        let (_d, mut state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        assert_eq!(m.rows().len(), LIMIT, "the empty list needs no worker");
+        assert!(m.pending.is_none());
+        let shown = names(&m);
+
+        let index = state.indexer.index();
+        let held = index.write();
+        m.query = "note 01234".into();
+        m.refresh(&state);
+        m.query = "note 01999".into();
+        m.refresh(&state);
+        assert!(m.pending.is_some());
+        assert_eq!(names(&m), shown, "the old rows stay meanwhile");
+        m.press_enter(true);
+        assert_eq!(m.take_enter(), None, "no row for the typed text yet");
+        drop(held);
+
+        settle(&mut m, &state, None);
+        assert_eq!(names(&m)[0], "Note Ünï 01999.md", "only the last query");
+        assert_eq!(m.take_enter(), Some(true));
+        assert_eq!(m.take_enter(), None, "once");
+
+        m.query = "no such note at all".into();
+        settle(&mut m, &state, None);
+        assert_eq!(names(&m), ["Create note 'no such note at all'"]);
+
+        m.query = "note 00042".into();
+        m.refresh(&state);
+        m.query = ">save".into();
+        m.refresh(&state);
+        std::thread::sleep(Duration::from_millis(50));
+        m.refresh(&state);
+        assert!(
+            m.rows().iter().all(|r| matches!(r.kind, RowKind::Cmd(_))),
+            "a late answer does not replace the commands"
+        );
+
+        m.press_enter(false);
+        m.close();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        assert_eq!(m.take_enter(), None, "a closed palette forgets Enter");
+
+        let p = state.vault_path("f000/Fresh.md");
+        std::fs::write(&p, "# Fresh\n").expect("write");
+        state.indexer.file_changed(p.clone());
+        assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        m.query = "fresh".into();
+        settle(&mut m, &state, None);
+        assert_eq!(first_file(&m), Some(p));
+        m.activate(0, false, &mut state);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenPath { .. })
+        ));
+    }
+
+    #[test]
+    fn a_held_enter_is_dropped_when_the_text_changes() {
+        let (_d, state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.query = "plan".into();
+        m.query_changed();
+        m.press_enter(false);
+        assert_eq!(m.take_enter(), None);
+        m.query = "planHello".into();
+        m.query_changed();
+        settle(&mut m, &state, None);
+        assert_eq!(m.take_enter(), None, "pressed for another text");
+        m.press_enter(false);
+        m.close();
+        assert_eq!(m.take_enter(), None, "closing forgets it");
+    }
+
+    #[test]
+    fn an_answer_lands_although_the_index_moved_on() {
+        let (_d, state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        m.worker = Latest::spawn("gated", move |r: Request| {
+            let _ = gate.recv();
+            (r.seq, Vec::new())
+        });
+        m.query = "plan".into();
+        m.refresh_with(&state, Some(1));
+        assert!(m.pending.is_some() && m.shown.is_none());
+        let p = state.vault_path("new.md");
+        std::fs::write(&p, "# New\n").expect("write");
+        state.indexer.file_changed(p);
+        assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        m.index_key_at = None;
+        m.refresh_with(&state, Some(1));
+        go.send(()).expect("send");
+        let t = std::time::Instant::now();
+        while m.shown.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(5), "never shown");
+            std::thread::sleep(Duration::from_millis(1));
+            m.refresh_with(&state, Some(1));
+        }
+        assert!(m.pending.is_some(), "and the new index is asked for next");
+    }
+
+    #[test]
+    fn a_busy_index_does_not_hide_notes_behind_a_create_row() {
+        let (_d, state) = state_with(VAULT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        let shown = names(&m);
+        let index = state.indexer.index();
+        let held = index.write();
+        m.query = "tasks".into();
+        m.refresh(&state);
+        assert_eq!(names(&m), shown, "the old rows stay");
+        assert!(m.throttled(), "asks for another frame");
+        drop(held);
+        m.refresh(&state);
+        assert_eq!(names(&m)[0], "Tasks.md");
+        assert!(!m.throttled());
     }
 
     const VAULT: &[(&str, &str)] = &[

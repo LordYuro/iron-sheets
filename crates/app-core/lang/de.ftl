@@ -410,7 +410,6 @@ path-is-a-folder = { $path } ist ein Ordner
 ## crates/app-core/src/command/save.rs
 
 cannot-read-the-untitled-note = Die unbenannte Notiz kann nicht gelesen werden
-cannot-reload-error = Neu laden nicht möglich: { $error }
 cannot-save-path-error = { $path } kann nicht gespeichert werden: { $error }
 current-folder = Aktueller Ordner
 home-folder = Persönlicher Ordner
@@ -677,6 +676,7 @@ enter-run-alt-enter-set-shortcut = Eingabe: ausführen  |  Alt+Eingabe: Tastenk�
 command-uses-its-default-shortcut-again = { $command } nutzt wieder sein Standard-Tastenkürzel
 press-the-new-shortcut-for-command = Neues Tastenkürzel für { $command } drücken (Esc bricht ab)
 shortcuts-of-command-removed = Tastenkürzel von { $command } entfernt
+the-search-stopped-type-to-try = Die Suche wurde abgebrochen. Tippe weiter, um es erneut zu versuchen.
 enter-search-esc-close = Eingabe: suchen  |  Esc: schließen
 indexing-n-notes =
     { $n ->
@@ -739,6 +739,7 @@ n-links =
         [one] { $n } Link
        *[other] { $n } Links
     }
+not-moved-the-workspace-changed-meanwhile = Nicht verschoben: Der Arbeitsbereich hat sich inzwischen geändert
 opened-and-edited-meanwhile-its-file = zwischendurch geöffnet und bearbeitet; die Datei wurde auf der Festplatte geändert
 read-only = schreibgeschützt
 update = Aktualisieren
