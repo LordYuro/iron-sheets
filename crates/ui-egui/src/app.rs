@@ -287,7 +287,7 @@ impl App {
         for p in to_index {
             if let Some(d) = st.docs.get_mut(&p) {
                 d.indexed_version = d.version;
-                st.indexer.update_from_text(&p, &d.text);
+                st.indexer.update_from_text(&p, d.shared_text());
             }
         }
         for p in to_save {

@@ -345,7 +345,6 @@ path-is-a-folder = { $path } is a folder
 ## crates/app-core/src/command/save.rs
 
 cannot-read-the-untitled-note = Cannot read the untitled note
-cannot-reload-error = Cannot reload: { $error }
 cannot-save-path-error = Cannot save { $path }: { $error }
 cannot-store-the-undo-history-error = Cannot store the undo history: { $error }
 current-folder = Current folder
@@ -645,6 +644,7 @@ recent = recent
 run-a-command = Run a command...
 search-a-tag = Search a tag...
 shortcuts-of-command-removed = Shortcuts of { $command } removed
+the-search-stopped-type-to-try = The search stopped. Type to try again.
 
 ## crates/app-core/src/plugins/module.rs
 
@@ -1218,6 +1218,7 @@ n-links =
         [one] { $n } link
        *[other] { $n } links
     }
+not-moved-the-workspace-changed-meanwhile = Not moved: the workspace changed meanwhile
 opened-and-edited-meanwhile-its-file = opened and edited meanwhile; its file changed on disk
 read-only = read-only
 update = Update

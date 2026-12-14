@@ -668,6 +668,49 @@ popup open):
 Links, headings and tags no longer complete inside a code fence, inline code or math
 (`links_and_tags_inside_code_get_no_popup`); before, only the tag trigger had that guard.
 
+### Quick open, outside changes and reloads off the UI thread
+
+Perf profile, 50 000 notes unless noted, old and new test binaries run alternately three times; ranges are over the runs.
+
+Quick open builds and ranks on a worker above 2 000 files (`docs/adr/appcore-palette.md`;
+`cargo test -p iron-sheets-app-core --profile perf --lib -- --ignored palette_rebuild_time quick_open_while --nocapture --test-threads 1`):
+
+|UI thread|before|after|rows shown after|
+|-|-|-|-|
+|first query after an index change|39.7-42.2 ms|0.00 ms|53-62 ms when typed at once on opening|
+|keystrokes "no" ... "note 123"|10.4-14.6 ... 1.5-2.1 ms|0.00-0.01 ms|12-16 ... 2 ms|
+|first query while scanning, 50 000 loaded tree files|35.7-44.0 ms|2.2-3.2 ms, one outlier of 13.5 ms|62-75 ms|
+
+Outside changes, 5 000 notes in a workspace of 10 000
+(`cargo test -p iron-sheets-core --profile perf --test it -- --ignored outside_changes --nocapture`):
+
+|event|longest time readers are locked out|index up to date after|
+|-|-|-|
+|a folder appears|12.6-13.6 -> 3.0-3.9 ms|20-21 -> 18-21.5 ms|
+|a folder event, nothing changed|7.5-10.1 -> 0 ms|15-19 -> 21.6-22.4 ms|
+|a folder is removed|12.3-12.9 -> 1.9-2.2 ms|14 -> 13.4 ms|
+|5 000 notes changed one by one|0.1-0.6 -> 1.5 ms|119-128 -> 25-26 ms|
+
+One owner per path in the index: 72.5 -> 57.8 MB of live heap after a warm start, 89.4 -> 74.7 MB after a cold one
+(release build, counting allocator in a throwaway program, so no command here).
+
+Moves and searches (`cargo test -p iron-sheets-app-core --profile perf --lib -- --ignored ui_thread_time_of --nocapture --test-threads 1`):
+moving a folder of 100 notes takes 22.8-24.8 -> 0.03-0.05 ms on the UI thread before the rename (longest later frame step 0.2-0.4 ms) and is done after 22.8-24.8 -> 18.4-26.0 ms; starting a
+search takes 5.9-7.5 -> 3.1-3.9 ms the first time and 8.5-17.9 -> 0.04-0.12 ms for the next queries. The Reload command on a
+5 MB note takes 10.4-17.3 -> 0.3-0.6 ms in its longest frame step (five reloads per run).
+
+JSON and the index cache, why they stay on `serde_json` and `postcard` (release build, medians, throwaway program with sonic-rs 0.5 and simd-json 0.15):
+
+|input|serde_json|sonic-rs|simd-json|part of|
+|-|-|-|-|-|
+|config.json, 11 KB|0.05 ms|0.06 ms|0.04 ms|startup|
+|workspace with 100 tabs, 111 KB|0.19 ms|0.16 ms|0.19 ms|startup|
+|Excalidraw scene, 1 MB|2.2 ms|2.4 ms|3.7 ms|14.7 ms from text to SVG|
+|Excalidraw scene, 10 MB|22.3 ms|24.1 ms|32.2 ms|150 ms from text to SVG|
+
+Decoding the 5.6 MB index cache of 50 000 notes takes 16-24 ms on one thread, in 51 chunks of at most 1.2 ms that the app
+decodes on its pool; all notes are queryable after 94-109 ms and reconciled with the disk after 125-142 ms.
+
 ### App icon
 
 Windows takes the icon from the `.exe` resource (`crates/app/build.rs`). On Linux, `assets/iron-sheets.desktop` and
@@ -736,7 +779,7 @@ Nothing on the frame path changed beyond one config read per frame, so no timing
   - With several workspace folders the root folder's name was not part of the matched path, so `work plan` found nothing. Rows now show and match `<root name>/<path>` when the workspace has more than one root (`several_roots_can_be_told_apart_by_root_name`). "Create note" is not offered when the index already resolves the name, also when the note sits in a hidden folder (`no_create_row_for_a_name_that_exists_in_a_hidden_folder`).
   - Notes not indexed yet were already covered (tree-loaded notes, hint "not indexed"); the result cap was not a cause on its own (top-100 by score), only together with the length penalty above.
 - Not fixed (symlinked folders and dot folders are not indexed, empty folders are not folder results, non-note files are not offered): [issues/appcore-quick-open-coverage.md](issues/appcore-quick-open-coverage.md).
-- Cost, release build, 50 000 notes in 500 folders with non-ASCII names, HEAD and this change as two test binaries run alternately three times on the same (loaded) machine (`cargo test -p iron-sheets-app-core --release palette_rebuild_time_at_50k quick_open_while_scanning -- --ignored --nocapture --test-threads 1`): candidate build 16.7-17.8 -> 24.9-26.2 ms with folder search (500 folder rows), 18.1-18.9 ms without; first query 27.3-28.9 -> 29.8-32.4 ms; keystrokes "no", "not", "note" 5.9-7.7 -> 7.9-10.3 ms; "note 1", "note 12", "note 123" 4.9-5.7 / 2.1-2.5 / 0.4-0.5 -> 7.6-7.9 / 5.5-5.9 / 1.5-1.6 ms (two words are two matches per candidate, and the word "1" alone keeps almost every candidate). Folding is a lookup table for U+0080-U+058F (built once). Ranking still runs on the UI thread: [issues/appcore-palette-ranking-on-ui-thread.md](issues/appcore-palette-ranking-on-ui-thread.md).
+- Cost, release build, 50 000 notes in 500 folders with non-ASCII names, HEAD and this change as two test binaries run alternately three times on the same (loaded) machine (`cargo test -p iron-sheets-app-core --release palette_rebuild_time_at_50k quick_open_while_scanning -- --ignored --nocapture --test-threads 1`): candidate build 16.7-17.8 -> 24.9-26.2 ms with folder search (500 folder rows), 18.1-18.9 ms without; first query 27.3-28.9 -> 29.8-32.4 ms; keystrokes "no", "not", "note" 5.9-7.7 -> 7.9-10.3 ms; "note 1", "note 12", "note 123" 4.9-5.7 / 2.1-2.5 / 0.4-0.5 -> 7.6-7.9 / 5.5-5.9 / 1.5-1.6 ms (two words are two matches per candidate, and the word "1" alone keeps almost every candidate). Folding is a lookup table for U+0080-U+058F (built once). Above 2 000 files this now runs on a worker ("Quick open, outside changes and reloads off the UI thread").
 
 ### iron-sheets links
 

@@ -116,16 +116,6 @@ impl SearchModel {
         self.sel = None;
     }
 
-    fn searchable_note_paths(ix: &iron_sheets_core::index::Index) -> Vec<PathBuf> {
-        ix.notes()
-            .filter(|n| {
-                n.kind != iron_sheets_core::FileKind::Excalidraw
-                    || iron_sheets_core::FileKind::is_excalidraw_md(&n.path)
-            })
-            .map(|n| n.path.clone())
-            .collect()
-    }
-
     pub fn start<U>(&mut self, state: &AppState<U>) {
         self.start_parts(&state.waker, &state.indexer, &state.docs);
     }
@@ -141,7 +131,7 @@ impl SearchModel {
             .map(|d| (d.path.clone(), d.shared_text()))
             .collect();
         if let Some(ix) = ix_arc.try_read() {
-            let paths = Self::searchable_note_paths(&ix);
+            let paths = ix.searchable_paths();
             drop(ix);
             if (paths.is_empty() || indexer.partial()) && scanning {
                 self.defer_after_scan(indexer.handle(), notify, open);
@@ -173,7 +163,7 @@ impl SearchModel {
 
     pub fn start_with(
         &mut self,
-        paths: Vec<PathBuf>,
+        paths: Arc<[PathBuf]>,
         open: OpenTexts,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) {
@@ -251,7 +241,7 @@ impl SearchModel {
             if let Some((handle, notify)) = self.pending_handle.clone() {
                 let scanning = handle.status().scanning;
                 if let Some(ix) = handle.index().try_read() {
-                    let paths = Self::searchable_note_paths(&ix);
+                    let paths = ix.searchable_paths();
                     drop(ix);
                     if (!paths.is_empty() && !handle.partial()) || !scanning {
                         let open = std::mem::take(&mut self.pending_open);
@@ -452,7 +442,7 @@ mod tests {
             d.path().join("sub").join("a.md"),
             d.path().join("none.md"),
         ];
-        m.start_with(paths, Default::default(), Arc::new(|| {}));
+        m.start_with(paths.into(), Default::default(), Arc::new(|| {}));
         let roots = vec![d.path().to_path_buf()];
         let t0 = Instant::now();
         while !m.finished && t0.elapsed() < Duration::from_secs(10) {
@@ -689,7 +679,7 @@ mod tests {
             ..Default::default()
         };
         let t0 = Instant::now();
-        m.start_with(paths, Default::default(), Arc::new(|| {}));
+        m.start_with(paths.into(), Default::default(), Arc::new(|| {}));
         let roots = vec![d.path().to_path_buf()];
         let (mut first_hit, mut reorders) = (None, 0);
         let mut shown: Vec<Arc<Path>> = Vec::new();

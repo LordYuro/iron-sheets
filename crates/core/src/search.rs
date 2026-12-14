@@ -405,12 +405,13 @@ pub struct SearchJob {
 
 impl SearchJob {
     pub fn start(
-        paths: Vec<PathBuf>,
+        paths: impl Into<Arc<[PathBuf]>>,
         open: OpenTexts,
         query: SearchQuery,
         max_hits: usize,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> SearchJob {
+        let paths = paths.into();
         let hits = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));

@@ -878,6 +878,147 @@ fn an_external_change_reloads_in_the_background() {
 }
 
 #[test]
+fn the_reload_command_discards_edits_without_reading_on_the_ui_thread() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "alpha\nbeta")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let edit = |state: &mut AppState, insert: &str| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::ApplyEdit {
+                path: a.clone(),
+                range: 0..0,
+                insert: insert.into(),
+                select: None,
+            },
+        );
+    };
+    let reload = |state: &mut AppState, meanwhile: &str| {
+        state.docs.prefetch.set_open_paused(true);
+        let _ = execute(state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+        let d = state.docs.get(&a).expect("doc");
+        assert!(d.text.ends_with("alpha\nbeta") && d.autosave_blocked());
+        if !meanwhile.is_empty() {
+            edit(state, meanwhile);
+        }
+        state.docs.prefetch.set_open_paused(false);
+        let t0 = std::time::Instant::now();
+        while state.docs.reloading() > 0 {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    edit(&mut state, "mine ");
+    reload(&mut state, "");
+    let d = state.docs.get(&a).expect("doc");
+    assert_eq!(d.text, "alpha\nbeta", "also when the file did not change");
+    assert!(!d.is_dirty() && !d.external_change);
+    edit(&mut state, "mine ");
+    reload(&mut state, "later ");
+    let d = state.docs.get(&a).expect("doc");
+    assert_eq!(d.text, "later mine alpha\nbeta", "typed after the command");
+    assert!(d.is_dirty() && d.external_change);
+}
+
+#[test]
+fn keeping_or_saving_the_edits_cancels_a_reload_still_being_read() {
+    for (cmd, autosave) in [("keep", false), ("save", false), ("save first", false)] {
+        let (_d, mut state) = crate::test_support::state_with(&[("a.md", "disk")]);
+        state.config.autosave = autosave;
+        let a = state.vault_path("a.md");
+        open_and_wait(&mut state, &a);
+        let run = |state: &mut AppState, c: Command| {
+            let _ = execute(state, &mut TestPlatform, c);
+        };
+        run(
+            &mut state,
+            Command::ApplyEdit {
+                path: a.clone(),
+                range: 0..0,
+                insert: "mine ".into(),
+                select: None,
+            },
+        );
+        if cmd == "save first" {
+            save_path_async(&mut state, &a, false);
+        }
+        run(&mut state, Command::ReloadDoc(a.clone()));
+        let t0 = std::time::Instant::now();
+        while state.docs.prefetch.has_pending_open(&a) {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            std::thread::yield_now();
+        }
+        match cmd {
+            "keep" => run(&mut state, Command::KeepMine(a.clone())),
+            "save" => save_path_async(&mut state, &a, true),
+            _ => {}
+        }
+        while state.docs.reloading() > 0 || state.docs.is_saving(&a) {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(&mut state);
+            poll_saves(&mut state);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let d = state.docs.get(&a).expect("doc");
+        assert_eq!(d.text, "mine disk", "{cmd}");
+        assert!(!d.external_change, "{cmd}");
+        assert_eq!(d.is_dirty(), cmd == "keep", "{cmd}");
+        let disk = std::fs::read_to_string(&a).expect("read");
+        assert_eq!(disk == "mine disk", cmd != "keep", "{cmd}");
+    }
+}
+
+#[test]
+fn the_index_holds_the_disk_text_after_a_reload() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "# Disk\n")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    state.docs.prefetch.set_open_paused(true);
+    let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+    state.indexer.update_from_text(&a, "# Discarded\n");
+    state.docs.prefetch.set_open_paused(false);
+    let t0 = std::time::Instant::now();
+    while state.docs.reloading() > 0 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        poll_open(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(state.indexer.wait_idle(std::time::Duration::from_secs(10)));
+    let ix = state.indexer.index();
+    let ix = ix.read();
+    let note = ix.by_path(&a).and_then(|id| ix.get(id)).expect("note");
+    assert_eq!(note.headings[0].text, "Disk");
+}
+
+#[test]
+#[ignore = "perf measurement"]
+fn ui_thread_time_of_the_reload_command_at_5mb() {
+    let text = "A paragraph with some words in it and a bit more text.\n\n".repeat(93_000);
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", text.as_str())]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let worst = [(); 5].map(|()| {
+        let t = std::time::Instant::now();
+        let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+        state.docs.get_mut(&a).expect("doc").line_index();
+        let _ = state.docs.get(&a).expect("doc").counts();
+        let mut worst = t.elapsed();
+        while state.docs.reloading() > 0 {
+            let t = std::time::Instant::now();
+            poll_open(&mut state);
+            state.docs.get_mut(&a).expect("doc").line_index();
+            let _ = state.docs.get(&a).expect("doc").counts();
+            worst = worst.max(t.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        worst.as_secs_f64() * 1000.0
+    });
+    println!("PERF reload command, 5 MB note: longest UI thread step {worst:.2?} ms");
+}
+
+#[test]
 fn a_background_reload_keeps_edits_made_meanwhile() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "alpha\nbeta")]);
     let a = state.vault_path("a.md");
@@ -1019,7 +1160,7 @@ fn typing_pause_at_50k_notes_keeps_the_index_generation_and_the_palette_cache() 
         },
     );
     let text = state.docs.get(&path).map(|d| d.text.clone()).expect("doc");
-    state.indexer.update_from_text(&path, &text);
+    state.indexer.update_from_text(&path, text.as_str());
     assert!(state.indexer.wait_idle(std::time::Duration::from_secs(30)));
     let after_typing = generation() - g0;
     save_one(&mut state, &path);

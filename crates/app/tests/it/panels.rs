@@ -78,6 +78,50 @@ fn quick_switcher_opens_note_by_partial_name() {
 }
 
 #[test]
+fn enter_opens_what_is_typed_when_it_is_pressed() {
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let text = |t: &str| Event::Text(t.into());
+    for extra in [0, 2_500] {
+        for (typed, frame) in [
+            ("", vec![text("tasks"), key(Key::Enter)]),
+            ("tasksx", vec![key(Key::Backspace), key(Key::Enter)]),
+            (
+                "task",
+                vec![
+                    Event::Ime(egui::ImeEvent::Commit("s".into())),
+                    key(Key::Enter),
+                ],
+            ),
+            ("tasks", vec![key(Key::Enter), text("Hello")]),
+        ] {
+            let fx = Fx::new();
+            for i in 0..extra {
+                std::fs::write(fx.notes().join(format!("bulk {i:04}.md")), "x\n").expect("write");
+            }
+            let mut h = ready(fx.opts(vec![fx.notes()]));
+            wait(&mut h, "scan", |s| !s.indexer.status().scanning);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::O);
+            settle(&mut h);
+            if !typed.is_empty() {
+                typ(&mut h, typed);
+            }
+            let what = format!("{extra} {typed:?} {frame:?}");
+            h.input_mut().events.extend(frame);
+            wait(&mut h, &what, |s| {
+                !s.palette.open && s.tabs.active_path().is_some()
+            });
+            assert_eq!(active_name(&mut h).as_deref(), Some("Tasks.md"), "{what}");
+        }
+    }
+}
+
+#[test]
 fn quick_open_finds_a_folder_and_shows_it_in_the_tree() {
     let fx = Fx::new();
     let mut h = ready(fx.opts(vec![fx.notes()]));

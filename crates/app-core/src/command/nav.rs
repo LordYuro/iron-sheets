@@ -218,6 +218,7 @@ fn poll_reloads(state: &mut CoreMut<'_>) -> bool {
     }
     for p in &poll.reloaded {
         fix_cursors_parts(state.docs, state.tabs, p);
+        state.indexer.file_changed(p.clone());
     }
     poll.kept || !poll.reloaded.is_empty()
 }
