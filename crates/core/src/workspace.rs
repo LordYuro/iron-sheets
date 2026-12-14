@@ -1,6 +1,6 @@
 use crate::config::ViewMode;
 use crate::paths::AppDirs;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TabState {
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     pub view: ViewMode,
     pub cursor: u32,
@@ -23,6 +24,7 @@ pub struct TabState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub history: Vec<PathBuf>,
     #[serde(skip_serializing_if = "is_zero")]
     pub hist_pos: usize,
@@ -95,6 +97,7 @@ impl Default for TabState {
 pub struct Session {
     pub tabs: Vec<TabState>,
     pub active: Option<usize>,
+    #[serde(serialize_with = "lossy_list")]
     pub expanded: Vec<PathBuf>,
     #[serde(
         deserialize_with = "lenient_dock",
@@ -102,11 +105,26 @@ pub struct Session {
     )]
     pub dock: Option<DockLayout>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub recent: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "lossy_opt")]
     pub focus: Option<PathBuf>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub focus_more: Vec<PathBuf>,
+}
+
+fn lossy<S: Serializer>(p: &Path, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&p.to_string_lossy())
+}
+
+fn lossy_list<S: Serializer>(v: &[PathBuf], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(v.iter().map(|p| p.to_string_lossy()))
+}
+
+fn lossy_opt<S: Serializer>(p: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+    p.as_ref().map(|p| p.to_string_lossy()).serialize(s)
 }
 
 fn lenient_dock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DockLayout>, D::Error> {
@@ -138,6 +156,8 @@ pub struct DockLayout {
     pub geoms: Vec<crate::config::AuxWindowGeom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<DockNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<DockNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<TreeView>,
 }
@@ -146,11 +166,13 @@ pub struct DockLayout {
 #[serde(default)]
 pub struct TreeView {
     pub id: u64,
+    #[serde(serialize_with = "lossy_list")]
     pub expanded: Vec<PathBuf>,
+    #[serde(serialize_with = "lossy_list")]
     pub focus: Vec<PathBuf>,
 }
 
-pub const DOCK_MAX_DEPTH: usize = 8;
+pub const DOCK_MAX_DEPTH: usize = 32;
 
 impl DockNode {
     fn map(&self, f: &mut impl FnMut(u64) -> Option<u64>, depth: usize) -> Option<DockNode> {
@@ -227,7 +249,8 @@ impl DockLayout {
             }
         }
         let sidebar = self.sidebar.as_ref().and_then(|n| n.map(&mut f, 0));
-        if main.is_none() && windows.is_empty() && sidebar.is_none() {
+        let right = self.right.as_ref().and_then(|n| n.map(&mut f, 0));
+        if main.is_none() && windows.is_empty() && sidebar.is_none() && right.is_none() {
             return None;
         }
         let trees = self
@@ -244,6 +267,7 @@ impl DockLayout {
             windows,
             geoms,
             sidebar,
+            right,
             trees,
         })
     }
@@ -251,7 +275,12 @@ impl DockLayout {
     pub fn hash_into(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.main.hash_into(h);
-        (self.windows.len(), self.sidebar.is_some()).hash(h);
+        (
+            self.windows.len(),
+            self.sidebar.is_some(),
+            self.right.is_some(),
+        )
+            .hash(h);
         for w in &self.windows {
             w.hash_into(h);
         }
@@ -259,7 +288,7 @@ impl DockLayout {
         for g in &self.geoms {
             (pt(g.width), pt(g.height), g.x.map(pt), g.y.map(pt)).hash(h);
         }
-        if let Some(s) = &self.sidebar {
+        for s in [&self.sidebar, &self.right].into_iter().flatten() {
             s.hash_into(h);
         }
         self.trees.hash(h);
@@ -270,6 +299,7 @@ impl DockLayout {
 #[serde(default)]
 pub struct Workspace {
     pub name: String,
+    #[serde(serialize_with = "lossy_list")]
     pub roots: Vec<PathBuf>,
     pub session: Session,
     pub tree_sort: crate::tree::TreeSort,
@@ -280,6 +310,7 @@ pub struct Workspace {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceGit {
+    #[serde(serialize_with = "lossy_list")]
     pub hidden_repos: Vec<PathBuf>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
@@ -374,9 +405,10 @@ impl Workspace {
     }
 
     fn folder_name(p: &Path) -> String {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string())
+        p.file_name().map_or_else(
+            || p.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 
     pub fn root_label(&self, idx: usize) -> String {
@@ -468,7 +500,7 @@ impl WorkspaceStore {
     pub fn list(&self) -> Vec<String> {
         let mut v: Vec<String> = match std::fs::read_dir(&self.dir) {
             Ok(rd) => rd
-                .filter_map(|e| e.ok())
+                .filter_map(std::result::Result::ok)
                 .filter_map(|e| {
                     let p = e.path();
                     if p.extension().and_then(|x| x.to_str()) != Some("json") {
@@ -539,6 +571,33 @@ impl WorkspaceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_does_not_stop_the_session_from_saving() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = PathBuf::from(std::ffi::OsString::from_vec(b"/n/caf\xe9.md".to_vec()));
+        let mut ws = Workspace::new("w");
+        ws.roots = vec![PathBuf::from("/n"), bad.clone()];
+        let tab = |path: &PathBuf| TabState {
+            path: path.clone(),
+            history: vec![bad.clone()],
+            ..TabState::default()
+        };
+        ws.session = Session {
+            tabs: vec![tab(&bad), tab(&PathBuf::from("/n/a.md"))],
+            expanded: vec![bad.clone()],
+            recent: vec![bad.clone()],
+            focus: Some(bad.clone()),
+            focus_more: vec![bad.clone()],
+            ..Session::default()
+        };
+        let json = serde_json::to_string(&ws).expect("saved");
+        let back: Workspace = serde_json::from_str(&json).expect("loads");
+        assert_eq!(back.session.tabs[1].path, Path::new("/n/a.md"));
+        assert_eq!(back.session.tabs[0].path, Path::new("/n/caf\u{fffd}.md"));
+        assert_eq!(back.roots[0], Path::new("/n"));
+    }
 
     #[test]
     fn workspace_git_prefs_default_when_missing_and_round_trip() {
@@ -660,6 +719,7 @@ mod tests {
             windows: vec![leaf(&[2], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         });
         let json = serde_json::to_string(&ws).unwrap();
@@ -687,6 +747,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: Some(split(0.5, leaf(&[9, 8], 1), leaf(&[7], 0))),
+            right: Some(leaf(&[7, 6], 1)),
             trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();
@@ -702,6 +763,7 @@ mod tests {
             Some(split(0.5, leaf(&[8], 0), leaf(&[7], 0))),
             "a view docked twice stays where the main area has it"
         );
+        assert_eq!(mapped.right, Some(leaf(&[6], 0)));
         let only_side = DockLayout {
             main: leaf(&[], 0),
             sidebar: Some(leaf(&[7], 0)),
@@ -739,6 +801,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -748,6 +811,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             })
         );
@@ -756,6 +820,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -767,6 +832,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -779,6 +845,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[0, 2], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -791,6 +858,7 @@ mod tests {
             windows: vec![leaf(&[1], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -800,6 +868,7 @@ mod tests {
                 windows: vec![leaf(&[11], 0)],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             })
         );
@@ -809,6 +878,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             }
             .map(in_range),
@@ -823,6 +893,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         }
         .map(Some)
@@ -859,6 +930,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[1], 0), leaf(&[2], 0)],
             geoms: vec![g(400.0), g(500.0), g(600.0)],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();

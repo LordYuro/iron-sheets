@@ -24,8 +24,7 @@ fn open_note(h: &mut H, name: &str) {
 fn tab_rect(h: &H, title: &str) -> egui::Rect {
     h.query_all_by_role(egui::Role::Tab)
         .find(|n| n.accesskit_node().label().is_some_and(|l| l == title))
-        .map(|n| n.rect())
-        .unwrap_or_else(|| panic!("tab {title}"))
+        .map_or_else(|| panic!("tab {title}"), |n| n.rect())
 }
 
 fn tab_id(h: &mut H, name: &str) -> u64 {
@@ -66,11 +65,7 @@ fn drag(h: &mut H, from: Pos2, to: Pos2) {
 }
 
 fn leaf_rect(h: &mut H, id: u64) -> egui::Rect {
-    let dock = &st(h).ui.dock;
-    dock.state
-        .find_tab(&id)
-        .and_then(|p| dock.state.leaf(p.node_path()).ok().map(|l| l.rect))
-        .expect("leaf")
+    st(h).ui.dock.group_rect(id).expect("leaf")
 }
 
 fn new_tab_buttons(h: &H) -> Vec<egui::Rect> {
@@ -155,7 +150,7 @@ fn an_overflowing_pane_does_not_push_the_tabs_of_another_pane() {
     open_note(&mut h, "Welcome.md");
     open_note(&mut h, "Ideas.md");
     let welcome = tab_id(&mut h, "Welcome.md");
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     for n in &names {
         open_note(&mut h, n);
@@ -230,7 +225,8 @@ fn the_wheel_scrolls_an_overflowing_tab_strip_between_its_controls() {
 fn names_in_dock_order(h: &mut H) -> Vec<String> {
     let s = st(h);
     s.ui.dock
-        .order()
+        .layout
+        .note_order()
         .iter()
         .filter_map(|id| s.tabs.tabs.iter().find(|t| t.id == *id))
         .filter_map(|t| t.path.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -244,14 +240,14 @@ fn a_dragged_tab_shows_where_it_will_be_inserted() {
     for n in ["Welcome.md", "Ideas.md", "Reading.md", "Math.md"] {
         open_note(&mut h, n);
     }
-    assert!(st(&mut h).ui.dock.drop_marker.is_none());
+    assert!(st(&mut h).ui.dock.drop_marker().is_none());
     let i = tab_rect(&h, "Ideas.md");
     let from = tab_rect(&h, "Math.md").center();
     drag_to(&mut h, from, egui::pos2(i.center().x - 10.0, i.center().y));
     let m = st(&mut h)
         .ui
         .dock
-        .drop_marker
+        .drop_marker()
         .expect("a marker while dragging over the strip");
     shot(&mut h, "tabs_dock_insert_marker");
     assert!(
@@ -261,7 +257,7 @@ fn a_dragged_tab_shows_where_it_will_be_inserted() {
     press(&mut h, egui::pos2(i.center().x - 10.0, i.center().y), false);
     settle(&mut h);
     assert!(
-        st(&mut h).ui.dock.drop_marker.is_none(),
+        st(&mut h).ui.dock.drop_marker().is_none(),
         "gone after the drop"
     );
     let order = names_in_dock_order(&mut h);
@@ -273,7 +269,7 @@ fn a_dragged_tab_shows_where_it_will_be_inserted() {
         w2.center(),
         egui::pos2(r2.center().x + 10.0, r2.center().y),
     );
-    let m = st(&mut h).ui.dock.drop_marker.expect("marker");
+    let m = st(&mut h).ui.dock.drop_marker().expect("marker");
     shot(&mut h, "tabs_dock_insert_marker_right");
     assert!(
         (m.x - r2.right()).abs() < 3.0,

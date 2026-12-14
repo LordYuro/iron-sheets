@@ -131,13 +131,13 @@ fn closing_the_last_tab_leaves_one_fresh_new_tab_also_in_a_split_dock() {
     st(&mut h).commands.push(Command::NewTab);
     settle(&mut h);
     assert_eq!(blank_ids(&mut h).len(), 2);
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     assert_eq!(
         st(&mut h).ui.dock.leaves(),
         2,
         "{:?}",
-        st(&mut h).ui.dock.order()
+        st(&mut h).ui.dock.layout.note_order()
     );
     shot(&mut h, "newnote_dock_split");
     h.get_by_label("Close New tab").click();
@@ -238,7 +238,7 @@ fn typing_right_after_closing_the_last_tab_starts_a_note_in_the_fresh_tab() {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .expect("an untitled note");
     assert!(s.tabs.is_untitled(&path));
     assert_eq!(

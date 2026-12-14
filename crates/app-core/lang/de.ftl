@@ -398,6 +398,7 @@ zoom-out = Verkleinern
 
 ## crates/app-core/src/command/nav.rs
 
+iron-sheets-had-to-stop-error = iron sheets musste beendet werden: { $error }{"\u000A"}{"\u000A"}Wenn das bei jedem Start passiert, aktualisiere den Grafiktreiber. Einzelheiten stehen in { $path }
 cannot-open-url-error = URL kann nicht geöffnet werden: { $error }
 create = Erstellen
 create-note = Notiz erstellen
@@ -1324,11 +1325,29 @@ move-to-the-main-area = In den Hauptbereich verschieben
 move-to-the-sidebar = In die Seitenleiste verschieben
 new-window = Neues Fenster
 not-saved-to-a-folder-yet = Noch in keinem Ordner gespeichert (Strg+S)
-release-to-move-to-the-sidebar = Loslassen, um in die Seitenleiste zu verschieben
 release-to-open-in-a-new = Loslassen, um in einem neuen Fenster zu öffnen
+split-right = Rechts teilen
+split-down = Unten teilen
+split-left = Links teilen
+split-up = Oben teilen
+focus-next-pane = Nächsten Bereich fokussieren
+focus-previous-pane = Vorherigen Bereich fokussieren
+move-tab-to-next-pane = Tab in den nächsten Bereich verschieben
+move-tab-to-previous-pane = Tab in den vorherigen Bereich verschieben
+move-tab-to-the-main-area = Tab in den Hauptbereich verschieben
+move-tab-to-the-sidebar = Tab in die Seitenleiste verschieben
+move-tab-to-the-right-sidebar = Tab in die rechte Seitenleiste verschieben
+move-tab-to-new-window = Tab in neues Fenster verschieben
+toggle-right-sidebar = Rechte Seitenleiste ein/aus
+reset-pane-layout = Bereichsaufteilung zurücksetzen
+panes = Bereiche
+move-to-the-right-sidebar = In die rechte Seitenleiste verschieben
+resize-the-panes = Größe der Bereiche ändern
+the-right-sidebar-is-empty-move = Die rechte Seitenleiste ist leer; verschiebe zuerst einen Tab oder eine Ansicht dorthin
 open-another-file-tree-in-a = Weiteren Dateibaum in neuem Fenster öffnen
 shared = geteilt
 the-tab-is-already-alone-in = Der Tab ist bereits allein in seinem Fenster
+nothing-to-move-the-tab-is = Nichts zu verschieben: Der Tab ist allein in seinem Bereich oder schon dort
 unsaved-changes-in-name-answer-in = Ungespeicherte Änderungen in { $name }: bitte im Hauptfenster antworten
 view-panel = Bereich { $view }
 

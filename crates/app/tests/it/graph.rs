@@ -280,7 +280,7 @@ fn tab_id(h: &mut H, p: &Path) -> u64 {
 }
 
 fn shown_in_focused_group(h: &mut H) -> Option<u64> {
-    st(h).ui.dock.focused()
+    st(h).ui.dock.layout.focused_tab()
 }
 
 #[test]
@@ -298,9 +298,9 @@ fn a_click_in_the_docked_graph_brings_the_note_to_the_front_and_focuses_its_grou
     open_graph(&mut h);
     let w = tab_id(&mut h, &welcome);
     let gid = SidebarView::Graph.tab_id();
-    st(&mut h).ui.dock.place(gid, w, true);
+    st(&mut h).ui.dock.layout.place_beside(gid, w, true);
     settle(&mut h);
-    st(&mut h).ui.dock.show_view(SidebarView::Graph, None);
+    st(&mut h).ui.dock.show_view(SidebarView::Graph);
     settle(&mut h);
     assert_eq!(
         st(&mut h).ui.dock.leaves(),
@@ -319,7 +319,7 @@ fn a_click_in_the_docked_graph_brings_the_note_to_the_front_and_focuses_its_grou
     );
     shot(&mut h, "graph_click_fronts_background_tab");
 
-    st(&mut h).ui.dock.show_view(SidebarView::Graph, None);
+    st(&mut h).ui.dock.show_view(SidebarView::Graph);
     settle(&mut h);
     let ideas = fx.notes().join("Ideas.md");
     let p = at(&mut h, &ideas);

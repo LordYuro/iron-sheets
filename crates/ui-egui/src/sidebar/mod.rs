@@ -16,16 +16,23 @@ pub use iron_sheets_app_core::sidebar::{links_model, outline_model, search_model
 use crate::command::Command;
 use crate::state::{AppState, SidebarView};
 use iron_sheets_app_core::i18n::tr;
+use iron_sheets_app_core::layout::Area;
 use iron_sheets_app_core::tr_noop;
 
-pub fn show(ui: &mut egui::Ui, state: &mut AppState, shift: f32) {
+pub fn show(ui: &mut egui::Ui, state: &mut AppState, area: Area, shift: f32) {
     let rect = ui.max_rect();
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
-        rect.min - egui::vec2(shift, 0.0),
-        rect.max,
-    )));
+    let left = area == Area::Left;
+    let full = if left {
+        rect.with_min_x(rect.left() - shift)
+    } else {
+        rect.with_max_x(rect.right() + shift)
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(full));
     child.shrink_clip_rect(rect);
-    show_views(&mut child, state);
+    if left {
+        show_strip(&mut child, state);
+    }
+    crate::dock::show_side(&mut child, state, area);
     ui.allocate_rect(rect, egui::Sense::hover());
 }
 
@@ -197,7 +204,7 @@ pub fn fit_views(avail: f32, widths: &[f32], gap: f32, more: f32, cur: usize) ->
     mask
 }
 
-fn show_views(ui: &mut egui::Ui, state: &mut AppState) {
+fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
     let mut chosen = None;
     let mut hide = None;
     let views = views(ui, state);
@@ -248,11 +255,20 @@ fn show_views(ui: &mut egui::Ui, state: &mut AppState) {
             if r.clicked() {
                 chosen = Some(v);
             }
-            if r.interact(egui::Sense::drag()).dragged() {
-                state.ui.dock.strip_drag = Some(v.tab_id());
+            if r.interact(egui::Sense::drag()).drag_started() {
+                let title = tr(label).to_string();
+                state.ui.dock.start_drag(ui.ctx(), vec![v.tab_id()], title);
             }
-            if crate::tab_ui::hide_menu(&r) {
+            let area = state.ui.dock.layout.area_of(v.tab_id());
+            let mut to = None;
+            if crate::tab_ui::hide_menu(&r, |ui| {
+                to =
+                    crate::dock::place_menu(ui, area.unwrap_or(Area::Left), v.tab_id(), true, true);
+            }) {
                 hide = Some((v, label));
+            }
+            if let Some(op) = to {
+                state.ui.dock.ask(v.tab_id(), op);
             }
         }
         if mask.count_ones() < views.len() as u32 {
@@ -304,11 +320,10 @@ fn show_views(ui: &mut egui::Ui, state: &mut AppState) {
         let gen0 = state.config_gen;
         iron_sheets_app_core::settings_model::hide_sidebar_view(state, v, tr(label));
         if state.config_gen != gen0 {
-            state.ui.dock.close_side(v);
+            state.ui.dock.layout.remove(v.tab_id());
         }
     }
     ui.separator();
-    crate::dock::show_side(ui, state);
 }
 
 pub fn show_view(ui: &mut egui::Ui, state: &mut AppState, v: SidebarView) {

@@ -87,10 +87,10 @@ fn the_symbol_panel_fits_every_narrow_width_also_as_a_sidebar_tab() {
     let mut bad = Vec::new();
     for tabs in [false, true] {
         if tabs {
-            st(&mut h)
-                .ui
-                .dock
-                .dock_view(SidebarView::Outline.tab_id(), true, None);
+            st(&mut h).ui.dock.dock_view(
+                SidebarView::Outline,
+                iron_sheets_app_core::layout::Area::Left,
+            );
             st(&mut h)
                 .commands
                 .push(Command::SetSidebarView(SidebarView::Symbols));

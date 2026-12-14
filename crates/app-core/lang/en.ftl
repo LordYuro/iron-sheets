@@ -225,6 +225,8 @@ editor-mode = Editor mode
 export = Export...
 export-pdf = Export PDF...
 find-in-note = Find in note
+focus-next-pane = Focus next pane
+focus-previous-pane = Focus previous pane
 focus-sidebar = Focus sidebar
 fold-all-headings = Fold all headings
 git-fetch = Git: fetch
@@ -246,6 +248,12 @@ larger-editor-and-preview-font = Larger editor and preview font
 live-collaboration-panel = Live collaboration panel
 live-preview-mode = Live preview mode
 move-file-to-trash = Move file to trash
+move-tab-to-new-window = Move tab to new window
+move-tab-to-next-pane = Move tab to next pane
+move-tab-to-previous-pane = Move tab to previous pane
+move-tab-to-the-main-area = Move tab to the main area
+move-tab-to-the-right-sidebar = Move tab to the right sidebar
+move-tab-to-the-sidebar = Move tab to the sidebar
 navigate-back = Navigate back
 navigate-forward = Navigate forward
 new-browser-tab = New browser tab
@@ -263,6 +271,7 @@ open-random-note = Open random note
 open-snippets-folder = Open snippets folder
 open-themes-folder = Open themes folder
 open-today-s-daily-note = Open today's daily note
+panes = Panes
 path-copied = Path copied
 plugins-open-folder = Plugins: open folder
 plugins-reload = Plugins: reload
@@ -277,6 +286,7 @@ rename-workspace = Rename workspace...
 rename-workspace-2 = Rename workspace
 reopen-closed-tab = Reopen closed tab
 rescan-workspace = Rescan workspace
+reset-pane-layout = Reset pane layout
 reset-zoom-and-font-sizes = Reset zoom and font sizes
 reveal-in-file-manager = Reveal in file manager
 save = Save
@@ -299,7 +309,11 @@ show-symbols = Show symbols
 sidebar = Sidebar
 smaller-editor-and-preview-font = Smaller editor and preview font
 source-mode = Source mode
+split-down = Split down
+split-left = Split left
 split-mode = Split mode
+split-right = Split right
+split-up = Split up
 stop-sharing-or-leave-this-note = Stop sharing or leave this note
 table-align-column-center = Table: align column center
 table-align-column-left = Table: align column left
@@ -320,6 +334,7 @@ toggle-line-wrap = Toggle line wrap
 toggle-performance-overlay = Toggle performance overlay
 toggle-preview-full-width = Toggle preview full width
 toggle-professional-mode = Toggle professional mode
+toggle-right-sidebar = Toggle right sidebar
 toggle-sidebar = Toggle sidebar
 toggle-synchronized-scrolling = Toggle synchronized scrolling
 toggle-typewriter-mode = Toggle typewriter mode
@@ -1515,6 +1530,7 @@ finish-or-cancel-the-system-file = Finish or cancel the system file dialog first
 folder-path = Folder path
 go = Go
 go-to-this-folder = Go to this folder
+iron-sheets-had-to-stop-error = iron sheets had to stop: { $error }{"\u000A"}{"\u000A"}If this happens at every start, update the graphics driver. Details are in { $path }
 loading = Loading...
 name-must-not-be-empty = Name must not be empty
 no-folder-matches-the-filter = No folder matches the filter
@@ -1524,29 +1540,38 @@ notes = Notes
 other-extension = Other extension
 select-this-folder = Select this folder
 
-## crates/ui-egui/src/dock.rs
+## crates/ui-egui/src/dock/area.rs
+
+close-title = Close { $title }
+drag-a-view-here-or-pick = Drag a view here, or pick one above
+move-to-main-window = Move to main window
+move-to-new-window = Move to new window
+move-to-the-main-area = Move to the main area
+move-to-the-right-sidebar = Move to the right sidebar
+move-to-the-sidebar = Move to the sidebar
+new-window = New window
+not-saved-to-a-folder-yet = Not saved to a folder yet (Ctrl+S)
+open-another-file-tree-in-a = Open another file tree in a new window
+resize-the-panes = Resize the panes
+shared = shared
+view-panel = { $view } panel
+
+## crates/ui-egui/src/dock/mod.rs
 
 an-empty-tab-stays-in-the = An empty tab stays in the main window
-close-title = Close { $title }
+nothing-to-move-the-tab-is = Nothing to move: the tab is alone in its pane or already there
+release-to-open-in-a-new = Release to open in a new window
+the-right-sidebar-is-empty-move = The right sidebar is empty; move a tab or a view there first
+the-tab-is-already-alone-in = The tab is already alone in its window
+unsaved-changes-in-name-answer-in = Unsaved changes in { $name }: answer in the main window
+
+## crates/ui-egui/src/dock/windows.rs
+
 could-not-open-a-window-its =
     { $n ->
         [one] Could not open a window; its { $n } tab moved to the main window (Move to new window in a tab's menu tries again)
        *[other] Could not open a window; its { $n } tabs moved to the main window (Move to new window in a tab's menu tries again)
     }
-drag-a-view-here-or-pick = Drag a view here, or pick one above
-move-to-main-window = Move to main window
-move-to-new-window = Move to new window
-move-to-the-main-area = Move to the main area
-move-to-the-sidebar = Move to the sidebar
-new-window = New window
-not-saved-to-a-folder-yet = Not saved to a folder yet (Ctrl+S)
-open-another-file-tree-in-a = Open another file tree in a new window
-release-to-move-to-the-sidebar = Release to move to the sidebar
-release-to-open-in-a-new = Release to open in a new window
-shared = shared
-the-tab-is-already-alone-in = The tab is already alone in its window
-unsaved-changes-in-name-answer-in = Unsaved changes in { $name }: answer in the main window
-view-panel = { $view } panel
 
 ## crates/ui-egui/src/editor/ctxmenu.rs
 

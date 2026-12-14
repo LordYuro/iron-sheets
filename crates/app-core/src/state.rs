@@ -544,7 +544,7 @@ pub(crate) fn globs_sig(globs: &[String]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |bytes: &[u8]| {
         for &b in bytes {
-            h ^= b as u64;
+            h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
     };
@@ -684,17 +684,16 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         }
         let abs = std::path::absolute(&p).unwrap_or(p);
         if abs.is_dir() {
-            dirs_arg.push(abs)
+            dirs_arg.push(abs);
         } else {
-            files_arg.push(abs)
+            files_arg.push(abs);
         }
     }
     let ws = if !dirs_arg.is_empty() {
         let name = workspace.clone().unwrap_or_else(|| {
             dirs_arg[0]
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Default".into())
+                .map_or_else(|| "Default".into(), |n| n.to_string_lossy().into_owned())
         });
         let mut ws = store
             .load(&name)
@@ -1185,6 +1184,7 @@ impl CoreMut<'_> {
             windows: Vec::new(),
             geoms: Vec::new(),
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         });
         self.tabs.recent = self
@@ -1755,6 +1755,7 @@ mod tests {
             windows: vec![leaf(vec![SidebarView::TREE_BASE])],
             geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            right: Some(leaf(vec![SidebarView::Links.tab_id()])),
             trees: vec![tree.clone()],
         });
         assert_ne!(
@@ -1792,6 +1793,7 @@ mod tests {
             windows: vec![leaf(vec![SidebarView::TREE_BASE])],
             geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            right: Some(leaf(vec![SidebarView::Links.tab_id()])),
             trees: vec![tree],
         });
         assert_eq!((&st.dock_restore, &st.dock_layout), (&want, &want));
@@ -1804,6 +1806,7 @@ mod tests {
                     windows: vec![],
                     geoms: vec![],
                     sidebar: None,
+                    right: None,
                     trees: Vec::new(),
                 }),
                 None

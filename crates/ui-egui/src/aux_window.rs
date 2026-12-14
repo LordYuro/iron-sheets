@@ -319,7 +319,7 @@ pub fn show(
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 out.close = true;
             }
-        })
+        });
     }));
     if shown.is_err() {
         reset(ctx, spec);

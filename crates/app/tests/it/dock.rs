@@ -4,6 +4,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::command::Command;
 use iron_sheets::state::AppState;
+use iron_sheets_app_core::layout::Area;
 use iron_sheets_core::config::ViewMode;
 
 type H = Harness<'static, Slot>;
@@ -35,8 +36,7 @@ fn tab_rect(h: &H, title: &str) -> egui::Rect {
                 .label()
                 .is_some_and(|l| l == title || l == unsaved)
         })
-        .map(|n| n.rect())
-        .unwrap_or_else(|| panic!("tab {title}"))
+        .map_or_else(|| panic!("tab {title}"), |n| n.rect())
 }
 
 fn core_ids(h: &mut H) -> Vec<u64> {
@@ -76,7 +76,7 @@ fn dock_follows_the_core_and_splits_into_two_leaves() {
     let ids = core_ids(&mut h);
     assert_eq!(ids.len(), 2, "two tabs: {ids:?}");
     assert_eq!(
-        st(&mut h).ui.dock.order(),
+        st(&mut h).ui.dock.layout.note_order(),
         ids,
         "both tabs are in the dock, in the core's order"
     );
@@ -130,12 +130,12 @@ fn dock_follows_the_core_and_splits_into_two_leaves() {
         .push(Command::SetViewMode(ViewMode::Source));
     settle(&mut h);
     let welcome = ids[0];
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.leaves(), 2);
     assert_eq!(
         core_ids(&mut h),
-        st(&mut h).ui.dock.order(),
+        st(&mut h).ui.dock.layout.note_order(),
         "core follows the dock's order"
     );
     assert_eq!(
@@ -170,11 +170,11 @@ fn dock_follows_the_core_and_splits_into_two_leaves() {
     settle(&mut h);
     assert_eq!(core_ids(&mut h), vec![welcome]);
     assert_eq!(
-        st(&mut h).ui.dock.order(),
+        st(&mut h).ui.dock.layout.note_order(),
         vec![welcome],
         "the dock follows the core's close"
     );
-    assert_eq!(st(&mut h).ui.dock.focused(), Some(welcome));
+    assert_eq!(st(&mut h).ui.dock.layout.focused_tab(), Some(welcome));
     assert!(!has_tab(&h, "Ideas.md"));
     shot(&mut h, "dock_after_close");
 }
@@ -282,7 +282,7 @@ fn typing_in_the_own_view_survives_tab_switch_and_split() {
         "focus came back with the tab"
     );
     let welcome = st(&mut h).tabs.tabs[0].id;
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     h.event(Event::Text("zq3".into()));
     settle(&mut h);
@@ -309,7 +309,7 @@ fn a_split_comes_back_after_a_restart() {
         open_note(&mut h, n);
     }
     let welcome = core_ids(&mut h)[0];
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     let names = |h: &mut H| {
         st(h)
@@ -334,7 +334,7 @@ fn a_split_comes_back_after_a_restart() {
     let ids = core_ids(&mut h);
     let s = st(&mut h);
     assert_eq!(s.ui.dock.leaves(), 2, "the split is back");
-    let leaf_of = |id: u64| s.ui.dock.state.find_tab(&id).map(|p| p.node_path());
+    let leaf_of = |id: u64| s.ui.dock.layout.find(id).map(|(_, g)| g.id);
     assert_eq!(
         leaf_of(ids[0]),
         leaf_of(ids[1]),
@@ -451,15 +451,10 @@ fn a_tab_dropped_on_a_leaf_body_joins_it_and_outside_the_dock_becomes_a_window()
         open_note(&mut h, n);
     }
     let welcome = tab_id(&mut h, "Welcome.md");
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.leaves(), 2);
-    let dock = &st(&mut h).ui.dock;
-    let right = dock
-        .state
-        .find_tab(&welcome)
-        .and_then(|p| dock.state.leaf(p.node_path()).ok().map(|l| l.rect))
-        .expect("leaf");
+    let right = st(&mut h).ui.dock.group_rect(welcome).expect("leaf");
     let to = egui::pos2(
         right.left() + right.width() * 0.25,
         right.center().y + right.height() * 0.2,
@@ -468,36 +463,22 @@ fn a_tab_dropped_on_a_leaf_body_joins_it_and_outside_the_dock_becomes_a_window()
     drag(&mut h, from, to);
     let ideas = tab_id(&mut h, "Ideas.md");
     let dock = &st(&mut h).ui.dock;
-    let (pw, pi) = (
-        dock.state.find_tab(&welcome).expect("w"),
-        dock.state.find_tab(&ideas).expect("i"),
-    );
     assert_eq!(
-        pw.node_path(),
-        pi.node_path(),
+        dock.layout.find(welcome).map(|(_, g)| g.id),
+        dock.layout.find(ideas).map(|(_, g)| g.id),
         "Ideas joined Welcome's leaf"
     );
     assert_eq!(dock.leaves(), 2, "no new split");
     shot(&mut h, "dock_body_drop");
     let from = tab_rect(&h, "Reading.md").center();
-    drag(&mut h, from, egui::pos2(40.0, 400.0));
+    drag(&mut h, from, egui::pos2(-60.0, 400.0));
     let reading = tab_id(&mut h, "Reading.md");
     assert_eq!(
-        st(&mut h).ui.dock.windows(),
+        st(&mut h).ui.dock.layout.windows().count(),
         1,
-        "a release over the sidebar makes a window"
+        "a release outside the app makes a window"
     );
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&reading)
-            .expect("r")
-            .surface
-            .is_main(),
-        "Reading is in a window"
-    );
+    assert!(in_window(&mut h, reading), "Reading is in a window");
     assert!(
         st(&mut h).tabs.tabs.iter().any(|t| t.id == reading),
         "still open in the core"
@@ -505,41 +486,14 @@ fn a_tab_dropped_on_a_leaf_body_joins_it_and_outside_the_dock_becomes_a_window()
     move_window_away(&mut h, "Reading.md - iron sheets");
     let from = tab_rect(&h, "Ideas.md").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
-    assert_eq!(st(&mut h).ui.dock.windows(), 2);
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&ideas)
-            .expect("i")
-            .surface
-            .is_main(),
-        "Ideas is in a window"
-    );
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 2);
+    assert!(in_window(&mut h, ideas), "Ideas is in a window");
     move_window_away(&mut h, "Ideas.md - iron sheets");
     let from = tab_rect(&h, "Welcome.md").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
-    assert_eq!(st(&mut h).ui.dock.windows(), 3);
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&welcome)
-            .expect("w")
-            .surface
-            .is_main(),
-        "Welcome is in a window"
-    );
-    let main: Vec<u64> = st(&mut h)
-        .ui
-        .dock
-        .state
-        .main_surface()
-        .tabs()
-        .copied()
-        .collect();
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 3);
+    assert!(in_window(&mut h, welcome), "Welcome is in a window");
+    let main: Vec<u64> = st(&mut h).ui.dock.layout.tabs_in(Area::Main);
     assert_eq!(main.len(), 1);
     assert!(
         st(&mut h)
@@ -589,18 +543,8 @@ fn a_tab_moves_to_a_window_through_the_menu_and_back() {
     );
     h.get_by_label("Move to new window").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.windows(), 1);
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&ideas)
-            .expect("ideas")
-            .surface
-            .is_main(),
-        "Ideas is in the window"
-    );
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 1);
+    assert!(in_window(&mut h, ideas), "Ideas is in the window");
     assert!(has_tab(&h, "Ideas.md"), "the window draws its tab");
     let at = tab_rect(&h, "Ideas.md").center();
     click(&mut h, at);
@@ -616,17 +560,8 @@ fn a_tab_moves_to_a_window_through_the_menu_and_back() {
     );
     h.get_by_label("Move to main window").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.windows(), 0);
-    assert!(
-        st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&ideas)
-            .expect("ideas")
-            .surface
-            .is_main()
-    );
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 0);
+    assert!(!in_window(&mut h, ideas));
     assert_eq!(
         st(&mut h).tabs.active_tab().map(|t| t.id),
         Some(ideas),
@@ -658,11 +593,15 @@ fn a_tab_moves_to_a_window_through_the_menu_and_back() {
     });
     h.step();
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.windows(), 0, "Escape cancelled the drag");
+    assert_eq!(
+        st(&mut h).ui.dock.layout.windows().count(),
+        0,
+        "Escape cancelled the drag"
+    );
     let r = tab_rect(&h, "Reading.md");
     drag(&mut h, r.center(), egui::pos2(r.center().x, r.top() - 15.0));
     assert_eq!(
-        st(&mut h).ui.dock.windows(),
+        st(&mut h).ui.dock.layout.windows().count(),
         0,
         "released inside the app window"
     );
@@ -722,18 +661,8 @@ fn a_tab_dropped_on_the_new_window_target_becomes_a_window() {
     });
     h.step();
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.windows(), 1);
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&ideas)
-            .expect("ideas")
-            .surface
-            .is_main(),
-        "Ideas is in a window"
-    );
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 1);
+    assert!(in_window(&mut h, ideas), "Ideas is in a window");
     assert!(
         st(&mut h).ui.dock.window_zones().is_empty(),
         "the targets go with the drag"
@@ -756,30 +685,18 @@ fn a_drop_on_another_leafs_target_keeps_what_that_leaf_shows() {
         tab_id(&mut h, "Reading.md"),
         tab_id(&mut h, "Math.md"),
     );
-    {
-        let d = &mut st(&mut h).ui.dock;
-        d.split_off(reading);
-        let p = d.state.find_tab(&math).expect("math");
-        let _ = d.state.remove_tab(p);
-        let b = d.state.find_tab(&reading).expect("reading");
-        let leaf = d.state.leaf_mut(b.node_path()).expect("leaf B");
-        leaf.tabs.push(math);
-    }
+    split_off(st(&mut h), reading);
+    let layout = &mut st(&mut h).ui.dock.layout;
+    layout.place_beside(math, reading, true);
     let w = tab_rect(&h, "Welcome.md").center();
     click(&mut h, w);
-    {
-        let d = &mut st(&mut h).ui.dock;
-        let b = d.state.find_tab(&reading).expect("reading");
-        d.state.leaf_mut(b.node_path()).expect("leaf B").active.0 = 0;
-    }
+    let layout = &mut st(&mut h).ui.dock.layout;
+    let focused = layout.focused_tab().expect("focus");
+    layout.show(reading);
+    layout.show(focused);
     settle(&mut h);
-    let shows = |h: &mut H, tab: u64| {
-        let d = &st(h).ui.dock.state;
-        let p = d.find_tab(&tab).expect("tab");
-        let l = d.leaf(p.node_path()).expect("leaf");
-        l.tabs[l.active.0]
-    };
-    assert_eq!(shows(&mut h, reading), reading);
+    let shows = |h: &mut H, tab: u64| st(h).ui.dock.layout.find(tab).and_then(|(_, g)| g.shown());
+    assert_eq!(shows(&mut h, reading), Some(reading));
     let from = tab_rect(&h, "Ideas.md").center();
     let right = tab_rect(&h, "Reading.md").left();
     h.event(Event::PointerMoved(from));
@@ -818,20 +735,10 @@ fn a_drop_on_another_leafs_target_keeps_what_that_leaf_shows() {
     });
     h.step();
     settle(&mut h);
-    assert!(
-        !st(&mut h)
-            .ui
-            .dock
-            .state
-            .find_tab(&ideas)
-            .expect("ideas")
-            .surface
-            .is_main(),
-        "Ideas is in a window"
-    );
+    assert!(in_window(&mut h, ideas), "Ideas is in a window");
     assert_eq!(
         shows(&mut h, reading),
-        reading,
+        Some(reading),
         "leaf B still shows Reading"
     );
 }
@@ -850,7 +757,7 @@ fn an_unfocused_pane_keeps_its_view_mode_with_the_setting() {
         .push(Command::SetViewMode(ViewMode::Source));
     settle(&mut h);
     let welcome = core_ids(&mut h)[0];
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
     let editors = |h: &H| h.query_all_by_role(egui::Role::MultilineTextInput).count();
     assert_eq!(
