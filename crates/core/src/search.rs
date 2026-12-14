@@ -430,15 +430,10 @@ impl SearchJob {
                     search_chunks(&paths, &open, &query, &c, max_hits, |batch| {
                         h.lock().extend(batch);
                         notify();
-                    })
+                    });
                 }));
                 if let Err(e) = run {
-                    let msg = e
-                        .downcast_ref::<&str>()
-                        .map(|s| s.to_string())
-                        .or_else(|| e.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "internal error".into());
-                    *fl.lock() = Some(JobError::Crashed(msg));
+                    *fl.lock() = Some(JobError::Crashed(crate::crash::panic_text(e.as_ref())));
                 }
                 d.store(true, Ordering::Release);
                 notify();

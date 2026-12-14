@@ -2,8 +2,27 @@ use iron_sheets_app_core::command::Command;
 pub use iron_sheets_app_core::dialogs::*;
 use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_app_core::platform::Waker;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+fn stopped_text(reason: &str, log: &Path) -> String {
+    fill(
+        tr(
+            "iron sheets had to stop: {error}\n\nIf this happens at every start, update the graphics driver. Details are in {path}",
+        ),
+        &[("error", reason), ("path", &log.display().to_string())],
+    )
+}
+
+pub fn show_stopped(reason: &str, log: &Path) {
+    let text = stopped_text(reason, log);
+    eprintln!("{text}");
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("iron sheets")
+        .set_description(text)
+        .show();
+}
 
 pub fn pick_folder(d: &mut Dialogs, waker: &Arc<dyn Waker>) {
     if d.picking {
@@ -169,7 +188,7 @@ pub fn poll_save(d: &mut Dialogs, out: &mut Vec<Command>) {
                         *error = Some(
                             tr("No native file dialog available; pick a folder from the list")
                                 .into(),
-                        )
+                        );
                     }
                     None => out.push(Command::SaveAs { path: from, after }),
                 }
@@ -614,7 +633,7 @@ fn ext_picker(
                             *error = Some(fill(
                                 tr("Not a file extension: {ext}"),
                                 &[("ext", x.custom.trim())],
-                            ))
+                            ));
                         }
                     }
                 }
@@ -765,7 +784,7 @@ impl FolderBrowser<'_> {
                         vertical_arrows: true,
                         ..Default::default()
                     },
-                )
+                );
             });
             let (down, up) = ui.input_mut(|i| {
                 (
