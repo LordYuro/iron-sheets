@@ -27,7 +27,7 @@ fn dock_idle_frame_three_leaves_sixty_tabs() {
         .map(|t| t.id)
         .collect();
     for id in [ids[0], ids[1]] {
-        h.state_mut().app().state.ui.dock.split_off(id);
+        split_off(&mut h.state_mut().app().state, id);
         settle(&mut h);
     }
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 3);

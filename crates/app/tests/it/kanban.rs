@@ -144,7 +144,7 @@ fn two_leaves_each_show_their_own_board() {
     }
     settle(&mut h);
     let first = h.state_mut().app().state.tabs.tabs[0].id;
-    h.state_mut().app().state.ui.dock.split_off(first);
+    split_off(&mut h.state_mut().app().state, first);
     settle(&mut h);
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 2);
     assert_eq!(
@@ -205,7 +205,7 @@ fn two_leaves_on_one_board_share_its_parse_and_keep_their_own_scroll() {
     settle(&mut h);
     let first = h.state_mut().app().state.tabs.tabs[0].id;
     h.state_mut().app().state.tabs.tabs[1].path = board;
-    h.state_mut().app().state.ui.dock.split_off(first);
+    split_off(&mut h.state_mut().app().state, first);
     settle(&mut h);
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 2);
     let before = card_boxes(&h, "Write");

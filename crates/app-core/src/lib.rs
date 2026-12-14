@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 pub mod applink;
 #[cfg(feature = "calendar")]
 pub mod calendar;
@@ -20,6 +32,7 @@ pub mod i18n;
 pub mod keymap;
 pub mod keys;
 mod latest;
+pub mod layout;
 pub mod modules;
 #[cfg(feature = "quotes")]
 pub mod newtab;

@@ -628,7 +628,7 @@ fn two_preview_leaves_keep_their_own_selection() {
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
     settle(&mut h);
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     let rects = block_rects(&mut h, 0);
     assert_eq!(rects.len(), 2, "both leaves paint their note: {rects:?}");
@@ -810,7 +810,7 @@ fn two_leaves_on_one_note_keep_their_own_code_scroll() {
     }
     settle(&mut h);
     h.state_mut().app().state.tabs.tabs[1].path = wide;
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     wait_idle(&mut h);
     let rects = block_rects(&mut h, 0);
@@ -870,7 +870,7 @@ fn two_leaves_on_one_note_keep_their_own_selection_and_context_line() {
     settle(&mut h);
     let b = h.state_mut().app().state.tabs.tabs[1].id;
     h.state_mut().app().state.tabs.tabs[1].path = note.clone();
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     wait_idle(&mut h);
     let rects = block_rects(&mut h, 0);
@@ -955,7 +955,7 @@ fn mermaid_nodes_with_the_same_label_open_their_own_link() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
             .expect("active");
         assert!(active.ends_with(want), "node {k} opens {want}: {active:?}");
         let st = &mut h.state_mut().app().state;

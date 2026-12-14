@@ -36,6 +36,8 @@ mod dead_links;
 mod deleted_open;
 #[path = "it/dock.rs"]
 mod dock;
+#[path = "it/dock_everywhere.rs"]
+mod dock_everywhere;
 #[path = "it/drag_cursor.rs"]
 mod drag_cursor;
 #[path = "it/editor.rs"]

@@ -176,17 +176,21 @@ pub fn settle(h: &mut Harness<'static, Slot>) {
             settled += 1;
         }
     }
+    h.check_accessibility();
 }
 
 pub static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn shot(h: &mut Harness<'static, Slot>, name: &str) -> PathBuf {
-    let dir = std::env::var_os("IRON_SHEETS_SHOTS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots"));
+    let dir = std::env::var_os("IRON_SHEETS_SHOTS_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-shots"),
+        PathBuf::from,
+    );
     std::fs::create_dir_all(&dir).expect("shots dir");
     let img = {
-        let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         h.render().expect("render")
     };
     let p = dir.join(format!("{name}.png"));
@@ -245,4 +249,33 @@ pub fn wait_quiet_frames(h: &mut Harness<'static, Slot>, frames: usize) {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
+}
+
+pub fn split_off(state: &mut iron_sheets::state::AppState, tab: u64) {
+    use iron_sheets_app_core::layout::{Area, Place, Side};
+    let layout = &mut state.ui.dock.layout;
+    let shown = layout.focused_tab();
+    let place = Place::Edge {
+        area: Area::Main,
+        side: Side::Right,
+    };
+    layout.move_tabs(&[tab], place, 0.5);
+    if let Some(t) = shown {
+        layout.show(t);
+    }
+}
+
+pub fn area_of(
+    h: &mut Harness<'static, Slot>,
+    tab: u64,
+) -> Option<iron_sheets_app_core::layout::Area> {
+    h.state_mut().app().state.ui.dock.layout.area_of(tab)
+}
+
+pub fn in_window(h: &mut Harness<'static, Slot>, tab: u64) -> bool {
+    area_of(h, tab).is_some_and(iron_sheets_app_core::layout::Area::is_window)
+}
+
+pub fn in_sidebar(h: &mut Harness<'static, Slot>, tab: u64) -> bool {
+    area_of(h, tab) == Some(iron_sheets_app_core::layout::Area::Left)
 }

@@ -288,7 +288,15 @@ stays and is ignored)
 
 ## Binary size
 
-Release binary size (Linux, default features, stripped): 61.15 MB with the release profile (fat LTO). `.cargo/config.toml` links Linux builds with packed relative relocations (RELR, `.rela.dyn` 2.5 MB -> 50 KB) and identical code folding (lld, rustc's default linker there since 1.90), and the root `Cargo.toml` builds cold crates (PDF export, bibliographies, Typst plugins, package download, D-Bus / screen reader, dialogs, clipboard) with `opt-level = "s"`; measured with thin LTO: 78.51 -> 75.11 (RELR) -> 72.46 (ICF) -> 70.03 MB (cold crates). The Linux binary needs glibc 2.36 or newer at runtime (RELR).
+Compile times of the dev build (`scripts/build-times.sh`, default features, 12 cores, before -> after on the same day):
+cold 167 -> 139 and 141 s. Nearly all of it comes from `opt-level`: 15 dependencies that are not hot in a dev run went
+from 3 to 1, and 27 plus `syn` from 1 to 0 (the UI suite takes 191 s either way). Build after an edit in ui-egui:
+5.0 and 6.2 -> 4.4 and 4.5 s (identical code folding now only links release builds, 0.23 s per dev link); in core 6.5,
+md 4.1, typst-engine 4.2, app-core 3.9 s, unchanged within noise. Tried without gain: hot crates at `opt-level` 2 with
+16 codegen units; `syn` as a direct dependency so that D-Bus shares the proc-macro build (Cargo warns about it on every
+build). `hint-mostly-unused`, the parallel frontend and Cranelift need nightly.
+
+Release binary size (Linux, default features, stripped): 61.15 MB with the release profile (fat LTO). `crates/app/build.rs` links Linux release builds with packed relative relocations (RELR, `.rela.dyn` 2.5 MB -> 50 KB) and identical code folding (lld, rustc's default linker there since 1.90), and the root `Cargo.toml` builds cold crates (PDF export, bibliographies, Typst plugins, package download, D-Bus / screen reader, dialogs, clipboard) with `opt-level = "s"`; measured with thin LTO: 78.51 -> 75.11 (RELR) -> 72.46 (ICF) -> 70.03 MB (cold crates). The Linux binary needs glibc 2.36 or newer at runtime (RELR).
 
 `[profile.release-min]` (root `Cargo.toml`, opt-in: `cargo build -p iron-sheets --profile release-min --no-default-features --features ui-egui,wayland,x11`) is the release profile with `opt-level = "s"`, meant for builds without Typst. Its size against `release` is not measured yet (the shared build disk had 20 GB free; two fat-LTO builds were not started).
 
@@ -360,14 +368,14 @@ code-block scroll, copy target and drag auto-scroll (kittest `md_preview::two_le
 
 ### Tabs and split leaves
 
-Per-leaf tab bar controls (`dock.rs`: `shift` / `unshift`, `Dock::pads`): each leaf's tabs start right after its own
-controls instead of after the widest controls of any leaf (an "Open tabs" menu in one leaf, or a sidebar view docked in
-the main area with no controls, used to push every other leaf's tabs right). While a tab is dragged over a tab bar a
-line marks where it will land (`drop_slot`, egui_dock's own insert rule; `Dock::drop_marker`). Kittests
-`tabs_dock::*`. Idle frame with 3 leaves and 60 tabs (perf profile, `dock_perf::dock_idle_frame_three_leaves_sixty_tabs`,
-300 frames, three interleaved runs, before -> after): median 0.39 / 0.38 / 0.43 -> 0.41 / 0.45 / 0.42 ms; 100 KB note in
-Split (`general::perf_typing_100k_split_view`, two runs): keystroke 1.07 / 1.01 -> 1.00 / 1.11 ms, idle 0.22 / 0.34 ->
-0.26 / 0.26 ms: within this machine's noise.
+One layout model and one widget draw the main area, both sidebars and every window ([adr](adr/ui-one-dock.md), limits:
+[issue](issues/ui-dock-limits.md), how to use it: [guide.md](guide.md)). Tests: `layout::tests` and `dock::*` (unit),
+`dock*`, `tabs_dock`, `sidepane_dock`, `panel_windows` (kittests). Against the
+earlier egui_dock version (perf profile, three interleaved runs, medians, before -> after): idle frame with 3 panes and
+60 tabs (`dock_perf::dock_idle_frame_three_leaves_sixty_tabs`) 0.43 / 0.43 / 0.43 -> 0.33 / 0.33 / 0.33 ms; 100 KB note
+(`general::perf_typing_100k_source_only`, `_split_view`): keystroke Source 0.75 / 0.63 / 0.71 -> 0.63 / 0.62 / 0.71 ms,
+Split 0.72 / 0.83 / 0.89 -> 0.88 / 0.78 / 0.82 ms, idle Source 0.21 / 0.21 / 0.23 -> 0.19 / 0.20 / 0.21 ms, Split 0.24 /
+0.24 / 0.25 -> 0.23 / 0.23 / 0.23 ms: typing is within noise.
 
 Sideways scroll per tab (`PaneScroll::x` / `force_x` / `blocks_x`, `PdfView::x`, session `TabState::scroll_x`,
 `preview_x`, `blocks_x`): the editor without wrapping, the PDF viewer and the Typst preview (zoomed), and wide tables and
@@ -375,9 +383,6 @@ code blocks in the Markdown preview keep their sideways position when switching 
 `tabs_dock::a_zoomed_pdf_keeps_its_sideways_scroll_across_tab_switches_and_a_restart`,
 `tabs_dock::unwrapped_editor_and_wide_preview_table_keep_their_sideways_scroll_after_a_restart`; limits
 [issues/ui-hscroll-restore-limits.md](issues/ui-hscroll-restore-limits.md).
-
-Dock layout export only on change (`Dock::layout_sig`, a hash of the dock's nodes and window geometry, replaces the
-per-frame `Dock::export`): split of two leaves and a window, unit test `dock::tests::layout_sig_moves_with_every_exported_change` (test profile, mean of 20 000): export 106 ns -> sig 26 ns per frame, plus no `DockLayout` allocation; idle frame (perf profile, `general::perf_typing_100k_source_only` / `_split_view`, three interleaved runs, before -> after) Source 0.21 / 0.18 / 0.18 -> 0.17 / 0.21 / 0.21 ms, Split 0.24 / 0.24 / 0.21 -> 0.24 / 0.23 / 0.21 ms: below this machine's noise.
 
 Two leaves on one note (reachable through history) share its note data and keep their own view: a board is parsed once
 per edit for both leaves and its scroll, drag and editing stay per leaf (`kanban::Boards`), an image is decoded once
@@ -424,12 +429,10 @@ profile, one run each, before -> after: scroll step median 1.07 -> 0.75 ms, p90 
 
 ### Sidebar views as dock tabs
 
-Every sidebar view (Files, Search, Outline, Links, Symbols, Git, Calendar, Plugins) can be dragged by its strip icon
-or its tab into the main dock (a leaf's outer quarter left/right/bottom splits, the middle joins its tabs) and back
-into the sidebar, where views stack as tabs and split. A sidebar with one view has no tab bar and the strip switches
+Every sidebar view (Files, Search, Outline, Links, Symbols, Git, Calendar, Plugins) is a tab like a note and moves the
+same way (see "Tabs and split leaves"). A sidebar with one view has no tab bar and the strip switches
 it in place, as before. Ctrl+B hides only the sidebar; view shortcuts find a view wherever it is docked. The sidebar
-layout is saved with the session (`DockLayout::sidebar`; old sessions get one sidebar view). Decision:
-`adr/ui-sidebar-dock.md`, limits: `issues/ui-sidebar-dock-limits.md`, kittests `sidepane_dock::*`. Cost, perf profile,
+layout is saved with the session (`DockLayout::sidebar`; old sessions get one sidebar view). Cost with the earlier two-dock version, perf profile,
 HEAD vs this change, two interleaved runs, medians: 100 KB Source keystroke 0.88 0.84 / 0.77 0.46 ms, idle 0.27 0.19
 / 0.23 0.19 ms; 100 KB Split keystroke 1.06 0.56 / 1.03 0.54 ms, idle 0.26 0.22 / 0.33 0.22 ms
 (`general::perf_typing_100k_source_only`, `general::perf_typing_100k_split_view`): within noise; the default sidebar
@@ -671,6 +674,9 @@ Links, headings and tags no longer complete inside a code fence, inline code or 
 ### Quick open, outside changes and reloads off the UI thread
 
 Perf profile, 50 000 notes unless noted, old and new test binaries run alternately three times; ranges are over the runs.
+Repeated three times on the finished code: first query 0.02-0.05 ms on the UI thread with rows after 50-54 ms, readers
+locked out for at most 3.5 ms, a folder move 0.03-0.05 ms, next searches 0.02-0.06 ms (one of 0.27), Reload at most
+0.45 ms.
 
 Quick open builds and ranks on a worker above 2 000 files (`docs/adr/appcore-palette.md`;
 `cargo test -p iron-sheets-app-core --profile perf --lib -- --ignored palette_rebuild_time quick_open_while --nocapture --test-threads 1`):
@@ -692,7 +698,8 @@ Outside changes, 5 000 notes in a workspace of 10 000
 |5 000 notes changed one by one|0.1-0.6 -> 1.5 ms|119-128 -> 25-26 ms|
 
 One owner per path in the index: 72.5 -> 57.8 MB of live heap after a warm start, 89.4 -> 74.7 MB after a cold one
-(release build, counting allocator in a throwaway program, so no command here).
+(release build, counting allocator in a throwaway program, so no command here);
+repeated on the finished code with other notes and shorter paths, three identical runs: 59.7 -> 49.5 MB and 74.4 -> 64.2 MB.
 
 Moves and searches (`cargo test -p iron-sheets-app-core --profile perf --lib -- --ignored ui_thread_time_of --nocapture --test-threads 1`):
 moving a folder of 100 notes takes 22.8-24.8 -> 0.03-0.05 ms on the UI thread before the rename (longest later frame step 0.2-0.4 ms) and is done after 22.8-24.8 -> 18.4-26.0 ms; starting a

@@ -3368,6 +3368,8 @@ fn reset_all_inner(state: &mut CoreMut<'_>) {
         panel_windows: state.config.panel_windows.clone(),
         sidebar_visible: state.config.sidebar_visible,
         sidebar_width: state.config.sidebar_width,
+        right_sidebar_visible: state.config.right_sidebar_visible,
+        right_sidebar_width: state.config.right_sidebar_width,
         ..Default::default()
     };
     *state.config = keep;
@@ -3398,7 +3400,7 @@ fn handle_captured_inner(state: &mut CoreMut<'_>, captured: Captured) -> bool {
                     state.settings.note = fill(
                         tr("{shortcut} not set: {reason}"),
                         &[("shortcut", &shortcut_label(&sc)), ("reason", tr(m))],
-                    )
+                    );
                 }
                 Ok(()) => {
                     let mut v = state.keymap.bindings[entry].clone();

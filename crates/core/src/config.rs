@@ -354,6 +354,8 @@ pub struct AppConfig {
     pub default_view: ViewMode,
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
+    pub right_sidebar_visible: bool,
+    pub right_sidebar_width: f32,
     pub sidebar_views: Vec<String>,
     pub window: Option<WindowGeom>,
     pub show_hidden_files: bool,
@@ -603,6 +605,8 @@ impl Default for AppConfig {
             default_view: ViewMode::Split,
             sidebar_visible: true,
             sidebar_width: 260.0,
+            right_sidebar_visible: true,
+            right_sidebar_width: 260.0,
             sidebar_views: Vec::new(),
             window: None,
             show_hidden_files: false,
@@ -666,7 +670,10 @@ impl Default for AppConfig {
             tree_hide_exts: vec!["md".into(), "typ".into()],
             tree_ellipsis_pct: 75,
             tree_indent: 14,
-            exclude_globs: DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect(),
+            exclude_globs: DEFAULT_EXCLUDES
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             tree_hide_globs: Vec::new(),
             quick_open_folders: true,
             excludes_rev: 1,
@@ -1727,7 +1734,10 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dirs = AppDirs::at(t.path());
         std::fs::create_dir_all(&dirs.config).unwrap();
-        let want: Vec<String> = DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
+        let want: Vec<String> = DEFAULT_EXCLUDES
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
         let load = |json: &str| {
             std::fs::write(AppConfig::file(&dirs), json).unwrap();
             AppConfig::load(&dirs).exclude_globs
@@ -1917,7 +1927,7 @@ mod tests {
         println!(
             "json {} bytes: {:.1} us/parse",
             json.len(),
-            t.elapsed().as_secs_f64() * 1e6 / n as f64
+            t.elapsed().as_secs_f64() * 1e6 / f64::from(n)
         );
     }
 }

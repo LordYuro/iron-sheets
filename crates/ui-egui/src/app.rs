@@ -3,6 +3,7 @@ use crate::dialogs::{self, Pick};
 use crate::state::{AppOptions, AppState};
 use crate::{menu, sidebar, statusbar, theme};
 use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_app_core::layout::Area;
 use iron_sheets_core::config::WindowGeom;
 use iron_sheets_core::watch::FsEvent;
 use std::path::PathBuf;
@@ -126,10 +127,11 @@ fn capture_anchor(st: &AppState) -> Option<ScrollAnchor> {
 }
 
 pub const MIN_CENTRAL_WIDTH: f32 = 300.0;
+const MIN_SIDEBAR_WIDTH: f32 = 140.0;
 
 pub fn sidebar_width_range(window_w: f32) -> (f32, f32) {
     let max = (window_w - MIN_CENTRAL_WIDTH).max(80.0);
-    (140.0_f32.min(max), max)
+    (MIN_SIDEBAR_WIDTH.min(max), max)
 }
 
 pub(crate) const ATLAS_SIDE: usize = 4096;
@@ -233,7 +235,11 @@ impl App {
                         } else {
                             state.docs.reload_async(&p, state.waker.clone());
                         }
-                    } else if state.docs.get(&p).is_some_and(|d| d.is_dirty()) {
+                    } else if state
+                        .docs
+                        .get(&p)
+                        .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty)
+                    {
                         dirty = true;
                     }
                     if !dirty {
@@ -247,7 +253,7 @@ impl App {
     fn tick_timers(&mut self, ctx: &egui::Context) {
         let st = &mut self.state;
         let now = Instant::now();
-        let delay = Duration::from_millis(st.config.autosave_delay_ms as u64);
+        let delay = Duration::from_millis(u64::from(st.config.autosave_delay_ms));
         let idx_delay = Duration::from_millis(300);
         let mut to_save = Vec::new();
         let mut to_index = Vec::new();
@@ -262,11 +268,11 @@ impl App {
                 let backoff = Duration::from_secs(5);
                 let since_fail = d.last_save_fail.map(|t| now.saturating_duration_since(t));
                 if let Some(sf) = since_fail.filter(|sf| *sf < backoff) {
-                    soonest(backoff - sf);
+                    soonest(backoff.saturating_sub(sf));
                 } else if el >= delay {
-                    to_save.push(d.path.clone())
+                    to_save.push(d.path.clone());
                 } else {
-                    soonest(delay - el)
+                    soonest(delay.saturating_sub(el));
                 }
             }
             if d.indexed_version != d.version
@@ -278,9 +284,9 @@ impl App {
                 )
             {
                 if el >= idx_delay {
-                    to_index.push(d.path.clone())
+                    to_index.push(d.path.clone());
                 } else {
-                    soonest(idx_delay - el)
+                    soonest(idx_delay.saturating_sub(el));
                 }
             }
         }
@@ -309,9 +315,9 @@ impl App {
         }
         if let Some(t) = st.config_dirty_at {
             if now.saturating_duration_since(t) >= Duration::from_millis(500) {
-                st.save_config_async()
+                st.save_config_async();
             } else {
-                soonest(Duration::from_millis(500))
+                soonest(Duration::from_millis(500));
             }
         }
         if let Some(w) = wait {
@@ -492,7 +498,7 @@ impl App {
         if !st.config.middle_click_paste {
             ctx.input_mut(|i| {
                 i.events
-                    .retain(|e| !matches!(e, egui::Event::MiddleClickPaste { .. }))
+                    .retain(|e| !matches!(e, egui::Event::MiddleClickPaste { .. }));
             });
         }
         #[cfg(all(feature = "excalidraw", feature = "typst"))]
@@ -638,7 +644,8 @@ impl App {
         egui::Panel::bottom("status_bar")
             .frame(chrome)
             .show(ui, |ui| statusbar::show(ui, st));
-        Self::sidebar(ui, ctx, st);
+        Self::sidebar(ui, ctx, st, Area::Left);
+        Self::sidebar(ui, ctx, st, Area::Right);
         egui::CentralPanel::default().show(ui, |ui| {
             crate::dock::show(ui, st);
         });
@@ -682,41 +689,72 @@ impl App {
         }
     }
 
-    fn sidebar(ui: &mut egui::Ui, ctx: &egui::Context, st: &mut AppState) {
+    fn sidebar(ui: &mut egui::Ui, ctx: &egui::Context, st: &mut AppState, area: Area) {
+        let left = area == Area::Left;
+        let right_visible =
+            st.config.right_sidebar_visible && st.ui.dock.layout.root(Area::Right).is_some();
+        let (name, visible, w0, room) = if left {
+            let room = ctx.content_rect().width();
+            let other = if right_visible {
+                MIN_SIDEBAR_WIDTH
+            } else {
+                0.0
+            };
+            (
+                "sidebar",
+                st.config.sidebar_visible,
+                st.config.sidebar_width,
+                room - other,
+            )
+        } else {
+            (
+                "right_sidebar",
+                right_visible,
+                st.config.right_sidebar_width,
+                ui.available_width(),
+            )
+        };
         let slide = crate::anim::bool_t(
             ui,
-            egui::Id::NULL.with("sidebar_slide_t"),
-            st.config.sidebar_visible,
+            egui::Id::NULL.with((name, "slide_t")),
+            visible,
             crate::anim::Group::Slide,
         );
-        if slide > 0.0 {
-            let w0 = st.config.sidebar_width;
-            let (min_w, max_w) = sidebar_width_range(ctx.content_rect().width());
-            let handle = ui.scope_id().with("sidebar").with("__resize");
-            let dragging = ui
-                .read_response(handle)
-                .is_some_and(|r| r.dragged() || r.drag_stopped());
-            let full = w0.clamp(min_w, max_w);
-            let shift = full * (1.0 - slide);
-            let panel = egui::Panel::left("sidebar")
-                .frame(
-                    egui::Frame::side_top_panel(ui.style())
-                        .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast)),
-                )
-                .resizable(shift == 0.0);
-            let panel = if dragging {
-                panel.default_size(full).size_range(min_w..=max_w)
-            } else {
-                panel.exact_size(full - shift)
-            };
-            let r = panel.show(ui, |ui| sidebar::show(ui, st, shift));
-            let w = r.response.rect.width();
-            if dragging && (w - w0).abs() > 0.5 {
+        if slide <= 0.0 {
+            return;
+        }
+        let (min_w, max_w) = sidebar_width_range(room);
+        let handle = ui.scope_id().with(name).with("__resize");
+        let dragging = ui
+            .read_response(handle)
+            .is_some_and(|r| r.dragged() || r.drag_stopped());
+        let full = w0.clamp(min_w, max_w);
+        let shift = full * (1.0 - slide);
+        let panel = if left {
+            egui::Panel::left(name)
+        } else {
+            egui::Panel::right(name)
+        };
+        let panel = panel
+            .frame(
+                egui::Frame::side_top_panel(ui.style())
+                    .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast)),
+            )
+            .resizable(shift == 0.0);
+        let panel = if dragging {
+            panel.default_size(full).size_range(min_w..=max_w)
+        } else {
+            panel.exact_size(full - shift)
+        };
+        let r = panel.show(ui, |ui| sidebar::show(ui, st, area, shift));
+        let w = r.response.rect.width();
+        if dragging && (w - w0).abs() > 0.5 {
+            if left {
                 st.config.sidebar_width = w;
-                st.touch_config();
+            } else {
+                st.config.right_sidebar_width = w;
             }
-        } else if !st.ui.dock.in_main(crate::state::SidebarView::Files) {
-            sidebar::files::finish_close(st);
+            st.touch_config();
         }
     }
 
@@ -870,7 +908,11 @@ impl App {
                 let done = self.shot_done.clone();
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.resolution();
-                    let bytes: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    let bytes: Vec<u8> = img
+                        .pixels()
+                        .iter()
+                        .flat_map(egui::Color32::to_array)
+                        .collect();
                     match image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
                         Some(i) => match i.save(&path) {
                             Ok(()) => eprintln!("screenshot saved: {}", path.display()),
@@ -900,7 +942,9 @@ impl App {
             queryable || !scanning,
             !scanning,
             !st.tree.has_pending_loads(),
-            st.watcher.as_ref().is_none_or(|w| w.registered()),
+            st.watcher
+                .as_ref()
+                .is_none_or(iron_sheets_core::watch::Watcher::registered),
             !scanning && st.indexer.wait_idle(Duration::from_millis(1)),
         ];
         for (i, name) in [
@@ -1091,7 +1135,10 @@ mod atlas_tests {
         });
         out.textures_delta.clear();
         assert_eq!(
-            ctx.fonts(|f| f.font_image_resolution())[0],
+            ctx.fonts(|f| {
+                let [width, _] = f.font_image_resolution();
+                width
+            }),
             super::ATLAS_SIDE
         );
         assert_eq!(ctx.input(|i| i.max_texture_side), super::ATLAS_SIDE);

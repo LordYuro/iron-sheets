@@ -157,7 +157,6 @@ document-features 0.2.12  MIT  [9676f9a8b6]
 downcast-rs 1.2.1  MIT  [2b8224e60a]
 dpi 0.1.2  Apache-2.0 AND MIT  [92a74693f0, 10a23e8db0]
 dunce 1.0.5  MIT-0  [std:MIT-0]
-duplicate 2.0.1  MIT  [02f3485ab1]
 ecolor 0.38.0  MIT  [std:MIT]
 ecow 0.2.6  MIT  [218fc8c155]
 ed25519 3.0.0  MIT  [6fb77a7b4f]
@@ -166,7 +165,6 @@ eframe 0.38.0  MIT  [std:MIT]
 egui 0.38.0  MIT  [std:MIT]
 egui-wgpu 0.38.0  MIT  [std:MIT]
 egui-winit 0.38.0  MIT  [std:MIT]
-egui_dock 0.23.0  MIT  [3d5c57ca5b]
 egui_glow 0.38.0  MIT  [std:MIT]
 egui_system_font_provider 0.38.0  MIT  [std:MIT]
 either 1.19.0  MIT  [3a86cfdfa5]
@@ -469,7 +467,6 @@ presser 0.3.1  MIT  [0dce8bdb8d]
 proc-macro-crate 3.5.0  MIT  [ce3a260309]
 proc-macro-hack 0.5.20+deprecated  MIT  [594599b254]
 proc-macro2 1.0.107  MIT  [ce3a260309]
-proc-macro2-diagnostics 0.10.1  MIT  [f651fe74d7]
 profiling 1.0.18  MIT  [std:MIT]
 psm 0.1.32  MIT  [484cc3dce0]
 pxfm 0.1.30  BSD-3-Clause  [acaffd515b]
@@ -5327,34 +5324,6 @@ have been licensed under extremely permissive terms.
 
 This license requires no notice in binary distributions.
 
-=== [02f3485ab1] used by: duplicate 2.0.1
-
-Copyright (c) 2022 Emad Jacob Maroun
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
 === [6fb77a7b4f] used by: ed25519 3.0.0, signature 3.0.0
 
 Copyright (c) 2018-2026 RustCrypto Developers
@@ -5413,30 +5382,6 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-=== [3d5c57ca5b] used by: egui_dock 0.23.0
-
-MIT License
-
-Copyright (c) 2022 Adam Gąsior
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 === [3a86cfdfa5] used by: either 1.19.0, itertools 0.15.0, petgraph 0.8.3
 
@@ -9981,28 +9926,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-=== [f651fe74d7] used by: proc-macro2-diagnostics 0.10.1
-
-The MIT License (MIT)
-Copyright (c) 2016-2020 Sergio Benitez
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 === [484cc3dce0] used by: psm 0.1.32
 

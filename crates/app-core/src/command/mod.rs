@@ -4,6 +4,7 @@ use crate::editor::selection::Selections;
 use crate::editor::transaction::{Edit, Origin, Transaction};
 use crate::i18n::{fill, tr};
 use crate::keys::{Key, Mods, Shortcut};
+use crate::layout::{Area, DockOp, Side};
 use crate::palette_model::PaletteMode;
 use crate::platform::{Platform, Waker};
 use crate::state::{AppState, CoreMut, RemovedRoot, SidebarView};
@@ -116,6 +117,7 @@ pub enum Command {
     RetryOpen(usize),
     CloseOtherTabs(usize),
     CloseTabsToRight(usize),
+    CloseTabs(Vec<u64>),
     CloseAllTabs,
     ActivateTab(usize),
     NextTab,
@@ -259,6 +261,7 @@ pub enum Command {
     OpenSettings,
     #[cfg(feature = "graph")]
     OpenGraph,
+    Dock(DockOp),
     #[cfg(feature = "typst")]
     ExcalidrawToMath,
     PromptSubmit(PromptAction, String),
@@ -297,9 +300,10 @@ impl CommandInfo {
 
 const SIDEBAR: &str = crate::tr_noop!("Sidebar");
 const EDITOR_MODE: &str = crate::tr_noop!("Editor mode");
+const PANES: &str = crate::tr_noop!("Panes");
 const THEME: &str = crate::tr_noop!("Dark mode");
 const ZOOM: &str = crate::tr_noop!("Zoom");
-pub const MENU_GROUPS: &[&str] = &[SIDEBAR, EDITOR_MODE, THEME, ZOOM];
+pub const MENU_GROUPS: &[&str] = &[SIDEBAR, PANES, EDITOR_MODE, THEME, ZOOM];
 
 const fn sc(m: Mods, k: Key) -> Option<Shortcut> {
     Some(Shortcut::new(m, k))
@@ -944,6 +948,118 @@ static COMMANDS: &[CommandInfo] = &[
         |_| Some(Command::SetSidebarView(SidebarView::History))
     )
     .in_group(SIDEBAR),
+    cmd!(
+        "pane.split_right",
+        crate::tr_noop!("Split right"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Right)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_down",
+        crate::tr_noop!("Split down"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Bottom)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_left",
+        crate::tr_noop!("Split left"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Left)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_up",
+        crate::tr_noop!("Split up"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Top)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.next",
+        crate::tr_noop!("Focus next pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::FocusStep { forward: true }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.previous",
+        crate::tr_noop!("Focus previous pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::FocusStep { forward: false }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.move_next",
+        crate::tr_noop!("Move tab to next pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::MoveStep { forward: true }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.move_previous",
+        crate::tr_noop!("Move tab to previous pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::MoveStep { forward: false }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_main",
+        crate::tr_noop!("Move tab to the main area"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Main)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_left",
+        crate::tr_noop!("Move tab to the sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Left)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_right",
+        crate::tr_noop!("Move tab to the right sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Right)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_window",
+        crate::tr_noop!("Move tab to new window"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::NewWindow))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.toggle_right",
+        crate::tr_noop!("Toggle right sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::ToggleRight))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.reset",
+        crate::tr_noop!("Reset pane layout"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Reset))
+    )
+    .in_group(PANES),
     #[cfg(feature = "graph")]
     cmd!(
         "view.graph",
@@ -1442,6 +1558,7 @@ fn execute_inner(
         | Command::Export
         | Command::CopyAsFile(_)
         | Command::RegexHelp
+        | Command::Dock(_)
         | Command::SaveAsDialog { .. }) => Some(c),
         #[cfg(feature = "collab")]
         c @ Command::Collab(_) => Some(c),
@@ -1521,7 +1638,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             new_tab,
         } => {
             let new_tab = new_tab != state.config.links_new_tab;
-            open_link(state, &note, heading.as_deref(), from, new_tab)
+            open_link(state, &note, heading.as_deref(), from, new_tab);
         }
         #[cfg(feature = "pdf-view")]
         OpenPdf {
@@ -1607,6 +1724,10 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         }
         CloseOtherTabs(keep) => close_tabs(state, |j| j != keep),
         CloseTabsToRight(i) => close_tabs(state, |j| j > i),
+        CloseTabs(ids) => {
+            let order: Vec<u64> = state.tabs.tabs.iter().map(|t| t.id).collect();
+            close_tabs(state, |j| ids.contains(&order[j]));
+        }
         CloseAllTabs => close_tabs(state, |_| true),
         CloseTabByPath { path, discard } => tabs::close_by_path(state, &path, discard),
         ActivateTab(i) => tabs::activate(state, i),
