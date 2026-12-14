@@ -7,6 +7,9 @@ pub const MAX_WASM: u64 = 8 << 20;
 pub const MANIFEST: &str = "plugin.toml";
 pub const MANIFEST_SECTION: &str = "iron-sheets.manifest";
 
+pub const MAX_DOMAINS: usize = 32;
+pub const MAX_TICK_HZ: u32 = 60;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Manifest {
     pub id: String,
@@ -24,18 +27,38 @@ pub struct Manifest {
     pub commands: Vec<PluginCommand>,
     #[serde(default)]
     pub panes: Vec<PluginCommand>,
+    #[serde(default)]
+    pub themes: Vec<PluginAsset>,
+    #[serde(default)]
+    pub fonts: Vec<PluginAsset>,
+    #[serde(default)]
+    pub textures: Vec<PluginAsset>,
+    #[serde(default)]
+    pub views: Vec<PluginView>,
+    #[serde(default)]
+    pub toolbar: Vec<PluginToolbarItem>,
+    #[serde(default)]
+    pub context_menu: Vec<PluginContextItem>,
     #[serde(skip)]
     pub dir: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Permissions {
     #[serde(default)]
     pub read: bool,
     #[serde(default)]
     pub write: bool,
     #[serde(default)]
+    pub visual: bool,
+    #[serde(default)]
+    pub theme: bool,
+    #[serde(default)]
+    pub input: bool,
+    #[serde(default)]
     pub network: bool,
+    #[serde(default)]
+    pub network_domains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -51,6 +74,20 @@ pub struct Events {
     #[serde(default)]
     pub panel: bool,
     #[serde(default)]
+    pub startup: bool,
+    #[serde(default)]
+    pub tick_hz: Option<u32>,
+    #[serde(default)]
+    pub input: bool,
+    #[serde(default)]
+    pub tab_switch: bool,
+    #[serde(default)]
+    pub theme_changed: bool,
+    #[serde(default)]
+    pub viewport: bool,
+    #[serde(default)]
+    pub context_menu: bool,
+    #[serde(default)]
     pub doc_changed_ms: Option<u64>,
 }
 
@@ -60,6 +97,44 @@ pub const MIN_DOC_CHANGED_MS: u64 = 50;
 pub struct PluginCommand {
     pub id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PluginAsset {
+    pub id: String,
+    pub file: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PluginView {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PluginToolbarItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    pub cmd: String,
+    #[serde(default)]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PluginContextItem {
+    pub id: String,
+    pub title: String,
+    pub cmd: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub when_selection: bool,
 }
 
 fn default_wasm() -> String {
@@ -83,8 +158,91 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+pub fn valid_rel_asset_path(rel: &str) -> bool {
+    if rel.is_empty()
+        || rel.contains('\0')
+        || rel.contains(':')
+        || rel.starts_with('/')
+        || rel.starts_with('\\')
+    {
+        return false;
+    }
+    let p = Path::new(rel);
+    let mut has_normal = false;
+    for c in p.components() {
+        match c {
+            Component::Normal(s) => {
+                let s = s.to_string_lossy();
+                if s.trim_end_matches([' ', '.']).is_empty() || s.contains(['\\', '/']) {
+                    return false;
+                }
+                has_normal = true;
+            }
+            _ => return false,
+        }
+    }
+    has_normal
+}
+
+pub fn valid_domain_pattern(pat: &str) -> bool {
+    if pat.is_empty() || pat.len() > 253 || pat.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    if pat.contains("://") || pat.contains('/') || pat.contains(':') || pat.contains('@') {
+        return false;
+    }
+    let host = pat.strip_prefix("*.").unwrap_or(pat);
+    if pat.starts_with("*.") && !host.contains('.') {
+        return false;
+    }
+    if host.starts_with('.') || host.ends_with('.') || host.contains("..") || host.contains('*') {
+        return false;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
+pub fn host_matches_domain(host: &str, pattern: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    if let Some(base) = pattern.strip_prefix("*.") {
+        let host_l = host.to_ascii_lowercase();
+        let base_l = base.to_ascii_lowercase();
+        host_l.len() > base_l.len()
+            && host_l.ends_with(&base_l)
+            && host_l.as_bytes()[host_l.len() - base_l.len() - 1] == b'.'
+    } else {
+        host.eq_ignore_ascii_case(pattern)
+    }
+}
+
+fn check_ids<'a>(what: &str, ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen: Vec<&'a str> = Vec::new();
+    for (i, id) in ids.enumerate() {
+        if !valid_id(id) {
+            return Err(format!(
+                "{what} id \"{id}\" must be 1-40 characters a-z, 0-9 or -"
+            ));
+        }
+        if seen.contains(&id) {
+            return Err(format!(
+                "{what} id \"{id}\" is listed twice (entry {})",
+                i + 1
+            ));
+        }
+        seen.push(id);
+    }
+    Ok(())
+}
+
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let m: Manifest =
+    let mut m: Manifest =
         toml::from_str(text).map_err(|e| format!("{MANIFEST}: {}", e.message()))?;
     if !valid_id(&m.id) {
         return Err(format!(
@@ -98,26 +256,41 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
             m.api
         ));
     }
-    if m.permissions.network {
-        return Err("network access is not supported".to_string());
+    if m.permissions.network && m.permissions.network_domains.is_empty() {
+        return Err("network permission requires at least one entry in network_domains".to_string());
     }
-    for (what, list) in [("command", &m.commands), ("pane", &m.panes)] {
-        if let Some(c) = list.iter().find(|c| !valid_id(&c.id)) {
-            return Err(format!(
-                "{what} id \"{}\" must be 1-40 characters a-z, 0-9 or -",
-                c.id
-            ));
+    if m.permissions.network_domains.len() > MAX_DOMAINS {
+        return Err(format!("network_domains exceeds limit of {MAX_DOMAINS}"));
+    }
+    for d in &mut m.permissions.network_domains {
+        *d = d.trim().to_ascii_lowercase();
+        if !valid_domain_pattern(d) {
+            return Err(format!("invalid network domain pattern \"{d}\""));
         }
-        if let Some((i, c)) = list
-            .iter()
-            .enumerate()
-            .find(|(i, c)| list[..*i].iter().any(|d| d.id == c.id))
-        {
-            return Err(format!(
-                "{what} id \"{}\" is listed twice (entry {})",
-                c.id,
-                i + 1
-            ));
+    }
+    if m.events.tick_hz.is_some_and(|hz| hz == 0 || hz > MAX_TICK_HZ) {
+        return Err(format!("tick_hz must be between 1 and {MAX_TICK_HZ}"));
+    }
+    check_ids("command", m.commands.iter().map(|c| c.id.as_str()))?;
+    check_ids("pane", m.panes.iter().map(|c| c.id.as_str()))?;
+    check_ids("view", m.views.iter().map(|v| v.id.as_str()))?;
+    check_ids("theme", m.themes.iter().map(|a| a.id.as_str()))?;
+    check_ids("font", m.fonts.iter().map(|a| a.id.as_str()))?;
+    check_ids("texture", m.textures.iter().map(|a| a.id.as_str()))?;
+    check_ids("toolbar", m.toolbar.iter().map(|t| t.id.as_str()))?;
+    check_ids("context_menu", m.context_menu.iter().map(|c| c.id.as_str()))?;
+    for (what, assets) in [
+        ("theme", &m.themes),
+        ("font", &m.fonts),
+        ("texture", &m.textures),
+    ] {
+        for a in assets {
+            if !valid_rel_asset_path(&a.file) {
+                return Err(format!(
+                    "{what} file \"{}\" must be a relative path inside the plugin folder",
+                    a.file
+                ));
+            }
         }
     }
     if m.events.doc_changed_ms.is_some_and(|ms| ms < MIN_DOC_CHANGED_MS) {
@@ -178,15 +351,16 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("wasm"));
-    let (text, wasm_bytes, mut manifest) = if is_manifest {
+    let (text, wasm_bytes, mut manifest, asset_src) = if is_manifest {
         let text = read_manifest(src).map_err(|e| format!("{MANIFEST}: {e}"))?;
         let manifest = parse_manifest(&text)?;
         let src_dir = src
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         let wasm_bytes = read_wasm(&src_dir.join(&manifest.wasm), &manifest.wasm)?;
-        (text, wasm_bytes, manifest)
+        (text, wasm_bytes, manifest, Some(src_dir))
     } else if is_wasm {
         let label = src
             .file_name()
@@ -203,7 +377,7 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
             .map_err(|_| format!("{MANIFEST_SECTION} custom section is not valid UTF-8"))?
             .to_string();
         let manifest = parse_manifest(&text)?;
-        (text, wasm_bytes, manifest)
+        (text, wasm_bytes, manifest, None)
     } else {
         return Err(format!("expected {MANIFEST} or a .wasm file"));
     };
@@ -215,6 +389,24 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
     let manifest_dest = dest.join(MANIFEST);
     std::fs::write(&manifest_dest, text.as_bytes())
         .map_err(|e| format!("{}: {e}", manifest_dest.display()))?;
+    if let Some(src_dir) = asset_src {
+        for a in manifest
+            .themes
+            .iter()
+            .chain(&manifest.fonts)
+            .chain(&manifest.textures)
+        {
+            let from = src_dir.join(&a.file);
+            if from.is_file() {
+                let to = dest.join(&a.file);
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+            }
+        }
+    }
     manifest.dir = dest;
     Ok(manifest)
 }
@@ -668,5 +860,109 @@ mod tests {
         std::fs::write(&p, &wasm).unwrap();
         let err = install_plugin(&p, &dirs).unwrap_err();
         assert!(err.contains(MANIFEST), "{err}");
+    }
+
+    #[test]
+    fn extended_permissions_events_assets_and_domain_matching() {
+        let full = r#"
+id = "larp"
+name = "Larp"
+version = "0.2.0"
+api = 1
+wasm = "larp.wasm"
+
+[permissions]
+read = true
+visual = true
+theme = true
+input = true
+network = true
+network_domains = ["api.open-meteo.com", "*.github.com"]
+
+[events]
+startup = true
+tick_hz = 60
+input = true
+tab_switch = true
+theme_changed = true
+viewport = true
+context_menu = true
+
+[[themes]]
+id = "rose"
+file = "themes/rose.toml"
+name = "Rosé"
+
+[[fonts]]
+id = "courier"
+file = "fonts/CourierPrime.ttf"
+
+[[textures]]
+id = "noise"
+file = "assets/noise.png"
+
+[[views]]
+id = "galaxy"
+title = "Galaxy View"
+extensions = ["md", "typ"]
+
+[[toolbar]]
+id = "toggle"
+title = "Toggle Larp"
+cmd = "toggle"
+location = "tab_bar"
+
+[[context_menu]]
+id = "ping"
+title = "Ping Selection"
+cmd = "ping"
+target = "editor"
+when_selection = true
+"#;
+        let m = parse_manifest(full).unwrap();
+        assert!(m.permissions.visual && m.permissions.theme && m.permissions.input && m.permissions.network);
+        assert_eq!(m.permissions.network_domains, ["api.open-meteo.com", "*.github.com"]);
+        assert!(m.events.startup && m.events.input && m.events.tab_switch && m.events.theme_changed);
+        assert_eq!(m.events.tick_hz, Some(60));
+        assert_eq!(m.themes[0].file, "themes/rose.toml");
+        assert_eq!(m.fonts[0].id, "courier");
+        assert_eq!(m.textures[0].id, "noise");
+        assert_eq!(m.views[0].extensions, ["md", "typ"]);
+        assert_eq!(m.toolbar[0].location.as_deref(), Some("tab_bar"));
+        assert!(m.context_menu[0].when_selection);
+
+        assert!(host_matches_domain("api.open-meteo.com", "api.open-meteo.com"));
+        assert!(host_matches_domain("API.OPEN-METEO.COM", "api.open-meteo.com"));
+        assert!(host_matches_domain("api.github.com", "*.github.com"));
+        assert!(!host_matches_domain("github.com", "*.github.com"));
+        assert!(!host_matches_domain("evil-github.com", "*.github.com"));
+
+        for bad in [
+            full.replace("tick_hz = 60", "tick_hz = 0"),
+            full.replace("tick_hz = 60", "tick_hz = 61"),
+            full.replace("themes/rose.toml", "../rose.toml"),
+            full.replace("themes/rose.toml", "/etc/rose.toml"),
+            full.replace("[\"api.open-meteo.com\", \"*.github.com\"]", "[\"https://api.open-meteo.com\"]"),
+            full.replace("[\"api.open-meteo.com\", \"*.github.com\"]", "[\"*.com\"]"),
+        ] {
+            assert!(parse_manifest(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn install_from_toml_copies_declared_assets() {
+        let src = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::at(home.path());
+        std::fs::create_dir_all(src.path().join("themes")).unwrap();
+        std::fs::write(src.path().join("themes/rose.toml"), "name = \"Rosé\"\nbase = \"dark\"\n").unwrap();
+        std::fs::write(src.path().join("plugin.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(
+            src.path().join(MANIFEST),
+            format!("{GOOD}\n[[themes]]\nid = \"rose\"\nfile = \"themes/rose.toml\"\n"),
+        )
+        .unwrap();
+        let m = install_plugin(&src.path().join(MANIFEST), &dirs).unwrap();
+        assert!(m.dir.join("themes/rose.toml").is_file());
     }
 }

@@ -43,7 +43,7 @@ webview = ["dep:serde_json"]
 # Live collaboration on one note: a yrs (Yjs CRDT) mirror of the document (docs/plans/collaboration.md). Off by default.
 collab = ["dep:yrs", "dep:iroh", "dep:tokio", "dep:getrandom", "dep:ring"]
 # Sandboxed WASM plugins from `<config>/plugins` (docs/plans/plugins.md). Off by default.
-plugins = ["dep:wasmi", "dep:serde_json"]
+plugins = ["dep:wasmi", "dep:serde_json", "dep:ureq", "dep:chrono"]
 # Integrated terminal tabs: VT emulation, scrollback and the PTY (ConPTY on Windows) from alacritty_terminal.
 terminal = ["dep:alacritty_terminal", "dep:libc"]
 # Graph view of notes and links (layout in iron-sheets-core, worker and model here).

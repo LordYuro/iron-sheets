@@ -1,6 +1,6 @@
-use super::abi::{Active, MAX_TOAST, Mark};
+use super::abi::{Active, MAX_TOAST, Mark, SettingControl};
 use super::worker::{
-    self, Edits, Grants, Job, Msg, Snapshot, Snapshots, Spawn, cap, granted, runnable,
+    self, AppInfoSnap, Edits, Grants, Job, Msg, Snapshot, Snapshots, Spawn, cap, granted, runnable,
 };
 use crate::command::Command;
 use crate::docs::Doc;
@@ -144,6 +144,7 @@ pub struct PluginInfo {
     pub log: VecDeque<String>,
     pub panel: Option<PanelModel>,
     pub panes: Vec<(String, PanelModel)>,
+    pub settings: Vec<SettingControl>,
 }
 
 impl PluginInfo {
@@ -204,6 +205,8 @@ pub struct PluginHost {
     live: bool,
     pub(super) live_sent: FxHashMap<PathBuf, u64>,
     pub(super) snapshots: Snapshots,
+    dark_mode: bool,
+    last_app_info: Option<AppInfoSnap>,
 }
 
 fn edit_tx(
@@ -440,12 +443,17 @@ impl PluginHost {
         }
     }
 
+    pub fn set_dark_mode(&mut self, dark: bool) {
+        self.dark_mode = dark;
+    }
+
     pub fn retry(&mut self, id: &str) {
         if self.send_counted(Job::Retry(id.to_string())) {
             if let Some(p) = self.info_mut(id) {
                 p.failed = None;
                 p.panel = None;
                 p.panes.clear();
+                p.settings.clear();
             }
             let prefix = format!("{id}/");
             self.panes_asked.retain(|k| !k.starts_with(&prefix));
@@ -463,7 +471,11 @@ impl PluginHost {
         active: Option<Active>,
     ) -> bool {
         let id = format!("{plugin}/{cmd}");
-        self.commands.iter().any(|c| *c.id == id)
+        let allowed = self.commands.iter().any(|c| *c.id == id)
+            || self
+                .info(plugin)
+                .is_some_and(|(p, _)| self.runs(p) && p.settings.iter().any(|s| s.cmd == cmd));
+        allowed
             && self.send_counted(Job::Command {
                 plugin: plugin.to_string(),
                 cmd: cmd.to_string(),
@@ -733,6 +745,7 @@ impl PluginHost {
                     log,
                     panel: None,
                     panes: Vec::new(),
+                    settings: Vec::new(),
                 }
             })
             .collect();
@@ -816,6 +829,11 @@ impl PluginHost {
                     }
                     self.cache.insert(key, decos);
                     self.epoch += 1;
+                }
+            }
+            Msg::Settings { plugin, controls } => {
+                if let Some(p) = self.info_mut(&plugin) {
+                    p.settings = controls;
                 }
             }
             Msg::Invalidate => self.invalidate(),
@@ -1047,9 +1065,22 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
 }
 
 pub fn report<U>(state: &mut AppState<U>) {
+    let dark = state
+        .modules
+        .get::<PluginHost>(PLUGINS)
+        .is_some_and(|h| h.dark_mode);
+    let info = AppInfoSnap {
+        dark,
+        professional: state.config.professional,
+        animations: state.config.animations,
+    };
     let Some(host) = state.modules.get_mut::<PluginHost>(PLUGINS) else {
         return;
     };
+    if host.last_app_info != Some(info) {
+        host.last_app_info = Some(info);
+        host.send(Job::AppInfo(info));
+    }
     host.set_index(&state.indexer.index());
     if host.live {
         let docs = &state.docs;

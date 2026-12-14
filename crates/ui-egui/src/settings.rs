@@ -1834,14 +1834,29 @@ fn plugins_row(
                         });
                         ui.horizontal_wrapped(|ui| {
                             if let Ok(m) = &p.manifest {
-                                let want = m.permissions;
-                                let g = cfg.plugins.get(&id).copied();
+                                let want = &m.permissions;
+                                let g = cfg.plugins.get(&id).cloned();
                                 if plugin_state == PluginState::New {
-                                    let asks = [(want.read, tr("read")), (want.write, tr("write"))]
-                                        .into_iter()
-                                        .filter_map(|(on, s)| on.then_some(s))
-                                        .collect::<Vec<_>>()
-                                        .join(", ");
+                                    let net_label = if want.network {
+                                        let doms = want.network_domains.join(", ");
+                                        Some(fill(tr("network ({domains})"), &[("domains", &doms)]))
+                                    } else {
+                                        None
+                                    };
+                                    let mut asks: Vec<&str> = [
+                                        (want.read, tr("read")),
+                                        (want.write, tr("write")),
+                                        (want.visual, tr("visual")),
+                                        (want.theme, tr("theme")),
+                                        (want.input, tr("input")),
+                                    ]
+                                    .into_iter()
+                                    .filter_map(|(on, s)| on.then_some(s))
+                                    .collect();
+                                    if let Some(ref nl) = net_label {
+                                        asks.push(nl);
+                                    }
+                                    let asks = asks.join(", ");
                                     if !asks.is_empty() {
                                         ui.label(fill(
                                             tr("wants: {permissions}"),
@@ -1853,6 +1868,11 @@ fn plugins_row(
                                             enabled: true,
                                             read: want.read,
                                             write: want.write,
+                                            visual: want.visual,
+                                            theme: want.theme,
+                                            input: want.input,
+                                            network: want.network,
+                                            network_domains: want.network_domains.clone(),
                                         };
                                         cfg.plugins.insert(id.clone(), grant);
                                         changed = true;
@@ -1869,13 +1889,37 @@ fn plugins_row(
                                         changed = true;
                                     }
                                 } else if let Some(g) = g {
-                                    let mut n = g;
+                                    let mut n = g.clone();
                                     ui.checkbox(&mut n.enabled, tr("Enabled"));
                                     if want.read || n.read {
                                         ui.checkbox(&mut n.read, tr("read notes"));
                                     }
                                     if want.write || n.write {
                                         ui.checkbox(&mut n.write, tr("write notes"));
+                                    }
+                                    if want.visual || n.visual {
+                                        ui.checkbox(&mut n.visual, tr("visual effects"));
+                                    }
+                                    if want.theme || n.theme {
+                                        ui.checkbox(&mut n.theme, tr("theme overrides"));
+                                    }
+                                    if want.input || n.input {
+                                        ui.checkbox(&mut n.input, tr("input & tick events"));
+                                    }
+                                    if want.network || n.network {
+                                        let doms = want.network_domains.join(", ");
+                                        let label = fill(
+                                            tr("network ({domains})"),
+                                            &[("domains", &doms)],
+                                        );
+                                        ui.checkbox(&mut n.network, label);
+                                        if n.network && n.network_domains != want.network_domains {
+                                            for d in &want.network_domains {
+                                                if !n.network_domains.contains(d) {
+                                                    n.network_domains.push(d.clone());
+                                                }
+                                            }
+                                        }
                                     }
                                     if n != g {
                                         cfg.plugins.insert(id.clone(), n);
@@ -1890,6 +1934,9 @@ fn plugins_row(
                                 commands.push(crate::command::Command::OpenExternal(p.dir.clone()));
                             }
                         });
+                        if !p.settings.is_empty() {
+                            plugin_settings_ui(ui, &id, &p.settings, commands);
+                        }
                         for line in &p.log {
                             ui.label(RichText::new(line).small().monospace().weak());
                         }
@@ -1964,6 +2011,136 @@ fn plugins_row(
     });
     ui.ctx().data_mut(|d| d.insert_temp(install_id, install));
     changed
+}
+
+#[cfg(feature = "plugins")]
+fn plugin_settings_ui(
+    ui: &mut egui::Ui,
+    plugin_id: &str,
+    controls: &[iron_sheets_app_core::plugins::SettingControl],
+    commands: &mut Vec<crate::command::Command>,
+) {
+    use iron_sheets_app_core::plugins::SettingKind;
+    let send = |commands: &mut Vec<crate::command::Command>, cmd: &str, arg: String| {
+        commands.push(crate::command::Command::Plugin {
+            id: format!("{plugin_id}/{cmd}").into(),
+            arg,
+        });
+    };
+    egui::CollapsingHeader::new(tr("Plugin settings"))
+        .id_salt(("plugin_settings", plugin_id))
+        .default_open(true)
+        .show(ui, |ui| {
+            let mut last_group: Option<&str> = None;
+            for (idx, c) in controls.iter().enumerate() {
+                if !c.group.is_empty() && last_group != Some(c.group.as_str()) {
+                    if last_group.is_some() {
+                        ui.add_space(4.0);
+                    }
+                    ui.strong(&c.group);
+                    last_group = Some(c.group.as_str());
+                }
+                ui.horizontal(|ui| {
+                    let lbl = ui.label(&c.label);
+                    if let Some(desc) = &c.description {
+                        lbl.on_hover_text(desc);
+                    }
+                    match &c.kind {
+                        SettingKind::Toggle { checked } => {
+                            let mut val = *checked;
+                            if ui.checkbox(&mut val, "").changed() {
+                                send(commands, &c.cmd, val.to_string());
+                            }
+                        }
+                        SettingKind::Slider {
+                            value,
+                            min,
+                            max,
+                            step,
+                            suffix,
+                        } => {
+                            let mut val = value.clamp(*min, *max);
+                            let mut sl = egui::Slider::new(&mut val, *min..=*max);
+                            if let Some(st) = step {
+                                sl = sl.step_by(f64::from(*st));
+                            }
+                            if let Some(suf) = suffix {
+                                sl = sl.suffix(suf);
+                            }
+                            if ui.add(sl).changed() {
+                                send(commands, &c.cmd, format!("{val}"));
+                            }
+                        }
+                        SettingKind::Select { value, options } => {
+                            egui::ComboBox::from_id_salt(("plugin_set_sel", plugin_id, idx))
+                                .selected_text(value)
+                                .show_ui(ui, |ui| {
+                                    for opt in options {
+                                        if ui.selectable_label(opt == value, opt).clicked() {
+                                            send(commands, &c.cmd, opt.clone());
+                                        }
+                                    }
+                                });
+                        }
+                        SettingKind::Text { value, placeholder } => {
+                            let tid = egui::Id::NULL.with(("plugin_set_txt", plugin_id, idx));
+                            let mut buf: String = ui
+                                .data(|d| d.get_temp(tid))
+                                .unwrap_or_else(|| value.clone());
+                            let mut te = egui::TextEdit::singleline(&mut buf).desired_width(160.0);
+                            if let Some(ph) = placeholder {
+                                te = te.hint_text(ph);
+                            }
+                            let resp = ui.add(te);
+                            if resp.lost_focus()
+                                && (buf != *value
+                                    || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            {
+                                send(commands, &c.cmd, buf.clone());
+                            }
+                            if resp.has_focus() {
+                                ui.data_mut(|d| d.insert_temp(tid, buf));
+                            } else {
+                                ui.data_mut(|d| d.insert_temp(tid, value.clone()));
+                            }
+                        }
+                        SettingKind::Color { value } => {
+                            let mut rgba = iron_sheets_app_core::plugins::abi::color_rgba(value)
+                                .unwrap_or([255, 255, 255, 255]);
+                            let mut col = Color32::from_rgba_unmultiplied(
+                                rgba[0], rgba[1], rgba[2], rgba[3],
+                            );
+                            if egui::color_picker::color_edit_button_srgba(
+                                ui,
+                                &mut col,
+                                egui::color_picker::Alpha::OnlyBlend,
+                            )
+                            .changed()
+                            {
+                                rgba = col.to_srgba_unmultiplied();
+                                let hex = if rgba[3] == 255 {
+                                    format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2])
+                                } else {
+                                    format!(
+                                        "#{:02x}{:02x}{:02x}{:02x}",
+                                        rgba[0], rgba[1], rgba[2], rgba[3]
+                                    )
+                                };
+                                send(commands, &c.cmd, hex);
+                            }
+                        }
+                        SettingKind::Button { text } => {
+                            if ui.button(text).clicked() {
+                                send(commands, &c.cmd, String::new());
+                            }
+                        }
+                        SettingKind::Label { text } => {
+                            ui.weak(text);
+                        }
+                    }
+                });
+            }
+        });
 }
 
 const COL_CMD: f32 = 220.0;

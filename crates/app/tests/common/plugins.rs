@@ -40,6 +40,7 @@ pub fn grant(config: &mut AppConfig, id: &str, read: bool, write: bool) {
             enabled: true,
             read,
             write,
+            ..PluginGrant::default()
         },
     );
 }
