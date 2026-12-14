@@ -581,6 +581,11 @@ mod running {
         enabled: true,
         read: false,
         write: false,
+        visual: false,
+        theme: false,
+        input: false,
+        network: false,
+        network_domains: Vec::new(),
     };
     const CMD: &str = "[[commands]]\nid = \"go\"\ntitle = \"Go\"\n";
 
@@ -626,7 +631,7 @@ mod running {
         let snapshots = worker::Snapshots::default();
         let sp = Spawn {
             dir: dir.clone(),
-            grants: grants.iter().map(|(k, g)| (k.to_string(), *g)).collect(),
+            grants: grants.iter().map(|(k, g)| (k.to_string(), g.clone())).collect(),
             roots: vec![t.path().join("root")],
             index: None,
             wakes: Arc::new(AtomicUsize::new(0)),
@@ -713,6 +718,11 @@ mod running {
             enabled,
             read,
             write,
+            visual: false,
+            theme: false,
+            input: false,
+            network: false,
+            network_domains: Vec::new(),
         };
         assert!(
             granted(&m, None).is_none() && !runnable(&m, None),
@@ -902,7 +912,7 @@ mod running {
         assert!(!h.running(), "no thread before the folder is known");
         h.configure(
             dir.to_path_buf(),
-            grants.iter().map(|(k, g)| (k.to_string(), *g)).collect(),
+            grants.iter().map(|(k, g)| (k.to_string(), g.clone())).collect(),
         );
         assert!(h.running());
         let t = Instant::now();
@@ -1275,7 +1285,7 @@ mod running {
                 ("none", CMD, on_command(ACTS)),
                 ("evil", &rw, on_command(EVIL)),
             ],
-            &[("rw", both), ("none", ON), ("evil", both)],
+            &[("rw", both.clone()), ("none", ON), ("evil", both)],
         );
         let root = w.dir.parent().unwrap().join("root");
         std::fs::create_dir_all(&root).unwrap();
@@ -1987,7 +1997,7 @@ mod running {
                 ("stale", &rw, host_then_reply(live, &edit(6))),
                 ("saved", &rw, host_then_reply(saved, &edit(7))),
             ],
-            &[("live", grant), ("stale", grant), ("saved", grant)],
+            &[("live", grant.clone()), ("stale", grant.clone()), ("saved", grant)],
         );
         let root = w.dir.parent().unwrap().join("root");
         std::fs::create_dir_all(&root).unwrap();
@@ -2289,5 +2299,121 @@ mod running {
             matches!(host(s).pane("g", "board"), PaneState::Ready(m) if m.seq > seq)
         });
         assert!(!state.status.msgs.iter().any(|m| m.error), "{:?}", state.status.msgs.iter().map(|m| &m.text).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn state_kv_assets_clock_and_app_info_requests_work() {
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("assets/hello.txt"), "hello world").unwrap();
+        std::fs::write(dir.path().join("assets/bin.dat"), [0xff_u8, 0x00, 0x7f]).unwrap();
+
+        let (tx, _rx) = unbounded();
+        let env = Arc::new(Mutex::new(Env {
+            app_info: AppInfoSnap {
+                dark: true,
+                professional: false,
+                animations: true,
+            },
+            ..Env::default()
+        }));
+        let mut b = Bridge {
+            id: "p".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: iron_sheets_core::plugins::Permissions::default(),
+            tx,
+            env,
+            started_at: Instant::now(),
+        };
+        assert_eq!(b.request(HostReq::LoadState), Ok(Answer::Text(String::new())));
+        assert_eq!(
+            b.request(HostReq::SaveState {
+                data: "{\"ok\":1}".into()
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::LoadState),
+            Ok(Answer::Text("{\"ok\":1}".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::KvSet {
+                key: "count".into(),
+                value: serde_json::json!(42)
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::KvGet {
+                key: "count".into()
+            }),
+            Ok(Answer::Json(serde_json::json!(42)))
+        );
+        assert_eq!(
+            b.request(HostReq::KvList),
+            Ok(Answer::Json(serde_json::json!(["count"])))
+        );
+        assert_eq!(
+            b.request(HostReq::KvSet {
+                key: "count".into(),
+                value: serde_json::Value::Null
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::KvGet {
+                key: "count".into()
+            }),
+            Ok(Answer::Json(serde_json::Value::Null))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAsset {
+                path: "assets/hello.txt".into()
+            }),
+            Ok(Answer::Text("hello world".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAssetBase64 {
+                path: "assets/bin.dat".into()
+            }),
+            Ok(Answer::Text("/wB/".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAsset {
+                path: "../secret.txt".into()
+            }),
+            Err(HostError::Denied)
+        );
+        assert!(matches!(
+            b.request(HostReq::Clock),
+            Ok(Answer::Clock { local_hour, .. }) if local_hour < 24
+        ));
+        assert_eq!(
+            b.request(HostReq::AppInfo),
+            Ok(Answer::AppInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                api: iron_sheets_core::plugins::API,
+                dark: true,
+                professional: false,
+                animations: true,
+                os: std::env::consts::OS.to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn startup_plugins_start_automatically_and_settings_commands_run() {
+        let reply = r#"{"toast":"started","settings":[{"group":"FX","label":"Glow","cmd":"toggle-glow","kind":"toggle","checked":true},{"group":"FX","label":"Gain","cmd":"set-gain","kind":"slider","value":0.5,"min":0.0,"max":1.0}]}"#;
+        let startup_toml = "[events]\nstartup = true\n";
+        let wasm = module("", &[(0, reply)], &reply_const(0, reply));
+        let w = worker(&[("boot", startup_toml, wasm)], &[("boot", ON)]);
+        let msgs = collect(&w);
+        assert!(
+            toasts(&msgs).iter().any(|(p, t)| p == "boot" && t == "started"),
+            "{msgs:?}"
+        );
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Settings { plugin, controls } if plugin == "boot" && controls.len() == 2)));
     }
 }

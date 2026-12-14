@@ -5,6 +5,7 @@ mod module;
 mod tests;
 mod worker;
 
+pub use abi::{SettingControl, SettingKind};
 pub use host::{Failure, Host, NoHost, Plugin};
 pub(crate) use module::run;
 pub use module::{

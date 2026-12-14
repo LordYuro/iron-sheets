@@ -12,6 +12,11 @@ pub const MAX_EDITS: usize = 1_000;
 pub const MAX_CELLS: usize = 4_096;
 pub const MAX_COLS: usize = 64;
 pub const MAX_CELL_TEXT: usize = 8;
+pub const MAX_STATE: usize = 256 << 10;
+pub const MAX_KV_KEYS: usize = 256;
+pub const MAX_ASSET: usize = 1 << 20;
+pub const MAX_SETTINGS: usize = 128;
+pub const MAX_SELECT_OPTIONS: usize = 64;
 
 pub type Span = [usize; 2];
 
@@ -81,12 +86,22 @@ pub enum HostReq {
     Links { path: String },
     Backlinks { path: String },
     Log { text: String },
+    LoadState,
+    SaveState { data: String },
+    KvGet { key: String },
+    KvSet { key: String, value: serde_json::Value },
+    KvList,
+    ReadAsset { path: String },
+    ReadAssetBase64 { path: String },
+    Clock,
+    AppInfo,
 }
 
 impl HostReq {
     pub fn answer_cap(&self) -> usize {
         match self {
             Self::ReadNote { .. } => MAX_NOTE,
+            Self::ReadAssetBase64 { .. } => (MAX_ASSET * 4 / 3) + 64,
             _ => MAX_MSG,
         }
     }
@@ -99,6 +114,23 @@ pub enum Answer {
     Notes(Vec<NoteEntry>),
     Paths(Vec<PathBuf>),
     Live { text: String, version: Option<u64> },
+    Json(serde_json::Value),
+    Clock {
+        unix_ms: i64,
+        local_hour: u8,
+        local_minute: u8,
+        local_second: u8,
+        utc_offset_s: i32,
+        uptime_ms: u64,
+    },
+    AppInfo {
+        version: String,
+        api: u32,
+        dark: bool,
+        professional: bool,
+        animations: bool,
+        os: String,
+    },
     Done,
 }
 
@@ -123,7 +155,7 @@ impl HostError {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Reply {
     pub decorations: Vec<Decorations>,
@@ -134,7 +166,54 @@ pub struct Reply {
     pub toast: Option<String>,
     pub panel: Option<Panel>,
     pub pane: Option<PaneReply>,
+    pub settings: Option<Vec<SettingControl>>,
     pub invalidate_decorations: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SettingControl {
+    pub group: String,
+    pub label: String,
+    pub cmd: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SettingKind {
+    Toggle {
+        checked: bool,
+    },
+    Slider {
+        value: f32,
+        min: f32,
+        max: f32,
+        #[serde(default)]
+        step: Option<f32>,
+        #[serde(default)]
+        suffix: Option<String>,
+    },
+    Select {
+        value: String,
+        options: Vec<String>,
+    },
+    Text {
+        value: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+    },
+    Color {
+        value: String,
+    },
+    Button {
+        text: String,
+    },
+    Label {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -218,6 +297,89 @@ pub fn color(s: &str) -> Option<[u8; 3]> {
     let hex = s.strip_prefix('#').filter(|h| h.len() == 6)?;
     let at = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
     Some([at(0)?, at(2)?, at(4)?])
+}
+
+pub fn color_rgba(s: &str) -> Option<[u8; 4]> {
+    let hex = s.strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) {
+        return None;
+    }
+    let at = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    let a = if hex.len() == 8 { at(6)? } else { 255 };
+    Some([at(0)?, at(2)?, at(4)?, a])
+}
+
+pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let bytes: Vec<u8> = s
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if bytes.len() % 4 != 0 {
+        return Err("base64 length must be a multiple of 4".to_string());
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    for (ci, chunk) in bytes.chunks_exact(4).enumerate() {
+        let last = ci + 1 == bytes.len() / 4;
+        let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return Err("invalid base64 padding".to_string());
+        }
+        let a = val(chunk[0]).ok_or_else(|| "invalid base64 character".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "invalid base64 character".to_string())?;
+        let c = if pad >= 2 {
+            0
+        } else {
+            val(chunk[2]).ok_or_else(|| "invalid base64 character".to_string())?
+        };
+        let d = if pad >= 1 {
+            0
+        } else {
+            val(chunk[3]).ok_or_else(|| "invalid base64 character".to_string())?
+        };
+        let n = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn b64_encode(bytes: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TBL[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TBL[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TBL[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TBL[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 impl Panel {
@@ -315,6 +477,51 @@ impl Reply {
                 "edit range {}..{} is reversed",
                 e.range[0], e.range[1]
             ));
+        }
+        if let Some(settings) = &self.settings {
+            if settings.len() > MAX_SETTINGS {
+                return Err(format!(
+                    "{} settings controls, the limit is {MAX_SETTINGS}",
+                    settings.len()
+                ));
+            }
+            for s in settings {
+                match &s.kind {
+                    SettingKind::Slider {
+                        value,
+                        min,
+                        max,
+                        step,
+                        ..
+                    } => {
+                        if !value.is_finite()
+                            || !min.is_finite()
+                            || !max.is_finite()
+                            || *min >= *max
+                            || step.is_some_and(|st| !st.is_finite() || st <= 0.0)
+                        {
+                            return Err(format!("invalid slider bounds in setting {:?}", s.label));
+                        }
+                    }
+                    SettingKind::Select { options, .. } => {
+                        if options.len() > MAX_SELECT_OPTIONS {
+                            return Err(format!(
+                                "setting {:?} has more than {MAX_SELECT_OPTIONS} options",
+                                s.label
+                            ));
+                        }
+                    }
+                    SettingKind::Color { value } => {
+                        if color_rgba(value).is_none() {
+                            return Err(format!(
+                                "setting {:?} color {value:?} is not #rrggbb or #rrggbbaa",
+                                s.label
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         let items: &[DecoItem] = match event {
             Event::Decorate { items } => items,

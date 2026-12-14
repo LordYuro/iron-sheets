@@ -1,20 +1,22 @@
 use super::abi::{
-    self, Active, Answer, Create, DecoItem, Decorations, Event, HostError, HostReq, MAX_NOTE,
-    NoteEntry, Reply, Span, Style,
+    self, Active, Answer, Create, DecoItem, Decorations, Event, HostError, HostReq, MAX_ASSET,
+    MAX_KV_KEYS, MAX_NOTE, MAX_STATE, NoteEntry, Reply, SettingControl, Span, Style,
 };
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
 use crate::modules::{Deco, DecoStyle};
 use crate::platform::Waker;
+use chrono::Timelike;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use iron_sheets_core::config::PluginGrant;
 use iron_sheets_core::index::Index;
-use iron_sheets_core::plugins::{API, Manifest, Permissions, discover};
+use iron_sheets_core::plugins::{API, Manifest, Permissions, discover, valid_rel_asset_path};
 use iron_sheets_core::textio::{BoundedLoadError, load_text_bounded};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
@@ -33,8 +35,19 @@ pub type Listing = Vec<Result<Manifest, (PathBuf, String)>>;
 
 pub fn granted(m: &Manifest, g: Option<&PluginGrant>) -> Option<Permissions> {
     let g = g?;
-    let p = m.permissions;
-    (g.read >= p.read && g.write >= p.write).then_some(p)
+    let p = &m.permissions;
+    let domains_ok = !p.network
+        || p.network_domains
+            .iter()
+            .all(|d| g.network_domains.iter().any(|gd| gd.eq_ignore_ascii_case(d)));
+    (g.read >= p.read
+        && g.write >= p.write
+        && g.visual >= p.visual
+        && g.theme >= p.theme
+        && g.input >= p.input
+        && g.network >= p.network
+        && domains_ok)
+        .then(|| p.clone())
 }
 
 pub fn runnable(m: &Manifest, g: Option<&PluginGrant>) -> bool {
@@ -77,6 +90,7 @@ pub enum Job {
     DocChanged(PathBuf, u64),
     FsChanged,
     Index(Arc<RwLock<Index>>),
+    AppInfo(AppInfoSnap),
     Decorate {
         generation: u64,
         key: u64,
@@ -85,11 +99,18 @@ pub enum Job {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppInfoSnap {
+    pub dark: bool,
+    pub professional: bool,
+    pub animations: bool,
+}
+
 pub type Edits = Vec<(Range<usize>, String)>;
 pub type Snapshot = Option<(u64, Arc<str>, bool)>;
 pub type Snapshots = Arc<Mutex<FxHashMap<PathBuf, Snapshot>>>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Msg {
     Listed(Listing),
     Toast {
@@ -133,6 +154,10 @@ pub enum Msg {
         pane: Option<String>,
         panel: PanelModel,
     },
+    Settings {
+        plugin: String,
+        controls: Vec<SettingControl>,
+    },
     #[cfg(test)]
     Pong,
 }
@@ -161,6 +186,7 @@ pub(super) struct Env {
     pub(super) deny: Option<PathBuf>,
     pub(super) live: FxHashMap<PathBuf, (u64, Arc<str>)>,
     pub(super) reads: Vec<(PathBuf, u64)>,
+    pub(super) app_info: AppInfoSnap,
 }
 
 fn fold(p: &Path, case: fn(&str) -> String) -> PathBuf {
@@ -218,11 +244,13 @@ impl Env {
     }
 }
 
-struct Bridge {
-    id: String,
-    perms: Permissions,
-    tx: Sender<Msg>,
-    env: Arc<Mutex<Env>>,
+pub(super) struct Bridge {
+    pub(super) id: String,
+    pub(super) plugin_dir: PathBuf,
+    pub(super) perms: Permissions,
+    pub(super) tx: Sender<Msg>,
+    pub(super) env: Arc<Mutex<Env>>,
+    pub(super) started_at: Instant,
 }
 
 impl Host for Bridge {
@@ -236,6 +264,32 @@ impl Host for Bridge {
                 });
                 Ok(Answer::Done)
             }
+            HostReq::LoadState => load_state(&self.plugin_dir),
+            HostReq::SaveState { data } => save_state(&self.plugin_dir, &data),
+            HostReq::KvGet { key } => kv_get(&self.plugin_dir, &key),
+            HostReq::KvSet { key, value } => kv_set(&self.plugin_dir, &key, value),
+            HostReq::KvList => kv_list(&self.plugin_dir),
+            HostReq::ReadAsset { path } => read_asset(&self.plugin_dir, &path, false),
+            HostReq::ReadAssetBase64 { path } => read_asset(&self.plugin_dir, &path, true),
+            HostReq::Clock => {
+                let now = chrono::Local::now();
+                Ok(Answer::Clock {
+                    unix_ms: now.timestamp_millis(),
+                    local_hour: now.hour() as u8,
+                    local_minute: now.minute() as u8,
+                    local_second: now.second() as u8,
+                    utc_offset_s: now.offset().local_minus_utc(),
+                    uptime_ms: self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                })
+            }
+            HostReq::AppInfo => Ok(Answer::AppInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                api: API,
+                dark: env.app_info.dark,
+                professional: env.app_info.professional,
+                animations: env.app_info.animations,
+                os: std::env::consts::OS.to_string(),
+            }),
             _ if !self.perms.read => Err(HostError::Denied),
             HostReq::ReadNote { path, live: false } => read_note(&env, &path),
             HostReq::ReadNote { path, live: true } => read_live(&mut env, &path),
@@ -243,6 +297,130 @@ impl Host for Bridge {
             HostReq::Links { path } => links(&env, &path, false),
             HostReq::Backlinks { path } => links(&env, &path, true),
         }
+    }
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| HostError::Unavailable)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|_| HostError::Unavailable)?;
+    std::fs::rename(&tmp, path).map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        HostError::Unavailable
+    })
+}
+
+fn read_bounded(path: &Path, cap: usize) -> Result<Vec<u8>, HostError> {
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(HostError::NotFound),
+        Err(_) => return Err(HostError::Unavailable),
+    };
+    let md = f.metadata().map_err(|_| HostError::Unavailable)?;
+    if !md.is_file() {
+        return Err(HostError::Denied);
+    }
+    if md.len() > cap as u64 {
+        return Err(HostError::TooLarge);
+    }
+    let mut buf = Vec::new();
+    f.take(cap as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| HostError::Unavailable)?;
+    if buf.len() > cap {
+        return Err(HostError::TooLarge);
+    }
+    Ok(buf)
+}
+
+fn load_state(dir: &Path) -> Result<Answer, HostError> {
+    match read_bounded(&dir.join("state.json"), MAX_STATE) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Answer::Text)
+            .map_err(|_| HostError::Unavailable),
+        Err(HostError::NotFound) => Ok(Answer::Text(String::new())),
+        Err(e) => Err(e),
+    }
+}
+
+fn save_state(dir: &Path, data: &str) -> Result<Answer, HostError> {
+    if data.len() > MAX_STATE {
+        return Err(HostError::TooLarge);
+    }
+    atomic_write(&dir.join("state.json"), data.as_bytes())?;
+    Ok(Answer::Done)
+}
+
+fn load_kv_map(dir: &Path) -> Result<BTreeMap<String, serde_json::Value>, HostError> {
+    match read_bounded(&dir.join("kv.json"), MAX_STATE) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|_| HostError::Unavailable)
+        }
+        Err(HostError::NotFound) => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn kv_get(dir: &Path, key: &str) -> Result<Answer, HostError> {
+    if key.is_empty() || key.len() > 128 {
+        return Err(HostError::BadRequest);
+    }
+    let map = load_kv_map(dir)?;
+    Ok(Answer::Json(
+        map.get(key).cloned().unwrap_or(serde_json::Value::Null),
+    ))
+}
+
+fn kv_set(dir: &Path, key: &str, value: serde_json::Value) -> Result<Answer, HostError> {
+    if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) {
+        return Err(HostError::BadRequest);
+    }
+    let mut map = load_kv_map(dir)?;
+    if value.is_null() {
+        map.remove(key);
+    } else {
+        if !map.contains_key(key) && map.len() >= MAX_KV_KEYS {
+            return Err(HostError::TooLarge);
+        }
+        map.insert(key.to_string(), value);
+    }
+    let bytes = serde_json::to_vec(&map).map_err(|_| HostError::BadRequest)?;
+    if bytes.len() > MAX_STATE {
+        return Err(HostError::TooLarge);
+    }
+    atomic_write(&dir.join("kv.json"), &bytes)?;
+    Ok(Answer::Done)
+}
+
+fn kv_list(dir: &Path) -> Result<Answer, HostError> {
+    let map = load_kv_map(dir)?;
+    Ok(Answer::Json(serde_json::Value::Array(
+        map.into_keys().map(serde_json::Value::String).collect(),
+    )))
+}
+
+fn read_asset(dir: &Path, rel: &str, base64: bool) -> Result<Answer, HostError> {
+    if !valid_rel_asset_path(rel) {
+        return Err(HostError::Denied);
+    }
+    let Ok(base) = std::path::absolute(dir) else {
+        return Err(HostError::Unavailable);
+    };
+    let Ok(full) = std::path::absolute(base.join(rel)) else {
+        return Err(HostError::Denied);
+    };
+    if !full.starts_with(&base) {
+        return Err(HostError::Denied);
+    }
+    let bytes = read_bounded(&full, MAX_ASSET)?;
+    if base64 {
+        Ok(Answer::Text(abi::b64_encode(&bytes)))
+    } else {
+        String::from_utf8(bytes)
+            .map(Answer::Text)
+            .map_err(|_| HostError::BadRequest)
     }
 }
 
@@ -405,6 +583,7 @@ struct Worker {
     panel_seq: u64,
     snapshots: Snapshots,
     fired: FxHashMap<PathBuf, u64>,
+    started_at: Instant,
     #[cfg(test)]
     pong: bool,
 }
@@ -432,6 +611,22 @@ impl Worker {
             })
             .collect();
         self.send(Msg::Listed(found));
+        self.start_startup();
+    }
+
+    fn start_startup(&mut self) {
+        let roots = self.roots();
+        let ev = Event::Start { roots, api: API };
+        for i in 0..self.slots.len() {
+            let s = &self.slots[i];
+            if s.m.events.startup
+                && s.plugin.is_none()
+                && !s.failed
+                && runnable(&s.m, self.grants.get(&s.m.id))
+            {
+                self.call(i, &ev);
+            }
+        }
     }
 
     fn set_grants(&mut self, grants: Grants) {
@@ -441,6 +636,7 @@ impl Worker {
                 s.plugin = None;
             }
         }
+        self.start_startup();
     }
 
     fn dispatch(&mut self, ev: &Event, wants: impl Fn(&Manifest) -> bool) {
@@ -472,15 +668,18 @@ impl Worker {
         let shared = self.env.clone();
         shared.lock().reads.clear();
         let reads = || std::mem::take(&mut shared.lock().reads);
+        let started_at = self.started_at;
         let s = &mut self.slots[i];
         let mut replies = Vec::new();
         let result = catch_unwind(AssertUnwindSafe(|| {
             if s.plugin.is_none() {
                 let bridge = Bridge {
                     id: s.m.id.clone(),
-                    perms,
+                    plugin_dir: s.m.dir.clone(),
+                    perms: perms.clone(),
                     tx,
                     env,
+                    started_at,
                 };
                 let mut p = Plugin::load(&s.m, Box::new(bridge))?;
                 let r = p.call(&start);
@@ -512,7 +711,7 @@ impl Worker {
         for (mut r, reads) in replies {
             decos.append(&mut r.decorations);
             r.invalidate_decorations &= !decorating;
-            self.effects(&plugin, perms, r, &reads);
+            self.effects(&plugin, &perms, r, &reads);
         }
         match result {
             Ok(()) => {
@@ -534,7 +733,7 @@ impl Worker {
         });
     }
 
-    fn effects(&mut self, plugin: &str, perms: Permissions, r: Reply, reads: &[(PathBuf, u64)]) {
+    fn effects(&mut self, plugin: &str, perms: &Permissions, r: Reply, reads: &[(PathBuf, u64)]) {
         if let Some(text) = r.toast {
             self.send(Msg::Toast {
                 plugin: plugin.to_string(),
@@ -543,6 +742,12 @@ impl Worker {
         }
         if r.invalidate_decorations {
             self.send(Msg::Invalidate);
+        }
+        if let Some(controls) = r.settings {
+            self.send(Msg::Settings {
+                plugin: plugin.to_string(),
+                controls,
+            });
         }
         let denied =
             |what: &str, perm: &str| format!("{what} denied: the plugin has no {perm} permission");
@@ -604,7 +809,7 @@ impl Worker {
         }
     }
 
-    fn panel(&mut self, plugin: &str, perms: Permissions, panel: abi::Panel, pane: Option<String>) {
+    fn panel(&mut self, plugin: &str, perms: &Permissions, panel: abi::Panel, pane: Option<String>) {
         let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) else {
             return;
         };
@@ -787,6 +992,7 @@ impl Worker {
                         self.call(i, &ev);
                     }
                 }
+                self.start_startup();
             }
             Job::Command {
                 plugin,
@@ -881,6 +1087,7 @@ impl Worker {
                 self.index.get_or_insert(Instant::now() + INDEX_DEBOUNCE);
             }
             Job::Index(ix) => self.env.lock().index = Some(ix),
+            Job::AppInfo(info) => self.env.lock().app_info = info,
             #[cfg(test)]
             Job::Ping => self.pong = true,
             Job::Decorate {
@@ -965,6 +1172,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             deny,
             live: FxHashMap::default(),
             reads: Vec::new(),
+            app_info: AppInfoSnap::default(),
         })),
         slots: Vec::new(),
         tx,
@@ -976,6 +1184,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
         panel_seq: 0,
         snapshots: sp.snapshots,
         fired: FxHashMap::default(),
+        started_at: Instant::now(),
         #[cfg(test)]
         pong: false,
     };

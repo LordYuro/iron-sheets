@@ -552,12 +552,17 @@ pub struct AppConfig {
     pub newtab_image_pick: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginGrant {
     pub enabled: bool,
     pub read: bool,
     pub write: bool,
+    pub visual: bool,
+    pub theme: bool,
+    pub input: bool,
+    pub network: bool,
+    pub network_domains: Vec<String>,
 }
 
 impl AppConfig {
@@ -1221,7 +1226,7 @@ mod tests {
             Some(&PluginGrant {
                 enabled: true,
                 read: true,
-                write: false
+                ..PluginGrant::default()
             })
         );
         assert_eq!(c.plugins.get("b"), Some(&PluginGrant::default()));

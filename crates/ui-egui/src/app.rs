@@ -543,7 +543,17 @@ impl App {
             #[cfg(feature = "git")]
             iron_sheets_app_core::git::report(st);
             #[cfg(feature = "plugins")]
-            iron_sheets_app_core::plugins::report(st);
+            {
+                if let Some(host) = st
+                    .modules
+                    .get_mut::<iron_sheets_app_core::plugins::PluginHost>(
+                        iron_sheets_app_core::modules::PLUGINS,
+                    )
+                {
+                    host.set_dark_mode(st.ui.theme.dark);
+                }
+                iron_sheets_app_core::plugins::report(st);
+            }
         }
     }
 
