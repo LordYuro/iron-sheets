@@ -208,7 +208,10 @@ mod tests {
         let scene = parse_drawing(&out).unwrap().scene;
         assert_eq!(scene.elements.len(), 3);
         let e = &scene.elements[2];
-        assert_eq!((e.kind.as_str(), e.text.as_str()), ("text", "\\frac{a}{b} \"q\""));
+        assert_eq!(
+            (e.kind.as_str(), e.text.as_str()),
+            ("text", "\\frac{a}{b} \"q\"")
+        );
         assert_eq!((e.x, e.y, e.font_size), (10.0, 120.5, 20.0));
         assert!(out.contains("},\n    {\"id\":\"mathAbCd\""));
     }

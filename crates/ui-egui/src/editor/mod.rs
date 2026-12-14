@@ -811,6 +811,10 @@ mod ghost_tests {
         let area = egui::Rangef::new(0.0, 500.0);
         assert_eq!(ghost_x(100.0, 80.0, area), 103.0);
         assert_eq!(ghost_x(480.0, 80.0, area), 397.0);
-        assert_eq!(ghost_x(50.0, 600.0, area), 2.0, "wider than the pane: starts at its left edge");
+        assert_eq!(
+            ghost_x(50.0, 600.0, area),
+            2.0,
+            "wider than the pane: starts at its left edge"
+        );
     }
 }

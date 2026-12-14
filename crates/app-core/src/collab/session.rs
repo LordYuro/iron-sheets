@@ -13,8 +13,8 @@ use yrs::updates::encoder::Encode;
 
 mod talk;
 pub use talk::{
-    ChatMsg, Comment, Draft, MAX_CHAT, MAX_COMMENTS, MAX_PDF_BYTES, MAX_REPLIES,
-    MAX_SESSION_NOTES, PLACE_BUDGET, PdfKey, TALK_PER_SEC, pdf_comments, pdf_key, pdf_key_failed, pdf_session,
+    ChatMsg, Comment, Draft, MAX_CHAT, MAX_COMMENTS, MAX_PDF_BYTES, MAX_REPLIES, MAX_SESSION_NOTES,
+    PLACE_BUDGET, PdfKey, TALK_PER_SEC, pdf_comments, pdf_key, pdf_key_failed, pdf_session,
 };
 
 pub const PRESENCE_EVERY: Duration = Duration::from_millis(50);
@@ -1093,9 +1093,12 @@ fn drop_item(s: &mut Session, docs: &mut DocStore, id: u32) -> Option<Item> {
         d.unshare();
     }
     s.clear_comments(|c| c.item() != Some(id));
-    s.peers.iter_mut().filter(|p| p.item == Some(id)).for_each(|p| {
-        (p.item, p.sel, p.top) = (None, None, None);
-    });
+    s.peers
+        .iter_mut()
+        .filter(|p| p.item == Some(id))
+        .for_each(|p| {
+            (p.item, p.sel, p.top) = (None, None, None);
+        });
     Some(it)
 }
 
@@ -1291,7 +1294,9 @@ fn poll_one(
                     }
                 }
                 Incoming::Presence(q) if s.conn == Conn::Connected => s.take_presence(p, q, me.id),
-                Incoming::Chat(n) if s.conn == Conn::Connected => s.take_talk(p, Frame::Chat(n), me),
+                Incoming::Chat(n) if s.conn == Conn::Connected => {
+                    s.take_talk(p, Frame::Chat(n), me)
+                }
                 Incoming::Comment(op) if s.conn == Conn::Connected => {
                     s.take_talk(p, Frame::Comment(op), me)
                 }
@@ -1536,11 +1541,7 @@ fn map(doc: &crate::docs::Doc, sel: Option<(usize, usize)>, since: u64) -> Optio
 
 type Mine = (u32, Option<(usize, usize)>, Option<u32>);
 
-fn local_sel(
-    tabs: &crate::tabs::Tabs,
-    items: &[Item],
-    docs: &DocStore,
-) -> Option<Mine> {
+fn local_sel(tabs: &crate::tabs::Tabs, items: &[Item], docs: &DocStore) -> Option<Mine> {
     let item = |p: &Path| items.iter().find(|it| it.path == p).map(|it| it.id);
     let active = tabs.active_tab().filter(|t| item(&t.path).is_some());
     let t = active.or_else(|| tabs.tabs.iter().find(|t| item(&t.path).is_some()))?;

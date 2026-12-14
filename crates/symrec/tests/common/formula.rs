@@ -126,7 +126,10 @@ fn atom(cs: &[char], i: &mut usize) -> F {
     let c = cs[*i];
     if c.is_ascii_alphabetic() {
         let st = *i;
-        while cs.get(*i).is_some_and(|c| c.is_ascii_alphabetic() || *c == '.') {
+        while cs
+            .get(*i)
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == '.')
+        {
             *i += 1;
         }
         let name: String = cs[st..*i].iter().collect();
@@ -271,7 +274,9 @@ impl<'a> Pen<'a> {
         let (sw, sh) = ((sb[2] - sb[0]).max(1e-3), (sb[3] - sb[1]).max(1e-3));
         let (tw, th) = (target[2] - target[0], target[3] - target[1]);
         let (kx, ky) = if self.distort {
-            let u = (tw / sw).max(th / sh).min(if tw < 0.15 * th { th / sh } else { f32::MAX });
+            let u = (tw / sw)
+                .max(th / sh)
+                .min(if tw < 0.15 * th { th / sh } else { f32::MAX });
             (u.min(th / sh * 1.3), th / sh)
         } else {
             (tw / sw, th / sh)
@@ -332,9 +337,17 @@ impl<'a> Pen<'a> {
                 let bot = ba[3].max(0.0) + 0.05 * size;
                 let tip = [0.4 * size, bot];
                 let mut sign = vec![[0.0, -0.35 * size], [0.15 * size, -0.42 * size]];
-                sign.extend(line([0.15 * size, -0.42 * size], tip, 6).into_iter().skip(1));
+                sign.extend(
+                    line([0.15 * size, -0.42 * size], tip, 6)
+                        .into_iter()
+                        .skip(1),
+                );
                 sign.extend(line(tip, [0.65 * size, top], 10).into_iter().skip(1));
-                sign.extend(line([0.65 * size, top], [0.85 * size + wa, top], 14).into_iter().skip(1));
+                sign.extend(
+                    line([0.65 * size, top], [0.85 * size + wa, top], 14)
+                        .into_iter()
+                        .skip(1),
+                );
                 let mut out = vec![sign];
                 out.extend(a);
                 out
@@ -397,11 +410,7 @@ pub fn line(a: [f32; 2], b: [f32; 2], n: usize) -> Stroke {
 pub fn symbol_hits(spec: &str, got: &expr::Formula) -> (usize, usize) {
     let mut want = Vec::new();
     chars(&parse(spec), &mut want);
-    let mut have: Vec<char> = got
-        .symbols
-        .iter()
-        .filter_map(|s| s.label())
-        .collect();
+    let mut have: Vec<char> = got.symbols.iter().filter_map(|s| s.label()).collect();
     let n = want.len();
     let mut hit = 0;
     for c in want {
@@ -426,7 +435,12 @@ fn chain(mut rest: Vec<Stroke>) -> Vec<Stroke> {
                 .enumerate()
                 .flat_map(|(k, s)| {
                     let (f, l) = (s[0], s[s.len() - 1]);
-                    [(d(end, f), k, 0), (d(end, l), k, 1), (d(head, l), k, 2), (d(head, f), k, 3)]
+                    [
+                        (d(end, f), k, 0),
+                        (d(end, l), k, 1),
+                        (d(head, l), k, 2),
+                        (d(head, f), k, 3),
+                    ]
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             match best {

@@ -931,7 +931,11 @@ fn item_row(
         }
         resp.clone().on_hover_ui(|ui| {
             ui.label(e.path.display().to_string());
-            if let Some(d) = files.dates.hover(ui.ctx(), &e.path).filter(|d| !d.is_empty()) {
+            if let Some(d) = files
+                .dates
+                .hover(ui.ctx(), &e.path)
+                .filter(|d| !d.is_empty())
+            {
                 ui.label(d);
             }
             if let Some((_, names)) = files
@@ -998,14 +1002,7 @@ fn item_row(
             crate::collab::paint_dots(&ui.painter().with_clip_rect(rect), at, &dots);
         }
     }
-    row_click(
-        ui,
-        o,
-        files,
-        &resp,
-        row,
-        (rect, f.indent),
-    );
+    row_click(ui, o, files, &resp, row, (rect, f.indent));
     f.row_menu(&resp, e, root_idx, o);
 }
 
@@ -1083,7 +1080,10 @@ type DatesMsg = (PathBuf, String);
 struct RowDates {
     cache: std::collections::VecDeque<DatesMsg>,
     hovered: Option<(PathBuf, u64)>,
-    chan: Option<(std::sync::mpsc::Sender<DatesMsg>, std::sync::mpsc::Receiver<DatesMsg>)>,
+    chan: Option<(
+        std::sync::mpsc::Sender<DatesMsg>,
+        std::sync::mpsc::Receiver<DatesMsg>,
+    )>,
 }
 
 impl RowDates {
@@ -1838,7 +1838,11 @@ mod tests {
                 let _ = d.hover(&ctx, &a);
             }
         };
-        assert_eq!(d.hover(&ctx, &a), None, "the path alone until the dates arrive");
+        assert_eq!(
+            d.hover(&ctx, &a),
+            None,
+            "the path alone until the dates arrive"
+        );
         wait(&mut d, &|d| !d.cache.is_empty());
         assert!(d.hover(&ctx, &a).is_some_and(|t| t.contains("Modified: ")));
         for i in 0..DATES_CACHED + 5 {

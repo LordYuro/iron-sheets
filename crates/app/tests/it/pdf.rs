@@ -44,7 +44,10 @@ pub(crate) fn test_pdf_bytes(pages: &[(&str, (f32, f32, f32))], size_pt: [f32; 2
             )
             .as_bytes(),
         );
-        let esc = title.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)");
+        let esc = title
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
         let stream = format!(
             "{r:.2} {g:.2} {b:.2} rg 40 {y_box:.1} {box_w:.1} 96 re f \
              0.15 0.15 0.15 RG 2 w 30 30 {frame_w:.1} {frame_h:.1} re S \
@@ -93,7 +96,9 @@ fn encrypted_test_pdf_bytes() -> Vec<u8> {
     offsets.push(out.len());
     out.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
     offsets.push(out.len());
-    out.extend_from_slice(b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n");
+    out.extend_from_slice(
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n",
+    );
     offsets.push(out.len());
     out.extend_from_slice(
         b"4 0 obj\n<< /Filter /Standard /V 1 /R 2 /O (00000000000000000000000000000000) /U (00000000000000000000000000000000) /P -4 >>\nendobj\n",
@@ -180,10 +185,7 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
         h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
     });
     settle(&mut h);
-    assert_eq!(
-        h.get_by_label("Page number").value().as_deref(),
-        Some("2")
-    );
+    assert_eq!(h.get_by_label("Page number").value().as_deref(), Some("2"));
 
     h.get_by_label("Page number").click();
     h.step();
@@ -195,20 +197,14 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
         h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
     });
     settle(&mut h);
-    assert_eq!(
-        h.get_by_label("Page number").value().as_deref(),
-        Some("4")
-    );
+    assert_eq!(h.get_by_label("Page number").value().as_deref(), Some("4"));
 
     h.get_by_label("Previous page").click();
     wait_until(&mut h, "page 3 rendered", |h| {
         h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
     });
     settle(&mut h);
-    assert_eq!(
-        h.get_by_label("Page number").value().as_deref(),
-        Some("3")
-    );
+    assert_eq!(h.get_by_label("Page number").value().as_deref(), Some("3"));
 
     h.get_by_label("100%").click();
     wait_until(&mut h, "100% zoom rendered", |h| {
@@ -244,10 +240,7 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
         h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
     });
     settle(&mut h);
-    assert_eq!(
-        h.get_by_label("Page number").value().as_deref(),
-        Some("1")
-    );
+    assert_eq!(h.get_by_label("Page number").value().as_deref(), Some("1"));
 
     h.state_mut()
         .app()
@@ -289,7 +282,10 @@ fn pdf_viewer_error_retry_and_encrypted_states() {
     std::fs::write(
         &bad,
         test_pdf_bytes(
-            &[("Recovered Page 1", (0.2, 0.6, 0.4)), ("Recovered Page 2", (0.3, 0.5, 0.8))],
+            &[
+                ("Recovered Page 1", (0.2, 0.6, 0.4)),
+                ("Recovered Page 2", (0.3, 0.5, 0.8)),
+            ],
             [612.0, 792.0],
         ),
     )
@@ -468,11 +464,7 @@ fn pdf_text_selection_and_copy() {
                     "Iron Sheets PDF Viewer - First Page Body",
                     (0.75, 0.85, 0.96),
                 ),
-                (
-                    "Beta Details",
-                    "Second Page Content",
-                    (0.85, 0.92, 0.82),
-                ),
+                ("Beta Details", "Second Page Content", (0.85, 0.92, 0.82)),
             ],
             [612.0, 792.0],
         ),
@@ -501,8 +493,16 @@ fn pdf_text_selection_and_copy() {
 
     let (from, to) = {
         let st = &h.state_mut().app().state;
-        let pt = st.ui.pdf_preview.page_text(&pdf_path, 0).expect("page text");
-        let rect = st.ui.pdf_preview.tab_page_rect(tab_id, 0).expect("page rect");
+        let pt = st
+            .ui
+            .pdf_preview
+            .page_text(&pdf_path, 0)
+            .expect("page text");
+        let rect = st
+            .ui
+            .pdf_preview
+            .tab_page_rect(tab_id, 0)
+            .expect("page rect");
         phrase_screen_span(&pt, rect, "Alpha Overview")
     };
 
@@ -547,8 +547,16 @@ fn pdf_text_selection_and_copy() {
 
     let word_center = {
         let st = &h.state_mut().app().state;
-        let pt = st.ui.pdf_preview.page_text(&pdf_path, 0).expect("page text");
-        let rect = st.ui.pdf_preview.tab_page_rect(tab_id, 0).expect("page rect");
+        let pt = st
+            .ui
+            .pdf_preview
+            .page_text(&pdf_path, 0)
+            .expect("page text");
+        let rect = st
+            .ui
+            .pdf_preview
+            .tab_page_rect(tab_id, 0)
+            .expect("page rect");
         let (a, b) = phrase_screen_span(&pt, rect, "Overview");
         egui::pos2(0.5 * (a.x + b.x), a.y)
     };
@@ -646,7 +654,12 @@ fn pdf_find_across_pages_highlights_and_autoscrolls() {
     h.key_press(egui::Key::Enter);
     settle(&mut h);
     assert_eq!(
-        h.state_mut().app().state.ui.pdf_preview.tab_find_state(tab_id),
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .tab_find_state(tab_id),
         Some((2, 3, false))
     );
     assert!(h.query_by_label("2 / 3").is_some());
@@ -748,12 +761,7 @@ fn pdf_link_fragment_opens_target_page_and_embeds_in_preview_and_live() {
         let st = &h.state_mut().app().state;
         st.ui.pdf_preview.in_flight() == 0
             && st.ui.md_preview.textures_painted > 0
-            && st
-                .ui
-                .md_preview
-                .hits
-                .iter()
-                .any(|(_, k)| k == "pdf-embed")
+            && st.ui.md_preview.hits.iter().any(|(_, k)| k == "pdf-embed")
     });
     wait_background_idle(&mut h);
     let embed_rect = h
@@ -867,13 +875,21 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
         &pdf_path,
         custom_pdf_bytes(
             &[
-                ("Title Page", "Introductory text on page one", (0.80, 0.88, 0.96)),
+                (
+                    "Title Page",
+                    "Introductory text on page one",
+                    (0.80, 0.88, 0.96),
+                ),
                 (
                     "Methodology Section",
                     "Second page target phrase for linking",
                     (0.95, 0.87, 0.78),
                 ),
-                ("Conclusion", "Final remarks on page three", (0.82, 0.93, 0.84)),
+                (
+                    "Conclusion",
+                    "Final remarks on page three",
+                    (0.82, 0.93, 0.84),
+                ),
             ],
             [612.0, 792.0],
         ),
@@ -895,8 +911,7 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
     });
     wait_until(&mut h, "Paper.pdf loaded", |h| {
         let st = &h.state_mut().app().state;
-        st.ui.pdf_preview.page_count(&pdf_path) == Some(3)
-            && st.ui.pdf_preview.in_flight() == 0
+        st.ui.pdf_preview.page_count(&pdf_path) == Some(3) && st.ui.pdf_preview.in_flight() == 0
     });
     settle(&mut h);
 
@@ -934,8 +949,16 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
 
     let (from, to) = {
         let st = &h.state_mut().app().state;
-        let pt = st.ui.pdf_preview.page_text(&pdf_path, 1).expect("page 2 text");
-        let rect = st.ui.pdf_preview.tab_page_rect(tab_id, 1).expect("page 2 rect");
+        let pt = st
+            .ui
+            .pdf_preview
+            .page_text(&pdf_path, 1)
+            .expect("page 2 text");
+        let rect = st
+            .ui
+            .pdf_preview
+            .tab_page_rect(tab_id, 1)
+            .expect("page 2 rect");
         phrase_screen_span(&pt, rect, "target phrase")
     };
     drag(&mut h, from, to);
@@ -983,8 +1006,7 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
         .push(Command::SetViewMode(ViewMode::Preview));
     wait_until(&mut h, "Notes.md preview rendered", |h| {
         let st = &h.state_mut().app().state;
-        st.tabs.active_path() == Some(note_path.as_path())
-            && !st.ui.md_preview.hits.is_empty()
+        st.tabs.active_path() == Some(note_path.as_path()) && !st.ui.md_preview.hits.is_empty()
     });
     settle(&mut h);
 
@@ -1012,20 +1034,24 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
     }
 
     let mut reopened_tab = 0u64;
-    wait_until(&mut h, "selection link reopened Paper.pdf at page 2 with selection", |h| {
-        let ready = {
-            let st = &h.state_mut().app().state;
-            reopened_tab = st.tabs.active_tab().map_or(0, |t| t.id);
-            st.tabs.active_path() == Some(pdf_path.as_path())
-                && st.ui.pdf_preview.in_flight() == 0
-                && st
-                    .ui
-                    .pdf_preview
-                    .tab_selection(reopened_tab)
-                    .is_some_and(|s| !s.is_empty())
-        };
-        ready && h.get_by_label("Page number").value().as_deref() == Some("2")
-    });
+    wait_until(
+        &mut h,
+        "selection link reopened Paper.pdf at page 2 with selection",
+        |h| {
+            let ready = {
+                let st = &h.state_mut().app().state;
+                reopened_tab = st.tabs.active_tab().map_or(0, |t| t.id);
+                st.tabs.active_path() == Some(pdf_path.as_path())
+                    && st.ui.pdf_preview.in_flight() == 0
+                    && st
+                        .ui
+                        .pdf_preview
+                        .tab_selection(reopened_tab)
+                        .is_some_and(|s| !s.is_empty())
+            };
+            ready && h.get_by_label("Page number").value().as_deref() == Some("2")
+        },
+    );
     settle(&mut h);
     let selected = {
         let st = &h.state_mut().app().state;
@@ -1039,7 +1065,9 @@ fn pdf_copy_link_to_page_and_selection_roundtrip() {
             .pdf_preview
             .page_text(&pdf_path, 1)
             .expect("page 2 text");
-        let range = sel.page_char_range(1, pt.chars.len()).expect("page 2 range");
+        let range = sel
+            .page_char_range(1, pt.chars.len())
+            .expect("page 2 range");
         pt.slice_for_char_range(range).to_string()
     };
     assert_eq!(selected, "target phrase");
@@ -1083,11 +1111,23 @@ fn each_pdf_reopens_at_the_page_it_was_left_on() {
     settle(&mut h);
     assert_eq!(page(&mut h).as_deref(), Some("3"));
     open(&mut h, &other);
-    assert_eq!(page(&mut h).as_deref(), Some("1"), "another PDF starts at its own top");
+    assert_eq!(
+        page(&mut h).as_deref(),
+        Some("1"),
+        "another PDF starts at its own top"
+    );
     open(&mut h, &guide);
-    assert_eq!(page(&mut h).as_deref(), Some("3"), "reopened where it was left");
+    assert_eq!(
+        page(&mut h).as_deref(),
+        Some("3"),
+        "reopened where it was left"
+    );
     shot(&mut h, "pdf-reopened-at-page");
-    h.state_mut().app().state.commands.push(Command::HistoryBack);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::HistoryBack);
     settle(&mut h);
     assert_eq!(page(&mut h).as_deref(), Some("1"));
 }
@@ -1182,7 +1222,14 @@ fn professional_mode_shows_pdfs_in_their_own_colours() {
     shown(&mut h);
     h.get_by_label("Invert").click();
     shown(&mut h);
-    assert!(h.state_mut().app().state.ui.pdf_preview.embed_invert(&guide));
+    assert!(
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .embed_invert(&guide)
+    );
 
     h.state_mut()
         .app()
@@ -1216,7 +1263,14 @@ fn professional_mode_shows_pdfs_in_their_own_colours() {
         .commands
         .push(Command::ToggleProfessional);
     shown(&mut h);
-    assert!(h.state_mut().app().state.ui.pdf_preview.embed_invert(&guide));
+    assert!(
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .embed_invert(&guide)
+    );
     assert!(h.query_by_label("Invert").is_some());
 }
 
@@ -1390,8 +1444,15 @@ fn pdf_arrow_keys_scroll_and_turn_pages_unless_typing() {
     press(&mut h, egui::Key::End);
     h.state_mut().app().state.settings.open = false;
     settle(&mut h);
-    assert_eq!(page(&mut h), "1", "keys go to the open settings, not the PDF");
-    assert!((top(&mut h) - t).abs() < 1.0, "no scroll while settings are open");
+    assert_eq!(
+        page(&mut h),
+        "1",
+        "keys go to the open settings, not the PDF"
+    );
+    assert!(
+        (top(&mut h) - t).abs() < 1.0,
+        "no scroll while settings are open"
+    );
 
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
     settle(&mut h);
@@ -1399,5 +1460,9 @@ fn pdf_arrow_keys_scroll_and_turn_pages_unless_typing() {
     press(&mut h, egui::Key::End);
     press(&mut h, egui::Key::PageDown);
     assert!(h.query_by_label("Find in PDF").is_some());
-    assert_eq!(page(&mut h), "1", "keys stay with the find field while typing");
+    assert_eq!(
+        page(&mut h),
+        "1",
+        "keys stay with the find field while typing"
+    );
 }

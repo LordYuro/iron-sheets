@@ -59,7 +59,10 @@ fn every_sidebar_view_fits_a_narrow_sidebar() {
             st(&mut h).commands.push(Command::SetSidebarView(v));
             settle(&mut h);
             let hide = h.get_by_label("Hide sidebar").rect();
-            let area = egui::Rect::from_min_max(egui::pos2(0.0, hide.bottom()), egui::pos2(hide.right() + 4.0, 690.0));
+            let area = egui::Rect::from_min_max(
+                egui::pos2(0.0, hide.bottom()),
+                egui::pos2(hide.right() + 4.0, 690.0),
+            );
             for c in cut_off(&h, area) {
                 bad.push(format!("{w} {}: {c}", v.id()));
             }
@@ -208,7 +211,11 @@ fn dialogs_and_popups_fit_a_narrow_window() {
     for (name, c) in opens {
         st(&mut h).commands.push(c);
         settle(&mut h);
-        bad.extend(cut_off(&h, area).into_iter().map(|c| format!("{name}: {c}")));
+        bad.extend(
+            cut_off(&h, area)
+                .into_iter()
+                .map(|c| format!("{name}: {c}")),
+        );
         shot(&mut h, &format!("narrow_dialog_{name}"));
         h.key_press(egui::Key::Escape);
         settle(&mut h);

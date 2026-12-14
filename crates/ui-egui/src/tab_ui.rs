@@ -59,7 +59,11 @@ pub fn shown_title<'a>(
     t: &'a iron_sheets_app_core::tabs::Tab,
 ) -> std::borrow::Cow<'a, str> {
     #[cfg(feature = "plugins")]
-    if let Some(title) = t.pane.as_deref().and_then(|k| crate::plugin_pane::title(state, k)) {
+    if let Some(title) = t
+        .pane
+        .as_deref()
+        .and_then(|k| crate::plugin_pane::title(state, k))
+    {
         return title.into();
     }
     tab_title(&state.tabs, t)
@@ -155,9 +159,8 @@ pub(crate) fn view_controls(
     };
     let show_modes = state.config.toolbar_view_buttons;
     let kind = FileKind::from_path(&t.path);
-    let show_sync =
-        state.config.toolbar_sync_button
-            && !matches!(kind, FileKind::Excalidraw | FileKind::Typst | FileKind::Svg);
+    let show_sync = state.config.toolbar_sync_button
+        && !matches!(kind, FileKind::Excalidraw | FileKind::Typst | FileKind::Svg);
     if !matches!(
         kind,
         FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw | FileKind::Svg

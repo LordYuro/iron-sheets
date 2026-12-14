@@ -49,7 +49,10 @@ fn open_split(text: &str) -> (Fx, H, PathBuf) {
         .commands
         .push(Command::SetViewMode(ViewMode::Split));
     steps(&mut h, 600);
-    assert_eq!(st(&mut h).tabs.active_tab().expect("tab").view, ViewMode::Split);
+    assert_eq!(
+        st(&mut h).tabs.active_tab().expect("tab").view,
+        ViewMode::Split
+    );
     (fx, h, path)
 }
 
@@ -71,11 +74,7 @@ fn caret_viewport_y(h: &mut H) -> (f32, f32) {
     let s = st(h);
     let t = s.tabs.active_tab().expect("tab");
     let head = t.sel.primary().head;
-    let r = s
-        .ui
-        .editor
-        .caret_rect(t.id, head)
-        .expect("caret rect");
+    let r = s.ui.editor.caret_rect(t.id, head).expect("caret rect");
     (r.center().y - ed_rect.top(), ed_rect.height())
 }
 
@@ -202,15 +201,30 @@ fn typewriter_command_centers_caret_and_respects_manual_scroll() {
     let _ = shot(&mut h, "typewriter-centered");
 
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
-    let before_manual = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let before_manual = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     wheel_over(&mut h, ed_rect.center(), 220.0);
-    let after_manual = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let after_manual = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         before_manual - after_manual > 80.0,
         "manual wheel scroll moves viewport: {before_manual} -> {after_manual}"
     );
     steps(&mut h, 200);
-    let held = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let held = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         (held - after_manual).abs() < 1.0,
         "manual scroll stays respected until next caret move or edit: {after_manual} -> {held}"
@@ -246,11 +260,21 @@ fn typewriter_does_not_fight_preview_scrollsync_or_pending_cursor() {
     h.key_press(Key::ArrowDown);
     steps(&mut h, 300);
 
-    let ed_before = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_before = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
     let preview_pos = egui::pos2(ed_rect.right() + 150.0, ed_rect.center().y);
     wheel_over(&mut h, preview_pos, 300.0);
-    let ed_after = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_after = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         ed_before - ed_after > 50.0,
         "scrolling preview drives editor without typewriter fighting it: {ed_before} -> {ed_after}"
@@ -262,7 +286,12 @@ fn typewriter_does_not_fight_preview_scrollsync_or_pending_cursor() {
         .expect("tab")
         .pending_cursor = Some(0..0);
     steps(&mut h, 300);
-    let ed_top = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_top = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         ed_top < 20.0,
         "pending_cursor jump to top is not overridden by typewriter: {ed_top}"

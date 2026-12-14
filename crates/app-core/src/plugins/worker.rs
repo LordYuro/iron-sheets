@@ -382,10 +382,9 @@ impl Slot {
         match pane {
             None => self.m.events.panel.then_some(self.panel..=self.panel),
             Some(id) => self.m.panes.iter().any(|p| p.id == id).then(|| {
-                self.panes
-                    .iter()
-                    .find(|p| p.id == id)
-                    .map_or(0..=0, |p| if cell { p.since..=p.seq } else { p.seq..=p.seq })
+                self.panes.iter().find(|p| p.id == id).map_or(0..=0, |p| {
+                    if cell { p.since..=p.seq } else { p.seq..=p.seq }
+                })
             }),
         }
     }
@@ -608,9 +607,15 @@ impl Worker {
         let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) else {
             return;
         };
-        if pane.as_ref().is_some_and(|id| !s.m.panes.iter().any(|p| &p.id == id)) {
+        if pane
+            .as_ref()
+            .is_some_and(|id| !s.m.panes.iter().any(|p| &p.id == id))
+        {
             let id = pane.unwrap_or_default();
-            return self.log(plugin, format!("pane {id:?} dropped: the plugin does not declare it"));
+            return self.log(
+                plugin,
+                format!("pane {id:?} dropped: the plugin does not declare it"),
+            );
         }
         self.panel_seq += 1;
         let seq = self.panel_seq;
@@ -829,7 +834,13 @@ impl Worker {
                 seq,
             } => {
                 let at = pane.clone();
-                self.click(&plugin, at.as_deref(), seq, Event::PanelRow { row, pane }, "row");
+                self.click(
+                    &plugin,
+                    at.as_deref(),
+                    seq,
+                    Event::PanelRow { row, pane },
+                    "row",
+                );
             }
             Job::PanelCell {
                 plugin,
@@ -838,16 +849,23 @@ impl Worker {
                 seq,
             } => {
                 let at = Some(pane.clone());
-                self.click(&plugin, at.as_deref(), seq, Event::PanelCell { cell, pane }, "cell");
+                self.click(
+                    &plugin,
+                    at.as_deref(),
+                    seq,
+                    Event::PanelCell { cell, pane },
+                    "cell",
+                );
             }
             Job::PaneOpen {
                 plugin,
                 pane,
                 active,
             } => {
-                let i = self.slots.iter().position(|s| {
-                    s.m.id == plugin && s.m.panes.iter().any(|p| p.id == pane)
-                });
+                let i = self
+                    .slots
+                    .iter()
+                    .position(|s| s.m.id == plugin && s.m.panes.iter().any(|p| p.id == pane));
                 if let Some(i) = i {
                     self.call(i, &Event::PaneOpen { pane, active });
                 }

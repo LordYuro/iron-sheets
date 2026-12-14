@@ -496,7 +496,10 @@ mod tests {
         let (t, starts) = find_text(&doc);
         assert_eq!(t, "Head x\nSome bold text\nfn a()\na\tb\tc\td\n\n");
         assert_eq!(starts, [0, 7, 22, 29, 37]);
-        let m = |a: usize| iron_sheets_app_core::editor::find_model::Match { b: a..a + 1, c: a..a + 1 };
+        let m = |a: usize| iron_sheets_app_core::editor::find_model::Match {
+            b: a..a + 1,
+            c: a..a + 1,
+        };
         let ms = [m(1), m(8), m(12), m(31), m(35)];
         assert_eq!(match_block(&starts, &ms, 0), Some((0, 0)));
         assert_eq!(match_block(&starts, &ms, 2), Some((1, 1)));

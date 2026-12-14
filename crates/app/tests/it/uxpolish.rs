@@ -1,7 +1,7 @@
 use crate::common::*;
-use egui::{vec2, Event, Key, Modifiers, MouseWheelUnit, Role};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui::{Event, Key, Modifiers, MouseWheelUnit, Role, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::command::Command;
 use iron_sheets::state::AppState;
 use std::path::PathBuf;

@@ -181,11 +181,15 @@ mod tests {
     fn code_files_split_into_chunks_at_top_level_items() {
         let t = "use a;\n\nfn b() {\n\n    x\n}\n\n// c\nfn d() {}\n";
         let s = chunk_starts(t);
-        let parts: Vec<&str> = s
-            .iter()
-            .map(|&a| &t[chunk_at(&s, t.len(), a)])
-            .collect();
-        assert_eq!(parts, ["use a;\n\n", "fn b() {\n\n    x\n}\n\n", "// c\nfn d() {}\n"]);
+        let parts: Vec<&str> = s.iter().map(|&a| &t[chunk_at(&s, t.len(), a)]).collect();
+        assert_eq!(
+            parts,
+            [
+                "use a;\n\n",
+                "fn b() {\n\n    x\n}\n\n",
+                "// c\nfn d() {}\n"
+            ]
+        );
         assert_eq!(chunk_at(&s, t.len(), t.find('x').unwrap()), s[1]..s[2]);
         assert_eq!(chunk_at(&s, t.len(), t.len()), s[2]..t.len());
         let long = "a\n".repeat(CHUNK_LINES * 2 + 1);
@@ -193,7 +197,11 @@ mod tests {
         assert_eq!(chunk_starts(""), [0]);
         let edited = t.replace("x", "x + 1");
         let e = chunk_starts(&edited);
-        assert_eq!(&edited[e[2]..], &t[s[2]..], "an edit keeps the other chunks");
+        assert_eq!(
+            &edited[e[2]..],
+            &t[s[2]..],
+            "an edit keeps the other chunks"
+        );
     }
 
     #[test]

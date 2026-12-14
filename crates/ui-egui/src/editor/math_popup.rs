@@ -56,14 +56,20 @@ impl MathPopup {
                 let ctrl = |i: &mut egui::InputState, k| {
                     i.consume_key(Modifiers::COMMAND, k) || i.consume_key(Modifiers::CTRL, k)
                 };
-                let up = ctrl(i, Key::P) || (arrows && i.consume_key(Modifiers::NONE, Key::ArrowUp));
+                let up =
+                    ctrl(i, Key::P) || (arrows && i.consume_key(Modifiers::NONE, Key::ArrowUp));
                 let down =
                     ctrl(i, Key::N) || (arrows && i.consume_key(Modifiers::NONE, Key::ArrowDown));
                 let plain = i.modifiers.is_none();
                 let accept = plain
                     && (i.consume_key(Modifiers::NONE, Key::Tab)
                         || i.consume_key(Modifiers::NONE, Key::Enter));
-                (up, down, accept, i.consume_key(Modifiers::NONE, Key::Escape))
+                (
+                    up,
+                    down,
+                    accept,
+                    i.consume_key(Modifiers::NONE, Key::Escape),
+                )
             });
             if up || down {
                 self.model.move_sel(if up { -1 } else { 1 });
@@ -71,7 +77,10 @@ impl MathPopup {
             }
             if accept {
                 self.rect = None;
-                return self.model.accept(self.model.selected()).map(MathKey::Accept);
+                return self
+                    .model
+                    .accept(self.model.selected())
+                    .map(MathKey::Accept);
             }
             if esc {
                 self.model.dismiss();

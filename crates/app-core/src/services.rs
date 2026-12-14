@@ -164,17 +164,19 @@ impl MathHold {
                 }
                 Held::plain(MathResult::Ready(bm))
             }
-            MathResult::Error(e) => match h.map.get_mut(&key).filter(|o| related(&o.source, source)) {
-                Some(o) => {
-                    o.broken = Some(e.clone());
-                    Held {
-                        result: MathResult::Ready(o.bm.clone()),
-                        error: Some(e),
-                        pending: false,
+            MathResult::Error(e) => {
+                match h.map.get_mut(&key).filter(|o| related(&o.source, source)) {
+                    Some(o) => {
+                        o.broken = Some(e.clone());
+                        Held {
+                            result: MathResult::Ready(o.bm.clone()),
+                            error: Some(e),
+                            pending: false,
+                        }
                     }
+                    None => Held::plain(MathResult::Error(e)),
                 }
-                None => Held::plain(MathResult::Error(e)),
-            },
+            }
             MathResult::Pending => match h
                 .map
                 .get(&key)
@@ -448,13 +450,22 @@ mod hold_tests {
     fn another_slot_or_formula_never_borrows_a_render() {
         let h = MathHold::default();
         h.resolve(1, 0, "x + y", bm(7));
-        assert!(matches!(h.resolve(2, 0, "x + y +", err()).result, MathResult::Error(_)));
+        assert!(matches!(
+            h.resolve(2, 0, "x + y +", err()).result,
+            MathResult::Error(_)
+        ));
         assert!(
-            matches!(h.resolve(1, 0, "sum_(i=0)^n a_i (", err()).result, MathResult::Error(_)),
+            matches!(
+                h.resolve(1, 0, "sum_(i=0)^n a_i (", err()).result,
+                MathResult::Error(_)
+            ),
             "an unrelated formula in the same slot (a block inserted above) shows its own error"
         );
         assert!(
-            matches!(h.resolve(1, 9, "x + y +", err()).result, MathResult::Error(_)),
+            matches!(
+                h.resolve(1, 9, "x + y +", err()).result,
+                MathResult::Error(_)
+            ),
             "a render at another size or colour is not reused"
         );
     }
@@ -463,7 +474,10 @@ mod hold_tests {
     fn a_tiny_held_formula_does_not_match_another_broken_one() {
         let h = MathHold::default();
         h.resolve(1, 0, "n", bm(1));
-        assert!(matches!(h.resolve(1, 0, "n_1 + (", err()).result, MathResult::Error(_)));
+        assert!(matches!(
+            h.resolve(1, 0, "n_1 + (", err()).result,
+            MathResult::Error(_)
+        ));
         h.resolve(2, 0, "n_1", bm(2));
         assert_eq!(key(&h.resolve(2, 0, "n_1 + (", err())), Some(2));
     }
@@ -497,8 +511,18 @@ mod hold_tests {
             h.resolve(k, 0, "x + y", big(k));
         }
         assert!(h.bytes() <= 10, "{}", h.bytes());
-        assert_eq!(key(&h.resolve(4, 0, "x + y (", err())), Some(4), "the newest stays");
-        assert!(matches!(h.resolve(0, 0, "x + y (", err()).result, MathResult::Error(_)), "the oldest went");
+        assert_eq!(
+            key(&h.resolve(4, 0, "x + y (", err())),
+            Some(4),
+            "the newest stays"
+        );
+        assert!(
+            matches!(
+                h.resolve(0, 0, "x + y (", err()).result,
+                MathResult::Error(_)
+            ),
+            "the oldest went"
+        );
     }
 
     #[test]
@@ -512,7 +536,10 @@ mod hold_tests {
         let h = MathHold::default();
         h.resolve(1, 0, "x + y", bm(7));
         let r = h.resolve(1, 0, "x + y + z", MathResult::Pending);
-        assert!(matches!(r.result, MathResult::Pending), "a working formula waits as before");
+        assert!(
+            matches!(r.result, MathResult::Pending),
+            "a working formula waits as before"
+        );
     }
 
     #[test]

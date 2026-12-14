@@ -239,7 +239,9 @@ fn show_views(ui: &mut egui::Ui, state: &mut AppState) {
                 ));
                 ui.weak(tr(hint));
                 #[cfg(feature = "collab")]
-                if let Some(t) = crate::collab::unread_tip(state).filter(|_| v == SidebarView::Collab) {
+                if let Some(t) =
+                    crate::collab::unread_tip(state).filter(|_| v == SidebarView::Collab)
+                {
                     ui.strong(t);
                 }
             });

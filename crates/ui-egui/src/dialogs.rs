@@ -622,7 +622,9 @@ fn ext_picker(
         });
     r.response
         .on_hover_text(tr("File extension"))
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("File extension")));
+        .widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("File extension"))
+        });
 }
 
 #[allow(clippy::too_many_arguments)]

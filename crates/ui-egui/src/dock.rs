@@ -1885,7 +1885,11 @@ impl TabViewer for Viewer<'_> {
         if let Some(v) = SidebarView::from_tab_id(*tab) {
             #[cfg(feature = "collab")]
             if v == SidebarView::Collab {
-                crate::collab::badge(&resp.ctx.layer_painter(resp.layer_id), resp.rect, self.st.collab.unread());
+                crate::collab::badge(
+                    &resp.ctx.layer_painter(resp.layer_id),
+                    resp.rect,
+                    self.st.collab.unread(),
+                );
             }
             match side_tab_button(resp, v, tr("Move to the sidebar"), self.alone) {
                 Some(To::Window) => self.to_window.push(*tab),
@@ -2094,7 +2098,11 @@ impl TabViewer for SideViewer<'_> {
         }
         #[cfg(feature = "collab")]
         if v == SidebarView::Collab {
-            crate::collab::badge(&resp.ctx.layer_painter(resp.layer_id), resp.rect, self.st.collab.unread());
+            crate::collab::badge(
+                &resp.ctx.layer_painter(resp.layer_id),
+                resp.rect,
+                self.st.collab.unread(),
+            );
         }
         let alone = self.alone;
         if let Some(to) = side_tab_button(resp, v, tr("Move to the main area"), alone) {
@@ -2397,7 +2405,10 @@ mod tests {
         let g = geom_of(PANEL_SIZE);
         d.eject_view(outline.tab_id(), g);
         assert_eq!((d.windows(), d.natives.len()), (1, 1));
-        assert!(d.side.find_tab(&outline.tab_id()).is_none(), "left the sidebar");
+        assert!(
+            d.side.find_tab(&outline.tab_id()).is_none(),
+            "left the sidebar"
+        );
         d.eject_view(outline.tab_id(), g);
         assert_eq!(d.windows(), 1, "alone in its window already");
         assert_eq!(d.order(), vec![t.tabs[0].id], "views are not note tabs");

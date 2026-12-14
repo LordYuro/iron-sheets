@@ -331,8 +331,15 @@ pub fn read_dir_sorted_filtered(
     rel_base: &str,
     sort: TreeSort,
 ) -> io::Result<Vec<TreeEntry>> {
-    read_dir_with_meta(dir, (show_hidden, false), show_other, excludes, rel_base, sort)
-        .map(|(v, _)| v)
+    read_dir_with_meta(
+        dir,
+        (show_hidden, false),
+        show_other,
+        excludes,
+        rel_base,
+        sort,
+    )
+    .map(|(v, _)| v)
 }
 
 pub fn os_hidden_attrs(attrs: u32) -> bool {
@@ -1960,7 +1967,12 @@ impl TreeModel {
     pub fn session_expanded(&self) -> Vec<PathBuf> {
         let mut v = self.expanded();
         if let Some(saved) = &self.unfocused_expanded {
-            v.extend(saved.iter().filter(|p| !self.expanded.contains(*p)).cloned());
+            v.extend(
+                saved
+                    .iter()
+                    .filter(|p| !self.expanded.contains(*p))
+                    .cloned(),
+            );
             v.sort();
         }
         v

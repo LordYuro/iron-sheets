@@ -218,7 +218,9 @@ fn html_document(
     inner.html_compiles.fetch_add(1, Ordering::Relaxed);
     let text = good.world.main_source().text();
     let text = if frames {
-        format!("#show math.equation: it => if it.block {{ html.frame(it) }} else {{ box(html.frame(it)) }}\n{text}")
+        format!(
+            "#show math.equation: it => if it.block {{ html.frame(it) }} else {{ box(html.frame(it)) }}\n{text}"
+        )
     } else {
         text.to_string()
     };
@@ -288,7 +290,10 @@ fn text_of(nodes: &[HtmlNode], out: &mut String) {
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~') {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~'
+        ) {
             out.push('\\');
         }
         out.push(c);
@@ -361,7 +366,11 @@ impl Markdown<'_> {
         let t = tag(e);
         Ok(match t.as_str() {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let level = t[1..].parse::<usize>().unwrap_or(1).saturating_sub(1).max(1);
+                let level = t[1..]
+                    .parse::<usize>()
+                    .unwrap_or(1)
+                    .saturating_sub(1)
+                    .max(1);
                 format!("{} {}", "#".repeat(level), self.inline(&e.children)?.trim())
             }
             "hr" => "---".to_string(),
@@ -406,7 +415,9 @@ impl Markdown<'_> {
             .unwrap_or(1);
         let mut items = Vec::new();
         for node in &e.children {
-            let HtmlNode::Element(li) = node else { continue };
+            let HtmlNode::Element(li) = node else {
+                continue;
+            };
             if tag(li) != "li" {
                 continue;
             }

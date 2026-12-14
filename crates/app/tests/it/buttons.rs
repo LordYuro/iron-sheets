@@ -48,10 +48,13 @@ fn sidebar_corner_button_hides_and_top_left_button_shows_the_sidebar() {
     let r = h.get_by_label("Hide sidebar").rect();
     let files = h.get_by_label("Files").rect();
     assert!(r.left() > files.right() + 100.0, "{r:?} {files:?}");
-    assert!((r.center().y - files.center().y).abs() < 4.0, "{r:?} {files:?}");
-    st(&mut h)
-        .commands
-        .push(Command::SetSidebarView(iron_sheets::state::SidebarView::Search));
+    assert!(
+        (r.center().y - files.center().y).abs() < 4.0,
+        "{r:?} {files:?}"
+    );
+    st(&mut h).commands.push(Command::SetSidebarView(
+        iron_sheets::state::SidebarView::Search,
+    ));
     settle(&mut h);
     assert_eq!(h.query_all_by_label("Hide sidebar").count(), 1);
     let s = h.get_by_label("Hide sidebar").rect();

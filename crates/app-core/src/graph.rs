@@ -550,7 +550,11 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
         if let Some(snap) = snap {
             sent = Instant::now();
             *sh.slot.lock() = Some(snap);
-            if sh.now_ms().saturating_sub(sh.shown_ms.load(Ordering::Relaxed)) <= SHOWN_FOR {
+            if sh
+                .now_ms()
+                .saturating_sub(sh.shown_ms.load(Ordering::Relaxed))
+                <= SHOWN_FOR
+            {
                 waker.wake();
             }
         }
@@ -652,8 +656,17 @@ mod tests {
         let kind = |l: &str| g.nodes.iter().find(|n| n.label == l).map(|n| n.kind);
         assert_eq!(kind("Ghost"), Some(NodeKind::Unresolved));
         assert_eq!(kind("pic.png"), Some(NodeKind::Attachment));
-        let folder = |l: &str| g.nodes.iter().find(|n| n.label == l).map(|n| n.folder.clone());
-        assert_eq!(folder("pic.png"), folder("A"), "same root-name form as notes");
+        let folder = |l: &str| {
+            g.nodes
+                .iter()
+                .find(|n| n.label == l)
+                .map(|n| n.folder.clone())
+        };
+        assert_eq!(
+            folder("pic.png"),
+            folder("A"),
+            "same root-name form as notes"
+        );
         assert_eq!(g.edges.len(), 6);
     }
 
@@ -763,7 +776,12 @@ mod tests {
         );
         let d = {
             let g = &w.latest.as_ref().expect("snapshot").graph;
-            g.nodes.iter().find(|n| n.label == "D").expect("D").path.clone()
+            g.nodes
+                .iter()
+                .find(|n| n.label == "D")
+                .expect("D")
+                .path
+                .clone()
         };
         w.send(Msg::Pin(d.clone(), [500.0, 500.0]));
         w.send(Msg::Build(Opts {
@@ -773,7 +791,11 @@ mod tests {
         wait(&mut w);
         let s = w.latest.as_ref().expect("snapshot");
         assert_eq!(s.graph.nodes.len(), 1, "the graph shrank under the pin");
-        assert_eq!((s.pos[0], s.pinned[0]), ([500.0, 500.0], true), "the pin hit D by path");
+        assert_eq!(
+            (s.pos[0], s.pinned[0]),
+            ([500.0, 500.0], true),
+            "the pin hit D by path"
+        );
         w.send(Msg::Unpin(d));
         w.send(Msg::Build(opts()));
         wait(&mut w);

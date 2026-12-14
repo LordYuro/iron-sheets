@@ -120,9 +120,10 @@ impl PartialEq for Look {
 impl Look {
     fn height(&self) -> Option<f32> {
         match self {
-            Look::Waiting(s) | Look::Math(_, s, ..) | Look::Image(_, s) | Look::Diagram(_, s, _) => {
-                Some(s.y + 2.0 * PAD)
-            }
+            Look::Waiting(s)
+            | Look::Math(_, s, ..)
+            | Look::Image(_, s)
+            | Look::Diagram(_, s, _) => Some(s.y + 2.0 * PAD),
             #[cfg(feature = "pdf-view")]
             Look::Pdf { size, .. } => Some(size.y + 2.0 * PAD),
             Look::Embed(h) => Some(h + 2.0 * PAD),

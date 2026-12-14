@@ -68,7 +68,10 @@ fn source_view_wraps_in_a_centred_column_and_clicks_hit_it() {
     st(&mut h).config.preview_full_width = true;
     settle(&mut h);
     let x_full = caret(&mut h, long).left();
-    assert!(x_full < x0 - 30.0, "full width drops the inset: {x_full} {x0}");
+    assert!(
+        x_full < x0 - 30.0,
+        "full width drops the inset: {x_full} {x0}"
+    );
 }
 
 #[test]
@@ -91,7 +94,10 @@ fn live_and_split_editors_use_the_readable_column() {
     settle(&mut h);
     shot(&mut h, "readable_split");
     let x = caret(&mut h, long).left();
-    assert!(x - editor_rect(&h).left() < 30.0, "split half is narrower than 900 px");
+    assert!(
+        x - editor_rect(&h).left() < 30.0,
+        "split half is narrower than 900 px"
+    );
 }
 
 #[test]
@@ -108,7 +114,10 @@ fn source_code_block_background_fills_the_whole_line() {
             let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             h.render().expect("render")
         };
-        (img.get_pixel(x, y).0, img.get_pixel(x, (caret(h, short).center().y) as u32).0)
+        (
+            img.get_pixel(x, y).0,
+            img.get_pixel(x, (caret(h, short).center().y) as u32).0,
+        )
     };
     let mut h = open(&fx, ViewMode::Source, SourceCodeBg::Line);
     shot(&mut h, "readable_code_whole_line");

@@ -3,8 +3,8 @@ pub mod autoclose;
 pub mod buffer;
 pub mod find_model;
 pub mod history;
-pub mod math_complete;
 pub mod ime;
+pub mod math_complete;
 #[cfg(test)]
 mod model_tests;
 pub mod motion;

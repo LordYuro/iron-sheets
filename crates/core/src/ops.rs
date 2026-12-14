@@ -81,7 +81,12 @@ pub fn trash(path: &Path) -> io::Result<()> {
 
 #[cfg(any(
     windows,
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
 ))]
 pub fn restore_from_trash(path: &Path) -> io::Result<()> {
     if path.exists() {
@@ -101,7 +106,12 @@ pub fn restore_from_trash(path: &Path) -> io::Result<()> {
 
 #[cfg(not(any(
     windows,
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
 )))]
 pub fn restore_from_trash(_: &Path) -> io::Result<()> {
     Err(io::Error::new(

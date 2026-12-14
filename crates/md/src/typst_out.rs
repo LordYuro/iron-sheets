@@ -425,7 +425,11 @@ fn open_container(kind: &ContainerKind, out: &mut String) {
                 None => out.push_str("#list.item["),
             }
             if let Some(t) = task {
-                out.push_str(if t.checked { "#md-task(true); " } else { "#md-task(false); " });
+                out.push_str(if t.checked {
+                    "#md-task(true); "
+                } else {
+                    "#md-task(false); "
+                });
             }
         }
         ContainerKind::Footnote { .. } => out.push('['),

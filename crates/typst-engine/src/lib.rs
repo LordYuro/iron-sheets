@@ -31,11 +31,11 @@ use crate::math::MathJob;
 use crate::shared::Shared;
 use crate::world::DocFiles;
 
-pub use crate::highlight::{IncrementalTypstHighlighter, highlight, in_math};
 pub use crate::complete::{MathCompletion, math_completions};
+pub use crate::highlight::{IncrementalTypstHighlighter, highlight, in_math};
 pub use crate::ide::{IdeAnswer, IdeAsk, IdeItem, IdeReply, IdeRequest};
-pub use crate::math_hl::math_tokens;
 pub use crate::latex::{latex_command, latex_for, latex_symbol_char, latex_to_typst};
+pub use crate::math_hl::math_tokens;
 pub use crate::shared::EMBEDDED_FONTS;
 pub use crate::symbols::symbols;
 
@@ -653,9 +653,9 @@ impl Engine {
         docs.page_pending.retain(|k| k.0 != id);
         docs.page_failed.retain(|(k, _)| k.0 != id);
         docs.actions.retain(|a| match a {
-            Action::Jump { id: i, .. }
-            | Action::Export { id: i, .. }
-            | Action::Pdf { id: i } => *i != id,
+            Action::Jump { id: i, .. } | Action::Export { id: i, .. } | Action::Pdf { id: i } => {
+                *i != id
+            }
         });
         docs.ide_queue.retain(|q| q.0 != id);
         docs.ide_latest.remove(&id);

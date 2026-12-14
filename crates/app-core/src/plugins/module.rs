@@ -603,11 +603,17 @@ impl PluginHost {
         if self.plugins.is_none() {
             return PaneState::Loading;
         }
-        let Some((p, m)) = self.info(plugin).filter(|(_, m)| m.panes.iter().any(|x| x.id == pane))
+        let Some((p, m)) = self
+            .info(plugin)
+            .filter(|(_, m)| m.panes.iter().any(|x| x.id == pane))
         else {
             return PaneState::Missing;
         };
-        match (&p.failed, self.runs(p), p.panes.iter().find(|x| x.0 == pane)) {
+        match (
+            &p.failed,
+            self.runs(p),
+            p.panes.iter().find(|x| x.0 == pane),
+        ) {
             (Some(f), _, _) => PaneState::Failed(f),
             (None, false, _) => PaneState::NotRunning,
             (None, true, Some(x)) => PaneState::Ready(&x.1),
@@ -665,7 +671,11 @@ impl PluginHost {
         let PaneState::Ready(m) = self.pane(plugin, pane) else {
             return false;
         };
-        let ok = if cell { n < m.cells.len() } else { n < m.rows.len() };
+        let ok = if cell {
+            n < m.cells.len()
+        } else {
+            n < m.rows.len()
+        };
         let (plugin, pane) = (plugin.to_string(), pane.to_string());
         ok && self.send_counted(if cell {
             Job::PanelCell {
@@ -1014,7 +1024,12 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
             let ok = host.open_pane(p, pane, active);
             if ok {
                 let key = format!("{p}/{pane}");
-                let i = match state.tabs.tabs.iter().position(|t| t.pane.as_ref() == Some(&key)) {
+                let i = match state
+                    .tabs
+                    .tabs
+                    .iter()
+                    .position(|t| t.pane.as_ref() == Some(&key))
+                {
                     Some(i) => i,
                     None if state.tabs.active_is_empty() => {
                         let i = state.tabs.active.unwrap_or(0);

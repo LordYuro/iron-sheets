@@ -111,10 +111,16 @@ const LATEX_SNIPPETS: &[(&str, &str)] = &[
     ("begin{vmatrix}", "\\begin{vmatrix}\n$1\n\\end{vmatrix}$0"),
     ("begin{Vmatrix}", "\\begin{Vmatrix}\n$1\n\\end{Vmatrix}$0"),
     ("begin{cases}", "\\begin{cases}\n$1 & $2\n\\end{cases}$0"),
-    ("begin{aligned}", "\\begin{aligned}\n$1 &= $2\n\\end{aligned}$0"),
+    (
+        "begin{aligned}",
+        "\\begin{aligned}\n$1 &= $2\n\\end{aligned}$0",
+    ),
     ("begin{array}", "\\begin{array}{$1}\n$2\n\\end{array}$0"),
     ("begin{split}", "\\begin{split}\n$1\n\\end{split}$0"),
-    ("begin{gathered}", "\\begin{gathered}\n$1\n\\end{gathered}$0"),
+    (
+        "begin{gathered}",
+        "\\begin{gathered}\n$1\n\\end{gathered}$0",
+    ),
 ];
 
 pub(crate) fn drawable(c: Option<char>) -> Option<char> {

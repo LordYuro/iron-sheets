@@ -39,7 +39,11 @@ fn every_toast_has_a_close_button_that_dismisses_it_at_once() {
     h.get_by_label("Close notification").click();
     settle(&mut h);
     assert!(st(&mut h).notice.is_none());
-    assert_eq!(st(&mut h).tabs.tabs.len(), n, "closing does not run the action");
+    assert_eq!(
+        st(&mut h).tabs.tabs.len(),
+        n,
+        "closing does not run the action"
+    );
 }
 
 #[cfg(feature = "updater")]
@@ -85,7 +89,9 @@ fn trash_open_note(keep: bool) -> (Fx, H, usize) {
         settle(&mut h);
     }
     let n = st(&mut h).tabs.tabs.len();
-    st(&mut h).commands.push(Command::Trash { path: path.clone() });
+    st(&mut h)
+        .commands
+        .push(Command::Trash { path: path.clone() });
     settle(&mut h);
     assert!(!path.exists(), "moved to trash");
     (fx, h, n)
@@ -95,7 +101,10 @@ fn trash_open_note(keep: bool) -> (Fx, H, usize) {
 fn a_deleted_open_note_leaves_an_empty_tab_when_the_setting_is_on() {
     let (_fx, mut h, n) = trash_open_note(true);
     assert_eq!(st(&mut h).tabs.tabs.len(), n, "the tab stays open");
-    assert!(st(&mut h).tabs.active_is_empty(), "it shows the new-tab page");
+    assert!(
+        st(&mut h).tabs.active_is_empty(),
+        "it shows the new-tab page"
+    );
     h.get_by_label("Start typing to begin an untitled note.");
     shot(&mut h, "deleted_keeps_empty_tab");
 }
@@ -103,7 +112,11 @@ fn a_deleted_open_note_leaves_an_empty_tab_when_the_setting_is_on() {
 #[test]
 fn a_deleted_open_note_closes_its_tab_when_the_setting_is_off() {
     let (_fx, mut h, n) = trash_open_note(false);
-    assert_eq!(st(&mut h).tabs.tabs.len(), n - 1, "today's behaviour: the tab closes");
+    assert_eq!(
+        st(&mut h).tabs.tabs.len(),
+        n - 1,
+        "today's behaviour: the tab closes"
+    );
 }
 
 #[test]
@@ -159,7 +172,13 @@ fn newtab_quote_and_recent(size: egui::Vec2, name: &str, fits: bool) {
     o.config.newtab_quotes_file = file.display().to_string();
     let mut h = harness(o);
     h.set_size(size);
-    for n in ["Welcome.md", "Ideas.md", "Reading.md", "Math.md", "Projects/Plan.md"] {
+    for n in [
+        "Welcome.md",
+        "Ideas.md",
+        "Reading.md",
+        "Math.md",
+        "Projects/Plan.md",
+    ] {
         st(&mut h).commands.push(Command::OpenPath {
             path: fx.notes().join(n),
             new_tab: true,
@@ -184,12 +203,17 @@ fn newtab_quote_and_recent(size: egui::Vec2, name: &str, fits: bool) {
     let recent = h.get_by_label("Recent notes").rect();
     let page: Vec<egui::Rect> = all
         .iter()
-        .filter(|(t, r)| !quote_text.contains(t.as_str()) && r.left() > 280.0 && r.top() >= recent.top())
+        .filter(|(t, r)| {
+            !quote_text.contains(t.as_str()) && r.left() > 280.0 && r.top() >= recent.top()
+        })
         .map(|(_, r)| *r)
         .collect();
     assert!(page.len() >= 6, "recent notes listed: {page:?}");
     for r in &page {
-        assert!(!r.intersects(quote), "{name}: quote {quote:?} overlaps {r:?}");
+        assert!(
+            !r.intersects(quote),
+            "{name}: quote {quote:?} overlaps {r:?}"
+        );
     }
     let last = page.iter().map(|r| r.bottom()).fold(0.0, f32::max);
     assert!(quote.top() >= last, "{name}: quote below the list");

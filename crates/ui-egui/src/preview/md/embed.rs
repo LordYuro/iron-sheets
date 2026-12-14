@@ -608,12 +608,19 @@ mod tests {
         let before: Vec<u64> = d.blocks.iter().map(|b| c.hash(b)).collect();
         c.res_epoch += 1;
         let after: Vec<u64> = d.blocks.iter().map(|b| c.hash(b)).collect();
-        assert_eq!(after[0], before[0], "a path image does not depend on the index");
+        assert_eq!(
+            after[0], before[0],
+            "a path image does not depend on the index"
+        );
         for i in 1..4 {
             assert_ne!(after[i], before[i], "block {i} resolves through the index");
         }
         c.bump_resolution();
-        assert_ne!(c.hash(&d.blocks[0]), after[0], "a rewritten image file re-lays out");
+        assert_ne!(
+            c.hash(&d.blocks[0]),
+            after[0],
+            "a rewritten image file re-lays out"
+        );
     }
 
     #[test]

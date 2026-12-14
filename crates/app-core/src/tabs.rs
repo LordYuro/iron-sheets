@@ -868,20 +868,16 @@ mod tests {
         t.open(&p("y"), false, true, ViewMode::Split);
         let a = t.tabs.iter().position(|x| x.path == p("y")).unwrap();
         assert_eq!(t.tabs[a].seed, seed, "navigating keeps the tab's seed");
-        let seeds: std::collections::HashSet<u64> =
-            (0..20)
-                .map(|_| {
-                    let i = t.new_empty();
-                    t.tabs[i].seed
-                })
-                .collect();
+        let seeds: std::collections::HashSet<u64> = (0..20)
+            .map(|_| {
+                let i = t.new_empty();
+                t.tabs[i].seed
+            })
+            .collect();
         assert!(seeds.len() > 15, "new tabs get different seeds");
         assert_eq!(t.tabs[a].pick(0, 0), None);
-        let picks: std::collections::HashSet<usize> = t
-            .tabs
-            .iter()
-            .filter_map(|x| x.pick(1, 10))
-            .collect();
+        let picks: std::collections::HashSet<usize> =
+            t.tabs.iter().filter_map(|x| x.pick(1, 10)).collect();
         assert!(picks.len() > 3 && picks.iter().all(|&i| i < 10));
         assert_eq!(t.tabs[a].pick(1, 10), t.tabs[a].pick(1, 10));
     }

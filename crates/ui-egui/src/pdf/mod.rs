@@ -1047,8 +1047,7 @@ impl PdfPreview {
         );
         let chosen_invert = tab_st.dark_invert;
         tab_st.dark_invert = chosen_invert && !professional;
-        self.dark_invert_by_path
-            .insert(path.clone(), chosen_invert);
+        self.dark_invert_by_path.insert(path.clone(), chosen_invert);
         ui.separator();
 
         if tab_st.find.open {
@@ -2303,11 +2302,16 @@ fn draw_main_pages(
             for m in talk.marks.iter().filter(|m| m.page == i) {
                 let r = PageText::rect_to_screen(m.rect, page_rect, page_sizes[i]);
                 let c = crate::collab::color32(m.color);
-                ui.painter()
-                    .rect_filled(r, 1.0, c.gamma_multiply(if m.highlight { 0.35 } else { 0.2 }));
+                ui.painter().rect_filled(
+                    r,
+                    1.0,
+                    c.gamma_multiply(if m.highlight { 0.35 } else { 0.2 }),
+                );
                 if !m.highlight {
-                    ui.painter()
-                        .line_segment([r.left_bottom(), r.right_bottom()], egui::Stroke::new(1.5, c));
+                    ui.painter().line_segment(
+                        [r.left_bottom(), r.right_bottom()],
+                        egui::Stroke::new(1.5, c),
+                    );
                 }
                 if m.first
                     && crate::collab::margin_marker(

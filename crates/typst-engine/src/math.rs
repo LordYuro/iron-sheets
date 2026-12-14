@@ -225,11 +225,23 @@ fn ink_extent(frame: &Frame, ts: Transform, r: &mut [f64; 4]) {
             }
             FrameItem::Shape(shape, _) => {
                 let b = shape.bbox(true);
-                grow(r, ts, b.min.x.to_pt(), b.min.y.to_pt(), b.max.x.to_pt(), b.max.y.to_pt());
+                grow(
+                    r,
+                    ts,
+                    b.min.x.to_pt(),
+                    b.min.y.to_pt(),
+                    b.max.x.to_pt(),
+                    b.max.y.to_pt(),
+                );
             }
             FrameItem::Image(_, size, _) => grow(r, ts, 0.0, 0.0, size.x.to_pt(), size.y.to_pt()),
             FrameItem::Text(t) => text_glyphs(t, ts, &mut |_, _, g| {
-                *r = [r[0].min(g[0]), r[1].min(g[1]), r[2].max(g[2]), r[3].max(g[3])];
+                *r = [
+                    r[0].min(g[0]),
+                    r[1].min(g[1]),
+                    r[2].max(g[2]),
+                    r[3].max(g[3]),
+                ];
             }),
             FrameItem::Link(..) | FrameItem::Tag(_) => {}
         }
@@ -329,7 +341,10 @@ fn render_page(
     ink_extent(&src.frame, Transform::identity(), &mut ext);
     let over = |d: f64| if d > 0.0 { d.ceil() + 1.0 } else { 0.0 };
     let (left, top) = (over(-ext[0]), over(-ext[1]));
-    let (right, bottom) = (over(ext[2] - logical.x.to_pt()), over(ext[3] - logical.y.to_pt()));
+    let (right, bottom) = (
+        over(ext[2] - logical.x.to_pt()),
+        over(ext[3] - logical.y.to_pt()),
+    );
     let grown;
     let page = if left + top + right + bottom > 0.0 {
         let mut p = src.clone();

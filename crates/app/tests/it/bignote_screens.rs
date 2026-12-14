@@ -137,9 +137,15 @@ fn idle_frames_lay_out_the_paragraphs_around_the_viewport_and_then_stop() {
     let hl = SyntectHighlighter::shared(&late);
     let mut h = harness(fx.opts(vec![fx.notes()]));
     let app_hl = SyntectHighlighter::shared(&h.state_mut().app().state.waker);
-    assert!(std::sync::Arc::ptr_eq(&hl, &app_hl), "the app uses the late waker");
+    assert!(
+        std::sync::Arc::ptr_eq(&hl, &app_hl),
+        "the app uses the late waker"
+    );
     for k in 0..4 {
-        hl.get("rust", &format!("fn busy_{k}() {{ let x = 1; }}\n").repeat(1500));
+        hl.get(
+            "rust",
+            &format!("fn busy_{k}() {{ let x = 1; }}\n").repeat(1500),
+        );
     }
     {
         let st = &mut h.state_mut().app().state;

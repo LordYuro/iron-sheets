@@ -861,7 +861,12 @@ mod tests {
     fn whole_lines_expands_carets_only_without_a_selection() {
         let t = "one\ntwo\nthree";
         let lines = |s: &Selections| {
-            whole_lines(t, s).map(|l| l.ranges().iter().map(|s| (s.anchor, s.head)).collect::<Vec<_>>())
+            whole_lines(t, s).map(|l| {
+                l.ranges()
+                    .iter()
+                    .map(|s| (s.anchor, s.head))
+                    .collect::<Vec<_>>()
+            })
         };
         assert_eq!(lines(&Selections::caret(5)), Some(vec![(4, 8)]));
         assert_eq!(lines(&Selections::caret(10)), Some(vec![(8, 13)]));

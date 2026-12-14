@@ -121,9 +121,15 @@ mod tests {
         ] {
             assert_eq!(l(p, "").as_deref(), Some(want), "{p}");
         }
-        assert_eq!(l("bin/tool", "#!/usr/bin/env python3").as_deref(), Some("python"));
+        assert_eq!(
+            l("bin/tool", "#!/usr/bin/env python3").as_deref(),
+            Some("python")
+        );
         assert_eq!(l("bin/tool", "#!/bin/bash -e").as_deref(), Some("bash"));
-        assert_eq!(l("bin/tool", "#!/usr/bin/env -S node --x").as_deref(), Some("js"));
+        assert_eq!(
+            l("bin/tool", "#!/usr/bin/env -S node --x").as_deref(),
+            Some("js")
+        );
         assert_eq!(l("Makefile", "all:").as_deref(), Some("Makefile"));
         assert_eq!(l(".bashrc", "").as_deref(), Some("bashrc"));
         for p in ["a.md", "b.typ", "c.png", "notes.txt", "x.log"] {

@@ -36,6 +36,8 @@ mod dead_links;
 mod deleted_open;
 #[path = "it/dock.rs"]
 mod dock;
+#[path = "it/drag_cursor.rs"]
+mod drag_cursor;
 #[path = "it/editor.rs"]
 mod editor;
 #[path = "it/editor_easy.rs"]
@@ -53,20 +55,12 @@ mod embeds;
 #[cfg(feature = "excalidraw")]
 #[path = "it/excalidraw.rs"]
 mod excalidraw;
-#[cfg(feature = "svg")]
-#[path = "it/svg.rs"]
-mod svg;
-#[cfg(all(feature = "excalidraw", feature = "typst"))]
-#[path = "it/to_math.rs"]
-mod to_math;
-#[path = "it/find_regex.rs"]
-mod find_regex;
-#[path = "it/find_preview.rs"]
-mod find_preview;
-#[path = "it/drag_cursor.rs"]
-mod drag_cursor;
 #[path = "it/find_keep.rs"]
 mod find_keep;
+#[path = "it/find_preview.rs"]
+mod find_preview;
+#[path = "it/find_regex.rs"]
+mod find_regex;
 #[path = "it/fixes.rs"]
 mod fixes;
 #[path = "it/folder_notes.rs"]
@@ -83,15 +77,15 @@ mod git_settings;
 #[cfg(feature = "git")]
 #[path = "it/git_v2.rs"]
 mod git_v2;
-#[path = "it/heading_fold.rs"]
-mod heading_fold;
-#[path = "it/hl_screens.rs"]
-mod hl_screens;
 #[cfg(feature = "graph")]
 #[path = "it/graph.rs"]
 mod graph;
+#[path = "it/heading_fold.rs"]
+mod heading_fold;
 #[path = "it/history.rs"]
 mod history;
+#[path = "it/hl_screens.rs"]
+mod hl_screens;
 #[path = "it/hover.rs"]
 mod hover;
 #[cfg(feature = "i18n")]
@@ -103,8 +97,6 @@ mod icons;
 mod images;
 #[path = "it/indent_guides.rs"]
 mod indent_guides;
-#[path = "it/minimap.rs"]
-mod minimap;
 #[cfg(feature = "kanban")]
 #[path = "it/kanban.rs"]
 mod kanban;
@@ -121,10 +113,6 @@ mod link_names;
 mod links_dnd;
 #[path = "it/lists_big.rs"]
 mod lists_big;
-#[path = "it/tables_batch.rs"]
-mod tables_batch;
-#[path = "it/tabs_dock.rs"]
-mod tabs_dock;
 #[path = "it/live.rs"]
 mod live;
 #[cfg(feature = "typst")]
@@ -162,6 +150,10 @@ mod mermaid_off;
 mod mermaid_ux;
 #[path = "it/middle_click.rs"]
 mod middle_click;
+#[path = "it/minimap.rs"]
+mod minimap;
+#[path = "it/narrow.rs"]
+mod narrow;
 #[path = "it/newnote.rs"]
 mod newnote;
 #[path = "it/newtab.rs"]
@@ -182,6 +174,8 @@ mod own_editor_edit;
 mod own_editor_keys;
 #[path = "it/own_integration.rs"]
 mod own_integration;
+#[path = "it/panel_windows.rs"]
+mod panel_windows;
 #[path = "it/panels.rs"]
 mod panels;
 #[path = "it/pasted_images.rs"]
@@ -228,30 +222,30 @@ mod settings_tree;
 mod settings_window;
 #[path = "it/sidebar_width.rs"]
 mod sidebar_width;
-#[path = "it/small_ux.rs"]
-mod small_ux;
 #[cfg(all(feature = "calendar", feature = "git", feature = "typst"))]
 #[path = "it/sidecollapse.rs"]
 mod sidecollapse;
-#[path = "it/narrow.rs"]
-mod narrow;
-#[path = "it/panel_windows.rs"]
-mod panel_windows;
 #[path = "it/sidepane_dock.rs"]
 mod sidepane_dock;
+#[path = "it/small_ux.rs"]
+mod small_ux;
 #[cfg(feature = "spell")]
 #[path = "it/spell.rs"]
 mod spell;
 #[cfg(feature = "spell")]
 #[path = "it/spell_ui.rs"]
 mod spell_ui;
-#[cfg(feature = "updater")]
-#[path = "it/updater.rs"]
-mod updater;
 #[path = "it/startup_ux.rs"]
 mod startup_ux;
+#[cfg(feature = "svg")]
+#[path = "it/svg.rs"]
+mod svg;
 #[path = "it/sync_enable.rs"]
 mod sync_enable;
+#[path = "it/tables_batch.rs"]
+mod tables_batch;
+#[path = "it/tabs_dock.rs"]
+mod tabs_dock;
 #[cfg(all(feature = "terminal", unix))]
 #[path = "it/terminal.rs"]
 mod terminal;
@@ -259,16 +253,19 @@ mod terminal;
 mod themes;
 #[path = "it/title_bar.rs"]
 mod title_bar;
+#[cfg(all(feature = "excalidraw", feature = "typst"))]
+#[path = "it/to_math.rs"]
+mod to_math;
 #[path = "it/trash.rs"]
 mod trash;
 #[path = "it/tree_dnd.rs"]
 mod tree_dnd;
-#[path = "it/tree_os_drop.rs"]
-mod tree_os_drop;
 #[path = "it/tree_link.rs"]
 mod tree_link;
 #[path = "it/tree_menu.rs"]
 mod tree_menu;
+#[path = "it/tree_os_drop.rs"]
+mod tree_os_drop;
 #[path = "it/tree_states.rs"]
 mod tree_states;
 #[path = "it/tree_ux.rs"]
@@ -276,20 +273,23 @@ mod tree_ux;
 #[path = "it/typewriter.rs"]
 mod typewriter;
 #[cfg(feature = "typst")]
-#[path = "it/typst_ui.rs"]
-mod typst_ui;
-#[cfg(feature = "typst")]
 #[path = "it/typst_ide.rs"]
 mod typst_ide;
+#[cfg(feature = "typst")]
+#[path = "it/typst_ui.rs"]
+mod typst_ui;
 #[cfg(feature = "typst")]
 #[path = "it/typst_wait.rs"]
 mod typst_wait;
 #[path = "it/untitled.rs"]
 mod untitled;
-#[path = "it/viewmode_newtab.rs"]
-mod viewmode_newtab;
+#[cfg(feature = "updater")]
+#[path = "it/updater.rs"]
+mod updater;
 #[path = "it/ux.rs"]
 mod ux;
+#[path = "it/ux3.rs"]
+mod ux3;
 #[path = "it/ux_m2_dialogs_find.rs"]
 mod ux_m2_dialogs_find;
 #[path = "it/ux_m2_polish_a11y.rs"]
@@ -303,14 +303,14 @@ mod ux_w3;
 #[cfg(feature = "typst")]
 #[path = "it/ux_w3_symbols.rs"]
 mod ux_w3_symbols;
-#[path = "it/ux3.rs"]
-mod ux3;
 #[path = "it/uxfix.rs"]
 mod uxfix;
 #[path = "it/uxpolish.rs"]
 mod uxpolish;
 #[path = "it/viewmenu.rs"]
 mod viewmenu;
+#[path = "it/viewmode_newtab.rs"]
+mod viewmode_newtab;
 #[path = "it/viewports.rs"]
 mod viewports;
 #[path = "it/vlinks.rs"]
@@ -322,6 +322,8 @@ mod wiki_nonblock;
 
 #[path = "e2e/driver.rs"]
 mod driver;
+#[path = "it/pipe_image.rs"]
+mod pipe_image;
 #[path = "e2e/tier1_core.rs"]
 mod tier1_core;
 #[path = "e2e/tier1_excalidraw_m3.rs"]
@@ -330,5 +332,3 @@ mod tier1_excalidraw_m3;
 mod tier1_git_m4;
 #[path = "e2e/tier1_ux_m2.rs"]
 mod tier1_ux_m2;
-#[path = "it/pipe_image.rs"]
-mod pipe_image;

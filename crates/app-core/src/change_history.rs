@@ -104,7 +104,11 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     for &b in bytes {
         c ^= b as u32;
         for _ in 0..8 {
-            c = if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            c = if c & 1 == 1 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
         }
     }
     !c
@@ -339,7 +343,10 @@ impl Journal {
         }
         match r {
             Ok(mut v) => {
-                v.extend(self.entries.drain(self.since_load.min(self.entries.len())..));
+                v.extend(
+                    self.entries
+                        .drain(self.since_load.min(self.entries.len())..),
+                );
                 self.entries = v;
                 self.state = LoadState::Ready;
             }
@@ -398,10 +405,13 @@ pub fn poll<U>(state: &mut AppState<U>) {
                             state.tree.invalidate(dir);
                         }
                         state.indexer.file_changed(p.clone());
-                        state.journal.record(FileEvent::Restored(p.clone()), &state.waker);
                         state
-                            .status
-                            .info(fill(tr("Restored {name} from the trash"), &[("name", &name)]));
+                            .journal
+                            .record(FileEvent::Restored(p.clone()), &state.waker);
+                        state.status.info(fill(
+                            tr("Restored {name} from the trash"),
+                            &[("name", &name)],
+                        ));
                     }
                     Err(e) => state.status.error(fill(
                         tr("Cannot restore {name}: {error}"),
@@ -520,7 +530,10 @@ fn lines_of(text: &str, a: usize, b: usize) -> (usize, Vec<String>, bool) {
     let line = text[..start].matches('\n').count() + 1;
     (
         line,
-        all.into_iter().take(DIFF_LINES).map(str::to_owned).collect(),
+        all.into_iter()
+            .take(DIFF_LINES)
+            .map(str::to_owned)
+            .collect(),
         more,
     )
 }
@@ -580,9 +593,7 @@ pub(crate) fn selective_undo(
         return;
     }
     let Some(steps) = doc.history().map(|h| h.undo_steps()) else {
-        state
-            .status
-            .error(tr("This step can no longer be undone"));
+        state.status.error(tr("This step can no longer be undone"));
         return;
     };
     let req = PlanReq {
@@ -609,15 +620,15 @@ fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
         return;
     }
     let Some(plan) = plan else {
-        state
-            .status
-            .error(tr("This step can no longer be undone"));
+        state.status.error(tr("This step can no longer be undone"));
         return;
     };
     if plan.steps.len() > 1 && !closure {
         let later = plan.steps.len() - 1;
         let msg = fill(
-            tr("Later edits ({n}) changed the same text. Undo this step together with them? Nothing else changes."),
+            tr(
+                "Later edits ({n}) changed the same text. Undo this step together with them? Nothing else changes.",
+            ),
             &[("n", &later.to_string())],
         );
         state.dialogs.confirm(
@@ -651,7 +662,9 @@ fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
                 tr("Undid the step").to_string()
             });
         }
-        Ok(None) => state.status.info(tr("Nothing to undo: the text is unchanged")),
+        Ok(None) => state
+            .status
+            .info(tr("Nothing to undo: the text is unchanged")),
         Err(e) => state.status.error(fill(
             tr("Edit refused: {error}"),
             &[("error", &e.to_string())],
@@ -690,9 +703,8 @@ pub(crate) fn redo_steps(state: &mut CoreMut<'_>, path: &Path, version: u64, cou
     for _ in 0..count {
         match doc.redo() {
             Some(a) => {
-                at = a
-                    .tx
-                    .and_then(|t| t.edits.first().map(|e| e.range.start + e.insert.len()))
+                at =
+                    a.tx.and_then(|t| t.edits.first().map(|e| e.range.start + e.insert.len()))
             }
             None => break,
         }
@@ -732,13 +744,21 @@ mod tests {
         std::fs::write(d.path().join(JOURNAL), &bytes).expect("write torn");
         append(d.path(), &c).expect("append after a torn frame");
         let mut all = std::fs::read(d.path().join(JOURNAL)).expect("read");
-        assert_eq!(decode_frames(&all), [a.clone(), c.clone()], "torn frame in the middle skipped");
+        assert_eq!(
+            decode_frames(&all),
+            [a.clone(), c.clone()],
+            "torn frame in the middle skipped"
+        );
         let mut flipped = encode_frame(&b).expect("frame");
         let last = flipped.len() - 1;
         flipped[last] ^= 0xff;
         all.extend_from_slice(&flipped);
         all.extend_from_slice(b"ISJ");
-        assert_eq!(decode_frames(&all), [a, c], "a bad checksum and a torn tail are dropped");
+        assert_eq!(
+            decode_frames(&all),
+            [a, c],
+            "a bad checksum and a torn tail are dropped"
+        );
     }
 
     #[test]
@@ -753,7 +773,11 @@ mod tests {
             append(d.path(), &entry(100 + i, "y.md")).expect("rotates");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(rotated(d.path()).len(), KEEP_ROTATED, "never overwritten, oldest pruned");
+        assert_eq!(
+            rotated(d.path()).len(),
+            KEEP_ROTATED,
+            "never overwritten, oldest pruned"
+        );
         let v = load(d.path()).expect("load");
         assert_eq!(v.last(), Some(&entry(103, "y.md")));
         assert_eq!(v.first().map(|e| e.at_ms), Some(2), "older rotations first");
@@ -783,7 +807,10 @@ mod tests {
             panic!("loaded");
         };
         j.take_loaded(epoch, r);
-        assert!(j.entries().is_empty(), "the load sent before the clear is ignored");
+        assert!(
+            j.entries().is_empty(),
+            "the load sent before the clear is ignored"
+        );
         j.state = LoadState::Idle;
         j.load(&waker);
         let Some(Msg::Loaded(epoch, r)) = j.wait() else {
@@ -814,9 +841,15 @@ mod tests {
     #[test]
     fn step_diff_shows_whole_changed_lines() {
         let d = step_diff("a\nbc\nd".into(), "a\nbXc\nd".into());
-        assert_eq!((d.line, d.removed, d.added), (2, vec!["bc".into()], vec!["bXc".into()]));
+        assert_eq!(
+            (d.line, d.removed, d.added),
+            (2, vec!["bc".into()], vec!["bXc".into()])
+        );
         let d = step_diff("a\n".into(), "a\nnew\n".into());
-        assert_eq!((d.line, d.removed.len(), d.added), (2, 1, vec!["new".into(), "".into()]));
+        assert_eq!(
+            (d.line, d.removed.len(), d.added),
+            (2, 1, vec!["new".into(), "".into()])
+        );
     }
 
     #[test]

@@ -247,7 +247,10 @@ mod version_tests {
         let env: Vec<(String, String)> = c
             .get_envs()
             .filter_map(|(k, v)| {
-                Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned()))
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
             })
             .collect();
         for (k, v) in [
@@ -280,7 +283,12 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let err = run(Command::new("sh").arg(&fake), Duration::from_millis(500), true).unwrap_err();
+        let err = run(
+            Command::new("sh").arg(&fake),
+            Duration::from_millis(500),
+            true,
+        )
+        .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         let pid = std::fs::read_to_string(&pidfile)
             .unwrap()

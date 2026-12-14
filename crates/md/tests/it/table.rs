@@ -551,8 +551,15 @@ fn a_pasted_gfm_table_turns_into_tab_separated_cells() {
         tsv_of_gfm("| a | b \\| c |\n|---|:-:|\n| 1 |  |\n").as_deref(),
         Some("a\tb | c\n1\t")
     );
-    assert_eq!(tsv_of_gfm("x | y\n--|--\n1 | 2").as_deref(), Some("x\ty\n1\t2"));
-    assert_eq!(tsv_of_gfm("| a |\n|---|\nplain line"), None, "text after the table");
+    assert_eq!(
+        tsv_of_gfm("x | y\n--|--\n1 | 2").as_deref(),
+        Some("x\ty\n1\t2")
+    );
+    assert_eq!(
+        tsv_of_gfm("| a |\n|---|\nplain line"),
+        None,
+        "text after the table"
+    );
     assert_eq!(tsv_of_gfm("just | a pipe"), None);
     let s = "| h | i |\n|---|---|\n| 1 | 2 |\n";
     let t = tab(s);

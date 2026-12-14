@@ -996,7 +996,12 @@ fn ide_traces_never_hold_up_page_renders() {
     let hover = base.rfind("#v399").unwrap() + 2;
     let cases = [
         ("hover", base.clone(), hover, IdeAsk::Tooltip),
-        ("x.", dot.clone(), dot.len(), IdeAsk::Complete { explicit: false }),
+        (
+            "x.",
+            dot.clone(),
+            dot.len(),
+            IdeAsk::Complete { explicit: false },
+        ),
     ];
     for (n, (what, text, cursor, ask)) in cases.into_iter().enumerate() {
         let version = n as u64 + 1;

@@ -163,7 +163,12 @@ pub fn on_start<U>(st: &mut AppState<U>) {
     if !st.update.startup {
         return;
     }
-    if let Some(exe) = st.update.exe.clone().or_else(|| std::env::current_exe().ok()) {
+    if let Some(exe) = st
+        .update
+        .exe
+        .clone()
+        .or_else(|| std::env::current_exe().ok())
+    {
         cleanup(&exe);
     }
     if st.config.update_mode == UpdateMode::Off {
@@ -210,7 +215,9 @@ fn check<U>(st: &mut AppState<U>, manual: bool) {
     u.visible = manual;
     let fetch = u.fetch.clone().unwrap_or_else(http);
     let exe = u.exe.clone().or_else(|| std::env::current_exe().ok());
-    spawn(st, move |send| send(Msg::Checked(latest(&*fetch, exe.as_deref()))));
+    spawn(st, move |send| {
+        send(Msg::Checked(latest(&*fetch, exe.as_deref())))
+    });
 }
 
 fn install<U>(st: &mut AppState<U>) {
@@ -237,10 +244,7 @@ fn install<U>(st: &mut AppState<U>) {
 }
 
 pub fn poll<U>(st: &mut AppState<U>) {
-    if st.update.restarting
-        && !st.quit_ok
-        && st.dialogs.current.is_none()
-        && st.commands.is_empty()
+    if st.update.restarting && !st.quit_ok && st.dialogs.current.is_none() && st.commands.is_empty()
     {
         st.update.restarting = false;
         if let Ok(mut g) = RESTART.lock() {
@@ -276,10 +280,8 @@ pub fn poll<U>(st: &mut AppState<U>) {
                 if e == tr(NO_RELEASE) {
                     continue;
                 }
-                st.status.error(fill(
-                    tr("Update check failed: {error}"),
-                    &[("error", &e)],
-                ));
+                st.status
+                    .error(fill(tr("Update check failed: {error}"), &[("error", &e)]));
             }
             Msg::Checked(Err(e)) | Msg::Installed(Err(e)) => {
                 u.phase = Phase::Failed(e);
@@ -319,9 +321,7 @@ pub fn http() -> Fetch {
             ureq::Error::Status(404, _) if url == api_url() => tr(NO_RELEASE).to_string(),
             e => e.to_string(),
         })?;
-        let total = resp
-            .header("Content-Length")
-            .and_then(|v| v.parse().ok());
+        let total = resp.header("Content-Length").and_then(|v| v.parse().ok());
         let mut reader = resp.into_reader().take(MAX_BYTES + 1);
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 << 10];
@@ -343,10 +343,7 @@ pub fn http() -> Fetch {
     })
 }
 
-fn latest(
-    fetch: &FetchFn,
-    exe: Option<&Path>,
-) -> Result<(Release, bool), String> {
+fn latest(fetch: &FetchFn, exe: Option<&Path>) -> Result<(Release, bool), String> {
     let body = fetch(&api_url(), &mut |_, _| {})?;
     let rel = parse_release(&body)?;
     let ok = rel.asset.is_some()
@@ -372,9 +369,10 @@ pub fn parse_release(body: &[u8]) -> Result<Release, String> {
     };
     Ok(Release {
         version: version.trim_start_matches('v').to_string(),
-        page: v["html_url"]
-            .as_str()
-            .map_or_else(|| format!("https://github.com/{REPO}/releases/latest"), str::to_string),
+        page: v["html_url"].as_str().map_or_else(
+            || format!("https://github.com/{REPO}/releases/latest"),
+            str::to_string,
+        ),
         asset: ASSET.and_then(url),
         sums: url(SUMS),
     })

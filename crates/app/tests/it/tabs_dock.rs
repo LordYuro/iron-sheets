@@ -506,7 +506,10 @@ fn clicking_a_tab_in_a_scrolled_strip_keeps_the_strip_where_it_is() {
     press(&mut h, at, true);
     press(&mut h, at, false);
     settle(&mut h);
-    assert_eq!(st(&mut h).tabs.active_tab().map(|t| t.id), Some(tab_id(&mut h, &target)));
+    assert_eq!(
+        st(&mut h).tabs.active_tab().map(|t| t.id),
+        Some(tab_id(&mut h, &target))
+    );
     let after = tab_rect(&h, &target);
     assert!(
         (after.left() - before.left()).abs() < 1.0,

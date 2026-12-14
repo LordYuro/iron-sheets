@@ -1,7 +1,7 @@
 use memchr::memmem;
 use parking_lot::Mutex;
-use regex::{Regex, RegexBuilder};
 use rayon::prelude::*;
+use regex::{Regex, RegexBuilder};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -125,7 +125,10 @@ impl<'q> Matcher<'q> {
     ) {
         if let Some(re) = &self.re {
             for m in re.find_iter(text) {
-                let lead = m.as_str().bytes().take_while(|b| matches!(b, b'\r' | b'\n'));
+                let lead = m
+                    .as_str()
+                    .bytes()
+                    .take_while(|b| matches!(b, b'\r' | b'\n'));
                 let st = m.start() + lead.count();
                 if st < m.end() && self.word_ok(text, st, m.end()) && !f(st, m.end()) {
                     return;
@@ -503,7 +506,14 @@ mod tests {
         assert_eq!(
             got,
             [
-                "Hello", "hello", "HELLO", "hello", "Hello", "helloworld", "hello_x", "hello"
+                "Hello",
+                "hello",
+                "HELLO",
+                "hello",
+                "Hello",
+                "helloworld",
+                "hello_x",
+                "hello"
             ]
         );
         assert_eq!(
@@ -516,7 +526,10 @@ mod tests {
             6
         );
         let u = search_files(&v, &rx("ä\\w+", false, false), &no, 100);
-        assert_eq!(u.iter().map(matched).collect::<Vec<_>>(), ["Äpfel", "äpfel"]);
+        assert_eq!(
+            u.iter().map(matched).collect::<Vec<_>>(),
+            ["Äpfel", "äpfel"]
+        );
         assert!(search_files(&v, &rx("z*", false, false), &no, 100).is_empty());
     }
 

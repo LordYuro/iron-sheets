@@ -48,9 +48,15 @@ fn accuracy_on_the_simulated_fixture_set() {
             total += t;
         }
     }
-    let (er, sr) = (100.0 * exact as f32 / n as f32, 100.0 * hit as f32 / total as f32);
+    let (er, sr) = (
+        100.0 * exact as f32 / n as f32,
+        100.0 * hit as f32 / total as f32,
+    );
     eprintln!("expression rate {er:.1} % ({exact}/{n}), symbol rate {sr:.1} %");
-    assert!(er >= 35.0 && sr >= 72.0, "measured 42.5 % / 80.1 % when written");
+    assert!(
+        er >= 35.0 && sr >= 72.0,
+        "measured 42.5 % / 80.1 % when written"
+    );
 }
 
 #[test]
@@ -59,7 +65,10 @@ fn nothing_drawn_gives_an_empty_formula_and_typed_text_joins() {
     assert!(e.recognize(&Input::default()).is_empty());
     let f: Formula = e.recognize(&Input {
         strokes: vec![vec![[0.0, 0.0]], Vec::new()],
-        texts: vec![("x".into(), [0.0, 0.0, 10.0, 10.0]), ("  ".into(), [0.0; 4])],
+        texts: vec![
+            ("x".into(), [0.0, 0.0, 10.0, 10.0]),
+            ("  ".into(), [0.0; 4]),
+        ],
     });
     assert!(!f.is_empty());
 }

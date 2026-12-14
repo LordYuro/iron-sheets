@@ -40,9 +40,7 @@ pub fn frontend(st: &mut AppState, platform: &mut dyn Platform, waker: &Arc<dyn 
             Some((path, rects)) => st
                 .commands
                 .push(Command::Collab(Op::CommentPdf(path, rects, false))),
-            None => st
-                .status
-                .error(tr("Select the text to comment on first")),
+            None => st.status.error(tr("Select the text to comment on first")),
         },
         Op::PickFolder if st.collab.picking.is_none() => {
             let (tx, rx) = crossbeam_channel::bounded(1);
@@ -103,7 +101,10 @@ pub fn popups(ctx: &Context, st: &mut AppState) {
     let mut choice: Option<&'static str> = None;
     let resp = egui::Modal::new(egui::Id::NULL.with(("collab_end", id))).show(ctx, |ui| {
         ui.set_width(420.0_f32.min((ctx.content_rect().width() - 40.0).max(160.0)));
-        ui.heading(fill(tr("{name}: the host stopped sharing"), &[("name", &name)]));
+        ui.heading(fill(
+            tr("{name}: the host stopped sharing"),
+            &[("name", &name)],
+        ));
         ui.label(if folder {
             tr("Delete your copy of the folder, or keep it as your own?")
         } else {
@@ -291,7 +292,8 @@ fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut V
         });
         let tip = fill(tr("Show {name}'s caret"), &[("name", &p.name)]);
         let (rect, r) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::click());
-        ui.painter().circle_filled(rect.center(), 5.0, color32(p.color));
+        ui.painter()
+            .circle_filled(rect.center(), 5.0, color32(p.color));
         if go.is_some() {
             let r = r
                 .on_hover_text(&tip)
@@ -404,7 +406,9 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
         .as_deref()
         .filter(|_| s.host && matches!(s.conn, Conn::Waiting | Conn::Connected));
     if s.host && s.password.is_some() {
-        ui.weak(tr("Password protected: guests need the ticket and the password"));
+        ui.weak(tr(
+            "Password protected: guests need the ticket and the password",
+        ));
     }
     ui.horizontal_wrapped(|ui| {
         if let Some(t) = ticket {
@@ -521,7 +525,9 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
     }
     let c = &mut st.collab;
     ui.strong(tr("Join a share"));
-    ui.label(tr("Join a shared note or folder: paste its ticket or its iron-sheets://join link"));
+    ui.label(tr(
+        "Join a shared note or folder: paste its ticket or its iron-sheets://join link",
+    ));
     let r = ui.add(
         egui::TextEdit::singleline(&mut c.join_text)
             .hint_text("iron-sheets-share-2-...")
@@ -709,7 +715,9 @@ pub fn clock(at: u64) -> String {
 
 fn send_on_enter(ui: &egui::Ui, id: egui::Id) -> bool {
     ui.memory(|m| m.has_focus(id))
-        && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        && ui.input_mut(|i| {
+            !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+        })
 }
 
 fn header(ui: &mut egui::Ui, n: &wire::Note) {
@@ -736,12 +744,7 @@ fn chat_heights(ui: &egui::Ui, s: &Session, width: f32) -> std::sync::Arc<Vec<(u
     let last = v.last().map_or(0, |l| l.0);
     let painter = ui.painter();
     for m in s.chat.iter().filter(|m| m.seq > last) {
-        let g = painter.layout(
-            m.note.text.clone(),
-            font.clone(),
-            Color32::WHITE,
-            width,
-        );
+        let g = painter.layout(m.note.text.clone(), font.clone(), Color32::WHITE, width);
         v.push((m.seq, head + g.size().y + CHAT_GAP));
     }
     let v = std::sync::Arc::new(v);
@@ -835,8 +838,7 @@ fn chat_list(ui: &mut egui::Ui, s: &Session) {
                     break;
                 }
                 let top = origin + egui::vec2(0.0, y);
-                let head_rect =
-                    egui::Rect::from_min_size(top, egui::vec2(width, head));
+                let head_rect = egui::Rect::from_min_size(top, egui::vec2(width, head));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(head_rect), |ui| {
                     header(ui, &m.note);
                 });
@@ -943,13 +945,7 @@ fn comments_ui(ui: &mut egui::Ui, st: &mut AppState, id: u64, out: &mut Vec<Comm
     });
 }
 
-fn comment_ui(
-    ui: &mut egui::Ui,
-    st: &AppState,
-    s: &Session,
-    c: &Comment,
-    out: &mut Vec<Command>,
-) {
+fn comment_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, c: &Comment, out: &mut Vec<Command>) {
     let focused = st.collab.focus == Some(c.id);
     let frame = egui::Frame::group(ui.style()).stroke(if focused {
         egui::Stroke::new(1.5, color32(c.thread[0].color))
@@ -994,9 +990,11 @@ fn comment_ui(
             }
             if s.may_resolve(c.id, st.collab.me)
                 && ui
-                .small_button(tr("Resolve"))
-                .on_hover_text(tr("Removes the comment for everyone (its author or the host can)"))
-                .clicked()
+                    .small_button(tr("Resolve"))
+                    .on_hover_text(tr(
+                        "Removes the comment for everyone (its author or the host can)",
+                    ))
+                    .clicked()
             {
                 out.push(Command::Collab(Op::Resolve(s.id, c.id)));
             }
@@ -1067,7 +1065,12 @@ fn draft_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     let n = text_size(ui, &d.text);
     ui.horizontal_wrapped(|ui| {
         let ready = n > 0 && n <= wire::MAX_TEXT;
-        if (ui.add_enabled(ready, egui::Button::new(tr("Comment"))).clicked() || send) && ready {
+        if (ui
+            .add_enabled(ready, egui::Button::new(tr("Comment")))
+            .clicked()
+            || send)
+            && ready
+        {
             out.push(Command::Collab(Op::PostComment));
         }
         cancel |= ui.button(tr("Cancel")).clicked();
@@ -1118,7 +1121,13 @@ pub fn comment_tip(c: &Comment) -> String {
     t
 }
 
-pub fn margin_marker(ui: &egui::Ui, id: egui::Id, at: egui::Pos2, color: Color32, tip: &str) -> Option<bool> {
+pub fn margin_marker(
+    ui: &egui::Ui,
+    id: egui::Id,
+    at: egui::Pos2,
+    color: Color32,
+    tip: &str,
+) -> Option<bool> {
     let rect = egui::Rect::from_min_size(at, egui::vec2(10.0, 9.0));
     if !ui.clip_rect().intersects(rect) {
         return None;
@@ -1149,7 +1158,11 @@ pub fn badge(painter: &egui::Painter, rect: egui::Rect, n: usize) {
     painter.text(
         c,
         egui::Align2::CENTER_CENTER,
-        if n > 9 { "9+".to_string() } else { n.to_string() },
+        if n > 9 {
+            "9+".to_string()
+        } else {
+            n.to_string()
+        },
         egui::FontId::proportional(9.0),
         Color32::WHITE,
     );
@@ -1193,7 +1206,11 @@ pub fn pdf_collab(st: &mut AppState, path: &Path, cache: &mut PdfMarksCache) -> 
         Some(k) => {
             let key: MarksKey = (
                 k,
-                st.collab.sessions.iter().map(|s| (s.id, s.comments_gen)).collect(),
+                st.collab
+                    .sessions
+                    .iter()
+                    .map(|s| (s.id, s.comments_gen))
+                    .collect(),
             );
             match cache.get(path).filter(|(have, _)| *have == key) {
                 Some((_, m)) => m.clone(),
@@ -1260,7 +1277,11 @@ pub fn pdf_rects(
 #[cfg(feature = "pdf-view")]
 fn active_pdf_rects(st: &AppState) -> Option<(std::path::PathBuf, wire::Rects)> {
     let t = st.tabs.active_tab()?;
-    let sel = st.ui.pdf_preview.tab_selection(t.id).filter(|s| !s.is_empty())?;
+    let sel = st
+        .ui
+        .pdf_preview
+        .tab_selection(t.id)
+        .filter(|s| !s.is_empty())?;
     let rects = pdf_rects(sel, |p| st.ui.pdf_preview.page_text(&t.path, p));
     (!rects.is_empty()).then(|| (t.path.clone(), rects))
 }

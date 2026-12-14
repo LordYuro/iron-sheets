@@ -299,9 +299,19 @@ fn windows_labels() -> Vec<(Key, String)> {
             if vk == 0 {
                 continue;
             }
-            ToUnicodeEx(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, hkl)
+            ToUnicodeEx(
+                vk,
+                scan,
+                state.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+                4,
+                hkl,
+            )
         };
-        let n = usize::try_from(n.unsigned_abs()).unwrap_or(0).min(buf.len());
+        let n = usize::try_from(n.unsigned_abs())
+            .unwrap_or(0)
+            .min(buf.len());
         let s = String::from_utf16_lossy(&buf[..n]);
         let mut c = s.chars();
         if let (Some(ch), None) = (c.next(), c.next())
@@ -350,11 +360,15 @@ pub fn recover_ctrl_alt_text(events: &mut Vec<egui::Event>) {
                 pressed: true,
                 modifiers,
                 ..
-            } if modifiers.ctrl && modifiers.alt && !typed => scan_code(*k).map(|s| (s, *modifiers)),
+            } if modifiers.ctrl && modifiers.alt && !typed => {
+                scan_code(*k).map(|s| (s, *modifiers))
+            }
             _ => None,
         };
         i += 1;
-        let Some((scan, mods)) = pressed else { continue };
+        let Some((scan, mods)) = pressed else {
+            continue;
+        };
         let mut live = [0u8; 256];
         let mut buf = [0u16; 8];
         // SAFETY: plain Win32 calls on stack buffers whose lengths are passed along.
@@ -366,7 +380,15 @@ pub fn recover_ctrl_alt_text(events: &mut Vec<egui::Event>) {
             }
             GetKeyboardState(live.as_mut_ptr());
             let state = press_state(mods, live[0x14] & 1);
-            ToUnicodeEx(vk, scan, state.as_ptr(), buf.as_mut_ptr(), buf.len() as i32, 4, hkl)
+            ToUnicodeEx(
+                vk,
+                scan,
+                state.as_ptr(),
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+                4,
+                hkl,
+            )
         };
         let Ok(n) = usize::try_from(n) else { continue };
         let text = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
@@ -401,17 +423,59 @@ fn press_state(mods: egui::Modifiers, caps_toggle: u8) -> [u8; 256] {
 fn scan_code(k: egui::Key) -> Option<u32> {
     use egui::Key as K;
     const ROW1: [K; 12] = [
-        K::Num1, K::Num2, K::Num3, K::Num4, K::Num5, K::Num6, K::Num7, K::Num8, K::Num9, K::Num0,
-        K::Minus, K::Equals,
+        K::Num1,
+        K::Num2,
+        K::Num3,
+        K::Num4,
+        K::Num5,
+        K::Num6,
+        K::Num7,
+        K::Num8,
+        K::Num9,
+        K::Num0,
+        K::Minus,
+        K::Equals,
     ];
     const ROW2: [K; 12] = [
-        K::Q, K::W, K::E, K::R, K::T, K::Y, K::U, K::I, K::O, K::P, K::OpenBracket,
+        K::Q,
+        K::W,
+        K::E,
+        K::R,
+        K::T,
+        K::Y,
+        K::U,
+        K::I,
+        K::O,
+        K::P,
+        K::OpenBracket,
         K::CloseBracket,
     ];
     const ROW3: [K; 12] = [
-        K::A, K::S, K::D, K::F, K::G, K::H, K::J, K::K, K::L, K::Semicolon, K::Quote, K::Backtick,
+        K::A,
+        K::S,
+        K::D,
+        K::F,
+        K::G,
+        K::H,
+        K::J,
+        K::K,
+        K::L,
+        K::Semicolon,
+        K::Quote,
+        K::Backtick,
     ];
-    const ROW4: [K; 10] = [K::Z, K::X, K::C, K::V, K::B, K::N, K::M, K::Comma, K::Period, K::Slash];
+    const ROW4: [K; 10] = [
+        K::Z,
+        K::X,
+        K::C,
+        K::V,
+        K::B,
+        K::N,
+        K::M,
+        K::Comma,
+        K::Period,
+        K::Slash,
+    ];
     let at = |row: &[K], base: u32| row.iter().position(|&x| x == k).map(|p| base + p as u32);
     at(&ROW1, 0x02)
         .or_else(|| at(&ROW2, 0x10))
@@ -606,8 +670,16 @@ mod tests {
         ];
         typing_presses(&mut ev);
         assert_eq!(ev[0], press(egui::Key::Num8, egui::Modifiers::NONE));
-        assert_eq!(ev[2], press(egui::Key::E, altgr), "no text: still a shortcut");
-        assert_eq!(ev[3], press(egui::Key::C, egui::Modifiers::ALT), "Alt alone is kept");
+        assert_eq!(
+            ev[2],
+            press(egui::Key::E, altgr),
+            "no text: still a shortcut"
+        );
+        assert_eq!(
+            ev[3],
+            press(egui::Key::C, egui::Modifiers::ALT),
+            "Alt alone is kept"
+        );
     }
 
     #[test]
@@ -626,7 +698,11 @@ mod tests {
             egui::Event::Text("-".into())
         ]));
         assert!(!learn_labels(&[
-            key(egui::Key::Semicolon, egui::Key::Semicolon, egui::Modifiers::SHIFT),
+            key(
+                egui::Key::Semicolon,
+                egui::Key::Semicolon,
+                egui::Modifiers::SHIFT
+            ),
             egui::Event::Text("Ö".into())
         ]));
         assert!(learn_labels(&[
@@ -646,7 +722,10 @@ mod tests {
             ..Default::default()
         };
         let s = press_state(altgr, 1);
-        assert_eq!((s[0x11], s[0xA2], s[0x12], s[0xA5]), (0x80, 0x80, 0x80, 0x80));
+        assert_eq!(
+            (s[0x11], s[0xA2], s[0x12], s[0xA5]),
+            (0x80, 0x80, 0x80, 0x80)
+        );
         assert_eq!((s[0x10], s[0x14]), (0, 1), "no shift, CapsLock toggle kept");
         assert_eq!(press_state(egui::Modifiers::SHIFT, 0)[0x10], 0x80);
     }

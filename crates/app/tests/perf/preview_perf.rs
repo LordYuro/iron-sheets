@@ -607,7 +607,9 @@ fn find_in_preview_5000_line_code_block() {
     let fx = Fx::new();
     let mut text = String::from("# Code\n\n```rs\n");
     for i in 0..5000 {
-        text.push_str(&format!("let value_{i} = sample(e, here) + 1; // the line\n"));
+        text.push_str(&format!(
+            "let value_{i} = sample(e, here) + 1; // the line\n"
+        ));
     }
     text.push_str("```\n");
     let p = fx.notes().join("Code.md");
@@ -645,7 +647,11 @@ fn find_in_preview_5000_line_code_block() {
     let mut scroll = Vec::new();
     for _ in 0..30 {
         h.event(Event::PointerMoved(egui::pos2(700.0, 400.0)));
-        scroll.push(frame(&mut h, vec![Event::PointerMoved(egui::pos2(700.0, 400.0)), wheel()], 1100.0));
+        scroll.push(frame(
+            &mut h,
+            vec![Event::PointerMoved(egui::pos2(700.0, 400.0)), wheel()],
+            1100.0,
+        ));
     }
     let hits = h
         .state_mut()

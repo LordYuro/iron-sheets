@@ -489,7 +489,11 @@ fn trashing_an_open_note_keeps_its_tab_as_an_empty_tab_when_set() {
     state.tabs.recent.push(a.clone());
     let (n, id) = (state.tabs.tabs.len(), state.tabs.tabs[1].id);
     assert!(state.config.keep_tab_on_delete);
-    let _ = execute(&mut state, &mut TestPlatform, Command::TrashConfirmed(a.clone()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(a.clone()),
+    );
     assert_eq!(state.tabs.tabs.len(), n, "no tab closes");
     assert_eq!(state.tabs.tabs[1].id, id, "the same tab stays");
     assert!(state.tabs.tabs[1].is_blank() && !state.tabs.is_open(&a));
@@ -1704,7 +1708,11 @@ fn new_note_prompt_starts_empty_with_a_hint_and_the_last_extension() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "a")]);
     state.config.note_exts = vec!["md".into(), "txt".into()];
     state.config.note_ext = "txt".into();
-    let _ = execute(&mut state, &mut TestPlatform, Command::NewNote { dir: None });
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::NewNote { dir: None },
+    );
     let Some(Dialog::Prompt {
         value, hint, ext, ..
     }) = &state.dialogs.current
@@ -1714,7 +1722,10 @@ fn new_note_prompt_starts_empty_with_a_hint_and_the_last_extension() {
     assert!(value.is_empty());
     assert_eq!(hint, "Untitled");
     let ext = ext.as_ref().expect("an extension picker");
-    assert_eq!((ext.list.clone(), ext.sel), (vec!["md".into(), "txt".into()], 1));
+    assert_eq!(
+        (ext.list.clone(), ext.sel),
+        (vec!["md".into(), "txt".into()], 1)
+    );
 }
 
 #[test]
@@ -1732,20 +1743,38 @@ fn notes_are_created_with_the_chosen_extension_which_is_remembered() {
     submit(&mut state, "txt", "Untitled");
     assert!(state.vault_path("Untitled.txt").exists());
     assert_eq!(state.config.note_ext, "txt");
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt(".log".into()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt(".log".into()),
+    );
     submit(&mut state, ".log", "x");
     assert!(state.vault_path("x.log").exists());
     assert_eq!(state.config.note_ext, "log");
     assert_eq!(state.config.note_exts, ["md", "typ", "txt", "log"]);
     submit(&mut state, "txt", "y.typ");
-    assert!(state.vault_path("y.typ").exists(), "a typed known extension wins");
+    assert!(
+        state.vault_path("y.typ").exists(),
+        "a typed known extension wins"
+    );
     submit(&mut state, "md", "v1.2");
     assert!(state.vault_path("v1.2.md").exists());
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt("csv".into()));
-    assert_eq!(state.config.note_exts.last().map(String::as_str), Some("csv"));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt("csv".into()),
+    );
+    assert_eq!(
+        state.config.note_exts.last().map(String::as_str),
+        Some("csv")
+    );
     assert_eq!(state.config.note_ext, "md", "adding does not choose");
     let before = state.config.note_exts.clone();
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt(" a/b ".into()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt(" a/b ".into()),
+    );
     assert_eq!(state.config.note_exts, before, "a bad extension is refused");
     assert!(state.status.current().is_some_and(|m| m.error));
 }
@@ -1763,11 +1792,18 @@ fn an_extension_removed_from_the_list_does_not_come_back() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "a")]);
     state.config.note_exts = vec!["typ".into(), "txt".into()];
     state.config.note_ext = "md".into();
-    let _ = execute(&mut state, &mut TestPlatform, Command::NewNote { dir: None });
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::NewNote { dir: None },
+    );
     let Some(Dialog::Prompt { ext: Some(x), .. }) = &state.dialogs.current else {
         panic!("a prompt with an extension picker");
     };
-    assert_eq!((x.list.clone(), x.sel), (vec!["typ".into(), "txt".into()], 0));
+    assert_eq!(
+        (x.list.clone(), x.sel),
+        (vec!["typ".into(), "txt".into()], 0)
+    );
 }
 
 #[test]
@@ -1778,7 +1814,10 @@ fn a_typed_extension_does_not_hide_folder_parts_in_the_name() {
     let _ = execute(
         &mut state,
         &mut TestPlatform,
-        Command::PromptSubmit(PromptAction::NewNote { dir: dir.clone() }, "sub/x.md".into()),
+        Command::PromptSubmit(
+            PromptAction::NewNote { dir: dir.clone() },
+            "sub/x.md".into(),
+        ),
     );
     assert!(!dir.join("x.md").exists() && !dir.join("sub").join("x.md").exists());
     assert!(state.status.current().is_some_and(|m| m.error));
@@ -1806,14 +1845,20 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
             {
                 return;
             }
-            assert!(t0.elapsed() < std::time::Duration::from_secs(30), "opener never ran");
+            assert!(
+                t0.elapsed() < std::time::Duration::from_secs(30),
+                "opener never ran"
+            );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     };
     let snippets = iron_sheets_core::themes::snippets_dir(&state.dirs);
     assert!(!snippets.exists());
     let _ = execute(&mut state, &mut TestPlatform, Command::OpenSnippetsFolder);
-    assert!(snippets.is_dir(), "the folder is created before it is opened");
+    assert!(
+        snippets.is_dir(),
+        "the folder is created before it is opened"
+    );
     wait_launch(&snippets);
     assert!(state.status.current().is_none());
 
@@ -1823,7 +1868,10 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
     wait_launch(&bad);
     let t0 = std::time::Instant::now();
     while state.status.current().is_none() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(30), "no error shown");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(30),
+            "no error shown"
+        );
         poll_trash(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

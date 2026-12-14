@@ -777,7 +777,11 @@ fn open_stashes(h: &mut H, root: &Path, count: usize) {
         GitModule::of(st(h))
             .and_then(|g| g.stash_list(root))
             .and_then(|l| l.ok())
-            .is_some_and(|l| l.iter().map(|s| s.oid.as_str()).eq(want.iter().map(String::as_str)))
+            .is_some_and(|l| {
+                l.iter()
+                    .map(|s| s.oid.as_str())
+                    .eq(want.iter().map(String::as_str))
+            })
     };
     assert!(
         wait(h, 10, |h| fresh(h) && picker_open(h)),

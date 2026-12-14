@@ -60,8 +60,9 @@ fn open<U>(st: &mut AppState<U>, url: &str) -> Option<Command> {
     };
     let new_tab = st.config.links_new_tab;
     if link.heading.is_some() && link.line.is_some() {
-        st.status
-            .info(tr("The link names a heading and a line: it opens at the heading"));
+        st.status.info(tr(
+            "The link names a heading and a line: it opens at the heading",
+        ));
     }
     match link.resolve(&st.workspace.roots) {
         Ok(path) => Some(match link.heading {
@@ -90,11 +91,12 @@ fn open<U>(st: &mut AppState<U>, url: &str) -> Option<Command> {
         }
         Err(Unresolved::NoFile(p)) => {
             let shown = p.display().to_string();
-            let action = p
-                .ancestors()
-                .skip(1)
-                .find(|a| a.is_dir())
-                .map(|d| (tr("Show folder"), Command::RevealInFileManager(d.to_path_buf())));
+            let action = p.ancestors().skip(1).find(|a| a.is_dir()).map(|d| {
+                (
+                    tr("Show folder"),
+                    Command::RevealInFileManager(d.to_path_buf()),
+                )
+            });
             st.notify(
                 fill(
                     tr("The linked file does not exist here: {path}"),
@@ -187,9 +189,7 @@ fn register_with_os(exe: &Path) -> Result<(), String> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
-        })
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
         .ok_or_else(|| tr("no home folder").to_string())?;
     let dir = data.join("applications");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -243,7 +243,9 @@ pub fn desktop_entry(exe: &Path) -> Result<String, String> {
     let path = exe
         .to_str()
         .filter(|p| !p.contains(['\n', '\r']))
-        .ok_or_else(|| tr("the program's path cannot be written into a desktop entry").to_string())?;
+        .ok_or_else(|| {
+            tr("the program's path cannot be written into a desktop entry").to_string()
+        })?;
     let mut quoted = String::from("\"");
     for c in path.chars() {
         match c {
@@ -318,9 +320,11 @@ mod tests {
             Some("iron-sheets://open?root=Notes&path=sub%20dir/Plan.md")
         );
         st.docs.open(&note).unwrap();
-        let i = st
-            .tabs
-            .push_tab(note.clone(), iron_sheets_core::config::ViewMode::Source, true);
+        let i = st.tabs.push_tab(
+            note.clone(),
+            iron_sheets_core::config::ViewMode::Source,
+            true,
+        );
         st.tabs.active = Some(i);
         st.tabs.tabs[i].cursor = Some(4..4);
         copy(&mut st, &mut clip, true);
@@ -405,11 +409,28 @@ mod tests {
         let n = st.notice.take().expect("notice");
         assert!(n.text.contains("Work"), "{}", n.text);
         assert!(matches!(n.action, Some((_, Command::AddRootDialog))));
-        assert!(open(&mut st, &mut clip, "iron-sheets://open?root=Notes&path=gone.md").is_none());
+        assert!(
+            open(
+                &mut st,
+                &mut clip,
+                "iron-sheets://open?root=Notes&path=gone.md"
+            )
+            .is_none()
+        );
         let n = st.notice.take().expect("notice");
         assert!(n.text.contains("gone.md"), "{}", n.text);
-        assert!(matches!(n.action, Some((_, Command::RevealInFileManager(_)))));
-        assert!(open(&mut st, &mut clip, "iron-sheets://open?root=Notes&path=../x.md").is_none());
+        assert!(matches!(
+            n.action,
+            Some((_, Command::RevealInFileManager(_)))
+        ));
+        assert!(
+            open(
+                &mut st,
+                &mut clip,
+                "iron-sheets://open?root=Notes&path=../x.md"
+            )
+            .is_none()
+        );
         assert!(
             st.status
                 .current()
@@ -459,7 +480,10 @@ mod tests {
         assert!(e.contains("\nMimeType=x-scheme-handler/iron-sheets;\n"));
         assert!(e.contains("\nNoDisplay=true\n"));
         let odd = desktop_entry(Path::new("/x/100%$a")).unwrap();
-        assert!(odd.contains("Exec=\"/x/100%%\\\\$a\" --open-link %u"), "{odd}");
+        assert!(
+            odd.contains("Exec=\"/x/100%%\\\\$a\" --open-link %u"),
+            "{odd}"
+        );
         assert!(desktop_entry(Path::new("/x/a\nExec=evil")).is_err());
         let r = reg_commands(Path::new(r"C:\Apps\iron-sheets.exe"));
         assert_eq!(r.len(), 3);

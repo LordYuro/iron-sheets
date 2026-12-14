@@ -451,7 +451,13 @@ pub fn system_layout() -> Option<String> {
         };
         for line in text.lines() {
             if let Some(v) = line.trim().strip_prefix(key) {
-                let v = v.trim().trim_matches('"').split(',').next().unwrap_or("").trim();
+                let v = v
+                    .trim()
+                    .trim_matches('"')
+                    .split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
                 if !v.is_empty() {
                     return Some(v.to_string());
                 }
@@ -507,7 +513,11 @@ mod tests {
         assert_eq!(shortcut_label(&semi), "Ctrl+Semicolon");
         set_key_labels(layout_labels("de"));
         assert_eq!(shortcut_label(&semi), "Ctrl+Ö");
-        assert_eq!(format_shortcut(&semi), "Ctrl+Semicolon", "stored form unchanged");
+        assert_eq!(
+            format_shortcut(&semi),
+            "Ctrl+Semicolon",
+            "stored form unchanged"
+        );
         assert_eq!(
             shortcut_label(&Shortcut::new(Mods::COMMAND, Key::Slash)),
             "Ctrl+Slash"
@@ -517,9 +527,15 @@ mod tests {
         set_key_labels(Vec::new());
         assert!(!learn_key_label(Key::Semicolon, ";"), "US key: no label");
         set_key_labels(layout_labels("de"));
-        assert!(learn_key_label(Key::Semicolon, ";"), "a US key drops a wrong guess");
+        assert!(
+            learn_key_label(Key::Semicolon, ";"),
+            "a US key drops a wrong guess"
+        );
         assert_eq!(key_label(Key::Semicolon), "Semicolon");
-        assert!(!learn_key_label(Key::Minus, "ß"), "the table already says ß");
+        assert!(
+            !learn_key_label(Key::Minus, "ß"),
+            "the table already says ß"
+        );
         set_key_labels(Vec::new());
         assert!(learn_key_label(Key::Minus, "ß"));
         assert_eq!(key_label(Key::Minus), "ß", "not SS");

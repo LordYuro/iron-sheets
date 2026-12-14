@@ -120,7 +120,10 @@ pub(super) fn new_note_prompt(state: &mut CoreMut<'_>, dir: Option<PathBuf>) {
         list.push("md".into());
     }
     let last = clean_ext(&state.config.note_ext);
-    let sel = list.iter().position(|e| Some(e) == last.as_ref()).unwrap_or(0);
+    let sel = list
+        .iter()
+        .position(|e| Some(e) == last.as_ref())
+        .unwrap_or(0);
     if let Some(Dialog::Prompt { hint, ext, .. }) = &mut state.dialogs.current {
         *hint = "Untitled".into();
         *ext = Some(ExtPick {
@@ -141,7 +144,7 @@ pub fn clean_ext(e: &str) -> Option<String> {
         })
         && !e.ends_with('.')
         && e.chars().count() <= 32)
-    .then(|| e.to_string())
+        .then(|| e.to_string())
 }
 
 pub(super) fn note_ext(state: &mut CoreMut<'_>, ext: &str, remember: bool) {
@@ -153,7 +156,13 @@ pub(super) fn note_ext(state: &mut CoreMut<'_>, ext: &str, remember: bool) {
         return;
     };
     let mut changed = false;
-    if !remember && !state.config.note_exts.iter().any(|x| clean_ext(x).as_ref() == Some(&e)) {
+    if !remember
+        && !state
+            .config
+            .note_exts
+            .iter()
+            .any(|x| clean_ext(x).as_ref() == Some(&e))
+    {
         state.config.note_exts.push(e.clone());
         changed = true;
     }

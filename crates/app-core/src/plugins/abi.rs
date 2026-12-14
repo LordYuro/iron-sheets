@@ -77,10 +77,18 @@ pub enum HostReq {
         #[serde(default)]
         live: bool,
     },
-    ListNotes { under: Option<String> },
-    Links { path: String },
-    Backlinks { path: String },
-    Log { text: String },
+    ListNotes {
+        under: Option<String>,
+    },
+    Links {
+        path: String,
+    },
+    Backlinks {
+        path: String,
+    },
+    Log {
+        text: String,
+    },
 }
 
 impl HostReq {
@@ -231,7 +239,11 @@ impl Panel {
         if self.title.chars().count() > MAX_TITLE {
             return Err(format!("panel title is over {MAX_TITLE} characters"));
         }
-        if self.rows.iter().any(|r| r.text.chars().count() > MAX_ROW_TEXT) {
+        if self
+            .rows
+            .iter()
+            .any(|r| r.text.chars().count() > MAX_ROW_TEXT)
+        {
             return Err(format!("a panel row is over {MAX_ROW_TEXT} characters"));
         }
         if self.cells.is_empty() && self.cols == 0 {
@@ -578,7 +590,9 @@ mod tests {
         );
         let ev = Event::PanelRow { row: 0, pane: None };
         let grid = |cols: usize, cells: &str| {
-            format!(r#"{{"pane":{{"id":"b","title":"t","cols":{cols},"cells":[{cells}],"rows":[{{"text":"New"}}]}}}}"#)
+            format!(
+                r#"{{"pane":{{"id":"b","title":"t","cols":{cols},"cells":[{cells}],"rows":[{{"text":"New"}}]}}}}"#
+            )
         };
         let ok = grid(
             8,
@@ -586,7 +600,10 @@ mod tests {
         );
         let r = decode_reply(ok.as_bytes(), &ev).unwrap();
         let p = r.pane.unwrap();
-        assert_eq!((p.id.as_str(), p.panel.cols, p.panel.cells.len()), ("b", 8, 4));
+        assert_eq!(
+            (p.id.as_str(), p.panel.cols, p.panel.cells.len()),
+            ("b", 8, 4)
+        );
         assert_eq!(p.panel.cells[0].mark, Some(Mark::Dot));
         assert_eq!(color("#B58863"), Some([0xb5, 0x88, 0x63]));
         let many = vec!["{}"; MAX_CELLS].join(",");

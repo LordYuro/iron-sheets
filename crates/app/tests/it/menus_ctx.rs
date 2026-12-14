@@ -51,7 +51,10 @@ fn second_right_click_keeps_the_new_menu_open() {
     let editor = egui::pos2(500.0, 200.0);
 
     right_click(&mut h, empty(420.0));
-    assert!(h.query_by_label("Collapse all").is_some(), "tree menu opens");
+    assert!(
+        h.query_by_label("Collapse all").is_some(),
+        "tree menu opens"
+    );
     right_click(&mut h, empty(650.0));
     assert!(
         h.query_by_label("Collapse all").is_some(),
@@ -64,7 +67,10 @@ fn second_right_click_keeps_the_new_menu_open() {
     );
     assert!(!h.query_by_label("Collapse all").is_some());
     right_click(&mut h, empty(650.0));
-    assert!(h.query_by_label("Collapse all").is_some(), "tree menu opens over the row menu");
+    assert!(
+        h.query_by_label("Collapse all").is_some(),
+        "tree menu opens over the row menu"
+    );
     right_click(&mut h, editor);
     assert!(
         has(&h, "Select all"),

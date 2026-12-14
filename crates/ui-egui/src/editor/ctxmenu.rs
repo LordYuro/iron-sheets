@@ -273,15 +273,20 @@ pub fn show(
             arg,
         });
     }
-    let acted =
-        p.cut || p.copy || p.paste || p.paste_plain || p.select_all || p.op.is_some() || p.table_op.is_some();
+    let acted = p.cut
+        || p.copy
+        || p.paste
+        || p.paste_plain
+        || p.select_all
+        || p.op.is_some()
+        || p.table_op.is_some();
     #[cfg(feature = "collab")]
     if p.comment {
         state.commands.push(Command::Collab(
             iron_sheets_app_core::collab::session::Op::StartComment,
         ));
     }
-        if p.app_link {
+    if p.app_link {
         state.commands.push(Command::CopyAppLink {
             path: path.clone(),
             at_caret: true,

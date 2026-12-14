@@ -1140,7 +1140,11 @@ pub(crate) struct FindMarks {
 const FIND_CACHE_MAX: usize = 512;
 
 impl FindCache {
-    fn marks(&mut self, hl: &iron_sheets_app_core::editor::find_model::Highlighter, g: &Arc<Galley>) -> Arc<FindMarks> {
+    fn marks(
+        &mut self,
+        hl: &iron_sheets_app_core::editor::find_model::Highlighter,
+        g: &Arc<Galley>,
+    ) -> Arc<FindMarks> {
         let key = hl.key();
         if self.key != key || self.map.len() > FIND_CACHE_MAX {
             self.key = key;
@@ -1197,7 +1201,8 @@ fn find_marks(ui: &egui::Ui, pc: &mut Pc, pos: Pos2, g: &Arc<Galley>) {
             if m.start >= end {
                 break;
             }
-            let x = |c: usize| row.pos.x + row.glyphs.get(c - start).map_or(row.size.x, |gl| gl.pos.x);
+            let x =
+                |c: usize| row.pos.x + row.glyphs.get(c - start).map_or(row.size.x, |gl| gl.pos.x);
             let rect = Rect::from_min_max(
                 pos2(x(m.start.max(start)), row.pos.y),
                 pos2(x(m.end.min(end)), row.pos.y + row.size.y),
@@ -1219,7 +1224,8 @@ fn find_marks(ui: &egui::Ui, pc: &mut Pc, pos: Pos2, g: &Arc<Galley>) {
     if let Some(r) = cur_rect {
         pc.hits.push((r, "find-current".into()));
     } else if any {
-        pc.hits.push((Rect::from_min_size(pos, g.size()), "find".into()));
+        pc.hits
+            .push((Rect::from_min_size(pos, g.size()), "find".into()));
     }
 }
 
@@ -1702,7 +1708,8 @@ fn paint_block(
             }
             if let Some(e) = err {
                 let er = Rect::from_min_size(pos2(bx, r.bottom() + 4.0), e.line.size());
-                ui.painter().galley(er.min, e.line.clone(), layout::ERROR_RED);
+                ui.painter()
+                    .galley(er.min, e.line.clone(), layout::ERROR_RED);
                 pc.hits.push((er, "math-error".into()));
                 ui.interact(er, id.with("math-err"), Sense::hover())
                     .on_hover_text(&*e.full);
@@ -3260,8 +3267,11 @@ impl MarkdownPreview {
                 #[cfg(feature = "collab")]
                 for (r, c, ids, tip) in bands.iter().filter(|b| b.0.contains(&i)) {
                     let rect = Rect::from_min_size(pos2(x0, top), vec2(col_w, l.height));
-                    ui.painter()
-                        .rect_filled(rect.expand2(vec2(4.0, 1.0)), 2.0, c.gamma_multiply(0.12));
+                    ui.painter().rect_filled(
+                        rect.expand2(vec2(4.0, 1.0)),
+                        2.0,
+                        c.gamma_multiply(0.12),
+                    );
                     ui.painter().rect_filled(
                         Rect::from_min_size(pos2(x0 - 8.0, top), vec2(3.0, l.height)),
                         1.0,
@@ -3279,7 +3289,9 @@ impl MarkdownPreview {
                         pc.hits.push((rect, "preview-comment".into()));
                         if clicked {
                             pc.cmds.push(Command::Collab(
-                                iron_sheets_app_core::collab::session::Op::ShowComment(ids.0, ids.1),
+                                iron_sheets_app_core::collab::session::Op::ShowComment(
+                                    ids.0, ids.1,
+                                ),
                             ));
                         }
                     }
@@ -3300,7 +3312,12 @@ impl MarkdownPreview {
                     ) {
                         pc.hits.push((
                             r,
-                            if color.is_some() { "preview-peer-caret" } else { "preview-caret" }.into(),
+                            if color.is_some() {
+                                "preview-peer-caret"
+                            } else {
+                                "preview-caret"
+                            }
+                            .into(),
                         ));
                     }
                 }

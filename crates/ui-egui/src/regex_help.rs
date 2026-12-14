@@ -4,13 +4,19 @@ use iron_sheets_app_core::tr_noop;
 const ROWS: &[(&str, &str)] = &[
     (".", tr_noop!("any character except a line break")),
     (r"\d  \w  \s", tr_noop!("digit, word character, whitespace")),
-    (r"\D  \W  \S", tr_noop!("not a digit, word character, whitespace")),
+    (
+        r"\D  \W  \S",
+        tr_noop!("not a digit, word character, whitespace"),
+    ),
     ("[abc]  [^abc]  [a-z]", tr_noop!("one of, none of, range")),
     ("^  $", tr_noop!("start and end of a line")),
     (r"\b", tr_noop!("word boundary")),
     (r"\n", tr_noop!("line break (a match may span lines)")),
     ("*  +  ?", tr_noop!("0 or more, 1 or more, 0 or 1")),
-    ("{3}  {2,5}  {2,}", tr_noop!("exactly 3, 2 to 5, at least 2")),
+    (
+        "{3}  {2,5}  {2,}",
+        tr_noop!("exactly 3, 2 to 5, at least 2"),
+    ),
     ("*?  +?", tr_noop!("as few as possible")),
     ("a|b", tr_noop!("a or b")),
     ("(abc)", tr_noop!("capture group 1, 2, ...")),
@@ -21,16 +27,31 @@ const ROWS: &[(&str, &str)] = &[
 ];
 
 const REPLACE: &[(&str, &str)] = &[
-    ("$1  ${name}", tr_noop!("text of group 1 or of a named group")),
-    ("${1}x", tr_noop!("group 1 followed by x; $1x would mean a group named 1x")),
+    (
+        "$1  ${name}",
+        tr_noop!("text of group 1 or of a named group"),
+    ),
+    (
+        "${1}x",
+        tr_noop!("group 1 followed by x; $1x would mean a group named 1x"),
+    ),
     ("$$", tr_noop!("a literal $")),
 ];
 
 const MISSING: &[(&str, &str)] = &[
     (r"(A)\1", tr_noop!("backreference: rejected as an error")),
-    ("(A)A  (A){2}", tr_noop!("instead: write the text or the group again")),
-    ("(?=x)  (?!x)", tr_noop!("lookahead: match x as well, keep it with $1 in the replacement")),
-    ("(?<=x)  (?<!x)", tr_noop!("lookbehind: match x as well, keep it with $1 in the replacement")),
+    (
+        "(A)A  (A){2}",
+        tr_noop!("instead: write the text or the group again"),
+    ),
+    (
+        "(?=x)  (?!x)",
+        tr_noop!("lookahead: match x as well, keep it with $1 in the replacement"),
+    ),
+    (
+        "(?<=x)  (?<!x)",
+        tr_noop!("lookbehind: match x as well, keep it with $1 in the replacement"),
+    ),
 ];
 
 fn table(ui: &mut egui::Ui, id: &str, rows: &[(&str, &'static str)]) {

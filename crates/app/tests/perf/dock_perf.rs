@@ -17,7 +17,15 @@ fn dock_idle_frame_three_leaves_sixty_tabs() {
         h.step();
     }
     settle(&mut h);
-    let ids: Vec<u64> = h.state_mut().app().state.tabs.tabs.iter().map(|t| t.id).collect();
+    let ids: Vec<u64> = h
+        .state_mut()
+        .app()
+        .state
+        .tabs
+        .tabs
+        .iter()
+        .map(|t| t.id)
+        .collect();
     for id in [ids[0], ids[1]] {
         h.state_mut().app().state.ui.dock.split_off(id);
         settle(&mut h);

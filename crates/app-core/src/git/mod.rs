@@ -2079,14 +2079,24 @@ mod tests {
             1,
             "the version is asked once: {calls:#?}"
         );
-        let runs: Vec<&&str> = calls.iter().filter(|c| !c.ends_with("|--version")).collect();
+        let runs: Vec<&&str> = calls
+            .iter()
+            .filter(|c| !c.ends_with("|--version"))
+            .collect();
         assert!(runs.len() >= 4, "{calls:#?}");
         for c in runs {
             assert!(c.starts_with("0|"), "GIT_OPTIONAL_LOCKS=0: {c}");
-            for flag in ["--no-optional-locks", "-c gc.auto=0", "-c maintenance.auto=false"] {
+            for flag in [
+                "--no-optional-locks",
+                "-c gc.auto=0",
+                "-c maintenance.auto=false",
+            ] {
                 assert!(c.contains(flag), "{flag} missing: {c}");
             }
-            let mut words = c.split(' ').skip_while(|w| *w != "maintenance.auto=false").skip(1);
+            let mut words = c
+                .split(' ')
+                .skip_while(|w| *w != "maintenance.auto=false")
+                .skip(1);
             let mut sub = Vec::new();
             while let Some(w) = words.next() {
                 match w {
@@ -2103,8 +2113,18 @@ mod tests {
                 ["stash", next] => next == "list",
                 [first, ..] => matches!(
                     first,
-                    "status" | "rev-parse" | "show" | "diff" | "log" | "config" | "for-each-ref"
-                        | "branch" | "remote" | "ls-files" | "cat-file" | "rev-list"
+                    "status"
+                        | "rev-parse"
+                        | "show"
+                        | "diff"
+                        | "log"
+                        | "config"
+                        | "for-each-ref"
+                        | "branch"
+                        | "remote"
+                        | "ls-files"
+                        | "cat-file"
+                        | "rev-list"
                 ),
                 [] => false,
             };
