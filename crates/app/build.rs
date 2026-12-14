@@ -63,8 +63,17 @@ fn compile_gnu(rc_path: &Path, obj_path: &Path) -> bool {
     false
 }
 
+fn shrink_release_on_linux() {
+    let is = |key: &str, want: &str| env::var(key).as_deref() == Ok(want);
+    if is("PROFILE", "release") && is("TARGET", "x86_64-unknown-linux-gnu") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
+        println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/icon.ico");
+    shrink_release_on_linux();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
