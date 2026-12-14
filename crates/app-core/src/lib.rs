@@ -36,6 +36,7 @@ pub mod layout;
 pub mod modules;
 #[cfg(feature = "quotes")]
 pub mod newtab;
+pub mod opener;
 pub mod palette_model;
 pub mod perf;
 pub mod platform;

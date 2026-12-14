@@ -194,7 +194,7 @@ pub(super) fn rename_prompt(state: &mut CoreMut<'_>, path: PathBuf) {
     let v = if is_dir {
         path.file_name().map(|s| s.to_string_lossy().into_owned())
     } else {
-        FileKind::note_stem(&path).map(|s| s.into_owned())
+        FileKind::note_stem(&path).map(std::borrow::Cow::into_owned)
     };
     let v = v.unwrap_or_default();
     state.dialogs.prompt(
@@ -257,6 +257,9 @@ pub(super) fn trash_confirmed(state: &mut CoreMut<'_>, path: PathBuf) {
 }
 
 pub(super) fn reveal(state: &mut CoreMut<'_>, p: PathBuf) {
+    if !crate::opener::allowed() {
+        return;
+    }
     if let Err(e) = select_in_file_manager(p) {
         state.status.error(fill(
             tr("Cannot open file manager: {error}"),
@@ -286,7 +289,7 @@ fn select_in_file_manager(p: PathBuf) -> std::io::Result<()> {
         .name("iron-sheets-reveal".into())
         .spawn(move || {
             if !show_items(&p) {
-                let _ = open::that_detached(parent_of(&p));
+                let _ = crate::opener::launch(parent_of(&p));
             }
         })
         .map(drop)
@@ -334,7 +337,7 @@ fn show_items(p: &Path) -> bool {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn select_in_file_manager(p: PathBuf) -> std::io::Result<()> {
-    open::that_detached(parent_of(&p))
+    crate::opener::launch(parent_of(&p))
 }
 
 #[cfg(unix)]
@@ -353,7 +356,7 @@ pub(super) fn file_uri(p: &Path) -> String {
 }
 
 pub(super) fn open_external(state: &mut CoreMut<'_>, p: &Path) {
-    if let Err(e) = open::that_detached(p) {
+    if let Err(e) = crate::opener::launch(p) {
         state.status.error(cannot_open(p, &e.to_string()));
     }
 }

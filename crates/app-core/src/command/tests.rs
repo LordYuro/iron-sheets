@@ -971,6 +971,32 @@ fn keeping_or_saving_the_edits_cancels_a_reload_still_being_read() {
 }
 
 #[test]
+fn autosave_does_not_write_text_a_reload_is_discarding() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "disk")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let edit = Command::ApplyEdit {
+        path: a.clone(),
+        range: 0..0,
+        insert: "mine ".into(),
+        select: None,
+    };
+    let _ = execute(&mut state, &mut TestPlatform, edit);
+    let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+    state.docs.get_mut(&a).expect("doc").external_change = false;
+    autosave_async(&mut state, &a);
+    let t0 = std::time::Instant::now();
+    while state.docs.reloading() > 0 || state.docs.is_saving(&a) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        poll_open(&mut state);
+        poll_saves(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(state.docs.get(&a).expect("doc").text, "disk");
+    assert_eq!(std::fs::read_to_string(&a).expect("read"), "disk");
+}
+
+#[test]
 fn the_index_holds_the_disk_text_after_a_reload() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "# Disk\n")]);
     let a = state.vault_path("a.md");
@@ -1980,7 +2006,7 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
     let wait_launch = |dir: &std::path::Path| {
         let t0 = std::time::Instant::now();
         loop {
-            if super::view::LAUNCHED
+            if crate::opener::LAUNCHED
                 .lock()
                 .is_ok_and(|l| l.iter().any(|p| std::path::Path::new(p) == dir))
             {
@@ -2022,4 +2048,14 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
             .current()
             .is_some_and(|m| m.error && m.text.contains("no opener"))
     );
+}
+
+#[test]
+fn a_link_is_launched_through_the_switch_that_is_off_in_tests() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let url = "https://example.invalid/never-opened";
+    let _ = execute(&mut state, &mut TestPlatform, Command::OpenUrl(url.into()));
+    assert!(!crate::opener::allowed());
+    let launched = crate::opener::LAUNCHED.lock().expect("log");
+    assert!(launched.iter().any(|u| u == url));
 }
