@@ -4,6 +4,9 @@ use super::abi::{
 };
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
+use super::network::{
+    HttpOutcome, MAX_ASYNC_TIMEOUT_MS, MAX_SYNC_TIMEOUT_MS, RateLimiter, execute_http,
+};
 use crate::modules::{Deco, DecoStyle};
 use crate::platform::Waker;
 use chrono::Timelike;
@@ -91,6 +94,11 @@ pub enum Job {
     FsChanged,
     Index(Arc<RwLock<Index>>),
     AppInfo(AppInfoSnap),
+    HttpDone {
+        plugin: String,
+        id: String,
+        outcome: Result<HttpOutcome, HostError>,
+    },
     Decorate {
         generation: u64,
         key: u64,
@@ -250,13 +258,38 @@ pub(super) struct Bridge {
     pub(super) perms: Permissions,
     pub(super) tx: Sender<Msg>,
     pub(super) env: Arc<Mutex<Env>>,
+    pub(super) rate_limiter: Arc<Mutex<RateLimiter>>,
     pub(super) started_at: Instant,
 }
 
 impl Host for Bridge {
     fn request(&mut self, req: HostReq) -> Result<Answer, HostError> {
+        match req {
+            HostReq::HttpRequest(http_req) => {
+                if !self.perms.network {
+                    return Err(HostError::Denied);
+                }
+                self.rate_limiter
+                    .lock()
+                    .try_sync(&self.id, Instant::now())?;
+                let out = execute_http(
+                    &self.id,
+                    &http_req,
+                    &self.perms.network_domains,
+                    MAX_SYNC_TIMEOUT_MS,
+                )?;
+                return Ok(Answer::HttpResponse {
+                    status: out.status,
+                    headers: out.headers,
+                    body: out.body,
+                    truncated: out.truncated,
+                });
+            }
+            _ => {}
+        }
         let mut env = self.env.lock();
         match req {
+            HostReq::HttpRequest(_) => unreachable!(),
             HostReq::Log { text } => {
                 let _ = self.tx.send(Msg::Log {
                     plugin: self.id.clone(),
@@ -573,6 +606,8 @@ struct Worker {
     dir: PathBuf,
     grants: Grants,
     env: Arc<Mutex<Env>>,
+    rate_limiter: Arc<Mutex<RateLimiter>>,
+    jobs_tx: Option<Sender<Job>>,
     slots: Vec<Slot>,
     tx: Sender<Msg>,
     sent: bool,
@@ -669,6 +704,7 @@ impl Worker {
         shared.lock().reads.clear();
         let reads = || std::mem::take(&mut shared.lock().reads);
         let started_at = self.started_at;
+        let rate_limiter = self.rate_limiter.clone();
         let s = &mut self.slots[i];
         let mut replies = Vec::new();
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -679,6 +715,7 @@ impl Worker {
                     perms: perms.clone(),
                     tx,
                     env,
+                    rate_limiter,
                     started_at,
                 };
                 let mut p = Plugin::load(&s.m, Box::new(bridge))?;
@@ -806,6 +843,58 @@ impl Worker {
                 ),
             },
             None => {}
+        }
+        if !r.http_requests.is_empty() && !perms.network {
+            self.log(plugin, denied("http_requests", "network"));
+        } else if !r.http_requests.is_empty() {
+            for hreq in r.http_requests {
+                let Some(jobs_tx) = self.jobs_tx.clone() else {
+                    self.log(plugin, "http_request dropped: worker queue unavailable".into());
+                    continue;
+                };
+                if self
+                    .rate_limiter
+                    .lock()
+                    .try_start_async(plugin, Instant::now())
+                    .is_err()
+                {
+                    let _ = jobs_tx.send(Job::HttpDone {
+                        plugin: plugin.to_string(),
+                        id: hreq.id,
+                        outcome: Err(HostError::Unavailable),
+                    });
+                    continue;
+                }
+                let plugin_id = plugin.to_string();
+                let domains = perms.network_domains.clone();
+                let limiter = self.rate_limiter.clone();
+                let tx_done = jobs_tx.clone();
+                let req_id = hreq.id.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("iron-sheets-plugin-http".into())
+                    .spawn(move || {
+                        let outcome = execute_http(
+                            &plugin_id,
+                            &hreq.req,
+                            &domains,
+                            MAX_ASYNC_TIMEOUT_MS,
+                        );
+                        limiter.lock().finish_async(&plugin_id);
+                        let _ = tx_done.send(Job::HttpDone {
+                            plugin: plugin_id,
+                            id: req_id,
+                            outcome,
+                        });
+                    });
+                if spawned.is_err() {
+                    self.rate_limiter.lock().finish_async(plugin);
+                    let _ = jobs_tx.send(Job::HttpDone {
+                        plugin: plugin.to_string(),
+                        id: hreq.id,
+                        outcome: Err(HostError::Unavailable),
+                    });
+                }
+            }
         }
     }
 
@@ -1088,6 +1177,44 @@ impl Worker {
             }
             Job::Index(ix) => self.env.lock().index = Some(ix),
             Job::AppInfo(info) => self.env.lock().app_info = info,
+            Job::HttpDone {
+                plugin,
+                id,
+                outcome,
+            } => {
+                let ev = match outcome {
+                    Ok(out) => Event::HttpResponse {
+                        id,
+                        ok: true,
+                        status: Some(out.status),
+                        headers: out.headers,
+                        body: out.body,
+                        truncated: out.truncated,
+                        error: None,
+                    },
+                    Err(e) => {
+                        let msg = match e {
+                            HostError::BadRequest => "bad request",
+                            HostError::Denied => "denied",
+                            HostError::Unavailable => "unavailable",
+                            HostError::NotFound => "not found",
+                            HostError::TooLarge => "too large",
+                        };
+                        Event::HttpResponse {
+                            id,
+                            ok: false,
+                            status: None,
+                            headers: BTreeMap::new(),
+                            body: String::new(),
+                            truncated: false,
+                            error: Some(msg.to_string()),
+                        }
+                    }
+                };
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &ev);
+                }
+            }
             #[cfg(test)]
             Job::Ping => self.pong = true,
             Job::Decorate {
@@ -1159,6 +1286,7 @@ pub struct Spawn {
     pub busy: Arc<AtomicUsize>,
     pub stop: Arc<AtomicBool>,
     pub snapshots: Snapshots,
+    pub jobs_tx: Option<Sender<Job>>,
 }
 
 pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn) {
@@ -1174,6 +1302,8 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             reads: Vec::new(),
             app_info: AppInfoSnap::default(),
         })),
+        rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+        jobs_tx: sp.jobs_tx,
         slots: Vec::new(),
         tx,
         sent: false,

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_MSG: usize = 1 << 20;
@@ -17,6 +18,7 @@ pub const MAX_KV_KEYS: usize = 256;
 pub const MAX_ASSET: usize = 1 << 20;
 pub const MAX_SETTINGS: usize = 128;
 pub const MAX_SELECT_OPTIONS: usize = 64;
+pub const MAX_HTTP_REQS: usize = 4;
 
 pub type Span = [usize; 2];
 
@@ -58,6 +60,15 @@ pub enum Event {
         pane: String,
         active: Option<Active>,
     },
+    HttpResponse {
+        id: String,
+        ok: bool,
+        status: Option<u16>,
+        headers: BTreeMap<String, String>,
+        body: String,
+        truncated: bool,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,6 +106,38 @@ pub enum HostReq {
     ReadAssetBase64 { path: String },
     Clock,
     AppInfo,
+    HttpRequest(HttpRequest),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum HttpMethod {
+    #[default]
+    Get,
+    Post,
+    Put,
+    Delete,
+    Head,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HttpRequest {
+    #[serde(default)]
+    pub method: HttpMethod,
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AsyncHttpRequest {
+    pub id: String,
+    #[serde(flatten)]
+    pub req: HttpRequest,
 }
 
 impl HostReq {
@@ -130,6 +173,12 @@ pub enum Answer {
         professional: bool,
         animations: bool,
         os: String,
+    },
+    HttpResponse {
+        status: u16,
+        headers: BTreeMap<String, String>,
+        body: String,
+        truncated: bool,
     },
     Done,
 }
@@ -167,6 +216,7 @@ pub struct Reply {
     pub panel: Option<Panel>,
     pub pane: Option<PaneReply>,
     pub settings: Option<Vec<SettingControl>>,
+    pub http_requests: Vec<AsyncHttpRequest>,
     pub invalidate_decorations: bool,
 }
 
@@ -477,6 +527,23 @@ impl Reply {
                 "edit range {}..{} is reversed",
                 e.range[0], e.range[1]
             ));
+        }
+        if self.http_requests.len() > MAX_HTTP_REQS {
+            return Err(format!(
+                "{} http_requests, the limit is {MAX_HTTP_REQS}",
+                self.http_requests.len()
+            ));
+        }
+        for r in &self.http_requests {
+            if r.id.is_empty() || r.id.len() > 64 {
+                return Err("http_request id must be 1..=64 characters".to_string());
+            }
+            if r.req.headers.len() > 16 {
+                return Err("http_request headers exceed limit of 16".to_string());
+            }
+            if r.req.body.as_ref().is_some_and(|b| b.len() > (256 << 10)) {
+                return Err("http_request body exceeds 256 KB limit".to_string());
+            }
         }
         if let Some(settings) = &self.settings {
             if settings.len() > MAX_SETTINGS {

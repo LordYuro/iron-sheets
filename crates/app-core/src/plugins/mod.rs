@@ -1,6 +1,7 @@
 pub mod abi;
 pub mod host;
 mod module;
+pub mod network;
 #[cfg(test)]
 mod tests;
 mod worker;
