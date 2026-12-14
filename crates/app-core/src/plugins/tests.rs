@@ -2551,4 +2551,35 @@ mod running {
         let _ = srv.join();
         assert!(saw_async, "async HTTP response event should reach plugin: {seen:?}");
     }
+
+    #[test]
+    fn theme_overrides_editor_style_fonts_and_textures_lifecycle() {
+        let toml = "[permissions]\nvisual = true\ntheme = true\n[events]\ntheme_changed = true\n";
+        let font_b64 = crate::plugins::abi::b64_encode(b"\0\x01\0\0dummyttf");
+        let rgba_b64 = crate::plugins::abi::b64_encode(&[255, 0, 128, 255]);
+        let reply = format!(
+            r##"{{"theme_overrides":{{"tokens":{{"editor_bg":"#110022"}},"tint":{{"color":"#ff0080","strength":0.25,"scope":"accent"}}}},"editor_style":{{"font_family":"plugin:thm/f1","font_size_delta":2.0,"line_height_scale":1.2,"column_max_width":720.0,"center_caret_y":0.5,"hide_chrome":true}},"register_fonts":[{{"id":"f1","bytes_b64":"{font_b64}"}}],"register_textures":[{{"id":"t1","kind":"rgba8","width":1,"height":1,"data_b64":"{rgba_b64}"}}]}}"##
+        );
+        let wasm = module("", &[(0, &reply)], &reply_const(0, &reply));
+        let grant = PluginGrant {
+            visual: true,
+            theme: true,
+            ..ON
+        };
+        let w = worker(&[("thm", toml, wasm)], &[("thm", grant)]);
+        let snap = crate::plugins::abi::ThemeSnapshot {
+            id: "rose".into(),
+            name: "Rosé".into(),
+            dark: true,
+            high_contrast: false,
+            colors: Default::default(),
+            extra: serde_json::json!({"glow": true}),
+        };
+        w.jobs.send(Job::ThemeChanged(snap)).unwrap();
+        let msgs = collect(&w);
+        assert!(msgs.iter().any(|m| matches!(m, Msg::ThemeOverride { plugin, .. } if plugin == "thm")));
+        assert!(msgs.iter().any(|m| matches!(m, Msg::EditorStyle { plugin, patch } if plugin == "thm" && patch.hide_chrome == Some(true))));
+        assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterFont(f) if f.plugin == "thm" && f.id == "f1")));
+        assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterTexture(t) if t.plugin == "thm" && t.id == "t1")));
+    }
 }

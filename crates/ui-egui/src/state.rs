@@ -29,6 +29,10 @@ pub struct EguiUi {
     pub calendar: iron_sheets_app_core::calendar::CalendarModel,
     #[cfg(feature = "plugins")]
     pub plugins: crate::sidebar::plugins::PluginsPanel,
+    #[cfg(feature = "plugins")]
+    pub plugin_assets: crate::plugin_assets::PluginAssets,
+    #[cfg(feature = "plugins")]
+    pub last_theme_sent_gen: u64,
     pub palette: Palette,
     pub md_preview: MarkdownPreview,
     pub page_popup: crate::preview::popup::PagePopup,

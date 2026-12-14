@@ -1,6 +1,10 @@
-use super::abi::{Active, MAX_TOAST, Mark, SettingControl};
+use super::abi::{
+    Active, EditorStylePatch, MAX_TOAST, Mark, SettingControl, ThemeOverridePatch, ThemeSnapshot,
+    TintScopeSpec,
+};
 use super::worker::{
-    self, AppInfoSnap, Edits, Grants, Job, Msg, Snapshot, Snapshots, Spawn, cap, granted, runnable,
+    self, AppInfoSnap, Edits, Grants, Job, LoadedPluginFont, LoadedPluginTexture, Msg, Snapshot,
+    Snapshots, Spawn, cap, granted, runnable,
 };
 use crate::command::Command;
 use crate::docs::Doc;
@@ -207,6 +211,16 @@ pub struct PluginHost {
     pub(super) snapshots: Snapshots,
     dark_mode: bool,
     last_app_info: Option<AppInfoSnap>,
+    last_theme: Option<ThemeSnapshot>,
+    theme_overrides: Vec<(String, ThemeOverridePatch)>,
+    theme_override_gen: u64,
+    editor_styles: Vec<(String, EditorStylePatch)>,
+    merged_editor_style: EditorStylePatch,
+    editor_style_gen: u64,
+    fonts: Vec<LoadedPluginFont>,
+    fonts_gen: u64,
+    textures: Vec<LoadedPluginTexture>,
+    textures_gen: u64,
 }
 
 fn edit_tx(
@@ -253,10 +267,151 @@ impl PluginHost {
             self.panels_asked = false;
             self.panes_asked.clear();
             self.panel_gen += 1;
+            self.prune_visual_assets();
             self.recompute();
             self.invalidate();
         }
         self.spawn();
+    }
+
+    fn prune_visual_assets(&mut self) {
+        let Some(list) = &self.plugins else { return };
+        let keep: FxHashSet<String> = list
+            .iter()
+            .filter(|p| {
+                p.manifest
+                    .as_ref()
+                    .is_ok_and(|m| runnable(m, self.grants.get(&m.id)) && p.failed.is_none())
+            })
+            .map(PluginInfo::id)
+            .collect();
+        let before_t = self.theme_overrides.len();
+        self.theme_overrides.retain(|(p, _)| keep.contains(p));
+        if self.theme_overrides.len() != before_t {
+            self.theme_override_gen += 1;
+        }
+        let before_e = self.editor_styles.len();
+        self.editor_styles.retain(|(p, _)| keep.contains(p));
+        if self.editor_styles.len() != before_e {
+            self.rebuild_editor_style();
+        }
+        let before_f = self.fonts.len();
+        self.fonts.retain(|f| keep.contains(&f.plugin));
+        if self.fonts.len() != before_f {
+            self.fonts_gen += 1;
+        }
+        let before_x = self.textures.len();
+        self.textures.retain(|t| keep.contains(&t.plugin));
+        if self.textures.len() != before_x {
+            self.textures_gen += 1;
+        }
+    }
+
+    fn clear_plugin_visuals(&mut self, plugin: &str) {
+        let mut t_changed = false;
+        self.theme_overrides.retain(|(p, _)| {
+            let keep = p != plugin;
+            t_changed |= !keep;
+            keep
+        });
+        if t_changed {
+            self.theme_override_gen += 1;
+        }
+        let before_e = self.editor_styles.len();
+        self.editor_styles.retain(|(p, _)| p != plugin);
+        if self.editor_styles.len() != before_e {
+            self.rebuild_editor_style();
+        }
+        let before_f = self.fonts.len();
+        self.fonts.retain(|f| f.plugin != plugin);
+        if self.fonts.len() != before_f {
+            self.fonts_gen += 1;
+        }
+        let before_x = self.textures.len();
+        self.textures.retain(|t| t.plugin != plugin);
+        if self.textures.len() != before_x {
+            self.textures_gen += 1;
+        }
+    }
+
+    fn rebuild_editor_style(&mut self) {
+        let mut out = EditorStylePatch::default();
+        for (_, patch) in &self.editor_styles {
+            if let Some(ff) = &patch.font_family {
+                out.font_family = Some(ff.clone());
+            }
+            if let Some(d) = patch.font_size_delta {
+                out.font_size_delta = Some(d.clamp(-6.0, 16.0));
+            }
+            if let Some(s) = patch.line_height_scale {
+                out.line_height_scale = Some(s.clamp(0.8, 2.5));
+            }
+            if let Some(w) = patch.column_max_width {
+                out.column_max_width = Some(w.clamp(320.0, 2400.0));
+            }
+            if let Some(y) = patch.center_caret_y {
+                out.center_caret_y = Some(y.clamp(0.15, 0.85));
+            }
+            if let Some(h) = patch.hide_chrome {
+                out.hide_chrome = Some(h);
+            }
+        }
+        self.merged_editor_style = out;
+        self.editor_style_gen += 1;
+    }
+
+    pub fn set_theme(&mut self, snap: ThemeSnapshot) {
+        if self.last_theme.as_ref() != Some(&snap) {
+            self.last_theme = Some(snap.clone());
+            self.send(Job::ThemeChanged(snap));
+        }
+    }
+
+    pub fn theme_overrides_gen(&self) -> u64 {
+        self.theme_override_gen
+    }
+
+    pub fn apply_theme_overrides(&self, model: &mut crate::theme_model::ThemeModel) {
+        for (_, patch) in &self.theme_overrides {
+            if !patch.tokens.is_empty() {
+                model.apply_overrides(&patch.tokens);
+            }
+            if let Some(tint) = &patch.tint {
+                if let Some(c) = crate::theme_model::parse_hex(&tint.color) {
+                    let scope = match tint.scope {
+                        TintScopeSpec::All => crate::theme_model::TintScope::All,
+                        TintScopeSpec::Ui => crate::theme_model::TintScope::Ui,
+                        TintScopeSpec::Editor => crate::theme_model::TintScope::Editor,
+                        TintScopeSpec::Accent => crate::theme_model::TintScope::Accent,
+                    };
+                    model.apply_tint(c, tint.strength, scope);
+                }
+            }
+        }
+    }
+
+    pub fn editor_style(&self) -> &EditorStylePatch {
+        &self.merged_editor_style
+    }
+
+    pub fn editor_style_gen(&self) -> u64 {
+        self.editor_style_gen
+    }
+
+    pub fn fonts(&self) -> &[LoadedPluginFont] {
+        &self.fonts
+    }
+
+    pub fn fonts_gen(&self) -> u64 {
+        self.fonts_gen
+    }
+
+    pub fn textures(&self) -> &[LoadedPluginTexture] {
+        &self.textures
+    }
+
+    pub fn textures_gen(&self) -> u64 {
+        self.textures_gen
     }
 
     pub fn set_index(&mut self, ix: &Arc<RwLock<Index>>) {
@@ -456,6 +611,7 @@ impl PluginHost {
                 p.panes.clear();
                 p.settings.clear();
             }
+            self.clear_plugin_visuals(id);
             let prefix = format!("{id}/");
             self.panes_asked.retain(|k| !k.starts_with(&prefix));
             self.panel_gen += 1;
@@ -758,6 +914,7 @@ impl PluginHost {
         self.panels_asked = false;
         self.panes_asked.clear();
         self.panel_gen += 1;
+        self.prune_visual_assets();
         self.recompute();
         self.invalidate();
         if new > 0 && !self.reviewed {
@@ -789,6 +946,7 @@ impl PluginHost {
                 if let Some(p) = self.info_mut(&plugin) {
                     p.failed = Some(reason.clone());
                 }
+                self.clear_plugin_visuals(&plugin);
                 self.panel_gen += 1;
                 self.recompute();
                 self.invalidate();
@@ -836,6 +994,90 @@ impl PluginHost {
                 if let Some(p) = self.info_mut(&plugin) {
                     p.settings = controls;
                 }
+            }
+            Msg::ThemeOverride { plugin, patch } => {
+                if patch.clear {
+                    self.theme_overrides.retain(|(p, _)| p != &plugin);
+                }
+                if !patch.tokens.is_empty() || patch.tint.is_some() {
+                    match self.theme_overrides.iter_mut().find(|(p, _)| p == &plugin) {
+                        Some(entry) => {
+                            if patch.clear {
+                                entry.1 = patch;
+                            } else {
+                                entry.1.tokens.extend(patch.tokens);
+                                if patch.tint.is_some() {
+                                    entry.1.tint = patch.tint;
+                                }
+                            }
+                        }
+                        None => self.theme_overrides.push((plugin, patch)),
+                    }
+                }
+                self.theme_override_gen += 1;
+            }
+            Msg::EditorStyle { plugin, patch } => {
+                if patch.clear {
+                    self.editor_styles.retain(|(p, _)| p != &plugin);
+                }
+                let has_any = patch.font_family.is_some()
+                    || patch.font_size_delta.is_some()
+                    || patch.line_height_scale.is_some()
+                    || patch.column_max_width.is_some()
+                    || patch.center_caret_y.is_some()
+                    || patch.hide_chrome.is_some();
+                if has_any {
+                    match self.editor_styles.iter_mut().find(|(p, _)| p == &plugin) {
+                        Some(entry) => {
+                            if patch.clear {
+                                entry.1 = patch;
+                            } else {
+                                if patch.font_family.is_some() {
+                                    entry.1.font_family = patch.font_family;
+                                }
+                                if patch.font_size_delta.is_some() {
+                                    entry.1.font_size_delta = patch.font_size_delta;
+                                }
+                                if patch.line_height_scale.is_some() {
+                                    entry.1.line_height_scale = patch.line_height_scale;
+                                }
+                                if patch.column_max_width.is_some() {
+                                    entry.1.column_max_width = patch.column_max_width;
+                                }
+                                if patch.center_caret_y.is_some() {
+                                    entry.1.center_caret_y = patch.center_caret_y;
+                                }
+                                if patch.hide_chrome.is_some() {
+                                    entry.1.hide_chrome = patch.hide_chrome;
+                                }
+                            }
+                        }
+                        None => self.editor_styles.push((plugin, patch)),
+                    }
+                }
+                self.rebuild_editor_style();
+            }
+            Msg::RegisterFont(f) => {
+                match self
+                    .fonts
+                    .iter_mut()
+                    .find(|x| x.plugin == f.plugin && x.id == f.id)
+                {
+                    Some(x) => *x = f,
+                    None => self.fonts.push(f),
+                }
+                self.fonts_gen += 1;
+            }
+            Msg::RegisterTexture(t) => {
+                match self
+                    .textures
+                    .iter_mut()
+                    .find(|x| x.plugin == t.plugin && x.id == t.id)
+                {
+                    Some(x) => *x = t,
+                    None => self.textures.push(t),
+                }
+                self.textures_gen += 1;
             }
             Msg::Invalidate => self.invalidate(),
             m @ (Msg::Edit { .. } | Msg::Insert { .. } | Msg::Open { .. }) => self.acts.push(m),

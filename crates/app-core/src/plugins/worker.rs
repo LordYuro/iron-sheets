@@ -1,6 +1,8 @@
 use super::abi::{
-    self, Active, Answer, Create, DecoItem, Decorations, Event, HostError, HostReq, MAX_ASSET,
-    MAX_KV_KEYS, MAX_NOTE, MAX_STATE, NoteEntry, Reply, SettingControl, Span, Style,
+    self, Active, Answer, Create, DecoItem, Decorations, EditorStylePatch, Event, FontReg,
+    HostError, HostReq, MAX_ASSET, MAX_FONT_BYTES, MAX_KV_KEYS, MAX_NOTE, MAX_STATE,
+    MAX_TEX_BYTES, NoteEntry, Reply, SettingControl, Span, Style, TexFilter, TexWrap, TextureReg,
+    TextureSource, ThemeOverridePatch, ThemeSnapshot,
 };
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
@@ -94,6 +96,7 @@ pub enum Job {
     FsChanged,
     Index(Arc<RwLock<Index>>),
     AppInfo(AppInfoSnap),
+    ThemeChanged(ThemeSnapshot),
     HttpDone {
         plugin: String,
         id: String,
@@ -117,6 +120,32 @@ pub struct AppInfoSnap {
 pub type Edits = Vec<(Range<usize>, String)>;
 pub type Snapshot = Option<(u64, Arc<str>, bool)>;
 pub type Snapshots = Arc<Mutex<FxHashMap<PathBuf, Snapshot>>>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedPluginFont {
+    pub plugin: String,
+    pub id: String,
+    pub bytes: Arc<[u8]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextureData {
+    Encoded(Arc<[u8]>),
+    Rgba8 {
+        width: u32,
+        height: u32,
+        pixels: Arc<[u8]>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedPluginTexture {
+    pub plugin: String,
+    pub id: String,
+    pub data: TextureData,
+    pub filter: TexFilter,
+    pub wrap: TexWrap,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Msg {
@@ -166,6 +195,16 @@ pub enum Msg {
         plugin: String,
         controls: Vec<SettingControl>,
     },
+    ThemeOverride {
+        plugin: String,
+        patch: ThemeOverridePatch,
+    },
+    EditorStyle {
+        plugin: String,
+        patch: EditorStylePatch,
+    },
+    RegisterFont(LoadedPluginFont),
+    RegisterTexture(LoadedPluginTexture),
     #[cfg(test)]
     Pong,
 }
@@ -195,6 +234,7 @@ pub(super) struct Env {
     pub(super) live: FxHashMap<PathBuf, (u64, Arc<str>)>,
     pub(super) reads: Vec<(PathBuf, u64)>,
     pub(super) app_info: AppInfoSnap,
+    pub(super) theme: Option<ThemeSnapshot>,
 }
 
 fn fold(p: &Path, case: fn(&str) -> String) -> PathBuf {
@@ -323,6 +363,15 @@ impl Host for Bridge {
                 animations: env.app_info.animations,
                 os: std::env::consts::OS.to_string(),
             }),
+            HostReq::GetTheme => {
+                if !self.perms.theme && !self.perms.visual {
+                    return Err(HostError::Denied);
+                }
+                env.theme
+                    .clone()
+                    .map(Answer::Theme)
+                    .ok_or(HostError::Unavailable)
+            }
             _ if !self.perms.read => Err(HostError::Denied),
             HostReq::ReadNote { path, live: false } => read_note(&env, &path),
             HostReq::ReadNote { path, live: true } => read_live(&mut env, &path),
@@ -706,6 +755,10 @@ impl Worker {
         let started_at = self.started_at;
         let rate_limiter = self.rate_limiter.clone();
         let s = &mut self.slots[i];
+        let mut just_loaded = false;
+        let mut manifest_fonts = Vec::new();
+        let mut manifest_textures = Vec::new();
+        let plugin_dir_for_assets = s.m.dir.clone();
         let mut replies = Vec::new();
         let result = catch_unwind(AssertUnwindSafe(|| {
             if s.plugin.is_none() {
@@ -722,6 +775,32 @@ impl Worker {
                 let r = p.call(&start);
                 if r.is_ok() || !p.failed() {
                     s.plugin = Some(p);
+                    just_loaded = true;
+                    if perms.visual {
+                        manifest_fonts = s
+                            .m
+                            .fonts
+                            .iter()
+                            .map(|f| FontReg {
+                                id: f.id.clone(),
+                                file: Some(f.file.clone()),
+                                bytes_b64: None,
+                            })
+                            .collect();
+                        manifest_textures = s
+                            .m
+                            .textures
+                            .iter()
+                            .map(|t| TextureReg {
+                                id: t.id.clone(),
+                                source: TextureSource::File {
+                                    path: t.file.clone(),
+                                },
+                                filter: TexFilter::Linear,
+                                wrap: TexWrap::Clamp,
+                            })
+                            .collect();
+                    }
                 }
                 replies.push((r?, reads()));
                 if matches!(*ev, Event::Start { .. }) {
@@ -743,12 +822,20 @@ impl Worker {
             s.plugin = None;
             s.failed = true;
         }
+        if just_loaded && result.is_ok() {
+            if !manifest_fonts.is_empty() {
+                self.register_fonts(&plugin, &plugin_dir_for_assets, manifest_fonts);
+            }
+            if !manifest_textures.is_empty() {
+                self.register_textures(&plugin, &plugin_dir_for_assets, manifest_textures);
+            }
+        }
         let mut decos = Vec::new();
         let decorating = matches!(*ev, Event::Decorate { .. });
         for (mut r, reads) in replies {
             decos.append(&mut r.decorations);
             r.invalidate_decorations &= !decorating;
-            self.effects(&plugin, &perms, r, &reads);
+            self.effects(&plugin, &plugin_dir_for_assets, &perms, r, &reads);
         }
         match result {
             Ok(()) => {
@@ -770,7 +857,14 @@ impl Worker {
         });
     }
 
-    fn effects(&mut self, plugin: &str, perms: &Permissions, r: Reply, reads: &[(PathBuf, u64)]) {
+    fn effects(
+        &mut self,
+        plugin: &str,
+        plugin_dir: &Path,
+        perms: &Permissions,
+        r: Reply,
+        reads: &[(PathBuf, u64)],
+    ) {
         if let Some(text) = r.toast {
             self.send(Msg::Toast {
                 plugin: plugin.to_string(),
@@ -844,6 +938,40 @@ impl Worker {
             },
             None => {}
         }
+        if let Some(patch) = r.theme_overrides {
+            if !perms.theme {
+                self.log(plugin, denied("theme_overrides", "theme"));
+            } else {
+                self.send(Msg::ThemeOverride {
+                    plugin: plugin.to_string(),
+                    patch,
+                });
+            }
+        }
+        if let Some(patch) = r.editor_style {
+            if !perms.visual {
+                self.log(plugin, denied("editor_style", "visual"));
+            } else {
+                self.send(Msg::EditorStyle {
+                    plugin: plugin.to_string(),
+                    patch,
+                });
+            }
+        }
+        if !r.register_fonts.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("register_fonts", "visual"));
+            } else {
+                self.register_fonts(plugin, plugin_dir, r.register_fonts);
+            }
+        }
+        if !r.register_textures.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("register_textures", "visual"));
+            } else {
+                self.register_textures(plugin, plugin_dir, r.register_textures);
+            }
+        }
         if !r.http_requests.is_empty() && !perms.network {
             self.log(plugin, denied("http_requests", "network"));
         } else if !r.http_requests.is_empty() {
@@ -895,6 +1023,112 @@ impl Worker {
                     });
                 }
             }
+        }
+    }
+
+    fn register_fonts(&mut self, plugin: &str, plugin_dir: &Path, fonts: Vec<FontReg>) {
+        let Ok(base) = std::path::absolute(plugin_dir) else {
+            return;
+        };
+        for f in fonts {
+            let bytes = match (&f.file, &f.bytes_b64) {
+                (Some(rel), None) => {
+                    if !valid_rel_asset_path(rel) {
+                        self.log(plugin, format!("font {:?} dropped: invalid path", f.id));
+                        continue;
+                    }
+                    let Ok(full) = std::path::absolute(base.join(rel)) else {
+                        continue;
+                    };
+                    if !full.starts_with(&base) {
+                        continue;
+                    }
+                    match read_bounded(&full, MAX_FONT_BYTES) {
+                        Ok(b) => b,
+                        Err(_) => {
+                            self.log(plugin, format!("font {:?} dropped: cannot read {rel}", f.id));
+                            continue;
+                        }
+                    }
+                }
+                (None, Some(b64)) => match abi::b64_decode(b64) {
+                    Ok(b) if b.len() <= MAX_FONT_BYTES => b,
+                    _ => {
+                        self.log(plugin, format!("font {:?} dropped: invalid or oversized base64", f.id));
+                        continue;
+                    }
+                },
+                _ => continue,
+            };
+            if !matches!(
+                bytes.get(..4),
+                Some([0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf")
+            ) {
+                self.log(plugin, format!("font {:?} dropped: not TTF or OTF", f.id));
+                continue;
+            }
+            self.send(Msg::RegisterFont(LoadedPluginFont {
+                plugin: plugin.to_string(),
+                id: f.id,
+                bytes: bytes.into(),
+            }));
+        }
+    }
+
+    fn register_textures(&mut self, plugin: &str, plugin_dir: &Path, textures: Vec<TextureReg>) {
+        let Ok(base) = std::path::absolute(plugin_dir) else {
+            return;
+        };
+        for t in textures {
+            let data = match t.source {
+                TextureSource::File { path: rel } => {
+                    if !valid_rel_asset_path(&rel) {
+                        self.log(plugin, format!("texture {:?} dropped: invalid path", t.id));
+                        continue;
+                    }
+                    let Ok(full) = std::path::absolute(base.join(&rel)) else {
+                        continue;
+                    };
+                    if !full.starts_with(&base) {
+                        continue;
+                    }
+                    match read_bounded(&full, MAX_FONT_BYTES) {
+                        Ok(b) => TextureData::Encoded(b.into()),
+                        Err(_) => {
+                            self.log(plugin, format!("texture {:?} dropped: cannot read {rel}", t.id));
+                            continue;
+                        }
+                    }
+                }
+                TextureSource::Rgba8 {
+                    width,
+                    height,
+                    data_b64,
+                } => {
+                    let want = (width as usize) * (height as usize) * 4;
+                    if want > MAX_TEX_BYTES {
+                        continue;
+                    }
+                    match abi::b64_decode(&data_b64) {
+                        Ok(b) if b.len() == want => TextureData::Rgba8 {
+                            width,
+                            height,
+                            pixels: b.into(),
+                        },
+                        _ => {
+                            self.log(plugin, format!("texture {:?} dropped: rgba8 size mismatch", t.id));
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.send(Msg::RegisterTexture(LoadedPluginTexture {
+                plugin: plugin.to_string(),
+                id: t.id,
+                data,
+                filter: t.filter,
+                wrap: t.wrap,
+            }));
         }
     }
 
@@ -1177,6 +1411,13 @@ impl Worker {
             }
             Job::Index(ix) => self.env.lock().index = Some(ix),
             Job::AppInfo(info) => self.env.lock().app_info = info,
+            Job::ThemeChanged(snap) => {
+                self.env.lock().theme = Some(snap.clone());
+                let ev = Event::ThemeChanged(snap);
+                self.dispatch(&ev, |m| {
+                    m.events.theme_changed && (m.permissions.theme || m.permissions.visual)
+                });
+            }
             Job::HttpDone {
                 plugin,
                 id,
@@ -1301,6 +1542,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             live: FxHashMap::default(),
             reads: Vec::new(),
             app_info: AppInfoSnap::default(),
+            theme: None,
         })),
         rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
         jobs_tx: sp.jobs_tx,

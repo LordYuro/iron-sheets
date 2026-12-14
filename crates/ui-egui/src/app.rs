@@ -355,6 +355,16 @@ impl App {
             &st.settings.snippets,
             (st.config_gen, st.settings_gen),
         );
+        #[cfg(feature = "plugins")]
+        {
+            let host = st
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                );
+            st.ui.theme.refresh_with_plugins(ctx, eff, st.settings_gen, host);
+        }
+        #[cfg(not(feature = "plugins"))]
         st.ui.theme.refresh(ctx, eff, st.settings_gen);
         let speed = 40.0 * st.config.scroll_speed;
         if ctx.options(|o| o.input_options.line_scroll_speed) != speed {
@@ -544,6 +554,29 @@ impl App {
             iron_sheets_app_core::git::report(st);
             #[cfg(feature = "plugins")]
             {
+                let theme_snap = (st.ui.theme.generation != st.ui.last_theme_sent_gen).then(|| {
+                    st.ui.last_theme_sent_gen = st.ui.theme.generation;
+                    let (id, name, extra) = match &st.settings.theme {
+                        Some(t) => (t.id.clone(), t.name.clone(), Some(&t.extra)),
+                        None => (
+                            st.config.theme_file.clone(),
+                            if st.ui.theme.dark {
+                                "Dark".to_string()
+                            } else {
+                                "Light".to_string()
+                            },
+                            None,
+                        ),
+                    };
+                    iron_sheets_app_core::plugins::ThemeSnapshot::from_parts(
+                        id,
+                        name,
+                        st.ui.theme.dark,
+                        st.ui.theme.high_contrast,
+                        st.ui.theme.base_model.all_colors(),
+                        extra,
+                    )
+                });
                 if let Some(host) = st
                     .modules
                     .get_mut::<iron_sheets_app_core::plugins::PluginHost>(
@@ -551,7 +584,22 @@ impl App {
                     )
                 {
                     host.set_dark_mode(st.ui.theme.dark);
+                    if let Some(snap) = theme_snap {
+                        host.set_theme(snap);
+                    }
                 }
+                let mut assets = std::mem::take(&mut st.ui.plugin_assets);
+                assets.sync(
+                    ctx,
+                    st.modules
+                        .get::<iron_sheets_app_core::plugins::PluginHost>(
+                            iron_sheets_app_core::modules::PLUGINS,
+                        ),
+                );
+                for err in std::mem::take(&mut assets.errors) {
+                    st.status.error(err);
+                }
+                st.ui.plugin_assets = assets;
                 iron_sheets_app_core::plugins::report(st);
             }
         }
@@ -637,18 +685,35 @@ impl App {
     fn panels(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, root_focused: bool) {
         let st = &mut self.state;
         crate::preview::popup::PagePopup::take_escape(ctx, st);
+        let hide_chrome = {
+            #[cfg(feature = "plugins")]
+            {
+                st.modules
+                    .get::<iron_sheets_app_core::plugins::PluginHost>(
+                        iron_sheets_app_core::modules::PLUGINS,
+                    )
+                    .and_then(|h| h.editor_style().hide_chrome)
+                    .unwrap_or(false)
+            }
+            #[cfg(not(feature = "plugins"))]
+            {
+                false
+            }
+        };
         let chrome = egui::Frame::side_top_panel(ui.style())
             .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast));
-        egui::Panel::top("menu_bar")
-            .frame(chrome)
-            .show(ui, |ui| menu::show(ui, st));
-        if st.config.custom_title_bar {
-            crate::titlebar::resize_zones(ctx);
+        if !hide_chrome {
+            egui::Panel::top("menu_bar")
+                .frame(chrome)
+                .show(ui, |ui| menu::show(ui, st));
+            if st.config.custom_title_bar {
+                crate::titlebar::resize_zones(ctx);
+            }
+            egui::Panel::bottom("status_bar")
+                .frame(chrome)
+                .show(ui, |ui| statusbar::show(ui, st));
+            Self::sidebar(ui, ctx, st);
         }
-        egui::Panel::bottom("status_bar")
-            .frame(chrome)
-            .show(ui, |ui| statusbar::show(ui, st));
-        Self::sidebar(ui, ctx, st);
         egui::CentralPanel::default().show(ui, |ui| {
             crate::dock::show(ui, st);
         });

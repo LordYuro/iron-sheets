@@ -1463,6 +1463,7 @@ struct Env<'a> {
     view_h: f32,
     end_pad: f32,
     block_w: f32,
+    plugin_center_caret_y: Option<f32>,
 }
 
 impl Env<'_> {
@@ -1636,15 +1637,35 @@ pub(super) fn show_tab(
         take_focus,
     );
 
+    let (plugin_col_w, plugin_center_caret_y) = {
+        #[cfg(feature = "plugins")]
+        {
+            modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+                .map(|h| {
+                    let s = h.editor_style();
+                    (s.column_max_width, s.center_caret_y)
+                })
+                .unwrap_or((None, None))
+        }
+        #[cfg(not(feature = "plugins"))]
+        {
+            (None::<f32>, None::<f32>)
+        }
+    };
     let config = &state.config;
     let avail_w = ui.available_width();
     let col_w = avail_w - entry.view.wrap_delta - gutter_w;
-    let inset = if config.editor_wrap
-        && nested.is_none()
-        && config.editor_readable_width
-        && !config.preview_full_width
-    {
-        readable_inset(col_w)
+    let inset = if config.editor_wrap && nested.is_none() {
+        if let Some(max_w) = plugin_col_w {
+            ((col_w - max_w) * 0.5).max(0.0)
+        } else if config.editor_readable_width && !config.preview_full_width {
+            readable_inset(col_w)
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
@@ -1666,8 +1687,18 @@ pub(super) fn show_tab(
             0.0
         }
     };
-    let end_pad = pad(config.end_space);
-    entry.lines.set_top(pad(config.top_space).round());
+    let end_f = if plugin_center_caret_y.is_some() {
+        config.end_space.max(0.5)
+    } else {
+        config.end_space
+    };
+    let top_f = if plugin_center_caret_y.is_some() {
+        config.top_space.max(0.5)
+    } else {
+        config.top_space
+    };
+    let end_pad = pad(end_f);
+    entry.lines.set_top(pad(top_f).round());
     super::highlight::set_math_syntax(config.math_in_markdown.then_some(config.math_syntax));
     let env = Env {
         id,
@@ -1723,6 +1754,7 @@ pub(super) fn show_tab(
         view_h,
         end_pad,
         block_w: if wrap.is_finite() { wrap } else { view_w },
+        plugin_center_caret_y,
     };
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
@@ -2828,7 +2860,11 @@ fn lay_out(
         shift += refocus(entry, ui, &view, kind, style, code_hl, decos).unwrap_or_default();
     }
     let mut jumped = false;
-    let typewriter = env.nested.is_none() && env.config.typewriter;
+    let tw_height = env
+        .plugin_center_caret_y
+        .unwrap_or(env.config.typewriter_height);
+    let typewriter =
+        env.nested.is_none() && (env.config.typewriter || env.plugin_center_caret_y.is_some());
     if let Some(target) = pending {
         let margin = DRAG_SCROLL_EDGE.min(view.h / 4.0);
         let aim = |entry: &Cached| {
@@ -2878,7 +2914,7 @@ fn lay_out(
                 (entry.view.x_offset, view.y),
                 (env.view_w, view.h),
                 max_y,
-                typewriter.then_some(env.config.typewriter_height),
+                typewriter.then_some(tw_height),
             );
             if typewriter {
                 scroll.follow = None;
@@ -2891,7 +2927,7 @@ fn lay_out(
                 let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
                 if typewriter && let Some(r2) = caret(entry) {
                     let max_y = entry.lines.content_height() + env.end_pad - view.h;
-                    view.y = typewriter_y(r2, view.h, env.config.typewriter_height, max_y);
+                    view.y = typewriter_y(r2, view.h, tw_height, max_y);
                 }
                 scroll.force = Some(view.y);
             }
