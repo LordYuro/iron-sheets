@@ -223,12 +223,13 @@ pub struct Theme {
     pub editor: EditorStyle,
     pub preview: PreviewStyle,
     pub model: ThemeModel,
+    pub base_model: ThemeModel,
     pub controls: ControlStyle,
     pub high_contrast: bool,
     pub zoom_instant: bool,
     zoom_to: f32,
     zoom_jump: bool,
-    key: Option<(bool, u32, u32, u32, bool, u64)>,
+    key: Option<(bool, u32, u32, u32, bool, u64, u64, u64, u64)>,
     fonts: Option<FontChoice>,
     editor_family: FontFamily,
     pub font_errors: Vec<String>,
@@ -244,6 +245,7 @@ impl Default for Theme {
             editor: EditorStyle::from_model(&model.editor),
             preview: PreviewStyle::from_model(&model.preview, &model.editor),
             controls: ControlStyle::from_model(&model.ui),
+            base_model: model.clone(),
             model,
             high_contrast: false,
             zoom_instant: false,
@@ -260,6 +262,63 @@ impl Default for Theme {
 
 impl Theme {
     pub fn refresh(&mut self, ctx: &egui::Context, config: &AppConfig, settings_gen: u64) {
+        self.refresh_inner(ctx, config, settings_gen, (0, 0, 0), &[], (None, None, None), None);
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn refresh_with_plugins(
+        &mut self,
+        ctx: &egui::Context,
+        config: &AppConfig,
+        settings_gen: u64,
+        host: Option<&iron_sheets_app_core::plugins::PluginHost>,
+    ) {
+        let (tg, fg, sg, fonts, ff, delta, lh) = match host {
+            Some(h) => {
+                let fonts: Vec<(String, String, Arc<[u8]>)> = h
+                    .fonts()
+                    .iter()
+                    .map(|f| (f.plugin.clone(), f.id.clone(), f.bytes.clone()))
+                    .collect();
+                let es = h.editor_style();
+                (
+                    h.theme_overrides_gen(),
+                    h.fonts_gen(),
+                    h.editor_style_gen(),
+                    fonts,
+                    es.font_family.as_deref(),
+                    es.font_size_delta,
+                    es.line_height_scale,
+                )
+            }
+            None => (0, 0, 0, Vec::new(), None, None, None),
+        };
+        let apply = |m: &mut ThemeModel| {
+            if let Some(h) = host {
+                h.apply_theme_overrides(m);
+            }
+        };
+        self.refresh_inner(
+            ctx,
+            config,
+            settings_gen,
+            (tg, fg, sg),
+            &fonts,
+            (ff, delta, lh),
+            Some(&apply),
+        );
+    }
+
+    fn refresh_inner(
+        &mut self,
+        ctx: &egui::Context,
+        config: &AppConfig,
+        settings_gen: u64,
+        (plugin_theme_gen, plugin_fonts_gen, plugin_style_gen): (u64, u64, u64),
+        plugin_fonts: &[(String, String, std::sync::Arc<[u8]>)],
+        (font_family, font_size_delta, line_height_scale): (Option<&str>, Option<f32>, Option<f32>),
+        apply_overrides: Option<&dyn Fn(&mut ThemeModel)>,
+    ) {
         let pref = match config.theme {
             ThemePref::System => egui::ThemePreference::System,
             ThemePref::Light => egui::ThemePreference::Light,
@@ -292,23 +351,37 @@ impl Theme {
             config.preview_font_size.to_bits(),
             self.high_contrast,
             settings_gen,
+            plugin_theme_gen,
+            plugin_fonts_gen,
+            plugin_style_gen,
         );
         if self.key != Some(key) {
             let gen_changed = self.key.is_none_or(|k| k.5 != settings_gen);
-            if self.key.is_none_or(|k| k.4 != self.high_contrast) || gen_changed {
-                self.rebuild_styles(ctx, config);
+            let ptheme_changed = self.key.is_none_or(|k| k.6 != plugin_theme_gen);
+            let pfonts_changed = self.key.is_none_or(|k| k.7 != plugin_fonts_gen);
+            if self.key.is_none_or(|k| k.4 != self.high_contrast)
+                || gen_changed
+                || ptheme_changed
+            {
+                self.rebuild_styles_with(ctx, config, apply_overrides);
             }
-            if gen_changed {
+            if gen_changed || pfonts_changed {
                 let want = FontChoice::of(config);
-                if self.fonts.as_ref() != Some(&want) {
-                    self.font_errors.extend(install_fonts(ctx, &want));
+                if self.fonts.as_ref() != Some(&want) || pfonts_changed {
+                    self.font_errors
+                        .extend(install_fonts_with_extra(ctx, &want, plugin_fonts));
                     self.editor_family = FontFamily::Name("editor".into());
                     self.fonts = Some(want);
                 }
             }
             self.key = Some(key);
             self.dark = dark;
-            self.model = Self::model_for(config, dark, self.high_contrast);
+            let mut m = Self::model_for(config, dark, self.high_contrast);
+            self.base_model = m.clone();
+            if let Some(apply) = apply_overrides {
+                apply(&mut m);
+            }
+            self.model = m;
             self.controls = ControlStyle::from_model(&self.model.ui);
             self.editor = EditorStyle::from_model(&self.model.editor);
             self.editor.font_id.family = self.editor_family.clone();
@@ -321,6 +394,23 @@ impl Theme {
             self.preview.soft_breaks = config.preview_soft_breaks;
             self.editor.spacing = spacing_of(config);
             self.preview.spacing = self.editor.spacing;
+            if let Some(delta) = font_size_delta {
+                self.editor.font_id.size = (self.editor.font_id.size + delta).clamp(6.0, 72.0);
+            }
+            if let Some(scale) = line_height_scale {
+                let s = scale.clamp(0.8, 2.5);
+                self.editor.spacing = self.editor.spacing.map(|v| v * s);
+            }
+            if let Some(ff) = font_family {
+                match ff {
+                    "monospace" => self.editor.font_id.family = FontFamily::Monospace,
+                    "proportional" => self.editor.font_id.family = FontFamily::Proportional,
+                    name if !name.is_empty() => {
+                        self.editor.font_id.family = FontFamily::Name(name.into());
+                    }
+                    _ => {}
+                }
+            }
             self.generation += 1;
         }
         let probe = ctx.fonts_mut(|f| {
@@ -358,12 +448,20 @@ impl Theme {
         m
     }
 
-    fn rebuild_styles(&self, ctx: &egui::Context, config: &AppConfig) {
+    fn rebuild_styles_with(
+        &self,
+        ctx: &egui::Context,
+        config: &AppConfig,
+        apply_overrides: Option<&dyn Fn(&mut ThemeModel)>,
+    ) {
         let hc = self.high_contrast;
         let scale = config.ui_font_size.clamp(8.0, 32.0) / 13.0;
         ctx.all_styles_mut(|st| {
             let dark = st.visuals.dark_mode;
-            let m = Self::model_for(config, dark, hc);
+            let mut m = Self::model_for(config, dark, hc);
+            if let Some(apply) = apply_overrides {
+                apply(&mut m);
+            }
             st.visuals = if dark {
                 egui::Visuals::dark()
             } else {
@@ -477,6 +575,14 @@ pub fn load_font_file(path: &str) -> Result<Arc<egui::FontData>, String> {
 }
 
 pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
+    install_fonts_with_extra(ctx, choice, &[])
+}
+
+fn install_fonts_with_extra(
+    ctx: &egui::Context,
+    choice: &FontChoice,
+    extra: &[(String, String, Arc<[u8]>)],
+) -> Vec<String> {
     let mut errors = Vec::new();
     let mut defs = egui::FontDefinitions::default();
     let defaults = |f: FontFamily| defs.families.get(&f).cloned().unwrap_or_default();
@@ -668,6 +774,16 @@ pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
     }
     let math = with(&["math"], &defaults_prop, &defs);
     defs.families.insert(FontFamily::Name("math".into()), math);
+    for (plugin, id, bytes) in extra {
+        let key = format!("plugin:{plugin}/{id}");
+        defs.font_data.insert(
+            key.clone(),
+            Arc::new(egui::FontData::from_owned(bytes.to_vec())),
+        );
+        let chain = with(&[key.as_str()], &defaults_mono, &defs);
+        defs.families
+            .insert(FontFamily::Name(key.into()), chain);
+    }
     for d in defs.font_data.values_mut() {
         let t = f32::from(choice.tab_width.clamp(1, 8));
         if d.tweak.tab_size != t {

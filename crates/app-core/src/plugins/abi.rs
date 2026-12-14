@@ -19,10 +19,14 @@ pub const MAX_ASSET: usize = 1 << 20;
 pub const MAX_SETTINGS: usize = 128;
 pub const MAX_SELECT_OPTIONS: usize = 64;
 pub const MAX_HTTP_REQS: usize = 4;
+pub const MAX_FONT_BYTES: usize = 8 << 20;
+pub const MAX_TEX_DIM: u32 = 2048;
+pub const MAX_TEX_BYTES: usize = 16 << 20;
+pub const MAX_THEME_TOKENS: usize = 128;
 
 pub type Span = [usize; 2];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Start {
@@ -69,6 +73,43 @@ pub enum Event {
         truncated: bool,
         error: Option<String>,
     },
+    ThemeChanged(ThemeSnapshot),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThemeSnapshot {
+    pub id: String,
+    pub name: String,
+    pub dark: bool,
+    pub high_contrast: bool,
+    pub colors: BTreeMap<String, String>,
+    #[serde(default)]
+    pub extra: serde_json::Value,
+}
+
+impl ThemeSnapshot {
+    pub fn from_parts(
+        id: String,
+        name: String,
+        dark: bool,
+        high_contrast: bool,
+        colors: BTreeMap<String, String>,
+        extra: Option<&BTreeMap<String, serde_json::Value>>,
+    ) -> Self {
+        let extra = extra
+            .map(|m| {
+                serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            })
+            .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+        Self {
+            id,
+            name,
+            dark,
+            high_contrast,
+            colors,
+            extra,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -106,6 +147,7 @@ pub enum HostReq {
     ReadAssetBase64 { path: String },
     Clock,
     AppInfo,
+    GetTheme,
     HttpRequest(HttpRequest),
 }
 
@@ -150,7 +192,7 @@ impl HostReq {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Answer {
     Text(String),
@@ -180,6 +222,7 @@ pub enum Answer {
         body: String,
         truncated: bool,
     },
+    Theme(ThemeSnapshot),
     Done,
 }
 
@@ -217,7 +260,93 @@ pub struct Reply {
     pub pane: Option<PaneReply>,
     pub settings: Option<Vec<SettingControl>>,
     pub http_requests: Vec<AsyncHttpRequest>,
+    pub theme_overrides: Option<ThemeOverridePatch>,
+    pub editor_style: Option<EditorStylePatch>,
+    pub register_fonts: Vec<FontReg>,
+    pub register_textures: Vec<TextureReg>,
     pub invalidate_decorations: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TintScopeSpec {
+    #[default]
+    All,
+    Ui,
+    Editor,
+    Accent,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThemeTint {
+    pub color: String,
+    pub strength: f32,
+    #[serde(default)]
+    pub scope: TintScopeSpec,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ThemeOverridePatch {
+    pub clear: bool,
+    pub tokens: BTreeMap<String, String>,
+    pub tint: Option<ThemeTint>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct EditorStylePatch {
+    pub clear: bool,
+    pub font_family: Option<String>,
+    pub font_size_delta: Option<f32>,
+    pub line_height_scale: Option<f32>,
+    pub column_max_width: Option<f32>,
+    pub center_caret_y: Option<f32>,
+    pub hide_chrome: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FontReg {
+    pub id: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub bytes_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TexFilter {
+    #[default]
+    Linear,
+    Nearest,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TexWrap {
+    #[default]
+    Clamp,
+    Repeat,
+    MirroredRepeat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TextureSource {
+    File { path: String },
+    Rgba8 { width: u32, height: u32, data_b64: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TextureReg {
+    pub id: String,
+    #[serde(flatten)]
+    pub source: TextureSource,
+    #[serde(default)]
+    pub filter: TexFilter,
+    #[serde(default)]
+    pub wrap: TexWrap,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -543,6 +672,88 @@ impl Reply {
             }
             if r.req.body.as_ref().is_some_and(|b| b.len() > (256 << 10)) {
                 return Err("http_request body exceeds 256 KB limit".to_string());
+            }
+        }
+        if let Some(patch) = &self.theme_overrides {
+            if patch.tokens.len() > MAX_THEME_TOKENS {
+                return Err(format!(
+                    "theme_overrides has {} tokens, limit is {MAX_THEME_TOKENS}",
+                    patch.tokens.len()
+                ));
+            }
+            for (k, v) in &patch.tokens {
+                if k.is_empty() || color_rgba(v).is_none() {
+                    return Err(format!("invalid theme override {k:?} = {v:?}"));
+                }
+            }
+            if let Some(t) = &patch.tint {
+                if color_rgba(&t.color).is_none() || !t.strength.is_finite() {
+                    return Err("invalid theme tint".to_string());
+                }
+            }
+        }
+        if let Some(es) = &self.editor_style {
+            for v in [
+                es.font_size_delta,
+                es.line_height_scale,
+                es.column_max_width,
+                es.center_caret_y,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !v.is_finite() {
+                    return Err("non-finite float in editor_style".to_string());
+                }
+            }
+        }
+        if self.register_fonts.len() > 8 {
+            return Err("too many register_fonts in one reply".to_string());
+        }
+        for f in &self.register_fonts {
+            if !iron_sheets_core::plugins::valid_id(&f.id) {
+                return Err(format!("invalid font id {:?}", f.id));
+            }
+            match (&f.file, &f.bytes_b64) {
+                (Some(path), None) => {
+                    if !iron_sheets_core::plugins::valid_rel_asset_path(path) {
+                        return Err(format!("invalid font path {path:?}"));
+                    }
+                }
+                (None, Some(b64)) => {
+                    if b64.len() > MAX_FONT_BYTES * 2 {
+                        return Err("font base64 exceeds limit".to_string());
+                    }
+                }
+                _ => return Err("font registration needs exactly one of file or bytes_b64".to_string()),
+            }
+        }
+        if self.register_textures.len() > 16 {
+            return Err("too many register_textures in one reply".to_string());
+        }
+        for t in &self.register_textures {
+            if !iron_sheets_core::plugins::valid_id(&t.id) {
+                return Err(format!("invalid texture id {:?}", t.id));
+            }
+            match &t.source {
+                TextureSource::File { path } => {
+                    if !iron_sheets_core::plugins::valid_rel_asset_path(path) {
+                        return Err(format!("invalid texture path {path:?}"));
+                    }
+                }
+                TextureSource::Rgba8 {
+                    width,
+                    height,
+                    data_b64,
+                } => {
+                    if !(1..=MAX_TEX_DIM).contains(width) || !(1..=MAX_TEX_DIM).contains(height) {
+                        return Err("texture dimensions must be 1..=2048".to_string());
+                    }
+                    let want = (*width as usize) * (*height as usize) * 4;
+                    if want > MAX_TEX_BYTES || data_b64.len() > want * 2 + 16 {
+                        return Err("texture exceeds 16 MB RGBA8 limit".to_string());
+                    }
+                }
             }
         }
         if let Some(settings) = &self.settings {
