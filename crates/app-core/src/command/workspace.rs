@@ -108,6 +108,36 @@ pub(super) fn remove_root(state: &mut CoreMut<'_>, i: usize) {
     );
 }
 
+pub(super) fn rename_root_prompt(state: &mut CoreMut<'_>, i: usize) {
+    let Some(root) = state.workspace.roots.get(i).cloned() else {
+        return;
+    };
+    let folder = Workspace::folder_name(&root);
+    let value = state.workspace.labels.get(&root).unwrap_or(&folder).clone();
+    state.dialogs.prompt(
+        tr("Rename folder in workspace"),
+        tr("Name shown in the workspace (the folder on disk keeps its name)"),
+        &value,
+        PromptAction::RenameRoot { root },
+    );
+    state.dialogs.set_hint(&folder, None);
+}
+
+pub(super) fn set_root_label(state: &mut CoreMut<'_>, root: &Path, label: &str) {
+    let Some(i) = state.workspace.roots.iter().position(|r| r == root) else {
+        return;
+    };
+    state.workspace.set_root_label(i, label);
+    state.flush_session_async();
+}
+
+pub(super) fn move_root(state: &mut CoreMut<'_>, from: usize, to: usize) {
+    if state.workspace.move_root(from, to) {
+        sync_roots(state);
+        state.flush_session_async();
+    }
+}
+
 pub(super) fn undo_remove_root(state: &mut CoreMut<'_>) {
     *state.notice = None;
     let Some(r) = state

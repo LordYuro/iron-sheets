@@ -2358,3 +2358,64 @@ fn a_search_hit_jump_marks_the_match_until_the_caret_moves_or_the_text_changes()
         .collect();
     assert_eq!(marked, [a], "another jump replaces the mark");
 }
+
+#[test]
+fn rename_root_prompt_sets_a_label_that_persists_and_empty_resets_it() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    let run = |state: &mut crate::state::AppState, c| {
+        let _ = execute(state, &mut TestPlatform, c);
+    };
+    run(&mut state, Command::RenameRoot(1));
+    let Some(Dialog::Prompt {
+        value,
+        hint,
+        action,
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("prompt");
+    };
+    assert_eq!((value.as_str(), hint.as_str()), ("home", "home"));
+    let action = action.clone();
+    state.dialogs.current = None;
+    run(
+        &mut state,
+        Command::PromptSubmit(action.clone(), "Private".into()),
+    );
+    assert_eq!(state.workspace.root_label(1), "Private");
+    state.wait_persist_idle();
+    let saved = state.store.load("test").expect("saved");
+    assert_eq!(saved.root_label(1), "Private");
+    run(&mut state, Command::RenameRoot(1));
+    assert!(
+        matches!(&state.dialogs.current, Some(Dialog::Prompt { value, .. }) if value == "Private")
+    );
+    state.dialogs.current = None;
+    run(&mut state, Command::PromptSubmit(action, "home".into()));
+    assert!(state.workspace.labels.is_empty());
+}
+
+#[test]
+fn move_root_reorders_tree_and_workspace_file() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    let (work, home) = (
+        state.workspace.roots[0].clone(),
+        state.workspace.roots[1].clone(),
+    );
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::MoveRoot { from: 0, to: 1 },
+    );
+    assert_eq!(state.workspace.roots, [home.clone(), work.clone()]);
+    let top: Vec<_> = state
+        .tree
+        .rows()
+        .iter()
+        .filter(|r| r.depth == 0)
+        .map(|r| r.entry.path.clone())
+        .collect();
+    assert_eq!(top, [home.clone(), work.clone()]);
+    state.wait_persist_idle();
+    assert_eq!(state.store.load("test").expect("saved").roots, [home, work]);
+}

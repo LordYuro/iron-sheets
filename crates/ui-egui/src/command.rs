@@ -21,6 +21,12 @@ pub fn collect_shortcuts(ctx: &egui::Context, state: &mut AppState) {
         !in_terminal || crate::keys_egui::passes_terminal(&h.binding)
     });
     for idx in hits {
+        if all_commands()[idx].id == "file.rename"
+            && let Some(i) = crate::sidebar::files::focused_root(ctx, &state.workspace.roots)
+        {
+            state.commands.push(Command::RenameRoot(i));
+            continue;
+        }
         if let Some(c) = (all_commands()[idx].make)(&state.tabs) {
             state.commands.push(c);
         }
