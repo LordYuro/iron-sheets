@@ -297,7 +297,9 @@ impl SearchModel {
             None => {
                 let rel = roots
                     .iter()
-                    .find_map(|r| h.path.strip_prefix(r).ok())
+                    .filter(|r| h.path.starts_with(r))
+                    .max_by_key(|r| r.components().count())
+                    .and_then(|r| h.path.strip_prefix(r).ok())
                     .unwrap_or(&h.path);
                 let name = rel
                     .file_name()

@@ -466,7 +466,6 @@ delete = Löschen
 delete-workspace-2 = Arbeitsbereich löschen
 delete-workspace-name-your-files-are = Arbeitsbereich „{ $name }“ löschen? Deine Dateien bleiben unverändert.
 folder-is-already-in-the-workspace = Der Ordner ist bereits im Arbeitsbereich
-folder-overlaps-with-a-folder-already = Der Ordner überschneidet sich mit einem Ordner im Arbeitsbereich
 nothing-to-undo = Nichts rückgängig zu machen
 path-is-no-longer-a-folder = { $path } ist kein Ordner mehr
 path-is-not-a-folder = { $path } ist kein Ordner

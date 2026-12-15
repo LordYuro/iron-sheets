@@ -30,6 +30,7 @@ Linux desktop install: `scripts/install-linux.sh` installs the binary, the deskt
 instead of a vault:
 - first added folder becomes root
 - you can put in folders from multiple locations without symlinks
+- folders may overlap: a whole drive or home folder and a folder inside it can both be roots. A file in the inner folder shows under both roots in the file tree (one tab, one search hit, counted once in the status bar); it belongs to the innermost root (paths in quick open and search and exclude patterns are relative to it). Removing either root leaves the other working. Limits: [issues/core-overlapping-roots-limits.md](issues/core-overlapping-roots-limits.md)
 
 ### Markdown
 Full GitHub-flavoured support. In the preview a single newline inside a paragraph is a line break, as in Obsidian (Settings > Preview "Line breaks as typed"; off joins the lines with a space, CommonMark). Code spans and blocks use the editor font and ligate exactly as in the source ("Ligatures in code").

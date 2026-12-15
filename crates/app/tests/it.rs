@@ -206,6 +206,8 @@ mod readable_width;
 mod render;
 #[path = "it/restore_prefetch.rs"]
 mod restore_prefetch;
+#[path = "it/roots_overlap.rs"]
+mod roots_overlap;
 #[path = "it/scroll_align.rs"]
 mod scroll_align;
 #[path = "it/scroll_jump.rs"]

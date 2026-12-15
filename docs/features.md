@@ -720,6 +720,19 @@ JSON and the index cache, why they stay on `serde_json` and `postcard` (release 
 Decoding the 5.6 MB index cache of 50 000 notes takes 16-24 ms on one thread, in 51 chunks of at most 1.2 ms that the app
 decodes on its pool; all notes are queryable after 94-109 ms and reconciled with the disk after 125-142 ms.
 
+### Overlapping workspace roots
+
+A folder inside another root (or around one) can be added as a root (`Workspace::add_root` no longer refuses it; `AddRoot::Nested` is kept but never returned). Every file belongs to its innermost root and is indexed, watched, searched and counted once: the index walk of an outer root does not enter a folder that is itself a root (`nested_roots` in `crates/core/src/index.rs`; a subtree rescan also walks the roots inside it), the Linux watcher walk skips root folders the same way and on Windows/macOS only roots not inside another root get a recursive watch (`crates/core/src/watch.rs`), nested-repo discovery dedups (`crates/app-core/src/git/discovery.rs`). The warm-start fast path (no note read when the cache matches) now also holds for nested roots. The file tree shows the inner folder under both roots; the rows of the same path get different widget ids per shown root (`item_row`), reveal picks the row under the innermost root. Tests: `index::tests::a_file_under_nested_roots_is_indexed_once_under_the_innermost_root`, `watch::tests::a_change_under_nested_roots_is_reported_once_and_survives_removing_either_root`, `tree::tests::a_nested_root_shows_twice_and_reveal_picks_the_innermost_root`, UI `roots_overlap` (screenshots `roots-overlap-tree`, `roots-overlap-search`). Limits: [issues/core-overlapping-roots-limits.md](issues/core-overlapping-roots-limits.md).
+
+Cold index scan, no cache, 10 000 notes (`outer/` 100 folders x 50 notes, `outer/inner/` another 100 x 50), perf profile, best of 5, 12 threads, two runs each (the machine was building other crates meanwhile, so the "before" numbers are noisy):
+
+| roots | before | after |
+|-|-|-|
+| `outer` | 30-45 ms, 10 000 reads | 22-23 ms, 10 000 reads |
+| `outer` + `outer/inner` | 45-67 ms, 15 000 reads | 20-21 ms, 10 000 reads |
+
+Before, the inner subtree was walked and read twice (the index map deduped the entries, but every note in it was read and scanned again).
+
 ### App icon
 
 Windows takes the icon from the `.exe` resource (`crates/app/build.rs`). On Linux, `assets/iron-sheets.desktop` and

@@ -544,8 +544,12 @@ impl Engine {
                 if name.starts_with('.') || !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
                     continue;
                 }
+                let path = entry.path();
+                if self.roots.contains(&path) {
+                    continue;
+                }
                 if let Some(child_rel) = self.child_rel(&rel, &name) {
-                    queue.push_back((entry.path(), child_rel));
+                    queue.push_back((path, child_rel));
                 }
             }
         }
@@ -566,30 +570,33 @@ impl Engine {
                 PollCmd::Shutdown => return false,
             }
 
-            let roots = &self.roots;
+            let wanted: Vec<PathBuf> = self
+                .roots
+                .iter()
+                .filter(|r| !self.roots.iter().any(|o| o != *r && r.starts_with(o)))
+                .cloned()
+                .collect();
+            for r in &wanted {
+                match self.poll_cmds(cmd_rx) {
+                    PollCmd::None => {}
+                    PollCmd::Updated => continue 'sync,
+                    PollCmd::Shutdown => return false,
+                }
+                if !self.watched_roots.contains(r)
+                    && self.inner.watch(r, RecursiveMode::Recursive).is_ok()
+                {
+                    self.watched_roots.push(r.clone());
+                }
+            }
             let inner = &mut self.inner;
             self.watched_roots.retain(|old| {
-                if roots.contains(old) {
+                if wanted.contains(old) {
                     true
                 } else {
                     let _ = inner.unwatch(old);
                     false
                 }
             });
-
-            let wanted = self.roots.clone();
-            for r in wanted {
-                match self.poll_cmds(cmd_rx) {
-                    PollCmd::None => {}
-                    PollCmd::Updated => continue 'sync,
-                    PollCmd::Shutdown => return false,
-                }
-                if !self.watched_roots.contains(&r)
-                    && self.inner.watch(&r, RecursiveMode::Recursive).is_ok()
-                {
-                    self.watched_roots.push(r);
-                }
-            }
             return true;
         }
     }
@@ -988,6 +995,40 @@ mod tests {
         ));
         w.set_roots(&[]);
         w.set_roots(&[root]);
+    }
+
+    #[test]
+    fn a_change_under_nested_roots_is_reported_once_and_survives_removing_either_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(inner.join("sub")).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let tx = parking_lot::Mutex::new(tx);
+        let Some(mut w) = Watcher::new(&[outer.clone(), inner.clone()], move |e| {
+            let _ = tx.lock().send(e);
+        }) else {
+            eprintln!("no watcher backend; skipping");
+            return;
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let count = |f: &Path| {
+            std::thread::sleep(Duration::from_millis(1500));
+            drain_events(&rx)
+                .iter()
+                .filter(|e| matches!(e, FsEvent::Changed(p) if p == f))
+                .count()
+        };
+        let f = inner.join("sub/new.md");
+        std::fs::write(&f, "x").unwrap();
+        assert_eq!(count(&f), 1);
+        for roots in [vec![outer], vec![inner]] {
+            w.set_roots(&roots);
+            std::thread::sleep(Duration::from_millis(300));
+            drain_events(&rx);
+            std::fs::write(&f, "y").unwrap();
+            assert_eq!(count(&f), 1, "{roots:?}");
+        }
     }
 
     #[test]

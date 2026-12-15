@@ -847,8 +847,16 @@ fn viewport_ui(
     let base_clip = ui.clip_rect();
     let all_rows = state.tree.rows();
     let mut skel_fill: Option<egui::Color32> = None;
+    let mut shown_root = all_rows[..range.end.min(range.start + 1)]
+        .iter()
+        .rev()
+        .find(|r| r.depth == 0)
+        .map(|r| r.entry.path.as_path());
     for (local, row) in all_rows[range.clone()].iter().enumerate() {
         let i = range.start + local;
+        if row.depth == 0 {
+            shown_root = Some(&row.entry.path);
+        }
         let in_block = block.filter(|b| i >= b.s && i < b.s + b.k);
         if in_block.is_some_and(|b| (i - b.s) as f32 >= b.shown) {
             continue;
@@ -866,7 +874,16 @@ fn viewport_ui(
             let fill = *skel_fill.get_or_insert_with(|| skeleton_fill(ui, f));
             skeleton_row(ui, rect, all_rows, i, (f.row_h, f.indent), fill);
         } else {
-            item_row(ui, f, o, &mut state.ui.files, &mut state.docs, row, i, rect);
+            item_row(
+                ui,
+                f,
+                o,
+                &mut state.ui.files,
+                &mut state.docs,
+                (row, shown_root),
+                i,
+                rect,
+            );
         }
     }
     match o.tip_dir.take() {
@@ -1033,14 +1050,14 @@ fn item_row(
     o: &mut TreeOut,
     files: &mut FilesPanel,
     docs: &mut DocStore,
-    row: &TreeRow,
+    (row, shown_root): (&TreeRow, Option<&Path>),
     i: usize,
     rect: egui::Rect,
 ) {
     let e = &row.entry;
     let resp = ui.interact(
         rect,
-        salted(Id::NULL.with(("tree_row", &e.path)), files.salt),
+        salted(Id::NULL.with(("tree_row", &e.path, shown_root)), files.salt),
         Sense::click_and_drag(),
     );
     if o.pending.as_ref().is_some_and(|(p, _)| *p == e.path) {

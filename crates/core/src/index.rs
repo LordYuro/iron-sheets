@@ -626,11 +626,12 @@ impl Index {
         };
         if let Some(ids) = self.by_stem.get(stem_key) {
             if let Some(id) = self.pick_best_note(ids, from, |slot| {
-                if has_ext {
-                    ends_with_component(&slot.rel_lc, t)
+                let (rel, t) = if has_ext {
+                    (&*slot.rel_lc, t)
                 } else {
-                    ends_with_component(&slot.rel_lc_noext, &t_noext)
-                }
+                    (slot.rel_lc_noext.as_str(), &*t_noext)
+                };
+                ends_with_component(rel, t) || self.outer_rel_ends_with(slot.meta.root, rel, t)
             }) {
                 return Some(id);
             }
@@ -657,6 +658,24 @@ impl Index {
         None
     }
 
+    fn outer_rel_ends_with(&self, root: u16, rel_lc: &str, t: &str) -> bool {
+        let Some(r) = self.roots.get(root as usize).filter(|_| t.contains('/')) else {
+            return false;
+        };
+        self.roots.iter().any(|o| {
+            o != r
+                && r.strip_prefix(o).is_ok_and(|pre| {
+                    let mut s = String::new();
+                    for c in pre.components() {
+                        s.push_str(&fold(&c.as_os_str().to_string_lossy()));
+                        s.push('/');
+                    }
+                    s.push_str(rel_lc);
+                    ends_with_component(&s, t)
+                })
+        })
+    }
+
     pub fn resolve(&self, target: &str, from: Option<&Path>) -> Option<NoteId> {
         if let Some(id) = self.resolve_relative(target, from) {
             return Some(id);
@@ -677,7 +696,8 @@ impl Index {
         let mut best: Option<(TieCtx<'_>, TieKey<'_>, &Path)> = None;
         for p in paths.iter().map(|p| &**p) {
             let Some(f) = self.files.get(p) else { continue };
-            if !ends_with_component(&f.rel_lc, t) {
+            if !ends_with_component(&f.rel_lc, t) && !self.outer_rel_ends_with(f.root, &f.rel_lc, t)
+            {
                 continue;
             }
             if let Some((ctx, best_key, best_p)) = &mut best {
@@ -1458,7 +1478,12 @@ impl<'a> Progress<'a> {
 
 type DirJob = (PathBuf, u16, String);
 
-fn walk(start: Vec<DirJob>, excludes: &ExcludeSet, progress: Option<&Progress<'_>>) -> Vec<Item> {
+fn walk(
+    start: Vec<DirJob>,
+    skip: &[PathBuf],
+    excludes: &ExcludeSet,
+    progress: Option<&Progress<'_>>,
+) -> Vec<Item> {
     let mut items = Vec::new();
     let mut frontier = start;
     while !frontier.is_empty() {
@@ -1488,7 +1513,9 @@ fn walk(start: Vec<DirJob>, excludes: &ExcludeSet, progress: Option<&Progress<'_
                         continue;
                     }
                     if ft.is_dir() {
-                        dirs.push((path, *root, child_rel));
+                        if !skip.contains(&path) {
+                            dirs.push((path, *root, child_rel));
+                        }
                     } else if ft.is_file()
                         || (ft.is_symlink() && std::fs::metadata(&path).is_ok_and(|m| m.is_file()))
                     {
@@ -1567,13 +1594,12 @@ struct ComputeStats {
     all_notes_unchanged: bool,
 }
 
-fn roots_disjoint(roots: &[PathBuf]) -> bool {
-    !roots.iter().enumerate().any(|(i, a)| {
-        roots
-            .iter()
-            .enumerate()
-            .any(|(j, b)| i != j && a.starts_with(b))
-    })
+fn nested_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .filter(|a| roots.iter().any(|b| *a != b && a.starts_with(b)))
+        .cloned()
+        .collect()
 }
 
 struct HydrateInfo {
@@ -2020,11 +2046,7 @@ impl Worker {
         let check_skip = !materialize_reused && !read_any && !missed_or_new;
         if reused_notes > 0 || check_skip {
             let index = self.shared.index.read();
-            if check_skip
-                && reused_notes == index.len()
-                && index.roots() == self.roots.as_slice()
-                && roots_disjoint(&self.roots)
-            {
+            if check_skip && reused_notes == index.len() && index.roots() == self.roots.as_slice() {
                 all_notes_unchanged = true;
             } else if reused_notes > 0 {
                 entries.retain_mut(|e| {
@@ -2192,8 +2214,10 @@ impl Worker {
             };
         }
         let progress = Progress::with_floor(&shared, &*notify, t0, files_before);
+        let skip = nested_roots(&self.roots);
         let (info, items) = std::thread::scope(|sc| {
-            let walk_all = || pool.install(|| walk(start.clone(), &excludes, Some(&progress)));
+            let walk_all =
+                || pool.install(|| walk(start.clone(), &skip, &excludes, Some(&progress)));
             let walker = std::thread::Builder::new()
                 .name("iron-sheets-walk".into())
                 .spawn_scoped(sc, walk_all);
@@ -2393,9 +2417,18 @@ impl Worker {
         else {
             return false;
         };
+        let mut start = vec![(dir.to_path_buf(), root, rel)];
+        start.extend(
+            self.roots
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| *r != dir && r.starts_with(dir))
+                .map(|(i, r)| (r.clone(), i as u16, String::new())),
+        );
+        let skip = nested_roots(&self.roots);
         let items = self
             .pool
-            .install(|| walk(vec![(dir.to_path_buf(), root, rel)], &self.excludes, None));
+            .install(|| walk(start, &skip, &self.excludes, None));
         let (entries, _) = self.compute(items, &FxHashSet::default(), None, true);
         let mut ops: Vec<Op> = {
             let keep: FxHashSet<&Path> = entries.iter().map(|e| e.item.path.as_path()).collect();
@@ -2881,6 +2914,77 @@ mod tests {
         std::fs::remove_dir_all(&sub).unwrap();
         assert_eq!(change(&sub), 3);
         assert_eq!(ix.index().read().len(), 3);
+    }
+
+    #[test]
+    fn a_file_under_nested_roots_is_indexed_once_under_the_innermost_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(inner.join("sub")).unwrap();
+        std::fs::write(outer.join("a.md"), "# A\n").unwrap();
+        std::fs::write(inner.join("b.md"), "# B\n").unwrap();
+        std::fs::write(inner.join("sub/c.md"), "# C\n").unwrap();
+        let b = inner.join("b.md");
+        let cache = t.path().join("cache/idx.bin");
+        let roots = vec![outer.clone(), inner.clone()];
+        let ix = Indexer::spawn(roots.clone(), Some(cache.clone()), noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.read_count(), 3, "every note read once");
+        assert_eq!(ix.index().read().len(), 3);
+        assert_eq!(ix.index().read().file_count(), 3);
+        assert_eq!(ix.index().read().root_of(&b), Some(1));
+        assert_eq!(ix.index().read().searchable_paths().len(), 3);
+        for dir in [outer.clone(), inner.clone(), inner.join("sub")] {
+            ix.file_changed(dir);
+            assert!(ix.wait_idle(Duration::from_secs(10)));
+            assert_eq!(ix.index().read().len(), 3);
+            assert_eq!(ix.index().read().root_of(&b), Some(1));
+        }
+        drop(ix);
+
+        let ix = Indexer::spawn(roots, Some(cache), noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.read_count(), 0, "warm start reads nothing");
+        assert_eq!(ix.index().read().len(), 3);
+
+        ix.set_roots(vec![outer]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.index().read().len(), 3);
+        assert_eq!(ix.index().read().root_of(&b), Some(0));
+        ix.set_roots(vec![inner]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.index().read().len(), 2);
+        assert_eq!(ix.index().read().root_of(&b), Some(0));
+    }
+
+    #[test]
+    fn a_path_link_from_the_outer_root_still_resolves_into_an_inner_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("Projects");
+        std::fs::create_dir_all(inner.join("img")).unwrap();
+        std::fs::create_dir_all(outer.join("Other/img")).unwrap();
+        std::fs::write(outer.join("Other/Tasks.md"), "# O\n").unwrap();
+        std::fs::write(outer.join("Other/img/p.png"), "y").unwrap();
+        std::fs::write(outer.join("a.md"), "[[Projects/Tasks]]\n").unwrap();
+        std::fs::write(inner.join("Tasks.md"), "# T\n").unwrap();
+        std::fs::write(inner.join("img/p.png"), "x").unwrap();
+        let ix = Indexer::spawn(vec![outer.clone(), inner.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let shared = ix.index();
+        let g = shared.read();
+        let tasks = g.by_path(&inner.join("Tasks.md"));
+        assert!(tasks.is_some());
+        assert_eq!(g.resolve("Projects/Tasks", None), tasks);
+        assert_eq!(
+            g.resolve("Other/Tasks", None),
+            g.by_path(&outer.join("Other/Tasks.md"))
+        );
+        assert_eq!(
+            g.resolve_file("Projects/img/p.png", None),
+            Some(inner.join("img/p.png"))
+        );
     }
 
     #[test]

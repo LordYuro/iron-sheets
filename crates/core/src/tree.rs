@@ -2141,12 +2141,22 @@ impl TreeModel {
             }
         }
         let rows = self.rows();
-        rows.iter()
-            .position(|r| !r.skeleton && r.entry.path == path)
-            .or_else(|| {
-                rows.iter()
-                    .position(|r| r.folder_note.as_deref() == Some(path))
-            })
+        let from = rows
+            .iter()
+            .position(|r| r.is_root && r.entry.path == root)
+            .unwrap_or(0);
+        let find = |from: usize| {
+            rows[from..]
+                .iter()
+                .position(|r| !r.skeleton && r.entry.path == path)
+                .or_else(|| {
+                    rows[from..]
+                        .iter()
+                        .position(|r| r.folder_note.as_deref() == Some(path))
+                })
+                .map(|i| i + from)
+        };
+        find(from).or_else(|| find(0))
     }
 }
 
@@ -2759,6 +2769,29 @@ mod tests {
         assert_eq!(m.reveal(&t.path().join("elsewhere.md")), None);
         m.invalidate_all();
         m.rows();
+    }
+
+    #[test]
+    fn a_nested_root_shows_twice_and_reveal_picks_the_innermost_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("x.md"), "").unwrap();
+        let mut m = TreeModel::new(vec![outer.clone(), inner.clone()], false);
+        m.set_expanded(&outer, true);
+        let idx = m.reveal(&inner.join("x.md")).unwrap();
+        assert_eq!(
+            names(m.rows()),
+            vec!["outer", " inner", "  x.md", "inner", " x.md"]
+        );
+        assert_eq!((idx, m.rows()[idx].depth), (4, 1));
+        std::fs::rename(inner.join("x.md"), inner.join("y.md")).unwrap();
+        m.invalidate(&inner);
+        assert_eq!(
+            names(m.rows()),
+            vec!["outer", " inner", "  y.md", "inner", " y.md"]
+        );
     }
 
     #[test]

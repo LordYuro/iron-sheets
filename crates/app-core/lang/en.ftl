@@ -437,7 +437,6 @@ delete = Delete
 delete-workspace-2 = Delete workspace
 delete-workspace-name-your-files-are = Delete workspace "{ $name }"? Your files are not touched.
 folder-is-already-in-the-workspace = Folder is already in the workspace
-folder-overlaps-with-a-folder-already = Folder overlaps with a folder already in the workspace
 nothing-to-undo = Nothing to undo
 path-is-no-longer-a-folder = { $path } is no longer a folder
 path-is-not-a-folder = { $path } is not a folder
