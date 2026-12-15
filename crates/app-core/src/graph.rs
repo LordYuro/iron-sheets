@@ -175,7 +175,11 @@ pub fn build(index: &Index, opts: &Opts) -> Graph {
                             .file_name()
                             .map(|f| f.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        let root = index.roots().iter().find(|r| p.starts_with(r));
+                        let root = index
+                            .roots()
+                            .iter()
+                            .filter(|r| p.starts_with(r))
+                            .max_by_key(|r| r.components().count());
                         let rel = root
                             .and_then(|r| p.strip_prefix(r).ok())
                             .map(|r| r.to_string_lossy().into_owned())

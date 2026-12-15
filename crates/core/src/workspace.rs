@@ -328,7 +328,6 @@ impl WorkspaceGit {
 pub enum AddRoot {
     Added,
     AlreadyPresent,
-    Nested,
     NotADirectory,
 }
 
@@ -367,13 +366,8 @@ impl Workspace {
         if !abs.is_dir() {
             return AddRoot::NotADirectory;
         }
-        for r in &self.roots {
-            if *r == abs {
-                return AddRoot::AlreadyPresent;
-            }
-            if abs.starts_with(r) || r.starts_with(&abs) {
-                return AddRoot::Nested;
-            }
+        if self.roots.contains(&abs) {
+            return AddRoot::AlreadyPresent;
         }
         self.roots.push(abs);
         AddRoot::Added
@@ -978,8 +972,9 @@ mod tests {
         assert_eq!(ws.insert_root(0, &b), AddRoot::AlreadyPresent);
         assert_eq!(ws.insert_root(0, &b.join("sub")), AddRoot::NotADirectory);
         assert_eq!(ws.insert_root(99, &e), AddRoot::Added);
-        assert_eq!(ws.insert_root(0, &d("a/x")), AddRoot::Nested);
-        assert_eq!(ws.roots, [a, b, c, e]);
+        let ax = d("a/x");
+        assert_eq!(ws.insert_root(0, &ax), AddRoot::Added);
+        assert_eq!(ws.roots, [ax, a, b, c, e]);
     }
 
     #[test]
@@ -999,13 +994,14 @@ mod tests {
         );
         assert_eq!(ws.add_root(&t.path().join("file")), AddRoot::NotADirectory);
         assert_eq!(ws.add_root(&t.path().join("nope")), AddRoot::NotADirectory);
-        assert_eq!(ws.add_root(&t.path().join("a")), AddRoot::Nested);
-        std::fs::create_dir_all(a.join("inner")).unwrap();
-        assert_eq!(ws.add_root(&a.join("inner")), AddRoot::Nested);
         assert_eq!(ws.add_root(&b), AddRoot::Added);
-        assert_eq!(ws.add_root(&b.join("sub")), AddRoot::Nested);
-        assert_eq!(ws.roots.len(), 2);
-        assert_eq!(ws.root_of(&b.join("sub/x.md")), Some(1));
+        assert_eq!(ws.add_root(&b.join("sub")), AddRoot::Added);
+        assert_eq!(ws.add_root(&t.path().join("b")), AddRoot::Added);
+        assert_eq!(ws.roots.len(), 4);
+        assert_eq!(ws.root_of(&b.join("sub/x.md")), Some(2));
+        assert_eq!(ws.root_of(&b.join("x.md")), Some(1));
+        assert_eq!(ws.root_of(&t.path().join("b/x.md")), Some(3));
+        ws.roots.truncate(2);
         assert_eq!(ws.root_of(&t.path().join("zzz")), None);
         assert_eq!(ws.root_label(0), "a/notes");
         assert_eq!(ws.root_label(1), "b/notes");

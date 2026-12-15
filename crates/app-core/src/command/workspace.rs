@@ -57,9 +57,6 @@ pub(super) fn add_root(state: &mut CoreMut<'_>, path: &Path) {
             ));
         }
         AddRoot::AlreadyPresent => state.status.info(tr("Folder is already in the workspace")),
-        AddRoot::Nested => state
-            .status
-            .error(tr("Folder overlaps with a folder already in the workspace")),
         AddRoot::NotADirectory => state.status.error(fill(
             tr("{path} is not a folder"),
             &[("path", &path.display().to_string())],
@@ -134,9 +131,6 @@ pub(super) fn undo_remove_root(state: &mut CoreMut<'_>) {
         AddRoot::AlreadyPresent => state
             .status
             .info(tr("The folder is already in the workspace")),
-        AddRoot::Nested => state
-            .status
-            .error(tr("Folder overlaps with a folder already in the workspace")),
         AddRoot::NotADirectory => state.status.error(fill(
             tr("{path} is no longer a folder"),
             &[("path", &r.path.display().to_string())],
