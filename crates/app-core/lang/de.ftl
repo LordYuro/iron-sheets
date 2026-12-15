@@ -275,10 +275,19 @@ cannot-move-to-trash-error = Verschieben in den Papierkorb nicht möglich: { $er
 cannot-open-file-manager-error = Dateimanager kann nicht geöffnet werden: { $error }
 folder-name = Ordnername
 invalid-name = Ungültiger Name
+move-n-items-to-the-trash =
+{ $n ->
+[one] { $n } Element in den Papierkorb verschieben?
+*[other] { $n } Elemente in den Papierkorb verschieben?
+}
 move-name-to-the-trash = „{ $name }“ in den Papierkorb verschieben?
 move-to-trash = In den Papierkorb verschieben
 moved-name-to-trash = { $name } in den Papierkorb verschoben
-name-add-typ-for-a-typst = Name (mit .typ für eine Typst-Notiz)
+a-folder-name-in-the-path = Ein Ordnername im Pfad ist leer
+a-name-must-not-end-with = Ein Name darf nicht mit einem Punkt oder Leerzeichen enden
+and-are-not-names = "." und ".." sind keine Namen
+not-allowed-in-a-name-chars = In einem Namen nicht erlaubt: { $chars }
+reserved-name-on-windows = Unter Windows reservierter Name
 not-a-file-extension-ext = Keine Dateiendung: { $ext }
 new-folder = Neuer Ordner
 new-name = Neuer Name
@@ -1144,7 +1153,7 @@ show-the-active-branch-and-dirty = Den aktiven Branch und die Zahl der Änderung
 shown-at-your-caret-in-shared = Erscheint an deiner Schreibmarke in geteilten Notizen; leer = „Guest“
 shown-for-the-active-note = Für die aktive Notiz gezeigt
 sidebar-views = Ansichten der Seitenleiste
-shows-and-hides-the-sidebar-left = Blendet die Seitenleiste ein und aus, links vom Menü „Datei“; Strg+B und das Menü „Ansicht“ bleiben
+shows-and-hides-the-sidebar-left-2 = Blendet die Seitenleiste ein und aus, links von den Schaltflächen „Zurück“ und „Vorwärts“ des Hauptbereichs; Strg+B und das Menü „Ansicht“ bleiben
 the-arrows-left-of-the-tabs = Die Pfeile links der Tabs; Alt+Links und Alt+Rechts bleiben
 name-hidden-show-it-again-in = { $name } ausgeblendet. Wieder einblenden unter Einstellungen > { $section }
 snippets = Snippets
@@ -1166,7 +1175,7 @@ split-button = {"    "}Geteilt-Schaltfläche
 split-view-a-mode-for-each = Geteilte Ansicht: ein Modus je Hälfte
 startup-session = Start & Sitzung
 status-bar = Statusleiste
-menu-bar-sidebar-button = Menüleiste: Schaltfläche „Seitenleiste“
+toolbar-sidebar-button = Werkzeugleiste: Schaltfläche „Seitenleiste“
 status-bar-cursor-position = Statusleiste: Position der Schreibmarke
 status-bar-note-count = Statusleiste: Anzahl der Notizen
 status-bar-save-state = Statusleiste: Speicherstatus
@@ -1770,6 +1779,22 @@ can-t-read-folder-error = Ordner kann nicht gelesen werden: { $error }
 collapse-all = Alle einklappen
 collapse-all-folders-in-the-file = Alle Ordner im Dateibaum einklappen
 copy-as-file = Als Datei kopieren
+copied-n-items-paste-them-into =
+{ $n ->
+[one] { $n } Element kopiert: füge es in einen Ordner des Dateibaums ein
+*[other] { $n } Elemente kopiert: füge sie in einen Ordner des Dateibaums ein
+}
+copy-n-items =
+{ $n ->
+[one] { $n } Element kopieren
+*[other] { $n } Elemente kopieren
+}
+move-n-items-to-trash =
+{ $n ->
+[one] { $n } Element in den Papierkorb
+*[other] { $n } Elemente in den Papierkorb
+}
+nothing-to-paste-copy-files-or = Nichts zum Einfügen: kopiere zuerst Dateien oder Ordner im Dateibaum
 could-not-drag-name-out-error = { $name } konnte nicht herausgezogen werden: { $error }
 date-created = Erstellungsdatum
 date-modified = Änderungsdatum
@@ -2644,3 +2669,33 @@ no-repository-in-the-folders-this = Kein Repository in den Ordnern, in denen die
 set-the-author-in-settings-extensions = Den Autor legst du in Einstellungen, Erweiterungen, Git fest
 user-email-from-git = user.email aus Git
 user-name-from-git = user.name aus Git
+add = Hinzufügen
+add-the-folders-names-to-the =
+{ $n ->
+[one] Den Ordner { $names } zum Arbeitsbereich hinzufügen?
+*[other] Die Ordner { $names } zum Arbeitsbereich hinzufügen?
+}
+add-to-workspace = Zum Arbeitsbereich hinzufügen
+copy-into-workspace = In den Arbeitsbereich kopieren
+copy-names-into-folder-and-link =
+{ $n ->
+[one] { $names } nach { $folder } kopieren und verlinken oder die Originaldatei verlinken?
+*[other] { $names } nach { $folder } kopieren und verlinken oder die Originaldateien verlinken?
+}
+link-the-original = Original verlinken
+the-link-could-not-be-inserted = Der Link konnte nicht eingefügt werden
+the-note-is-gone-or-read = Die Notiz fehlt oder ist schreibgeschützt: Link nicht eingefügt
+ask-before-a-folder-dropped-on = Fragen, bevor ein auf das Fenster gezogener Ordner ein Arbeitsbereichsordner wird
+confirm-before-adding-a-dropped-folder = Vor dem Hinzufügen eines hineingezogenen Ordners fragen
+copy-into-the-attachment-location = In den Anhangsort kopieren
+copy-them-to-the-attachment-location = An den Anhangsort kopieren, das Original verlinken oder jedes Mal fragen
+files-dropped-into-a-note-from = Von außerhalb des Arbeitsbereichs in eine Notiz gezogene Dateien
+link-the-original-file = Originaldatei verlinken
+pulse-search-hits-when-jumping = Suchtreffer beim Springen aufblinken lassen
+a-search-hit-you-jump-to = Ein Suchtreffer, zu dem du springst, blinkt kurz auf; aus: dieselbe Markierung ohne Blinken
+reveal-active-note-in-file-tree = Aktive Notiz im Dateibaum zeigen
+reveal-the-opened-note-in-the = Geöffnete Notiz im Dateibaum zeigen
+off-the-tree-stays-where-it = Aus: Der Dateibaum bleibt, wo er ist; „Aktive Notiz im Dateibaum zeigen“ (Strg+Umschalt+R) zeigt die Notiz bei Bedarf
+editor-and-preview = Editor und Vorschau
+highlight-the-target-of-a-hovered = Ziel eines Links unter dem Mauszeiger im Dateibaum hervorheben
+outline-the-file-of-the-wiki = Umrandet die Datei des Wiki-Links unter dem Mauszeiger, im Editor, in der Vorschau oder in beiden

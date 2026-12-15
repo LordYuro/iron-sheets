@@ -245,7 +245,10 @@ impl EditorFeatures {
                 .map_or(0, |t| t.partition_point(|y| *y < offset));
             self.find.preview_bar(ui, state, ti, (doc.0, &doc.1), from);
         }
-        self.find.preview_paint(preview_only)
+        self.find.preview_paint(
+            preview_only,
+            state.config.animations && state.config.anim_search_hit,
+        )
     }
 
     fn math_after(&mut self, ui: &mut Ui, state: &mut AppState, ti: usize, caret: Option<Rect>) {
@@ -535,6 +538,21 @@ impl EditorFeatures {
             self.find
                 .paint_units(ui, canvas, visible.clone(), out.viewport);
         }
+        let on = state.config.animations && state.config.anim_search_hit;
+        if let Some(tab) = state.tabs.tabs.get_mut(ti)
+            && let Some(v) = state.docs.get(&tab.path).map(|d| d.version)
+            && let Some(hit) = tab.live_hit(v)
+        {
+            let pulse = crate::anim::hit_pulse_now(ui.ctx(), hit, on);
+            super::view::paint_range(
+                &ui.painter_at(out.viewport),
+                canvas,
+                visible.clone(),
+                hit.range.clone(),
+                crate::anim::HIT_FILL,
+                3.0 * pulse.clamp(0.0, 1.0),
+            );
+        }
         let Some(tab) = state.tabs.tabs.get(ti) else {
             return;
         };
@@ -554,6 +572,7 @@ impl EditorFeatures {
                 visible,
                 start..end,
                 fill,
+                0.0,
             );
         }
         let clicked_outside = self.wiki.dismiss_if_clicked_outside(ui);
@@ -606,7 +625,12 @@ impl EditorFeatures {
             )
         });
         let always = state.config.page_preview == PagePreview::Always;
-        if !cmd && !always && !middle {
+        let tree = matches!(
+            state.config.tree_hover_link,
+            iron_sheets_core::config::TreeHoverLink::Both
+                | iron_sheets_core::config::TreeHoverLink::Source
+        );
+        if !cmd && !always && !middle && !tree {
             return;
         }
         let Some(pos) = pos.filter(|p| {
@@ -646,12 +670,19 @@ impl EditorFeatures {
         if let Link::Wiki { note, heading } = &link {
             if !note.is_empty() && !clicked && !middle {
                 let rect = egui::Rect::from_center_size(pos, egui::vec2(4.0, 18.0));
-                state.ui.page_popup.offer(crate::preview::popup::LinkHover {
+                let h = crate::preview::popup::LinkHover {
                     note: note.clone(),
                     heading: heading.clone(),
                     from: path.clone(),
                     rect,
-                });
+                };
+                if tree {
+                    state.ui.page_popup.tree_hover =
+                        Some((h.clone(), ui.ctx().cumulative_frame_nr()));
+                }
+                if cmd || always {
+                    state.ui.page_popup.offer(h);
+                }
             }
         }
         if !cmd && !middle {

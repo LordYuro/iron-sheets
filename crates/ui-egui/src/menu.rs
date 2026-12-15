@@ -6,9 +6,6 @@ use iron_sheets_app_core::tr_noop;
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let mut out: Vec<Command> = Vec::new();
     egui::MenuBar::new().ui(ui, |ui| {
-        if state.config.status_sidebar_button && !state.config.sidebar_visible {
-            sidebar_button(ui, state, &mut out);
-        }
         for menu in [
             tr_noop!("File"),
             tr_noop!("Edit"),
@@ -110,19 +107,17 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     state.commands.extend(out);
 }
 
-pub(crate) const SIDEBAR_BUTTON: &str = "Menu bar: sidebar button";
+pub(crate) const SIDEBAR_BUTTON: &str = "Toolbar: sidebar button";
 
 pub(crate) fn sidebar_button(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Command>) {
-    let (icon, tip) = if state.config.sidebar_visible {
-        (crate::icons::Icon::Left, tr("Hide sidebar"))
+    let tip = if state.config.sidebar_visible {
+        tr("Hide sidebar")
     } else {
-        (crate::icons::Icon::Right, tr("Show sidebar"))
+        tr("Show sidebar")
     };
-    let r = crate::icons::flat_button(ui, icon, tip).on_hover_text(crate::tab_ui::tip_with_key(
-        &state.keymap,
-        tip,
-        "view.sidebar",
-    ));
+    let r = crate::icons::flat_button(ui, crate::icons::Icon::Sidebar, tip).on_hover_text(
+        crate::tab_ui::tip_with_key(&state.keymap, tip, "view.sidebar"),
+    );
     if r.clicked() {
         out.push(Command::ToggleSidebar);
     }

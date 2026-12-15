@@ -195,3 +195,41 @@ fn an_old_session_without_a_sidebar_layout_loads_todays_layout() {
     );
     shot(&mut h, "sidepane_dock_old_session");
 }
+
+#[test]
+fn a_view_icon_dragged_along_the_strip_reorders_the_strip() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    open_note(&mut h, "Welcome.md");
+    let (files, outline) = (strip_icon(&h, "Files"), strip_icon(&h, "Outline"));
+    drag(&mut h, outline.center(), files.center());
+    let order: Vec<SidebarView> =
+        iron_sheets_app_core::settings_model::sidebar_layout(&st(&mut h).config.sidebar_views)
+            .into_iter()
+            .map(|o| o.0)
+            .take(2)
+            .collect();
+    assert_eq!(order, [SidebarView::Outline, SidebarView::Files]);
+    assert!(strip_icon(&h, "Outline").left() < strip_icon(&h, "Files").left());
+    assert!(
+        !st(&mut h)
+            .ui
+            .dock
+            .layout
+            .tabs_in(Area::Main)
+            .contains(&SidebarView::Outline.tab_id()),
+        "a drag along the strip does not dock the view"
+    );
+    shot(&mut h, "sidebar_strip_reordered");
+    let (outline, main) = (strip_icon(&h, "Outline"), main_leaf(&mut h));
+    drag(&mut h, outline.center(), main.center());
+    assert!(
+        st(&mut h)
+            .ui
+            .dock
+            .layout
+            .tabs_in(Area::Main)
+            .contains(&SidebarView::Outline.tab_id()),
+        "dragged out of the strip it still docks"
+    );
+}

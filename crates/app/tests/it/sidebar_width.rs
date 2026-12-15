@@ -30,7 +30,9 @@ fn ready_with(fx: &Fx, f: impl FnOnce(&mut iron_sheets_core::config::AppConfig))
 
 fn sidebar_edge(h: &H) -> f32 {
     use egui_kittest::kittest::Queryable;
-    h.query_all_by_label_contains("Back")
+    ["Hide sidebar", "Show sidebar"]
+        .iter()
+        .flat_map(|l| h.query_all_by_label(l))
         .map(|n| n.rect().min.x)
         .fold(f32::INFINITY, f32::min)
 }

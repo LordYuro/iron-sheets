@@ -26,17 +26,18 @@ mod nav;
 mod save;
 mod tabs;
 mod view;
+pub(crate) use view::keep_top_lines;
 mod workspace;
 
-pub use copy::{CopyJobs, poll_copies};
+pub use copy::{CopyJobs, attachment_dir, poll_copies};
 use edit::apply_transaction;
 pub use edit::nth_line_start;
-pub use files::{clean_ext, poll_trash};
+pub use files::{clean_ext, name_problem, poll_trash};
 pub(crate) use nav::open_created;
 pub use nav::{
     LinkPrefetch, PendingLink, poll_open, prefetch_link_targets, prefetch_restored_tabs,
 };
-use nav::{create_linked_note, open_link, open_path};
+use nav::{create_linked_note, open_hit, open_link, open_path};
 pub use save::{
     after_save, autosave_async, autosave_path, fix_cursors, poll_saves, save_all, save_all_async,
     save_all_force, save_one, save_path, save_path_async, suggested_name,
@@ -67,6 +68,13 @@ pub enum Command {
         path: PathBuf,
         new_tab: bool,
         line: Option<u32>,
+    },
+    OpenHit {
+        path: PathBuf,
+        new_tab: bool,
+        line: u32,
+        col: u32,
+        len: u32,
     },
     OpenLink {
         note: String,
@@ -158,9 +166,17 @@ pub enum Command {
     Trash {
         path: PathBuf,
     },
+    TrashMany(Vec<PathBuf>),
     CopyInto {
         dir: PathBuf,
         paths: Vec<PathBuf>,
+    },
+    DropFolders(Vec<PathBuf>),
+    DropExternal {
+        doc: PathBuf,
+        at: usize,
+        paths: Vec<PathBuf>,
+        copy: Option<bool>,
     },
     CopyAsFile(PathBuf),
     RevealInFileManager(PathBuf),
@@ -267,6 +283,8 @@ pub enum Command {
     PromptSubmit(PromptAction, String),
     TrashConfirmed(PathBuf),
     SetConfirmTrash(bool),
+    SetConfirmDropFolder(bool),
+    SetDropExternal(iron_sheets_core::config::DropExternal),
     NoteExt(String),
     AddNoteExt(String),
     DeleteWorkspaceConfirmed(String),
@@ -498,6 +516,13 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         None,
         |s| active_real(s).map(Command::RevealInFileManager)
+    ),
+    cmd!(
+        "file.reveal_tree",
+        crate::tr_noop!("Reveal active note in file tree"),
+        Some("File"),
+        sc(CS, Key::R),
+        |s| active_real(s).map(Command::RevealInTree)
     ),
     cmd!(
         "file.open_external",
@@ -1586,6 +1611,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
     if matches!(
         cmd,
         OpenPath { .. }
+            | OpenHit { .. }
             | OpenLink { .. }
             | ActivateTab(_)
             | NextTab
@@ -1631,6 +1657,13 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             new_tab,
             line,
         } => open_path(state, path, new_tab, line),
+        OpenHit {
+            path,
+            new_tab,
+            line,
+            col,
+            len,
+        } => open_hit(state, path, new_tab, line, (col, len)),
         OpenLink {
             note,
             heading,
@@ -1755,8 +1788,24 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             links,
             dnd,
         } => crate::sidebar::moves::mv_inner(state, from, to, links, dnd),
-        Trash { path } => files::trash(state, path),
-        CopyInto { dir, paths } => copy::copy_into(state, dir, paths),
+        Trash { path } => files::trash(state, vec![path]),
+        TrashMany(paths) => files::trash(state, paths),
+        CopyInto { dir, paths } => copy::copy_into(state, dir, paths, None),
+        DropFolders(paths) => copy::drop_folders(state, paths),
+        DropExternal {
+            doc,
+            at,
+            paths,
+            copy,
+        } => copy::drop_external(state, doc, at, paths, copy),
+        SetConfirmDropFolder(on) => {
+            state.config.confirm_drop_folder = on;
+            state.touch_config();
+        }
+        SetDropExternal(d) => {
+            state.config.drop_external = d;
+            state.touch_config();
+        }
         SetConfirmTrash(on) => {
             state.config.confirm_trash = on;
             state.touch_config();

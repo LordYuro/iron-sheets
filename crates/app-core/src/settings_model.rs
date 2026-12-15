@@ -186,6 +186,19 @@ pub const ATTACHMENT_MODES: &[(&str, &str)] = &[
     ("folder", crate::tr_noop!("Specific folder")),
 ];
 
+pub const TREE_HOVER_LINK: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Editor and preview")),
+    ("source", crate::tr_noop!("Editor")),
+    ("preview", crate::tr_noop!("Preview")),
+    ("off", crate::tr_noop!("Off")),
+];
+
+pub const DROP_EXTERNAL: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Ask")),
+    ("copy", crate::tr_noop!("Copy into the attachment location")),
+    ("link", crate::tr_noop!("Link the original file")),
+];
+
 pub const SOURCE_CODE_BG: &[(&str, &str)] = &[
     ("", crate::tr_noop!("Behind the text only")),
     ("line", crate::tr_noop!("Whole line")),
@@ -278,6 +291,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Autosave",
                     "Autosave delay (ms)",
                     "Confirm before moving to trash",
+                    "Confirm before adding a dropped folder",
                     "Keep the tab of a deleted note",
                 ],
             ),
@@ -372,6 +386,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Animations: file tree",
                     "Animations: zoom",
                     "Animations: caret",
+                    "Pulse search hits when jumping",
                     "Caret glide (ms)",
                     "Caret trail",
                     "Trail length (ms)",
@@ -535,12 +550,10 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Toolbar: sync button",
                     "Toolbar: new tab button",
                     "Toolbar: back and forward buttons",
+                    "Toolbar: sidebar button",
                 ],
             ),
-            (
-                crate::tr_noop!("Title bar"),
-                &["Custom title bar", "Menu bar: sidebar button"],
-            ),
+            (crate::tr_noop!("Title bar"), &["Custom title bar"]),
             (crate::tr_noop!("Sidebar"), &["Sidebar views"]),
             (
                 crate::tr_noop!("Status bar"),
@@ -561,6 +574,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Files"),
                 &[
                     "Show hidden files",
+                    "Reveal the opened note in the file tree",
                     "Hide files hidden by the OS",
                     "Show non-note files",
                     "Exclude patterns",
@@ -575,6 +589,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("File tree"),
                 &[
                     "Highlight the link target in the tree",
+                    "Highlight the target of a hovered link in the tree",
                     "List notes in folder tooltips",
                     "Hide extensions in file tree",
                     "Ellipsis position (%)",
@@ -589,6 +604,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Attachment location",
                     "Attachment subfolder name",
                     "Attachment specific folder",
+                    "Files dropped into a note from outside the workspace",
                 ],
             ),
         ],
@@ -843,6 +859,13 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Ask first; the dialog's checkbox turns this off"),
         false,
         Kind::Bool(|c| &mut c.confirm_trash),
+    ),
+    item(
+        S::General,
+        crate::tr_noop!("Confirm before adding a dropped folder"),
+        crate::tr_noop!("Ask before a folder dropped on the window becomes a workspace folder"),
+        false,
+        Kind::Bool(|c| &mut c.confirm_drop_folder),
     ),
     item(
         S::General,
@@ -1148,6 +1171,15 @@ pub static ITEMS: &[Item] = &[
         Kind::Bool(|c| &mut c.anim_caret),
     ),
     item(
+        S::Appearance,
+        crate::tr_noop!("Pulse search hits when jumping"),
+        crate::tr_noop!(
+            "A search hit you jump to pulses briefly; off keeps the same highlight without the pulse"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.anim_search_hit),
+    ),
+    item(
         S::Editor,
         crate::tr_noop!("Caret glide (ms)"),
         crate::tr_noop!(
@@ -1308,9 +1340,9 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Menu bar: sidebar button"),
+        crate::tr_noop!("Toolbar: sidebar button"),
         crate::tr_noop!(
-            "Shows and hides the sidebar, left of the File menu; Ctrl+B and the View menu stay"
+            "Shows and hides the sidebar, left of the back and forward buttons of the main area; Ctrl+B and the View menu stay"
         ),
         false,
         Kind::Bool(|c| &mut c.status_sidebar_button),
@@ -1945,6 +1977,15 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Files,
+        crate::tr_noop!("Files dropped into a note from outside the workspace"),
+        crate::tr_noop!(
+            "Copy them to the attachment location, link the original, or ask each time"
+        ),
+        false,
+        Kind::Choice(|c| &mut c.drop_external, DROP_EXTERNAL),
+    ),
+    item(
+        S::Files,
         crate::tr_noop!("Attachment subfolder name"),
         crate::tr_noop!("Used by \"Subfolder of the note's folder\"; default assets"),
         false,
@@ -1956,6 +1997,15 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Used by \"Specific folder\": a path on disk"),
         false,
         Kind::Path(|c| &mut c.attachment_folder, PathKind::Folder),
+    ),
+    item(
+        S::Files,
+        crate::tr_noop!("Reveal the opened note in the file tree"),
+        crate::tr_noop!(
+            "Off: the tree stays where it is; \"Reveal active note in file tree\" (Ctrl+Shift+R) shows the note on demand"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.tree_follow_active),
     ),
     item(
         S::Files,
@@ -2003,6 +2053,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Bool(|c| &mut c.tree_highlight_link),
+    ),
+    item(
+        S::Files,
+        crate::tr_noop!("Highlight the target of a hovered link in the tree"),
+        crate::tr_noop!(
+            "Outline the file of the wiki link under the mouse pointer, in the editor, the preview or both"
+        ),
+        false,
+        Kind::Choice(|c| &mut c.tree_hover_link, TREE_HOVER_LINK),
     ),
     item(
         S::Files,
@@ -3019,6 +3078,9 @@ pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
     if !force && old == now {
         return;
     }
+    if !force && old.spacing != now.spacing {
+        crate::command::keep_top_lines(state.tabs);
+    }
     if !force && (old.theme_file != now.theme_file || old.dark != now.dark) {
         state.config.themes_rev = 1;
     }
@@ -3252,6 +3314,18 @@ pub fn move_sidebar_view(list: &mut Vec<String>, v: SidebarView, delta: isize) {
         if let Some(j) = i.checked_add_signed(delta).filter(|&j| j < l.len()) {
             l.swap(i, j);
         }
+    }
+    *list = store_layout(&l);
+}
+
+pub fn place_sidebar_view(list: &mut Vec<String>, v: SidebarView, at: SidebarView) {
+    let mut l = sidebar_layout(list);
+    if let (Some(i), Some(j)) = (
+        l.iter().position(|o| o.0 == v),
+        l.iter().position(|o| o.0 == at),
+    ) {
+        let o = l.remove(i);
+        l.insert(j, o);
     }
     *list = store_layout(&l);
 }
@@ -4045,7 +4119,7 @@ mod tests {
             "    Live button",
             "    Split button",
             "    Preview button",
-            "Menu bar: sidebar button",
+            "Toolbar: sidebar button",
             "Status bar: workspace name",
             "Status bar: note count",
             "Status bar: save state",
@@ -4083,6 +4157,30 @@ mod tests {
                 .status
                 .current()
                 .is_some_and(|m| m.text.starts_with("Files hidden"))
+        );
+    }
+
+    #[test]
+    fn a_sidebar_view_dragged_onto_another_takes_its_place() {
+        let mut l: Vec<String> = Vec::new();
+        let order = |l: &[String]| -> Vec<SidebarView> {
+            sidebar_layout(l).into_iter().map(|o| o.0).take(3).collect()
+        };
+        let [a, b, c] = [
+            SidebarView::ALL[0],
+            SidebarView::ALL[1],
+            SidebarView::ALL[2],
+        ];
+        place_sidebar_view(&mut l, a, c);
+        assert_eq!(order(&l), [b, c, a]);
+        place_sidebar_view(&mut l, a, b);
+        assert_eq!(order(&l), [a, b, c]);
+        set_sidebar_view_shown(&mut l, b, false);
+        place_sidebar_view(&mut l, c, a);
+        assert_eq!(order(&l), [c, a, b]);
+        assert!(
+            sidebar_layout(&l).contains(&(b, false)),
+            "hidden stays hidden"
         );
     }
 

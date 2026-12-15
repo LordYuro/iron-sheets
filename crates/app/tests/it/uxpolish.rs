@@ -334,3 +334,32 @@ fn visual_polish_preview_same_font_toggles_preview_family() {
         "preview_same_font must change the rendered preview"
     );
 }
+
+#[test]
+fn font_zoom_keeps_the_top_line_of_the_preview_on_every_frame() {
+    let fx = Fx::new();
+    let mut h = ready(&fx, vec2(1100.0, 720.0));
+    let p = long_note(&fx);
+    open(&mut h, p);
+    let tab = st(&mut h).tabs.active.unwrap();
+    st(&mut h).tabs.tabs[tab].view = iron_sheets_core::config::ViewMode::Preview;
+    settle(&mut h);
+    st(&mut h).tabs.tabs[tab].preview_scroll.force = Some(3000.0);
+    settle(&mut h);
+    let line = |h: &mut H| {
+        let s = &st(h).tabs.tabs[tab].preview_scroll;
+        s.map.line_for_y(s.offset)
+    };
+    let l0 = line(&mut h);
+    assert!(l0 > 20.0, "scrolled: {l0}");
+    for steps in [2, -3] {
+        st(&mut h)
+            .commands
+            .push(iron_sheets::command::Command::FontZoom(steps));
+        for frame in 0..30 {
+            h.step();
+            let l = line(&mut h);
+            assert!((l - l0).abs() < 2.5, "frame {frame}: top line {l0} -> {l}");
+        }
+    }
+}

@@ -40,6 +40,7 @@ pub enum Icon {
     Source,
     Live,
     Split,
+    Sidebar,
     Preview,
     Sync,
     Sort,
@@ -357,6 +358,10 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Split => {
             pen.rect(-1.35, -1.05, 1.35, 1.05, 0.2);
             pen.path(&[(0.0, -1.05), (0.0, 1.05)]);
+        }
+        Icon::Sidebar => {
+            pen.rect(-1.35, -1.05, 1.35, 1.05, 0.2);
+            pen.path(&[(-0.45, -1.05), (-0.45, 1.05)]);
         }
         Icon::Preview => {
             let lid = |sign: f32| -> Vec<Pos2> {

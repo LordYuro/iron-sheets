@@ -229,7 +229,19 @@ fn cycle_view_mode(state: &mut CoreMut<'_>) {
     }
 }
 
+pub(crate) fn keep_top_lines(tabs: &mut crate::tabs::Tabs) {
+    for t in &mut tabs.tabs {
+        for s in [&mut t.editor_scroll, &mut t.preview_scroll] {
+            if !s.map.is_empty() {
+                let line = s.restore_line.unwrap_or_else(|| s.map.line_for_y(s.offset));
+                s.restore(line);
+            }
+        }
+    }
+}
+
 fn zoom(state: &mut CoreMut<'_>, step: Option<f32>) {
+    keep_top_lines(state.tabs);
     let z = step.map_or(1.0, |s| state.config.ui_zoom + s);
     state.config.ui_zoom = ((z * 10.0).round() / 10.0).clamp(0.5, 3.0);
     if step.is_none() {
@@ -245,6 +257,7 @@ fn zoom(state: &mut CoreMut<'_>, step: Option<f32>) {
 }
 
 fn font_zoom(state: &mut CoreMut<'_>, steps: i32) {
+    keep_top_lines(state.tabs);
     let c = &mut state.config;
     let ed = (c.editor_font_size + steps as f32)
         .round()

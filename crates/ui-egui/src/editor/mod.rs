@@ -113,6 +113,7 @@ struct Ghost {
     text: String,
     paths: Vec<std::path::PathBuf>,
     os: bool,
+    external: bool,
     doc: std::path::PathBuf,
 }
 
@@ -137,13 +138,28 @@ impl EditorState {
         let g = self.ghost.take_if(|g| {
             g.os && g.frame + 1 >= frame && g.paths.iter().any(|p| dropped.contains(p))
         })?;
-        let edit = Command::ApplyEdit {
-            path: g.doc,
-            range: g.at..g.at,
-            insert: g.text,
-            select: None,
+        let edit = if g.external {
+            Command::DropExternal {
+                doc: g.doc,
+                at: g.at,
+                paths: g.paths.clone(),
+                copy: None,
+            }
+        } else {
+            Command::ApplyEdit {
+                path: g.doc,
+                range: g.at..g.at,
+                insert: g.text,
+                select: None,
+            }
         };
         Some((g.paths, edit))
+    }
+
+    pub fn shows_tree_ghost(&self, frame: u64) -> bool {
+        self.ghost
+            .as_ref()
+            .is_some_and(|g| !g.os && g.frame + 1 >= frame)
     }
 
     pub fn drop_ghost(&self) -> Option<(u64, usize, &str)> {
@@ -251,10 +267,10 @@ impl paragraphs::Sections for LazySections<'_> {
         }
     }
 
-    fn line_factor(&self, unit: &str) -> f32 {
+    fn line_factor(&self, text: &str, start: usize) -> f32 {
         match self {
-            LazySections::Big(s) => s.line_factor(unit),
-            LazySections::Inc(s) => s.line_factor(unit),
+            LazySections::Big(s) => s.line_factor(text, start),
+            LazySections::Inc(s) => s.line_factor(text, start),
         }
     }
 
@@ -647,16 +663,23 @@ fn tree_drop(
         .dragged_path(&ctx)
         .map(std::path::Path::to_path_buf);
     let roots = &state.workspace.roots;
-    let os = ctx.input(|i| {
+    let (os, external): (Vec<_>, Vec<_>) = ctx.input(|i| {
         i.raw
             .hovered_files
             .iter()
             .filter_map(|h| h.path.clone())
-            .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-            .collect::<Vec<_>>()
+            .partition(|p| roots.iter().any(|r| p.starts_with(r)))
     });
+    let external = tree.is_none() && os.is_empty() && !external.is_empty();
     let dragged = match &tree {
         Some(t) => vec![t.clone()],
+        None if external => ctx.input(|i| {
+            i.raw
+                .hovered_files
+                .iter()
+                .filter_map(|h| h.path.clone())
+                .collect()
+        }),
         None => os,
     };
     let pointer = ctx.pointer_latest_pos().filter(|p| area.contains(*p));
@@ -667,6 +690,14 @@ fn tree_drop(
         }
         let links = match old.as_ref().filter(|g| g.paths == dragged) {
             Some(g) => Some((g.paths.clone(), g.text.clone())),
+            None if external => {
+                let names: Vec<String> = dragged
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .collect();
+                Some((dragged.clone(), names.join(" ")))
+            }
             None => state.indexer.index().try_read().map(|ix| {
                 let (mut paths, mut links) = (Vec::new(), Vec::new());
                 for d in &dragged {
@@ -694,6 +725,7 @@ fn tree_drop(
                 text,
                 paths,
                 os: tree.is_none(),
+                external,
                 doc: path.clone(),
             });
         }

@@ -378,14 +378,22 @@ impl SearchModel {
     }
 
     pub fn open_row(&self, row: usize, new_tab: bool) -> Option<Command> {
-        let (path, line) = match self.rows.get(row)? {
-            SearchRow::File(g) => (&self.groups[*g].path, None),
-            SearchRow::Hit(g, h) => (&self.groups[*g].path, Some(self.groups[*g].hits[*h].line)),
-        };
-        Some(Command::OpenPath {
-            path: path.to_path_buf(),
-            new_tab,
-            line,
+        Some(match self.rows.get(row)? {
+            SearchRow::File(g) => Command::OpenPath {
+                path: self.groups[*g].path.to_path_buf(),
+                new_tab,
+                line: None,
+            },
+            SearchRow::Hit(g, h) => {
+                let hit = &self.groups[*g].hits[*h];
+                Command::OpenHit {
+                    path: self.groups[*g].path.to_path_buf(),
+                    new_tab,
+                    line: hit.line,
+                    col: hit.col,
+                    len: hit.match_range.len() as u32,
+                }
+            }
         })
     }
 
@@ -486,14 +494,16 @@ mod tests {
         assert_eq!(m.group(1).dir, "sub");
         assert_eq!(m.status_text(), "3 hits in 2 files");
         match m.open_row(2, true) {
-            Some(Command::OpenPath {
+            Some(Command::OpenHit {
                 path,
                 new_tab,
                 line,
+                col,
+                len,
             }) => {
                 assert_eq!(path, d.path().join("b.md"));
                 assert!(new_tab);
-                assert_eq!(line, Some(1));
+                assert_eq!((line, col, len), (1, 5, 5));
             }
             other => panic!("unexpected {other:?}"),
         }

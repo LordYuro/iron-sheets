@@ -214,6 +214,8 @@ mod scroll_jump;
 mod scroll_memory;
 #[path = "it/scroll_up.rs"]
 mod scroll_up;
+#[path = "it/search_pulse.rs"]
+mod search_pulse;
 #[path = "it/settings.rs"]
 mod settings;
 #[path = "it/settings_inputs.rs"]
@@ -231,6 +233,8 @@ mod sidecollapse;
 mod sidepane_dock;
 #[path = "it/small_ux.rs"]
 mod small_ux;
+#[path = "it/spacing.rs"]
+mod spacing;
 #[cfg(feature = "spell")]
 #[path = "it/spell.rs"]
 mod spell;
@@ -268,6 +272,10 @@ mod tree_link;
 mod tree_menu;
 #[path = "it/tree_os_drop.rs"]
 mod tree_os_drop;
+#[path = "it/tree_reveal.rs"]
+mod tree_reveal;
+#[path = "it/tree_select.rs"]
+mod tree_select;
 #[path = "it/tree_states.rs"]
 mod tree_states;
 #[path = "it/tree_ux.rs"]

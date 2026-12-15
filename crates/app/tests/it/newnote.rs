@@ -184,7 +184,13 @@ fn every_new_tab_keeps_its_own_quote() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let first = shown_quote(&h);
-    assert!(first.contains(" - Author "), "{first:?}");
+    assert!(!first.contains("Author"), "{first:?}");
+    assert!(
+        h.query_all_by_role(Role::Label)
+            .filter_map(|n| n.accesskit_node().value())
+            .any(|l| l.starts_with("— Author ")),
+        "the author is its own line"
+    );
     h.set_size(egui::vec2(700.0, 500.0));
     wait_background_idle(&mut h);
     assert_eq!(shown_quote(&h), first, "a resize keeps the quote");
@@ -246,4 +252,111 @@ fn typing_right_after_closing_the_last_tab_starts_a_note_in_the_fresh_tab() {
         Some("hello")
     );
     shot(&mut h, "newnote_typed_after_close");
+}
+
+fn prompt_value(h: &mut H) -> Option<(String, String)> {
+    match &st(h).dialogs.current {
+        Some(Dialog::Prompt { value, hint, .. }) => Some((value.clone(), hint.clone())),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_new_folder_starts_empty_with_a_faint_hint() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h)
+        .commands
+        .push(Command::NewFolder { parent: None });
+    settle(&mut h);
+    assert_eq!(
+        prompt_value(&mut h),
+        Some((String::new(), "New folder".into()))
+    );
+    shot(&mut h, "naming_new_folder_hint");
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(fx.notes().join("New folder").is_dir());
+}
+
+#[test]
+fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    new_note(&mut h);
+    h.event(egui::Event::Text("a:b?".into()));
+    settle(&mut h);
+    h.get_by_label("Not allowed in a name: : ?");
+    shot(&mut h, "naming_invalid_marked");
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(prompt_value(&mut h).is_some(), "the dialog stays open");
+    assert!(st(&mut h).status.current().is_none(), "no status error");
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    settle(&mut h);
+    assert!(h.query_by_label("Not allowed in a name: : ?").is_none());
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(fx.notes().join("a.md").exists());
+}
+
+#[test]
+fn f2_rename_selects_the_name_offers_the_extension_and_works_twice() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    for (n, name) in ["First", "Second"].into_iter().enumerate() {
+        h.key_press(egui::Key::F2);
+        settle(&mut h);
+        let old = if n == 0 { "Ideas" } else { "First" };
+        assert_eq!(prompt_value(&mut h), Some((old.into(), String::new())));
+        assert_eq!(ext_shown(&h), ".md");
+        if n == 0 {
+            shot(&mut h, "naming_rename");
+        }
+        h.event(egui::Event::Text(name.into()));
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        wait_background_idle(&mut h);
+        if matches!(st(&mut h).dialogs.current, Some(Dialog::Confirm { .. })) {
+            h.get_by_role_and_label(Role::Button, "Update").click();
+            settle(&mut h);
+            wait_background_idle(&mut h);
+        }
+        assert!(
+            fx.notes().join(format!("{name}.md")).exists(),
+            "rename {n} replaced the selected name"
+        );
+        assert!(st(&mut h).status.current().is_none_or(|m| !m.error));
+    }
+}
+
+#[test]
+fn the_extension_dropdown_takes_typing_at_once() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    new_note(&mut h);
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
+    settle(&mut h);
+    h.event(egui::Event::Text("typ".into()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(ext_shown(&h), ".typ");
+    h.event(egui::Event::Text("Doc".into()));
+    settle(&mut h);
+    assert_eq!(
+        prompt_value(&mut h).map(|v| v.0),
+        Some("Doc".into()),
+        "the name field has the keyboard again"
+    );
 }

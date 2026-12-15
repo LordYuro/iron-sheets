@@ -1028,7 +1028,25 @@ impl PaletteModel {
                 new_tab,
                 line: None,
             }),
-            RowKind::Folder(p) => commands.push(Command::RevealInTree(p.clone())),
+            RowKind::Folder(p) => {
+                commands.push(Command::RevealInTree(p.clone()));
+                let name = p.file_name().unwrap_or_default();
+                if let Some(note) = [".md", ".typ"]
+                    .iter()
+                    .map(|e| {
+                        let mut n = name.to_os_string();
+                        n.push(e);
+                        p.join(n)
+                    })
+                    .find(|n| n.is_file())
+                {
+                    commands.push(Command::OpenPath {
+                        path: note,
+                        new_tab,
+                        line: None,
+                    });
+                }
+            }
             RowKind::Create(name) => {
                 commands.push(Command::CreateLinkedNote {
                     note: name.clone(),
@@ -1957,6 +1975,29 @@ mod tests {
                 .any(|r| matches!(r.kind, RowKind::Folder(_)))
         );
         assert!(!m.rows().is_empty(), "the notes inside still match");
+    }
+
+    #[test]
+    fn a_folder_with_a_note_of_its_name_opens_that_note() {
+        let mut files = VAULT.to_vec();
+        files.push(("Gar.den/Gar.den.md", "# Garden\n"));
+        files.push(("Gar.den/Rose.md", "x\n"));
+        let (_d, mut state) = state_with(&files);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        query(&mut m, &state, "garden");
+        let i = m
+            .rows()
+            .iter()
+            .position(|r| matches!(r.kind, RowKind::Folder(_)))
+            .expect("folder row");
+        m.activate(i, false, &mut state);
+        let note = state.vault_path("Gar.den/Gar.den.md");
+        assert!(
+            matches!(state.commands.as_slice(), [Command::RevealInTree(_), Command::OpenPath { path, .. }] if *path == note),
+            "{:?}",
+            state.commands
+        );
     }
 
     #[test]

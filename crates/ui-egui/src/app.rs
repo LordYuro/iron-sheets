@@ -479,21 +479,21 @@ impl App {
             st.commands.push(edit);
             dropped.retain(|p| !linked.contains(p));
         }
+        let (dirs, dropped): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| p.is_dir());
+        if !dirs.is_empty() {
+            st.commands.push(Command::DropFolders(dirs));
+        }
         for p in dropped {
-            if p.is_dir() {
-                st.commands.push(Command::AddRoot(p));
-            } else {
-                #[cfg(feature = "plugins")]
-                if is_plugin_drop(&p) {
-                    install_dropped_plugin(st, &p);
-                    continue;
-                }
-                st.commands.push(Command::OpenPath {
-                    path: p,
-                    new_tab: true,
-                    line: None,
-                });
+            #[cfg(feature = "plugins")]
+            if is_plugin_drop(&p) {
+                install_dropped_plugin(st, &p);
+                continue;
             }
+            st.commands.push(Command::OpenPath {
+                path: p,
+                new_tab: true,
+                line: None,
+            });
         }
         if !st.config.middle_click_paste {
             ctx.input_mut(|i| {

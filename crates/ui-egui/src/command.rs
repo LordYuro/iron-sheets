@@ -45,7 +45,10 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
     };
     let fronts = matches!(
         cmd,
-        Command::ActivateTab(_) | Command::OpenPath { .. } | Command::OpenLink { .. }
+        Command::ActivateTab(_)
+            | Command::OpenPath { .. }
+            | Command::OpenHit { .. }
+            | Command::OpenLink { .. }
     );
     let left = state.config.sidebar_visible;
     let cmd = iron_sheets_app_core::command::execute(state, platform, cmd);

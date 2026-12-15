@@ -4,6 +4,35 @@ pub(super) fn open_path(state: &mut CoreMut<'_>, path: PathBuf, new_tab: bool, l
     let _ = open_path_ex(state, path, new_tab, line, false);
 }
 
+pub(super) fn open_hit(
+    state: &mut CoreMut<'_>,
+    path: PathBuf,
+    new_tab: bool,
+    line: u32,
+    hit: (u32, u32),
+) {
+    let Some(i) = open_path_ex(state, path, new_tab, Some(line), false) else {
+        return;
+    };
+    let path = state.tabs.tabs[i].path.clone();
+    match state.docs.get(&path) {
+        Some(d) => mark_hit(state.tabs, i, &d.text, d.version, line, hit),
+        None => state.tabs.tabs[i].pending_hit = Some(hit),
+    }
+}
+
+fn mark_hit(
+    tabs: &mut Tabs,
+    i: usize,
+    text: &str,
+    version: u64,
+    line: u32,
+    (col, len): (u32, u32),
+) {
+    let r = crate::tabs::hit_range(text, line, col, len);
+    tabs.mark_hit(i, r.clone(), r.start..r.start, version);
+}
+
 #[cfg(feature = "pdf-view")]
 pub(super) fn open_pdf(
     state: &mut CoreMut<'_>,
@@ -90,6 +119,7 @@ pub(super) fn open_path_ex(
             release_doc(state, &old);
         }
     }
+    state.tabs.tabs[o.index].pending_hit = None;
     if let Some(l) = line {
         state.tabs.tabs[o.index].drop_restore();
         match state.docs.get(&path) {
@@ -282,8 +312,13 @@ pub(super) fn poll_open_inner(state: &mut CoreMut<'_>) -> bool {
         state.tabs.tabs[i].pending_line.take(),
         state.docs.get(&path),
     ) {
-        let at = nth_line_start(&doc.text, l);
-        state.tabs.tabs[i].pending_cursor = Some(at..at);
+        match state.tabs.tabs[i].pending_hit.take() {
+            Some(hit) => mark_hit(state.tabs, i, &doc.text, doc.version, l, hit),
+            None => {
+                let at = nth_line_start(&doc.text, l);
+                state.tabs.tabs[i].pending_cursor = Some(at..at);
+            }
+        }
     } else if state.tabs.tabs[i].pending_cursor.is_some() {
         fix_cursors_parts(state.docs, state.tabs, &path);
     }

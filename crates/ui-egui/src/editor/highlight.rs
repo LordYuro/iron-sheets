@@ -1003,6 +1003,20 @@ fn push_section(
     *last = Some(slot);
 }
 
+fn md_line_kind(spans: &[(u32, Tok)]) -> iron_sheets_md::LineKind {
+    use iron_sheets_md::LineKind;
+    let has = |f: fn(Tok) -> bool| spans.iter().any(|&(_, t)| f(t));
+    if has(|t| matches!(t, Tok::CodeBlock | Tok::CodeFence)) {
+        LineKind::Other
+    } else if has(|t| matches!(t, Tok::Heading(_))) {
+        LineKind::Heading
+    } else if has(|t| matches!(t, Tok::ListMark | Tok::TaskMark)) {
+        LineKind::List
+    } else {
+        LineKind::Other
+    }
+}
+
 fn line_slice(lines: &[(u32, u32)], start: usize) -> Option<(usize, usize, usize, usize)> {
     let num_lines = lines.len().saturating_sub(1);
     if num_lines == 0 {
@@ -1601,12 +1615,18 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
         self.plain.clone()
     }
 
-    fn line_factor(&self, unit: &str) -> f32 {
-        if self.kind == FileKind::Markdown {
-            crate::theme::spacing_for(self.spacing, iron_sheets_md::line_kind(unit))
-        } else {
-            self.spacing[0]
+    fn line_factor(&self, text: &str, start: usize) -> f32 {
+        if self.kind != FileKind::Markdown || self.spacing[1..] == [1.0, 1.0] || text.is_empty() {
+            return self.spacing[0];
         }
+        let kind = with_md_slot(text, &self.slot, |entry| {
+            line_slice(&entry.lines, start)
+                .map(|(_, _, a, b)| md_line_kind(&entry.hl.tokens()[a..b]))
+        });
+        crate::theme::spacing_for(
+            self.spacing,
+            kind.unwrap_or(iron_sheets_md::LineKind::Other),
+        )
     }
 
     fn pending(&self) -> bool {
@@ -1820,7 +1840,7 @@ impl super::paragraphs::Sections for BigSource<'_> {
         self.plain.clone()
     }
 
-    fn line_factor(&self, _unit: &str) -> f32 {
+    fn line_factor(&self, _text: &str, _start: usize) -> f32 {
         self.spacing
     }
 

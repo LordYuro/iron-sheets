@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 pub trait Sections {
     fn base_format(&self) -> egui::text::TextFormat;
-    fn line_factor(&self, _unit: &str) -> f32 {
+    fn line_factor(&self, _text: &str, _start: usize) -> f32 {
         1.0
     }
     fn sections(&self, text: &str, start: usize, end: usize, out: &mut Vec<LayoutSection>);
@@ -234,7 +234,7 @@ fn style_unit(
     end: usize,
     wrap: f32,
     secs: &mut Vec<LayoutSection>,
-) -> (Option<String>, Option<f32>, u64) {
+) -> (Option<String>, Option<f32>, u64, f32) {
     secs.clear();
     src.sections(text, start, end, secs);
     if secs.is_empty() {
@@ -247,20 +247,23 @@ fn style_unit(
     }
     let shown = src.substitute(&text[start..end], secs);
     let min_h = src.replaced(start, end);
+    let factor = src.line_factor(text, start);
     let key = big_key(
         shown.as_deref().unwrap_or(&text[start..end]),
         wrap,
         min_h,
+        factor,
         secs,
     );
-    (shown, min_h, key)
+    (shown, min_h, key, factor)
 }
 
-fn big_key(text: &str, wrap: f32, min_h: Option<f32>, secs: &[LayoutSection]) -> u64 {
+fn big_key(text: &str, wrap: f32, min_h: Option<f32>, factor: f32, secs: &[LayoutSection]) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
     text.hash(&mut h);
     wrap.to_bits().hash(&mut h);
     min_h.map(f32::to_bits).hash(&mut h);
+    factor.to_bits().hash(&mut h);
     for s in secs {
         s.leading_space.to_bits().hash(&mut h);
         s.byte_range.start.hash(&mut h);
@@ -755,7 +758,7 @@ impl LineCache {
         }
         let mut secs = Vec::new();
         src.sections(&prog.job.text, start, end, &mut secs);
-        crate::theme::stretch_rows(ui.ctx(), &mut secs, src.line_factor(unit));
+        crate::theme::stretch_rows(ui.ctx(), &mut secs, src.line_factor(&prog.job.text, start));
         let base = secs
             .iter()
             .rev()
@@ -1106,7 +1109,7 @@ impl LineCache {
         }
         let mut secs = Vec::new();
         let (start, end) = (prog.paras[i].start, prog.paras[i].end);
-        let (shown, min_h, key) = style_unit(
+        let (shown, min_h, key, factor) = style_unit(
             src,
             &prog.job.text,
             start,
@@ -1117,11 +1120,7 @@ impl LineCache {
         prog.paras[i].pending = src.pending();
         prog.paras[i].state = src.state(start, end);
         prog.paras[i].replaced = min_h.is_some();
-        crate::theme::stretch_rows(
-            ui.ctx(),
-            &mut secs,
-            src.line_factor(&prog.job.text[start..end]),
-        );
+        crate::theme::stretch_rows(ui.ctx(), &mut secs, factor);
         let unit = shown.as_deref().unwrap_or(&prog.job.text[start..end]);
         prog.paras[i].key = key;
         let g = match self.map.get_mut(&key) {
@@ -1201,7 +1200,7 @@ impl LineCache {
                 byte_range: ByteIndex(0)..ByteIndex(0),
                 format: base.clone(),
             }];
-            crate::theme::stretch_rows(ui.ctx(), &mut b, src.line_factor(""));
+            crate::theme::stretch_rows(ui.ctx(), &mut b, src.line_factor("", 0));
             let [b] = b;
             self.make_metrics(ui, b.format);
         }

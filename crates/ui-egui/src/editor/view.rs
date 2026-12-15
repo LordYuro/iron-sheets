@@ -3801,6 +3801,7 @@ fn paint_peers(
                 visible.clone(),
                 r,
                 color.gamma_multiply(0.25),
+                0.0,
             );
         }
         let i = match carets.iter().position(|(id, _)| *id == p.id) {
@@ -3874,6 +3875,7 @@ pub(super) fn paint_range(
     visible: Range<usize>,
     r: Range<usize>,
     fill: Color32,
+    grow: f32,
 ) -> Option<Rect> {
     use egui::pos2;
     let mut first: Option<Rect> = None;
@@ -3918,7 +3920,7 @@ pub(super) fn paint_range(
                 pos2(canvas.origin.x + row.pos.x + left, top),
                 pos2(canvas.origin.x + row.pos.x + right, top + row.row.size.y),
             );
-            painter.rect_filled(rect, 0.0, fill);
+            painter.rect_filled(rect.expand(grow), grow.min(2.0), fill);
             first.get_or_insert(rect);
         }
     }
@@ -3943,6 +3945,7 @@ fn paint_comments(
             visible.clone(),
             n.range.clone(),
             n.color.gamma_multiply(0.18),
+            0.0,
         ) else {
             continue;
         };

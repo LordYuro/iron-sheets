@@ -12,6 +12,7 @@ pub struct Done {
     dir: PathBuf,
     copied: Vec<PathBuf>,
     failed: Vec<(PathBuf, String)>,
+    link_into: Option<(PathBuf, usize)>,
 }
 
 pub struct CopyJobs {
@@ -57,7 +58,12 @@ fn name_of(p: &Path) -> String {
     )
 }
 
-pub(super) fn copy_into(state: &mut CoreMut<'_>, dir: PathBuf, paths: Vec<PathBuf>) {
+pub(super) fn copy_into(
+    state: &mut CoreMut<'_>,
+    dir: PathBuf,
+    paths: Vec<PathBuf>,
+    link_into: Option<(PathBuf, usize)>,
+) {
     if paths.is_empty() {
         return;
     }
@@ -82,7 +88,14 @@ pub(super) fn copy_into(state: &mut CoreMut<'_>, dir: PathBuf, paths: Vec<PathBu
                 dir,
                 copied: Vec::new(),
                 failed: Vec::new(),
+                link_into,
             };
+            if let Err(e) = std::fs::create_dir_all(&out.dir) {
+                out.failed = paths.into_iter().map(|p| (p, e.to_string())).collect();
+                let _ = tx.send(out);
+                waker.wake();
+                return;
+            }
             for p in paths {
                 let mut tick = |n| {
                     done.fetch_add(n, Ordering::Relaxed);
@@ -125,7 +138,10 @@ fn poll_copies_inner(state: &mut CoreMut<'_>) {
             state.indexer.file_changed(p.clone());
             state.modules.on_save(p);
         }
-        if let Some(last) = d.copied.last() {
+        if let Some((doc, at)) = &d.link_into {
+            let links: Vec<String> = d.copied.iter().map(|p| wiki_link(p)).collect();
+            insert_links(state, doc, *at, &links.join(" "));
+        } else if let Some(last) = d.copied.last() {
             state.tree.reveal(last);
             *state.reveal_request = Some(last.clone());
         }
@@ -150,6 +166,188 @@ fn poll_copies_inner(state: &mut CoreMut<'_>) {
                     paths: d.failed.iter().map(|(p, _)| p.clone()).collect(),
                 };
                 state.notify(msg, Some((tr("Retry"), retry)), 10);
+            }
+        }
+    }
+}
+
+fn is_embed(p: &Path) -> bool {
+    matches!(
+        iron_sheets_core::FileKind::from_path(p),
+        iron_sheets_core::FileKind::Image
+            | iron_sheets_core::FileKind::Svg
+            | iron_sheets_core::FileKind::Excalidraw
+    )
+}
+
+fn wiki_link(p: &Path) -> String {
+    format!("{}[[{}]]", if is_embed(p) { "!" } else { "" }, name_of(p))
+}
+
+fn original_link(p: &Path) -> String {
+    let url = p.display().to_string().replace('\\', "/");
+    format!(
+        "{}[{}](<{url}>)",
+        if is_embed(p) { "!" } else { "" },
+        name_of(p)
+    )
+}
+
+fn insert_links(state: &mut CoreMut<'_>, doc: &Path, at: usize, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let Some(d) = state.docs.get_mut(doc).filter(|d| !d.read_only) else {
+        return state
+            .status
+            .error(tr("The note is gone or read-only: link not inserted"));
+    };
+    let at = crate::editor::floor_boundary(&d.text, at.min(d.text.len()));
+    let end = at + text.len();
+    if d.apply_edit(at..at, text) {
+        if let Some(t) = state.tabs.tabs.iter_mut().find(|t| t.path == doc) {
+            t.pending_cursor = Some(end..end);
+        }
+    } else {
+        state.status.error(tr("The link could not be inserted"));
+    }
+}
+
+pub(super) fn drop_folders(state: &mut CoreMut<'_>, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let add: Vec<Command> = paths.iter().cloned().map(Command::AddRoot).collect();
+    if !state.config.confirm_drop_folder {
+        state.commands.extend(add);
+        return;
+    }
+    let names: Vec<String> = paths.iter().map(|p| name_of(p)).collect();
+    let msg = fill(
+        &trn(
+            "Add the folder {names} to the workspace?",
+            "Add the folders {names} to the workspace?",
+            paths.len(),
+        ),
+        &[("names", &names.join(", "))],
+    );
+    state.dialogs.confirm_dont_ask(
+        tr("Add to workspace"),
+        msg,
+        tr("Add"),
+        add,
+        vec![Command::SetConfirmDropFolder(false)],
+    );
+}
+
+pub(super) fn drop_external(
+    state: &mut CoreMut<'_>,
+    doc: PathBuf,
+    at: usize,
+    paths: Vec<PathBuf>,
+    copy: Option<bool>,
+) {
+    use iron_sheets_core::config::DropExternal;
+    let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| p.is_dir());
+    drop_folders(state, dirs);
+    if files.is_empty() {
+        return;
+    }
+    let copy = copy.or(match state.config.drop_external {
+        DropExternal::Ask => None,
+        DropExternal::Copy => Some(true),
+        DropExternal::Link => Some(false),
+    });
+    match copy {
+        Some(true) => {
+            let (dir, warn) = attachment_dir(state.config, &doc, &state.workspace.roots);
+            if let Some(w) = warn {
+                state.status.info(w);
+            }
+            copy_into(state, dir, files, Some((doc, at)));
+        }
+        Some(false) => {
+            let links: Vec<String> = files.iter().map(|p| original_link(p)).collect();
+            insert_links(state, &doc, at, &links.join(" "));
+        }
+        None => {
+            if state.dialogs.current.is_some() {
+                return;
+            }
+            let (dir, _) = attachment_dir(state.config, &doc, &state.workspace.roots);
+            let names: Vec<String> = files.iter().map(|p| name_of(p)).collect();
+            let msg = fill(
+                &trn(
+                    "Copy {names} into {folder} and link it, or link the original file?",
+                    "Copy {names} into {folder} and link them, or link the original files?",
+                    files.len(),
+                ),
+                &[("names", &names.join(", ")), ("folder", &name_of(&dir))],
+            );
+            let cmd = |copy| Command::DropExternal {
+                doc: doc.clone(),
+                at,
+                paths: files.clone(),
+                copy: Some(copy),
+            };
+            state.dialogs.confirm_choice(
+                tr("Add to workspace"),
+                msg,
+                (tr("Copy into workspace"), vec![cmd(true)]),
+                (tr("Link the original"), vec![cmd(false)]),
+                (
+                    vec![Command::SetDropExternal(DropExternal::Copy)],
+                    vec![Command::SetDropExternal(DropExternal::Link)],
+                ),
+            );
+        }
+    }
+}
+
+pub fn attachment_dir(
+    cfg: &iron_sheets_core::config::AppConfig,
+    note: &Path,
+    roots: &[PathBuf],
+) -> (PathBuf, Option<&'static str>) {
+    use iron_sheets_core::config::AttachmentMode;
+    use std::path::Component;
+    let base = note.parent().unwrap_or_else(|| Path::new(""));
+    let default = base.join("assets");
+    match cfg.attachment_mode {
+        AttachmentMode::Same => (base.to_path_buf(), None),
+        AttachmentMode::Root => (
+            roots
+                .iter()
+                .find(|r| note.starts_with(r))
+                .cloned()
+                .unwrap_or_else(|| base.to_path_buf()),
+            None,
+        ),
+        AttachmentMode::Folder => {
+            let f = Path::new(cfg.attachment_folder.trim());
+            if f.is_absolute() {
+                (f.to_path_buf(), None)
+            } else {
+                (
+                    default,
+                    Some(tr(
+                        "The attachment folder must be an absolute path; using assets",
+                    )),
+                )
+            }
+        }
+        AttachmentMode::Subfolder => {
+            let sub = cfg.attachment_subfolder.trim();
+            let p = Path::new(sub);
+            if sub.is_empty() {
+                (default, None)
+            } else if p.components().all(|c| matches!(c, Component::Normal(_))) {
+                (base.join(p), None)
+            } else {
+                (
+                    default,
+                    Some(tr("Invalid attachment subfolder name; using assets")),
+                )
             }
         }
     }

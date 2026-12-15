@@ -764,7 +764,10 @@ fn rebuild(
                 .or(lines[i].1.last())
                 .cloned()
                 .unwrap_or(0..0);
-            line_start(i) + off.map_or(r.start, |o| r.start + o.min(r.len()))
+            line_start(i)
+                + lines[i]
+                    .0
+                    .floor_char_boundary(off.map_or(r.start, |o| r.start + o.min(r.len())))
         }
     };
     Edits { edits, caret }

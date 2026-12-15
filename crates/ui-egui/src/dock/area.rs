@@ -314,6 +314,15 @@ impl Dock {
         }
         let right_edge = inner.right() - if note.is_some() { old.right } else { 0.0 };
         let mut left = controls_ui(ui, inner.with_max_x(right_edge), bar);
+        let lead = area == Area::Main
+            && self
+                .layout
+                .groups_in(Area::Main)
+                .first()
+                .is_some_and(|g| g.id == group.id);
+        if lead && state.config.status_sidebar_button {
+            crate::menu::sidebar_button(&mut left, state, &mut out);
+        }
         if let Some(i) = note {
             crate::tab_ui::nav_arrows(&mut left, state, i, &mut out);
             crate::tab_ui::new_tab_button(&mut left, state, &mut out);

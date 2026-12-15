@@ -301,7 +301,11 @@ fn search_one(
         if memchr::memchr(0, &scratch.bytes[..scratch.bytes.len().min(8192)]).is_some() {
             return hits;
         }
-        let t = String::from_utf8_lossy(&scratch.bytes);
+        let body = scratch
+            .bytes
+            .strip_prefix(b"\xEF\xBB\xBF")
+            .unwrap_or(&scratch.bytes);
+        let t = String::from_utf8_lossy(body);
         if m.re.is_some() && t.contains("\r\n") {
             std::borrow::Cow::Owned(t.replace("\r\n", "\n"))
         } else {
@@ -546,6 +550,19 @@ mod tests {
             let got: Vec<(u32, &str)> = h.iter().map(|x| (x.line, matched(x))).collect();
             assert_eq!(got, want, "{re}");
         }
+    }
+
+    #[test]
+    fn a_bom_is_not_a_column_of_the_first_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("b.md");
+        std::fs::write(&p, "\u{feff}alpha beta\n").unwrap();
+        let no = AtomicBool::new(false);
+        let h = search_files(std::slice::from_ref(&p), &q("beta", false, false), &no, 100);
+        assert_eq!(
+            h.iter().map(|x| (x.line, x.col)).collect::<Vec<_>>(),
+            [(0, 6)]
+        );
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub struct EguiUi {
     pub editor_features: EditorFeatures,
     pub editor: EditorState,
     pub files: FilesPanel,
+    pub tree_clip: Vec<std::path::PathBuf>,
     pub trees: crate::sidebar::trees::Trees,
     pub image_preview: PerTab<ImagePreview, std::path::PathBuf>,
     pub newtab: crate::newtab::NewTabUi,

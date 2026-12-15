@@ -39,6 +39,7 @@ pub struct TreeRow {
     pub skeleton: bool,
     pub note: Option<RowNote>,
     pub folder_note: Option<PathBuf>,
+    pub empty: bool,
 }
 
 pub fn folder_note<'a>(dir_name: &str, children: &'a [TreeEntry]) -> Option<&'a Path> {
@@ -85,6 +86,7 @@ fn skeleton_row(depth: u16) -> TreeRow {
         skeleton: true,
         note: None,
         folder_note: None,
+        empty: false,
     }
 }
 
@@ -1718,6 +1720,12 @@ impl TreeModel {
         } else {
             None
         };
+        let empty = !expanded
+            && !self.errors.contains_key(&entry.path)
+            && self.children.get(&entry.path).is_some_and(|c| {
+                c.iter()
+                    .all(|e| self.folder_note_hide && folder_note.as_ref() == Some(&e.path))
+            });
         TreeRow {
             depth,
             entry,
@@ -1726,6 +1734,7 @@ impl TreeModel {
             skeleton: false,
             note: None,
             folder_note,
+            empty,
         }
     }
 
@@ -1869,6 +1878,7 @@ impl TreeModel {
                     skeleton: false,
                     note: None,
                     folder_note: None,
+                    empty: false,
                 });
                 if expanded {
                     if is_async {
@@ -2165,6 +2175,50 @@ mod tests {
         );
         assert_eq!(m.notes_in(&root.join("b")), None, "never read and no index");
         assert_eq!(m.dir_reads(), reads);
+    }
+
+    #[test]
+    fn a_closed_folder_is_empty_only_when_its_listing_is_known_and_empty() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        let (empty, full, unread, noted) = (
+            root.join("empty"),
+            root.join("full"),
+            root.join("unread"),
+            root.join("noted"),
+        );
+        for d in [&empty, &full, &unread, &noted] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(full.join("x.md"), "").unwrap();
+        std::fs::write(noted.join("noted.md"), "").unwrap();
+        let mut m = TreeModel::new(vec![root.clone()], false);
+        m.set_expanded(&root, true);
+        for d in [&empty, &full, &noted] {
+            m.set_expanded(d, true);
+            m.rows();
+            m.set_expanded(d, false);
+        }
+        let reads = m.dir_reads();
+        let empty_of = |m: &mut TreeModel, p: &Path| {
+            m.rows().iter().find(|r| r.entry.path == p).map(|r| r.empty)
+        };
+        assert_eq!(empty_of(&mut m, &empty), Some(true));
+        assert_eq!(empty_of(&mut m, &full), Some(false));
+        assert_eq!(empty_of(&mut m, &unread), Some(false), "never listed");
+        assert_eq!(
+            empty_of(&mut m, &noted),
+            Some(true),
+            "only its hidden folder note"
+        );
+        assert_eq!(m.dir_reads(), reads, "no read for the mark");
+        std::fs::write(empty.join("new.md"), "").unwrap();
+        m.invalidate(&empty);
+        assert_eq!(
+            empty_of(&mut m, &empty),
+            Some(false),
+            "stale listing dropped"
+        );
     }
 
     fn synthetic_cache(n_dirs: usize, per_dir: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {

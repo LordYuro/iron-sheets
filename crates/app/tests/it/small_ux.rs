@@ -204,7 +204,10 @@ fn newtab_quote_and_recent(size: egui::Vec2, name: &str, fits: bool) {
     let page: Vec<egui::Rect> = all
         .iter()
         .filter(|(t, r)| {
-            !quote_text.contains(t.as_str()) && r.left() > 280.0 && r.top() >= recent.top()
+            !quote_text.contains(t.as_str())
+                && t != "— Author"
+                && r.left() > 280.0
+                && r.top() >= recent.top()
         })
         .map(|(_, r)| *r)
         .collect();

@@ -14,6 +14,7 @@ pub struct Find {
     pub refocus: Option<Id>,
     preview: Option<Rendered>,
     reveal: bool,
+    pulse_since: Option<f64>,
 }
 
 struct Rendered {
@@ -29,6 +30,7 @@ pub struct PreviewFind {
     pub hl: iron_sheets_app_core::editor::find_model::Highlighter,
     pub current: Option<(usize, usize)>,
     pub reveal: Option<usize>,
+    pub pulse_since: Option<f64>,
 }
 
 fn source<'a>(
@@ -104,15 +106,30 @@ impl Find {
         self.model.shown_for(tab_id)
     }
 
-    fn select_current(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) {
+    fn select_current(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) -> bool {
         self.reveal |= preview;
-        if preview || self.model.select_current(state, ti) {
+        let moved = preview || self.model.select_current(state, ti);
+        if moved {
             let id = if ui.memory(|m| m.has_focus(replace_id())) {
                 replace_id()
             } else {
                 field_id()
             };
             self.refocus.get_or_insert(id);
+        }
+        moved
+    }
+
+    fn mark_jump(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) {
+        if preview {
+            self.pulse_since = Some(ui.input(|i| i.time));
+            return;
+        }
+        let Some(t) = state.tabs.tabs.get(ti) else {
+            return;
+        };
+        if let (Some(r), Some(d)) = (t.pending_cursor.clone(), state.docs.get(&t.path)) {
+            state.tabs.mark_hit(ti, r.clone(), r, d.version);
         }
     }
 
@@ -157,7 +174,7 @@ impl Find {
         }
     }
 
-    pub fn preview_paint(&mut self, preview_only: bool) -> Option<PreviewFind> {
+    pub fn preview_paint(&mut self, preview_only: bool, pulse: bool) -> Option<PreviewFind> {
         let hl = self.model.highlighter()?;
         let current = self
             .preview
@@ -177,6 +194,7 @@ impl Find {
             hl,
             current,
             reveal,
+            pulse_since: self.pulse_since.filter(|_| pulse),
         })
     }
 
@@ -244,7 +262,9 @@ impl Find {
         });
         if a.nav != 0 {
             if self.model.go(a.nav).is_some() {
-                self.select_current(ui, state, ti, preview);
+                if self.select_current(ui, state, ti, preview) {
+                    self.mark_jump(ui, state, ti, preview);
+                }
             }
             if a.lost_enter {
                 self.refocus.get_or_insert(field_id());

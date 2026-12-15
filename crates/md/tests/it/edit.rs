@@ -483,18 +483,6 @@ fn pasting_a_url_over_a_selection_makes_a_link() {
 }
 
 #[test]
-fn line_kinds_for_spacing() {
-    assert_eq!(line_kind("## Title\n"), LineKind::Heading);
-    assert_eq!(line_kind("- item"), LineKind::List);
-    assert_eq!(line_kind("  * [ ] task\n"), LineKind::List);
-    assert_eq!(line_kind("12. step"), LineKind::List);
-    assert_eq!(line_kind("> - quoted item"), LineKind::List);
-    assert_eq!(line_kind("plain -text"), LineKind::Other);
-    assert_eq!(line_kind("#tag"), LineKind::Other);
-    assert_eq!(line_kind(""), LineKind::Other);
-}
-
-#[test]
 fn heading_detection() {
     assert_eq!(heading_line("# a", 0), Some(1));
     assert_eq!(heading_line("###### a", 3), Some(6));
