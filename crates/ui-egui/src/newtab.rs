@@ -188,7 +188,7 @@ pub fn quote_lines(ctx: &egui::Context, state: &mut AppState) -> std::sync::Arc<
 #[cfg(feature = "quotes")]
 fn draw_quote(ui: &mut egui::Ui, q: &Quote, full: Rect) {
     let w = (full.width() - 40.0).clamp(0.0, 640.0);
-    let mut text = egui::RichText::new(line(q));
+    let mut text = egui::RichText::new(q.text.trim());
     if crate::theme::has_italic_face(false) {
         let size = egui::TextStyle::Body.resolve(ui.style()).size;
         text = text.font(egui::FontId::new(
@@ -196,19 +196,33 @@ fn draw_quote(ui: &mut egui::Ui, q: &Quote, full: Rect) {
             crate::theme::families().preview_italic,
         ));
     }
-    let h = egui::WidgetText::from(text.clone())
-        .into_galley(ui, Some(egui::TextWrapMode::Wrap), w, egui::TextStyle::Body)
-        .size()
-        .y;
-    let gap = 14.0;
+    let author = q
+        .author
+        .as_deref()
+        .map(|a| a.trim_start_matches(['—', '–', '-', ' ']).trim())
+        .filter(|a| !a.is_empty())
+        .map(|a| egui::RichText::new(format!("— {a}")).weak());
     let spacing = ui.spacing().item_spacing.y;
+    let height = |t: &egui::RichText| {
+        egui::WidgetText::from(t.clone())
+            .into_galley(ui, Some(egui::TextWrapMode::Wrap), w, egui::TextStyle::Body)
+            .size()
+            .y
+    };
+    let h = height(&text) + author.as_ref().map_or(0.0, |a| spacing + height(a));
+    let gap = 14.0;
     let top = (full.bottom() - gap - h - spacing).max(ui.cursor().top() + gap);
     let rect = Rect::from_min_size(pos2(full.center().x - w / 2.0, top), vec2(w, h));
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::top_down(Align::Center)),
-        |ui| ui.add(egui::Label::new(text).wrap()),
+        |ui| {
+            ui.add(egui::Label::new(text).wrap());
+            if let Some(a) = author {
+                ui.add(egui::Label::new(a).wrap());
+            }
+        },
     );
     ui.add_space(gap);
 }

@@ -345,6 +345,20 @@ fn dragging_a_note_over_the_editor_shows_the_link_as_ghost_text_and_drop_inserts
             Some((tab, at, "[[Reading]]".to_string())),
             "{view:?}"
         );
+        assert!(
+            !h.state_mut().app().state.ui.files.drag_name_tag(),
+            "over the text only the ghost shows, no name tag"
+        );
+        for (i, p) in [src, src, target, target, target].into_iter().enumerate() {
+            h.event(Event::PointerMoved(p));
+            h.step();
+            if i == 1 {
+                assert!(
+                    h.state_mut().app().state.ui.files.drag_name_tag(),
+                    "over the tree the name tag shows"
+                );
+            }
+        }
         shot(&mut h, &format!("links_dnd_ghost_{view:?}"));
         let ghost_at = |h: &mut H| {
             h.state_mut()

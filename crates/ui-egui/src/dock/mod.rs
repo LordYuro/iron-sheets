@@ -181,6 +181,10 @@ impl Dock {
         });
     }
 
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     pub(crate) fn ask(&mut self, tab: TabId, op: DockOp) {
         self.asks.push((tab, op));
     }

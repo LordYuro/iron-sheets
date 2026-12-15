@@ -54,7 +54,8 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     wait_frames(&mut h, 40);
     #[cfg(feature = "quotes")]
     {
-        h.get_by_role_and_label(Role::Label, "Only quote here - Tester");
+        h.get_by_role_and_label(Role::Label, "Only quote here");
+        h.get_by_role_and_label(Role::Label, "— Tester");
     }
     let _ = shot(&mut h, "newtab_quote_image");
     assert!(
@@ -66,7 +67,7 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     wait_frames(&mut h, 4);
     #[cfg(feature = "quotes")]
     assert!(
-        h.query_by_label("Only quote here - Tester").is_none(),
+        h.query_by_label("Only quote here").is_none(),
         "professional mode hides the quote"
     );
     assert_eq!(
@@ -88,7 +89,7 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     st(&mut h).commands.push(Command::ToggleProfessional);
     wait_frames(&mut h, 4);
     #[cfg(feature = "quotes")]
-    h.get_by_role_and_label(Role::Label, "Only quote here - Tester");
+    h.get_by_role_and_label(Role::Label, "Only quote here");
     assert!(!st(&mut h).config.professional);
 }
 
@@ -147,8 +148,9 @@ fn quote_apostrophes_keep_their_glyph_and_the_space_before_them() {
     let q = p.display().to_string();
     let mut h = ready(&fx, |c| c.newtab_quotes_file = q);
     wait_frames(&mut h, 40);
-    let shown = "You accept 'gotta' and they'll say it's fine - Tester";
+    let shown = "You accept 'gotta' and they'll say it's fine";
     h.get_by_role_and_label(Role::Label, shown);
+    h.get_by_role_and_label(Role::Label, "— Tester");
     let _ = shot(&mut h, "newtab_quote_apostrophes");
     let shapes = &h.output().shapes;
     let mut galleys = Vec::new();

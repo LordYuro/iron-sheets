@@ -133,3 +133,66 @@ fn link_under_the_caret_is_outlined_in_the_tree() {
     settle(&mut h);
     assert_eq!(link_row(&mut h), None, "off");
 }
+
+fn hover(h: &mut H, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    h.step();
+}
+
+#[test]
+fn a_hovered_link_outlines_its_target_where_the_setting_allows() {
+    let fx = Fx::new();
+    let mut h = ready(&fx, |c| c.default_view = ViewMode::Split);
+    let welcome = fx.notes().join("Welcome.md");
+    st(&mut h).commands.push(Command::OpenPath {
+        path: welcome.clone(),
+        new_tab: true,
+        line: None,
+    });
+    settle(&mut h);
+    let ideas_md = fx.notes().join("Ideas.md");
+    let text = st(&mut h).docs.get(&welcome).expect("doc").text.clone();
+    let at = text.find("[[Ideas").expect("ideas link") + 4;
+    let tab = st(&mut h).tabs.active_tab().expect("tab").id;
+    let in_editor = st(&mut h)
+        .ui
+        .editor
+        .caret_rect(tab, at)
+        .expect("caret")
+        .center();
+    let pane = st(&mut h).ui.dock.group_rect(tab).expect("pane");
+    let mut in_preview = None;
+    'scan: for y in (0..40).map(|k| pane.top() + 30.0 + 5.0 * k as f32) {
+        for x in (0..40).map(|k| pane.center().x + 10.0 + pane.width() * 0.0125 * k as f32) {
+            let p = egui::pos2(x, y);
+            hover(&mut h, p);
+            if link_row(&mut h) == Some(fx.notes().join("Ideas.md")) {
+                in_preview = Some(p);
+                break 'scan;
+            }
+        }
+    }
+    let in_preview = in_preview.expect("a point of the preview link outlines Ideas.md");
+    let away = egui::pos2(in_editor.x, 600.0);
+
+    hover(&mut h, in_editor);
+    assert_eq!(link_row(&mut h), Some(ideas_md.clone()), "editor");
+    shot(&mut h, "tree_link_hover_editor");
+    hover(&mut h, away);
+    assert_eq!(link_row(&mut h), None, "gone when the pointer leaves");
+    hover(&mut h, in_preview);
+    assert_eq!(link_row(&mut h), Some(ideas_md.clone()), "preview");
+
+    st(&mut h).config.tree_hover_link = iron_sheets_core::config::TreeHoverLink::Source;
+    hover(&mut h, away);
+    hover(&mut h, in_preview);
+    assert_eq!(link_row(&mut h), None, "preview not chosen");
+    hover(&mut h, in_editor);
+    assert_eq!(link_row(&mut h), Some(ideas_md), "editor chosen");
+
+    st(&mut h).config.tree_hover_link = iron_sheets_core::config::TreeHoverLink::Off;
+    hover(&mut h, away);
+    hover(&mut h, in_editor);
+    assert_eq!(link_row(&mut h), None, "off");
+}

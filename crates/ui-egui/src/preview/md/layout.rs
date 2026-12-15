@@ -725,10 +725,11 @@ fn span_format(
     }
     f.italics = italic && !crate::theme::has_italic_face(style.contains(Style::CODE));
     if let Some((t, unresolved)) = link {
-        color = st.link;
-        if unresolved && matches!(t, LinkTarget::Wiki { .. }) {
-            f.italics = true;
-        }
+        color = if unresolved && matches!(t, LinkTarget::Wiki { .. }) {
+            st.text.gamma_multiply(0.5)
+        } else {
+            st.link
+        };
         f.underline = Stroke::new(1.0, color);
     }
     f.color = color;

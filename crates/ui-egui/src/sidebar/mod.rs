@@ -207,6 +207,8 @@ pub fn fit_views(avail: f32, widths: &[f32], gap: f32, more: f32, cur: usize) ->
 fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
     let mut chosen = None;
     let mut hide = None;
+    let mut rects = Vec::new();
+    let mut held = None;
     let views = views(ui, state);
     let views = &views[..];
     let cur = views
@@ -214,9 +216,8 @@ fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
         .position(|v| v.2 == state.sidebar_view)
         .unwrap_or(0);
     let (w, gap) = (crate::icons::tab_width(ui), TAB_GAP);
-    let button = state.config.status_sidebar_button;
     let mask = fit_views(
-        ui.available_width() - if button { w + gap } else { 0.0 },
+        ui.available_width(),
         &[w; ALL_VIEWS.len()][..views.len()],
         gap,
         w,
@@ -255,9 +256,10 @@ fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
             if r.clicked() {
                 chosen = Some(v);
             }
-            if r.interact(egui::Sense::drag()).drag_started() {
-                let title = tr(label).to_string();
-                state.ui.dock.start_drag(ui.ctx(), vec![v.tab_id()], title);
+            rects.push((v, r.rect));
+            let d = r.interact(egui::Sense::drag());
+            if (d.dragged() || d.drag_stopped()) && !state.ui.dock.dragging() {
+                held = Some((v, label, r.rect, d.drag_stopped()));
             }
             let area = state.ui.dock.layout.area_of(v.tab_id());
             let mut to = None;
@@ -305,14 +307,26 @@ fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
             .0
             .on_hover_text(tr(MORE));
         }
-        if button {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut out = Vec::new();
-                crate::menu::sidebar_button(ui, state, &mut out);
-                state.commands.extend(out);
-            });
-        }
     });
+    if let (Some((v, label, own, dropped)), Some(p)) = (held, ui.ctx().pointer_latest_pos()) {
+        let band = rects.iter().fold(own, |b, (_, r)| b.union(*r)).expand(12.0);
+        if !band.contains(p) {
+            let title = tr(label).to_string();
+            state.ui.dock.start_drag(ui.ctx(), vec![v.tab_id()], title);
+        } else if dropped {
+            if let Some(&(at, _)) = rects
+                .iter()
+                .find(|(u, r)| *u != v && r.x_range().contains(p.x))
+            {
+                iron_sheets_app_core::settings_model::place_sidebar_view(
+                    &mut state.config.sidebar_views,
+                    v,
+                    at,
+                );
+                state.touch_config();
+            }
+        }
+    }
     if let Some(v) = chosen {
         state.commands.push(Command::SetSidebarView(v));
     }

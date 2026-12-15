@@ -423,7 +423,7 @@ fn trash_asks_unless_disabled() {
     assert!(matches!(
         state.dialogs.current,
         Some(crate::dialogs::Dialog::Confirm {
-            dont_ask: Some((false, _)),
+            dont_ask: Some((false, ..)),
             ..
         })
     ));
@@ -442,6 +442,40 @@ fn trash_asks_unless_disabled() {
         .drain(..)
         .any(|c| matches!(c, Command::TrashConfirmed(_)));
     assert!(queued, "goes straight to the trash");
+}
+
+#[test]
+fn trash_many_asks_once_for_all() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "hello")]);
+    let ps = vec![state.vault_path("x.md"), state.vault_path("y.md")];
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashMany(ps.clone()),
+    );
+    let Some(crate::dialogs::Dialog::Confirm { message, on_ok, .. }) = &state.dialogs.current
+    else {
+        panic!("one confirmation");
+    };
+    assert!(message.contains('2'), "{message}");
+    let confirmed: Vec<_> = on_ok
+        .iter()
+        .filter_map(|c| match c {
+            Command::TrashConfirmed(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(confirmed, ps);
+    state.dialogs.current = None;
+    state.config.confirm_trash = false;
+    let _ = execute(&mut state, &mut TestPlatform, Command::TrashMany(ps));
+    assert!(state.dialogs.current.is_none());
+    let queued = state
+        .commands
+        .drain(..)
+        .filter(|c| matches!(c, Command::TrashConfirmed(_)))
+        .count();
+    assert_eq!(queued, 2);
 }
 
 #[test]
@@ -2058,4 +2092,269 @@ fn a_link_is_launched_through_the_switch_that_is_off_in_tests() {
     assert!(!crate::opener::allowed());
     let launched = crate::opener::LAUNCHED.lock().expect("log");
     assert!(launched.iter().any(|u| u == url));
+}
+
+#[test]
+fn name_problems_mark_each_bad_character() {
+    assert_eq!(name_problem("Plan 2026", false), None);
+    assert_eq!(name_problem("", false), None, "empty takes the hint");
+    let (msg, at) = name_problem("a:b?c:", false).expect("bad");
+    assert_eq!(at, [1..2, 3..4, 5..6]);
+    assert!(msg.ends_with(": ?"), "each character once: {msg}");
+    let (_, at) = name_problem("ä/b", false).expect("slash in a plain name");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(2..3)));
+    assert_eq!(name_problem("sub/b", true), None, "a save path may nest");
+    let (_, at) = name_problem("sub//b", true).expect("empty part");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(4..5)));
+    assert!(name_problem("..", false).is_some());
+    let (_, at) = name_problem("x.", false).expect("trailing dot");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(1..2)));
+    let (_, at) = name_problem("con", false).expect("reserved on Windows");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(0..3)));
+    assert_eq!(name_problem("console", false), None);
+    assert!(name_problem("com1.md", false).is_some());
+}
+
+#[test]
+fn a_spacing_change_keeps_the_top_line_of_both_panes() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    crate::settings_model::apply(&mut state, true);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 400.0;
+    crate::settings_model::apply(&mut state, false);
+    let t = state.tabs.active_tab().expect("tab");
+    assert_eq!(t.editor_scroll.restore_line, None, "no change, no restore");
+    for set in [
+        |c: &mut iron_sheets_core::config::AppConfig| c.line_spacing = 1.5,
+        |c: &mut iron_sheets_core::config::AppConfig| c.heading_spacing = 2.0,
+        |c: &mut iron_sheets_core::config::AppConfig| c.list_spacing = 2.0,
+    ] {
+        set(&mut state.config);
+        crate::settings_model::apply(&mut state, false);
+        let t = state.tabs.active_tab().expect("tab");
+        assert_eq!(
+            (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+            (Some(25.0), Some(10.0))
+        );
+    }
+}
+
+#[test]
+fn zooming_keeps_the_top_line_of_both_panes() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 400.0;
+    for cmd in [Command::FontZoom(1), Command::ZoomIn, Command::ZoomReset] {
+        let _ = execute(&mut state, &mut TestPlatform, cmd);
+        let t = state.tabs.active_tab().expect("tab");
+        assert_eq!(
+            (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+            (Some(25.0), Some(10.0))
+        );
+    }
+}
+
+fn drain(state: &mut crate::state::AppState) {
+    let t0 = std::time::Instant::now();
+    loop {
+        for c in std::mem::take(&mut state.commands) {
+            let _ = execute(state, &mut TestPlatform, c);
+        }
+        poll_copies(state);
+        if !state.has_pending_copies() && state.commands.is_empty() {
+            break;
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn dropped_folders_ask_first_unless_turned_off() {
+    let (d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let extra = d.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::DropFolders(vec![extra.clone()]),
+    );
+    let Some(Dialog::Confirm {
+        on_ok,
+        dont_ask: Some((false, remember, _)),
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("asks first");
+    };
+    assert!(matches!(on_ok.as_slice(), [Command::AddRoot(p)] if *p == extra));
+    assert!(matches!(
+        remember.as_slice(),
+        [Command::SetConfirmDropFolder(false)]
+    ));
+    assert_eq!(state.workspace.roots.len(), 1, "nothing added before OK");
+    state.dialogs.current = None;
+    state.config.confirm_drop_folder = false;
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::DropFolders(vec![extra.clone()]),
+    );
+    drain(&mut state);
+    assert!(state.workspace.roots.contains(&extra));
+}
+
+#[test]
+fn an_external_file_dropped_into_a_note_is_copied_or_linked() {
+    use iron_sheets_core::config::DropExternal;
+    let (d, mut state) = crate::test_support::state_with(&[("n.md", "ab")]);
+    let note = state.vault_path("n.md");
+    state.docs.open(&note).unwrap();
+    let pic = d.path().join("outside").join("pic.png");
+    std::fs::create_dir_all(pic.parent().unwrap()).unwrap();
+    std::fs::write(&pic, b"png").unwrap();
+    let drop = |copy| Command::DropExternal {
+        doc: note.clone(),
+        at: 1,
+        paths: vec![pic.clone()],
+        copy,
+    };
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    let Some(Dialog::Confirm {
+        on_ok,
+        alt: Some((_, alt)),
+        dont_ask: Some((_, ok_remember, alt_remember)),
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("asks by default");
+    };
+    assert!(matches!(
+        on_ok.as_slice(),
+        [Command::DropExternal {
+            copy: Some(true),
+            ..
+        }]
+    ));
+    assert!(matches!(
+        alt.as_slice(),
+        [Command::DropExternal {
+            copy: Some(false),
+            ..
+        }]
+    ));
+    assert!(matches!(
+        ok_remember.as_slice(),
+        [Command::SetDropExternal(DropExternal::Copy)]
+    ));
+    assert!(matches!(
+        alt_remember.as_slice(),
+        [Command::SetDropExternal(DropExternal::Link)]
+    ));
+    state.dialogs.current = None;
+
+    state.config.drop_external = DropExternal::Copy;
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    drain(&mut state);
+    assert!(
+        state.vault_path("assets/pic.png").exists(),
+        "copied to the attachment location"
+    );
+    assert_eq!(state.docs.get(&note).unwrap().text, "a![[pic.png]]b");
+
+    state.config.drop_external = DropExternal::Link;
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    let url = pic.display().to_string().replace('\\', "/");
+    assert_eq!(
+        state.docs.get(&note).unwrap().text,
+        format!("a![pic.png](<{url}>)![[pic.png]]b")
+    );
+}
+
+#[test]
+fn a_search_hit_jump_marks_the_match_until_the_caret_moves_or_the_text_changes() {
+    let (_d, mut state) =
+        crate::test_support::state_with(&[("a.md", "one\nsé alpha beta\n"), ("b.md", "x\n")]);
+    let (a, b) = (state.vault_path("a.md"), state.vault_path("b.md"));
+    let hit = |state: &mut AppState<()>, path: &std::path::Path| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::OpenHit {
+                path: path.to_path_buf(),
+                new_tab: false,
+                line: 1,
+                col: 3,
+                len: 5,
+            },
+        );
+        let t0 = std::time::Instant::now();
+        while state.is_active_tab_loading() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    hit(&mut state, &a);
+    let text = state.docs.get(&a).expect("doc").text.clone();
+    let version = state.docs.get(&a).expect("doc").version;
+    let t = state.tabs.active_tab_mut().expect("tab");
+    let r = t.live_hit(version).expect("marked").range.clone();
+    assert_eq!(&text[r.clone()], "alpha", "the match, not the line");
+    assert_eq!(t.pending_cursor, Some(r.start..r.start), "caret at the hit");
+    t.pending_cursor = None;
+    t.set_sel(Selections::caret(r.start));
+    assert!(
+        t.live_hit(version).is_some(),
+        "the jump's own caret keeps it"
+    );
+    assert!(t.live_hit(version + 1).is_none(), "an edit clears it");
+    t.hit = Some(crate::tabs::HitMark {
+        range: r.clone(),
+        caret: r.start..r.start,
+        version,
+        since: None,
+    });
+    t.set_sel(Selections::caret(r.start + 1));
+    assert!(t.live_hit(version).is_none(), "a caret move clears it");
+    hit(&mut state, &a);
+    assert!(state.tabs.active_tab().is_some_and(|t| t.hit.is_some()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::OpenPath {
+            path: b.clone(),
+            new_tab: true,
+            line: None,
+        },
+    );
+    hit(&mut state, &b);
+    assert!(
+        state
+            .tabs
+            .tabs
+            .iter()
+            .any(|t| t.path == b && t.hit.is_some()),
+        "b is marked"
+    );
+    state.tabs.active = state.tabs.tabs.iter().position(|t| t.path == a);
+    hit(&mut state, &a);
+    let marked: Vec<_> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|t| t.hit.is_some())
+        .map(|t| t.path.clone())
+        .collect();
+    assert_eq!(marked, [a], "another jump replaces the mark");
 }

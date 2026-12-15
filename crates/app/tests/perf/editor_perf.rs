@@ -452,16 +452,20 @@ fn many_lines_note(lines: usize) -> String {
 }
 
 fn typing_many_lines(lines: usize, pos: u8) {
-    typing_spaced(lines, pos, 1.0);
+    typing_spaced(lines, pos, [1.0; 3]);
 }
 
-fn typing_spaced(lines: usize, pos: u8, spacing: f32) {
+fn typing_spaced(lines: usize, pos: u8, spacing: [f32; 3]) {
     let fx = Fx::new();
     let text = many_lines_note(lines);
     let p = fx.notes().join("Many.md");
     std::fs::write(&p, &text).expect("write");
     let mut o = fx.opts(vec![fx.notes()]);
-    o.config.line_spacing = spacing;
+    [
+        o.config.line_spacing,
+        o.config.heading_spacing,
+        o.config.list_spacing,
+    ] = spacing;
     let mut h = harness(o);
     h.state_mut()
         .app()
@@ -512,7 +516,7 @@ fn typing_spaced(lines: usize, pos: u8, spacing: f32) {
         std::thread::sleep(Duration::from_millis(20));
     }
     eprintln!(
-        "[{lines} lines, pos {pos}, spacing {spacing}] key frame {}; next frame {}",
+        "[{lines} lines, pos {pos}, spacing {spacing:?}] key frame {}; next frame {}",
         med(typed),
         med(after)
     );
@@ -528,7 +532,7 @@ fn editor_100k_lines_typing_end() {
 }
 #[test]
 fn editor_line_spacing_typing() {
-    for spacing in [1.0, 1.5] {
+    for spacing in [[1.0; 3], [1.5, 1.0, 1.0], [1.5, 1.5, 1.5]] {
         typing_spaced(2_000, 1, spacing);
         typing_spaced(100_000, 2, spacing);
     }

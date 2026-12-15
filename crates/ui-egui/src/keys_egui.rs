@@ -188,6 +188,20 @@ pub fn shortcut_to_egui(s: &Shortcut) -> egui::KeyboardShortcut {
     egui::KeyboardShortcut::new(mods_to_egui(s.mods), key_to_egui(s.key))
 }
 
+fn altgr(i: &egui::InputState, m: egui::Modifiers) -> bool {
+    !m.alt && i.keys_down.contains(&egui::Key::AltRight)
+}
+
+fn press_mods(i: &egui::InputState, m: egui::Modifiers) -> Mods {
+    let mut mods = mods_from_egui(&m);
+    if altgr(i, m) {
+        mods.alt = true;
+        mods.ctrl = true;
+        mods.command = true;
+    }
+    mods
+}
+
 fn presses(i: &egui::InputState) -> Vec<Shortcut> {
     i.events
         .iter()
@@ -199,10 +213,8 @@ fn presses(i: &egui::InputState) -> Vec<Shortcut> {
                 ..
             } = e
             {
-                Some(Shortcut::new(
-                    mods_from_egui(modifiers),
-                    key_from_egui(*key),
-                ))
+                (*key != egui::Key::AltRight || modifiers.alt)
+                    .then(|| Shortcut::new(press_mods(i, *modifiers), key_from_egui(*key)))
             } else {
                 None
             }
@@ -235,6 +247,7 @@ pub fn dispatch_with(
         if hits
             .iter()
             .any(|h| h.binding.mods.alt && !h.binding.mods.command && !h.binding.mods.ctrl)
+            || (!hits.is_empty() && altgr(i, i.modifiers))
         {
             i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
         }
@@ -519,13 +532,15 @@ pub fn capture(ctx: &egui::Context) -> Captured {
         for e in &i.events {
             match e {
                 egui::Event::WindowFocused(false) => pending = None,
+                egui::Event::Key { key, modifiers, .. }
+                    if *key == egui::Key::AltRight && !modifiers.alt => {}
                 egui::Event::Key {
                     key,
                     pressed: true,
                     modifiers,
                     ..
                 } => match Captured::from_press(Shortcut::new(
-                    mods_from_egui(modifiers),
+                    press_mods(i, *modifiers),
                     key_from_egui(*key),
                 )) {
                     Captured::Key(sc) => pending = Some(sc),
@@ -794,6 +809,44 @@ mod tests {
                 got
             })
             .collect()
+    }
+
+    #[test]
+    fn altgr_counts_as_ctrl_alt() {
+        use egui::{Key as K, Modifiers as M};
+        let ctrl_alt_q = Shortcut::new(mods_from_egui(&(M::COMMAND | M::ALT)).normalized(), Key::Q);
+        assert_eq!(
+            captures(vec![
+                vec![key(K::AltRight, true, M::NONE), key(K::Q, true, M::NONE)],
+                vec![key(K::Q, false, M::NONE), key(K::AltRight, false, M::NONE)],
+            ]),
+            [None, Some(Some(ctrl_alt_q))],
+            "AltGr alone is no key; AltGr+Q records Ctrl+Alt+Q"
+        );
+        let ctx = egui::Context::default();
+        let mut got = Vec::new();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(K::AltRight, true, M::NONE), key(K::Q, true, M::NONE)],
+                ..Default::default()
+            },
+            |ui| got = ui.input(presses),
+        );
+        out.textures_delta.clear();
+        assert_eq!(
+            got.last()
+                .map(|s| Shortcut::new(s.mods.normalized(), s.key)),
+            Some(ctrl_alt_q)
+        );
+        out = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key(K::Q, true, M::ALT)],
+                ..Default::default()
+            },
+            |ui| got = ui.input(presses),
+        );
+        out.textures_delta.clear();
+        assert!(!got[0].mods.ctrl, "plain Alt stays Alt");
     }
 
     #[test]

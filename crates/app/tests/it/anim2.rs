@@ -149,7 +149,9 @@ fn sidebar_slides_out_and_in_without_touching_the_stored_width() {
     let mut h = ready(&fx, |_| {});
     let w0 = st(&mut h).config.sidebar_width;
     let edge = |h: &H| {
-        h.query_all_by_label_contains("Back")
+        ["Hide sidebar", "Show sidebar"]
+            .iter()
+            .flat_map(|l| h.query_all_by_label(l))
             .map(|n| n.rect().min.x)
             .fold(f32::INFINITY, f32::min)
     };
@@ -193,8 +195,9 @@ fn sidebar_toggle_is_instant_with_the_slide_switch_off() {
     let mut h = ready(&fx, |c| c.anim_slide = false);
     st(&mut h).commands.push(Command::ToggleSidebar);
     run(&mut h, 2);
-    let edge = h
-        .query_all_by_label_contains("Back")
+    let edge = ["Hide sidebar", "Show sidebar"]
+        .iter()
+        .flat_map(|l| h.query_all_by_label(l))
         .map(|n| n.rect().min.x)
         .fold(f32::INFINITY, f32::min);
     assert!(edge < 30.0, "closed at once: {edge}");

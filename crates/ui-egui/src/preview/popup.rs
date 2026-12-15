@@ -68,6 +68,7 @@ struct Cur {
 
 #[derive(Default)]
 pub struct PagePopup {
+    pub tree_hover: Option<(LinkHover, u64)>,
     offered: Option<LinkHover>,
     cur: Option<Cur>,
     dismissed: Option<LinkHover>,

@@ -135,6 +135,12 @@ choice!(
     AttachmentMode { Subfolder = "", Same = "same", Root = "root", Folder = "folder" }
 );
 choice!(
+    DropExternal { Ask = "", Copy = "copy", Link = "link" }
+);
+choice!(
+    TreeHoverLink { Both = "", Source = "source", Preview = "preview", Off = "off" }
+);
+choice!(
     SyncAlign { Top = "top", Caret = "caret" }
 );
 choice!(
@@ -472,6 +478,10 @@ pub struct AppConfig {
     pub attachment_mode: AttachmentMode,
     pub attachment_subfolder: String,
     pub attachment_folder: String,
+    pub drop_external: DropExternal,
+    pub confirm_drop_folder: bool,
+    pub tree_follow_active: bool,
+    pub tree_hover_link: TreeHoverLink,
     pub ui_font_size: f32,
     pub animations: bool,
     pub anim_speed: f32,
@@ -482,6 +492,7 @@ pub struct AppConfig {
     pub anim_hover: bool,
     pub anim_zoom: bool,
     pub anim_caret: bool,
+    pub anim_search_hit: bool,
     pub caret_glide_ms: u32,
     pub caret_trail: bool,
     pub caret_trail_ms: u32,
@@ -723,6 +734,10 @@ impl Default for AppConfig {
             attachment_mode: AttachmentMode::default(),
             attachment_subfolder: "assets".into(),
             attachment_folder: String::new(),
+            drop_external: DropExternal::default(),
+            confirm_drop_folder: true,
+            tree_follow_active: false,
+            tree_hover_link: TreeHoverLink::default(),
             ui_font_size: 13.0,
             animations: true,
             anim_speed: 1.0,
@@ -733,6 +748,7 @@ impl Default for AppConfig {
             anim_hover: true,
             anim_zoom: true,
             anim_caret: true,
+            anim_search_hit: true,
             caret_glide_ms: 45,
             caret_trail: true,
             caret_trail_ms: 110,
@@ -775,7 +791,7 @@ impl Default for AppConfig {
             vlinks_words: VlinkWords::default(),
             vlinks_self_links: false,
             vlinks_headings: false,
-            vlinks_min_len: 3,
+            vlinks_min_len: 2,
             vlinks_exclude: Vec::new(),
             vlinks_folders: Vec::new(),
             vlinks_exclude_folders: Vec::new(),
@@ -990,7 +1006,7 @@ mod tests {
         assert!(note.is_none() && !c.module_vlinks && !c.vlinks_case_sensitive);
         assert!(c.vlinks_words == VlinkWords::Whole && !c.vlinks_self_links && !c.vlinks_headings);
         assert!(
-            c.vlinks_min_len == 3 && c.vlinks_exclude.is_empty() && c.vlinks_folders.is_empty()
+            c.vlinks_min_len == 2 && c.vlinks_exclude.is_empty() && c.vlinks_folders.is_empty()
         );
         let (c, _) =
             AppConfig::from_json(br#"{"vlinks_words": "start", "module_vlinks": true}"#, "t");

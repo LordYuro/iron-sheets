@@ -886,17 +886,6 @@ pub enum LineKind {
     Other,
 }
 
-pub fn line_kind(line: &str) -> LineKind {
-    let le = line.trim_end_matches(['\n', '\r']).len();
-    if heading_prefix(line, 0, le).is_some() {
-        LineKind::Heading
-    } else if parse_line(line, 0, le).marker.is_some() {
-        LineKind::List
-    } else {
-        LineKind::Other
-    }
-}
-
 pub fn heading_line(text: &str, cursor: usize) -> Option<u8> {
     let cursor = clamp(text, cursor);
     let (ls, le) = (line_start(text, cursor), line_end(text, cursor));

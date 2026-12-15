@@ -37,6 +37,9 @@ fn t1_f1_add_root_drop_and_remove_undo() {
     assert!(h.query_by_role_and_label(Role::TreeItem, "extra").is_none());
 
     drop_files(&mut h, vec![extra]);
+    settle(&mut h);
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    settle(&mut h);
     wait_until(
         &mut h,
         Duration::from_secs(30),
@@ -318,7 +321,7 @@ fn t1_f2_tabs_open_switch_close_reopen() {
         .get_by_role_and_label(Role::TreeItem, "Ideas.md")
         .rect()
         .center();
-    click_pos_mods(&mut h, ideas_pos, Modifiers::COMMAND);
+    middle_click_pos(&mut h, ideas_pos);
     let reading_pos = h
         .get_by_role_and_label(Role::TreeItem, "Reading.md")
         .rect()
@@ -389,12 +392,12 @@ fn t1_f2_close_other_and_right_preserves_dirty() {
         .get_by_role_and_label(Role::TreeItem, "Ideas.md")
         .rect()
         .center();
-    click_pos_mods(&mut h, ideas_pos, Modifiers::COMMAND);
+    middle_click_pos(&mut h, ideas_pos);
     let reading_pos = h
         .get_by_role_and_label(Role::TreeItem, "Reading.md")
         .rect()
         .center();
-    click_pos_mods(&mut h, reading_pos, Modifiers::COMMAND);
+    middle_click_pos(&mut h, reading_pos);
 
     h.get_by_role_and_label(Role::Tab, "Ideas.md").click();
     settle(&mut h);
@@ -1747,12 +1750,12 @@ fn t1_f12_session_restore_lazy_tabs_across_restart() {
         .get_by_role_and_label(Role::TreeItem, "Ideas.md")
         .rect()
         .center();
-    click_pos_mods(&mut h, ideas_pos, Modifiers::COMMAND);
+    middle_click_pos(&mut h, ideas_pos);
     let reading_pos = h
         .get_by_role_and_label(Role::TreeItem, "Reading.md")
         .rect()
         .center();
-    click_pos_mods(&mut h, reading_pos, Modifiers::COMMAND);
+    middle_click_pos(&mut h, reading_pos);
 
     let h = relaunch_same_dirs(h, || {
         let mut restart_opts = fx.opts(vec![]);

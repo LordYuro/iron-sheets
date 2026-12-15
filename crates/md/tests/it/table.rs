@@ -569,3 +569,53 @@ fn a_pasted_gfm_table_turns_into_tab_separated_cells() {
         "| h    | i   |\n| ---- | --- |\n| x    | y   |\n| p\\|q | r   |\n"
     );
 }
+
+#[test]
+fn every_op_at_every_caret_keeps_char_boundaries_around_nbsp() {
+    let texts = [
+        "| a\u{a0}b | [[Note]] |\n| - | - |\n| x\u{a0} | \u{a0}[[N\u{a0}x|al]] |\n",
+        "| \u{a0} | b |\n|---|---|\n|\u{a0}| [l](u\u{a0}) |\n",
+        "a\u{a0}|\u{a0}b\n-|-\n\u{a0}|[[x]]\u{a0}\n",
+        "| x | y |\n| :-: | --: |\n| é\u{a0}字 | \u{a0}\u{a0} |\n",
+    ];
+    let ops = [
+        Op::InsertRow { below: true },
+        Op::DeleteRow,
+        Op::InsertCol { right: false },
+        Op::DeleteCol,
+        Op::Align(Align::Center),
+        Op::Format,
+        Op::ClearRow,
+        Op::ClearCol,
+        Op::MoveRow { to: 0 },
+        Op::MoveCol { to: 1 },
+    ];
+    for text in texts {
+        let mut hl = Vec::new();
+        iron_sheets_md::highlight::highlight(text, &mut hl);
+        let mut h = iron_sheets_md::IncrementalHighlighter::new();
+        h.update(text);
+        let _ = iron_sheets_md::live::scan(&h);
+        h.for_each_line(|r, toks| {
+            let mut out = Vec::new();
+            iron_sheets_md::live::marks(&text[r], toks, &mut out);
+        });
+        let t = tab(text);
+        for at in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
+            let _ = cell_at(&t, at);
+            let _ = snap(&t, at, true);
+            let _ = snap(&t, at, false);
+            let _ = next_cell(text, &t, at, false);
+            let _ = next_cell(text, &t, at, true);
+            let _ = enter(text, &t, at);
+            for to in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
+                let _ = snap_motion(text, &t, at, to);
+            }
+            for op in ops {
+                let e = run(text, &t, at, op);
+                let _ = apply(text, &e);
+            }
+            let _ = apply(text, &paste(text, &t, at, "p\u{a0}\tq\u{a0}\n\u{a0}"));
+        }
+    }
+}

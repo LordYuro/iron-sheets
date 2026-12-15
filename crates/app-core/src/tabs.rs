@@ -32,6 +32,8 @@ pub struct Tab {
     pub resync: bool,
     pub pending_cursor: Option<Range<usize>>,
     pub pending_line: Option<u32>,
+    pub pending_hit: Option<(u32, u32)>,
+    pub hit: Option<HitMark>,
     #[cfg(feature = "pdf-view")]
     pub pending_pdf: Option<PdfTarget>,
     pub replaced: Option<(PathBuf, ViewMode)>,
@@ -68,6 +70,24 @@ pub struct Restore {
 }
 
 pub const RESTORE_FRAMES: u16 = 120;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitMark {
+    pub range: Range<usize>,
+    pub caret: Range<usize>,
+    pub version: u64,
+    pub since: Option<f64>,
+}
+
+pub fn hit_range(text: &str, line: u32, col: u32, len: u32) -> Range<usize> {
+    let ls = crate::command::nth_line_start(text, line);
+    let le = text[ls..].find('\n').map_or(text.len(), |i| ls + i);
+    let s = text[ls..le]
+        .char_indices()
+        .nth(col as usize)
+        .map_or(le, |(i, _)| ls + i);
+    s..crate::editor::floor_boundary(text, (s + len as usize).min(le))
+}
 
 fn clock() -> u64 {
     std::time::SystemTime::now()
@@ -123,6 +143,8 @@ impl Tab {
             resync: false,
             pending_cursor: None,
             pending_line: None,
+            pending_hit: None,
+            hit: None,
             #[cfg(feature = "pdf-view")]
             pending_pdf: None,
             replaced: None,
@@ -143,6 +165,20 @@ impl Tab {
 
     pub fn pick(&self, domain: u64, len: usize) -> Option<usize> {
         pick(self.seed, domain, len)
+    }
+
+    pub fn live_hit(&mut self, version: u64) -> Option<&mut HitMark> {
+        let keep = self.hit.as_ref().is_some_and(|h| {
+            h.version == version
+                && match &self.pending_cursor {
+                    Some(p) => *p == h.caret,
+                    None => self.sel.primary_range() == h.caret,
+                }
+        });
+        if !keep {
+            self.hit = None;
+        }
+        self.hit.as_mut()
     }
 
     pub fn set_sel(&mut self, sel: Selections) {
@@ -199,6 +235,8 @@ impl Tab {
         self.preview_scroll = PaneScroll::default();
         self.pending_cursor = None;
         self.pending_line = None;
+        self.pending_hit = None;
+        self.hit = None;
         #[cfg(feature = "pdf-view")]
         {
             self.pending_pdf = None;
@@ -353,6 +391,22 @@ pub struct Opened {
 }
 
 impl Tabs {
+    pub fn mark_hit(&mut self, i: usize, range: Range<usize>, caret: Range<usize>, version: u64) {
+        for t in &mut self.tabs {
+            t.hit = None;
+            t.pending_hit = None;
+        }
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.pending_cursor = Some(caret.clone());
+            t.hit = Some(HitMark {
+                range,
+                caret,
+                version,
+                since: None,
+            });
+        }
+    }
+
     pub fn new(untitled_dir: PathBuf) -> Tabs {
         Tabs {
             untitled_dir,
@@ -641,8 +695,12 @@ impl Tabs {
 
     pub fn rename_path(&mut self, from: &Path, to: &Path) {
         let moved = |h: &mut PathBuf| {
-            if h.starts_with(from) {
-                *h = to.join(h.strip_prefix(from).unwrap_or(Path::new("")));
+            if let Ok(rest) = h.strip_prefix(from) {
+                *h = if rest.as_os_str().is_empty() {
+                    to.to_path_buf()
+                } else {
+                    to.join(rest)
+                };
             }
         };
         self.recent.iter_mut().for_each(moved);
@@ -658,14 +716,8 @@ impl Tabs {
             c.history.iter_mut().for_each(moved);
         });
         for t in &mut self.tabs {
-            for h in &mut t.history {
-                if h.starts_with(from) {
-                    *h = to.join(h.strip_prefix(from).unwrap_or(Path::new("")));
-                }
-            }
-            if t.path.starts_with(from) {
-                t.path = to.join(t.path.strip_prefix(from).unwrap_or(Path::new("")));
-            }
+            t.history.iter_mut().for_each(moved);
+            moved(&mut t.path);
         }
     }
 }
@@ -715,6 +767,17 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_no_trailing_separator() {
+        let mut t = Tabs::default();
+        t.open(Path::new("/n/a.md"), false, true, ViewMode::Source);
+        t.touch_recent();
+        t.rename_path(Path::new("/n/a.md"), Path::new("/n/b.md"));
+        assert_eq!(t.tabs[0].path.as_os_str(), "/n/b.md");
+        assert_eq!(t.tabs[0].history[0].as_os_str(), "/n/b.md");
+        assert_eq!(t.recent[0].as_os_str(), "/n/b.md");
     }
 
     #[test]

@@ -392,12 +392,15 @@ pub(super) fn prompt_save_as(
     let dir = dirs.get(sel).map(|d| d.1.clone()).unwrap_or_default();
     state.dialogs.prompt_in_folders(
         tr("Save note as"),
-        tr("Name (add .typ for a Typst note)"),
-        &name,
+        tr("Name"),
+        "",
         PromptAction::SaveUntitled { path, dir, after },
         dirs,
         sel,
     );
+    state
+        .dialogs
+        .set_hint(&name, Some((vec!["md".into(), "typ".into()], 0)));
 }
 
 pub(super) fn save_folders<'a>(

@@ -688,6 +688,7 @@ fn a_drop_on_another_leafs_target_keeps_what_that_leaf_shows() {
     split_off(st(&mut h), reading);
     let layout = &mut st(&mut h).ui.dock.layout;
     layout.place_beside(math, reading, true);
+    settle(&mut h);
     let w = tab_rect(&h, "Welcome.md").center();
     click(&mut h, w);
     let layout = &mut st(&mut h).ui.dock.layout;

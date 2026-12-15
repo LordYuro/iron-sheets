@@ -1,10 +1,9 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::ColorImage;
-use iron_sheets_app_core::i18n::tr;
-use iron_sheets_core::config::{AppConfig, AttachmentMode};
+pub use iron_sheets_app_core::command::attachment_dir;
 use std::io::Write;
 use std::ops::Range;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub struct Done {
@@ -52,53 +51,6 @@ impl Pasting {
     }
 }
 
-pub fn attachment_dir(
-    cfg: &AppConfig,
-    note: &Path,
-    roots: &[PathBuf],
-) -> (PathBuf, Option<&'static str>) {
-    let base = note.parent().unwrap_or_else(|| Path::new(""));
-    let default = base.join("assets");
-    match cfg.attachment_mode {
-        AttachmentMode::Same => (base.to_path_buf(), None),
-        AttachmentMode::Root => (
-            roots
-                .iter()
-                .find(|r| note.starts_with(r))
-                .cloned()
-                .unwrap_or_else(|| base.to_path_buf()),
-            None,
-        ),
-        AttachmentMode::Folder => {
-            let f = Path::new(cfg.attachment_folder.trim());
-            if f.is_absolute() {
-                (f.to_path_buf(), None)
-            } else {
-                (
-                    default,
-                    Some(tr(
-                        "The attachment folder must be an absolute path; using assets",
-                    )),
-                )
-            }
-        }
-        AttachmentMode::Subfolder => {
-            let sub = cfg.attachment_subfolder.trim();
-            let p = Path::new(sub);
-            if sub.is_empty() {
-                (default, None)
-            } else if p.components().all(|c| matches!(c, Component::Normal(_))) {
-                (base.join(p), None)
-            } else {
-                (
-                    default,
-                    Some(tr("Invalid attachment subfolder name; using assets")),
-                )
-            }
-        }
-    }
-}
-
 fn now_stamp() -> String {
     chrono::Local::now().format("%Y%m%d%H%M%S").to_string()
 }
@@ -115,6 +67,9 @@ fn write_png(dir: &Path, img: &ColorImage, stamp: &str) -> Result<String, String
     buf.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some(name) = same_png(dir, &png) {
+        return Ok(name);
+    }
     for n in 0..1000 {
         let name = if n == 0 {
             format!("Pasted image {stamp}.png")
@@ -142,9 +97,20 @@ fn write_png(dir: &Path, img: &ColorImage, stamp: &str) -> Result<String, String
     Err("no free file name".into())
 }
 
+fn same_png(dir: &Path, png: &[u8]) -> Option<String> {
+    let len = png.len() as u64;
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+        let name = e.file_name().into_string().ok()?;
+        let fits = name.to_ascii_lowercase().ends_with(".png")
+            && e.metadata().is_ok_and(|m| m.is_file() && m.len() == len);
+        (fits && std::fs::read(e.path()).is_ok_and(|b| b == png)).then_some(name)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iron_sheets_core::config::{AppConfig, AttachmentMode};
 
     #[test]
     fn stamp_has_14_digits() {
@@ -191,13 +157,20 @@ mod tests {
             .join(format!("iron-sheets-paste-{}", std::process::id()))
             .join("assets");
         let img = ColorImage::filled([2, 2], egui::Color32::RED);
+        let other = ColorImage::filled([2, 2], egui::Color32::BLUE);
         let a = write_png(&dir, &img, "1").expect("a");
-        let b = write_png(&dir, &img, "1").expect("b");
+        let b = write_png(&dir, &other, "1").expect("b");
         assert_eq!(
             (a.as_str(), b.as_str()),
             ("Pasted image 1.png", "Pasted image 1 1.png")
         );
         assert!(image::open(dir.join(&a)).is_ok());
+        assert_eq!(
+            write_png(&dir, &img, "2").expect("again"),
+            a,
+            "the same image links the file it was saved to before"
+        );
+        assert_eq!(std::fs::read_dir(&dir).map(Iterator::count).ok(), Some(2));
         let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
     }
 }
