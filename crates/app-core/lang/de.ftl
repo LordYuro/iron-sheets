@@ -457,6 +457,8 @@ zoom-percent = Zoom { $percent } %
 
 ## crates/app-core/src/command/workspace.rs
 
+name-shown-in-the-workspace-the = Name im Arbeitsbereich (der Ordner auf der Festplatte behält seinen Namen)
+rename-folder-in-workspace = Ordner im Arbeitsbereich umbenennen
 a-workspace-with-that-name-exists = Es gibt bereits einen Arbeitsbereich mit diesem Namen
 added-path = { $path } hinzugefügt
 cannot-create-workspace-error = Arbeitsbereich kann nicht erstellt werden: { $error }
@@ -1771,6 +1773,11 @@ we = Mi
 
 ## crates/ui-egui/src/sidebar/files.rs
 
+adds-this-folder-to-the-workspace = Fügt diesen Ordner als eigenen Stammordner zum Arbeitsbereich hinzu
+changes-the-name-shown-in-the = Ändert den im Arbeitsbereich angezeigten Namen, nicht den Ordner auf der Festplatte
+move-down = Nach unten
+move-up = Nach oben
+set-as-root-folder = Als Stammordner festlegen
 add-folder = Ordner hinzufügen
 add-folder-to-workspace-2 = Ordner zum Arbeitsbereich hinzufügen
 ascending = Aufsteigend

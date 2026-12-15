@@ -1,6 +1,7 @@
 use crate::config::ViewMode;
 use crate::paths::AppDirs;
 use serde::{Deserialize, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -121,6 +122,10 @@ fn lossy<S: Serializer>(p: &Path, s: S) -> Result<S::Ok, S::Error> {
 
 fn lossy_list<S: Serializer>(v: &[PathBuf], s: S) -> Result<S::Ok, S::Error> {
     s.collect_seq(v.iter().map(|p| p.to_string_lossy()))
+}
+
+fn lossy_map<S: Serializer>(m: &BTreeMap<PathBuf, String>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_map(m.iter().map(|(p, l)| (p.to_string_lossy(), l)))
 }
 
 fn lossy_opt<S: Serializer>(p: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
@@ -301,6 +306,11 @@ pub struct Workspace {
     pub name: String,
     #[serde(serialize_with = "lossy_list")]
     pub roots: Vec<PathBuf>,
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "lossy_map"
+    )]
+    pub labels: BTreeMap<PathBuf, String>,
     pub session: Session,
     pub tree_sort: crate::tree::TreeSort,
     #[serde(skip_serializing_if = "WorkspaceGit::is_empty")]
@@ -352,6 +362,7 @@ impl Workspace {
         Workspace {
             name: name.into(),
             roots: Vec::new(),
+            labels: BTreeMap::new(),
             session: Session::default(),
             tree_sort: Default::default(),
             git: WorkspaceGit::default(),
@@ -389,6 +400,27 @@ impl Workspace {
         r
     }
 
+    pub fn move_root(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.roots.len() || from == to.min(self.roots.len() - 1) {
+            return false;
+        }
+        let p = self.roots.remove(from);
+        self.roots.insert(to.min(self.roots.len()), p);
+        true
+    }
+
+    pub fn set_root_label(&mut self, idx: usize, label: &str) {
+        let Some(root) = self.roots.get(idx) else {
+            return;
+        };
+        let label = label.trim();
+        if label.is_empty() || label == Self::folder_name(root) {
+            self.labels.remove(root);
+        } else {
+            self.labels.insert(root.clone(), label.to_string());
+        }
+    }
+
     pub fn root_of(&self, path: &Path) -> Option<usize> {
         self.roots
             .iter()
@@ -398,7 +430,7 @@ impl Workspace {
             .map(|(i, _)| i)
     }
 
-    fn folder_name(p: &Path) -> String {
+    pub fn folder_name(p: &Path) -> String {
         p.file_name().map_or_else(
             || p.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -409,6 +441,9 @@ impl Workspace {
         let Some(root) = self.roots.get(idx) else {
             return String::new();
         };
+        if let Some(l) = self.labels.get(root) {
+            return l.clone();
+        }
         let name = Self::folder_name(root);
         let clash = self
             .roots
@@ -1065,5 +1100,42 @@ mod tests {
         );
         store.delete("Delta").unwrap();
         assert!(!store.tree_cache_file("Delta").exists());
+    }
+
+    #[test]
+    fn root_labels_round_trip_and_old_files_load_unchanged() {
+        let old: Workspace =
+            serde_json::from_str(r#"{"name":"w","roots":["/a/notes","/b/notes"]}"#).unwrap();
+        assert!(old.labels.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("labels"));
+        let mut ws = old.clone();
+        ws.set_root_label(1, "  Home  ");
+        assert_eq!(ws.root_label(1), "Home");
+        assert_eq!(ws.root_label(0), "a/notes");
+        let json = serde_json::to_string(&ws).unwrap();
+        assert!(json.contains(r#""labels":{"/b/notes":"Home"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), ws);
+        ws.set_root_label(1, "");
+        assert_eq!(ws, old);
+        ws.set_root_label(0, "notes");
+        assert_eq!(ws, old, "the folder name itself is no label");
+        ws.set_root_label(7, "x");
+        assert_eq!(ws, old);
+    }
+
+    #[test]
+    fn move_root_reorders_and_keeps_labels() {
+        let mut ws = Workspace::new("w");
+        ws.roots = ["/a", "/b", "/c"].map(PathBuf::from).to_vec();
+        ws.set_root_label(0, "First");
+        assert!(ws.move_root(0, 2));
+        assert_eq!(ws.roots, ["/b", "/c", "/a"].map(PathBuf::from));
+        assert_eq!(ws.root_label(2), "First");
+        assert!(ws.move_root(2, 1));
+        assert_eq!(ws.roots, ["/b", "/a", "/c"].map(PathBuf::from));
+        assert!(!ws.move_root(1, 1));
+        assert!(!ws.move_root(3, 0));
+        assert!(ws.move_root(0, 9));
+        assert_eq!(ws.roots, ["/a", "/c", "/b"].map(PathBuf::from));
     }
 }

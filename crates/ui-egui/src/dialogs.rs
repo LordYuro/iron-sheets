@@ -535,7 +535,9 @@ fn prompt(
         PromptAction::NewNote { .. }
         | PromptAction::NewFolder { .. }
         | PromptAction::Rename { .. } => Some(false),
-        PromptAction::NewWorkspace | PromptAction::RenameWorkspace => None,
+        PromptAction::NewWorkspace
+        | PromptAction::RenameWorkspace
+        | PromptAction::RenameRoot { .. } => None,
     };
     let problem = nested.and_then(|n| name_problem(value, n));
     ui.label(label);

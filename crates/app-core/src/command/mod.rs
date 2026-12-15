@@ -226,6 +226,11 @@ pub enum Command {
     AddRoot(PathBuf),
     RemoveRoot(usize),
     UndoRemoveRoot,
+    RenameRoot(usize),
+    MoveRoot {
+        from: usize,
+        to: usize,
+    },
     SetTreeSort(iron_sheets_core::tree::TreeSort),
     CollapseTree,
     HideFolder(PathBuf),
@@ -1550,6 +1555,7 @@ fn prompt_submit(state: &mut CoreMut<'_>, action: PromptAction, value: String) {
         PromptAction::Rename { path } => files::rename(state, path, value),
         PromptAction::NewWorkspace => workspace::create(state, value),
         PromptAction::RenameWorkspace => workspace::rename(state, value),
+        PromptAction::RenameRoot { root } => workspace::set_root_label(state, &root, &value),
     }
 }
 
@@ -1825,6 +1831,9 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         AddRoot(p) => add_root(state, &p),
         RemoveRoot(i) => workspace::remove_root(state, i),
         UndoRemoveRoot => workspace::undo_remove_root(state),
+        RenameRoot(_) if state.dialogs.current.is_some() => {}
+        RenameRoot(i) => workspace::rename_root_prompt(state, i),
+        MoveRoot { from, to } => workspace::move_root(state, from, to),
         SetTreeSort(sort) => {
             state.workspace.tree_sort = sort;
             state.tree.set_sort(sort);

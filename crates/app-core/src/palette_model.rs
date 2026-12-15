@@ -10,6 +10,7 @@ use iron_sheets_core::fuzzy::{fuzzy_rank, fuzzy_rank_words, joined_words, query_
 use iron_sheets_core::glob::ExcludeSet;
 use iron_sheets_core::index::{Index, Indexer};
 use iron_sheets_core::tree::TreeModel;
+use iron_sheets_core::workspace::Workspace;
 use parking_lot::RwLock;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -131,16 +132,18 @@ impl NameQuery {
     }
 }
 
-fn root_prefixes(roots: &[PathBuf]) -> Vec<String> {
+fn root_prefixes(roots: &[PathBuf], labels: &[(PathBuf, String)]) -> Vec<String> {
     if roots.len() < 2 {
         return vec![String::new(); roots.len()];
     }
     roots
         .iter()
-        .map(|r| {
-            r.file_name()
+        .map(|r| match labels.iter().find(|(p, _)| p == r) {
+            Some((_, l)) => format!("{l}/"),
+            None => r
+                .file_name()
                 .map(|n| format!("{}/", n.to_string_lossy()))
-                .unwrap_or_default()
+                .unwrap_or_default(),
         })
         .collect()
 }
@@ -150,14 +153,22 @@ struct CandOpts {
     hide: Vec<String>,
     folders: bool,
     other: bool,
+    labels: Vec<(PathBuf, String)>,
 }
 
 impl CandOpts {
-    fn new(config: &iron_sheets_core::config::AppConfig) -> CandOpts {
+    fn new(config: &iron_sheets_core::config::AppConfig, ws: &Workspace) -> CandOpts {
         CandOpts {
             hide: config.tree_hide_globs.clone(),
             folders: config.quick_open_folders,
             other: config.show_other_files,
+            labels: ws
+                .roots
+                .iter()
+                .enumerate()
+                .filter(|_| ws.roots.len() > 1)
+                .map(|(i, r)| (r.clone(), ws.root_label(i)))
+                .collect(),
         }
     }
 
@@ -166,13 +177,14 @@ impl CandOpts {
         self.hide.hash(&mut h);
         self.folders.hash(&mut h);
         self.other.hash(&mut h);
+        self.labels.hash(&mut h);
         h.finish()
     }
 }
 
 fn snapshot(ix: &Index, opts: &CandOpts) -> Vec<RawCand> {
     let hidden = ExcludeSet::new(&opts.hide);
-    let prefix = root_prefixes(ix.roots());
+    let prefix = root_prefixes(ix.roots(), &opts.labels);
     let with_root = |root: u16, rel: &str| match prefix.get(root as usize) {
         Some(p) if !p.is_empty() => format!("{p}{rel}"),
         _ => rel.to_string(),
@@ -393,7 +405,7 @@ impl Ranker {
         }
         self.unindexed_key = key;
         let files = job.loaded.as_ref().map_or(&[][..], |l| &*l.1);
-        let prefixes = root_prefixes(&job.roots);
+        let prefixes = root_prefixes(&job.roots, &job.opts.labels);
         let known: rustc_hash::FxHashSet<u64> = if files.is_empty() {
             Default::default()
         } else {
@@ -733,7 +745,7 @@ impl PaletteModel {
             &state.tabs,
             &state.keymap,
             &state.config,
-            (&state.tree, &state.workspace.roots),
+            (&state.tree, &state.workspace),
             st.scanning.then_some(st.notes),
         );
     }
@@ -745,7 +757,7 @@ impl PaletteModel {
             &state.tabs,
             &state.keymap,
             &state.config,
-            (&state.tree, &state.workspace.roots),
+            (&state.tree, &state.workspace),
             scanning,
         );
     }
@@ -756,9 +768,10 @@ impl PaletteModel {
         tabs: &Tabs,
         keymap: &Keymap,
         config: &iron_sheets_core::config::AppConfig,
-        (tree, roots): (&TreeModel, &[PathBuf]),
+        (tree, ws): (&TreeModel, &Workspace),
         scanning: Option<u32>,
     ) {
+        let roots = &ws.roots;
         self.poll_worker();
         let recent = &config.palette_recent;
         let (eff, q) = self.eff();
@@ -773,7 +786,7 @@ impl PaletteModel {
         let gen_ = match (&ix, self.index_key) {
             (Some(ix), known) => {
                 self.large = ix.file_count() > SYNC_MAX;
-                let opts = CandOpts::new(config);
+                let opts = CandOpts::new(config, ws);
                 let key = ix.generation() ^ opts.sig().rotate_left(17);
                 self.throttled = known != Some(key)
                     && self.opts == opts
@@ -856,7 +869,7 @@ impl PaletteModel {
                     query: q.trim().to_string(),
                     key: gen_,
                     opts: self.opts.clone(),
-                    roots: roots.to_vec(),
+                    roots: roots.clone(),
                     loaded: self.loaded.clone(),
                 };
                 if empty {
@@ -1912,6 +1925,21 @@ mod tests {
         assert_eq!(m.rows()[0].dir, "work");
         query(&mut m, &state, "plan home");
         assert_eq!(first_file(&m), Some(home));
+    }
+
+    #[test]
+    fn a_renamed_root_shows_and_matches_its_label() {
+        let (_d, mut state) = crate::test_support::state_with_roots(
+            &["work", "home"],
+            &[("work/Plan.md", "x\n"), ("home/Plan.md", "x\n")],
+        );
+        state.workspace.set_root_label(1, "Private");
+        let home = state.workspace.roots[1].join("Plan.md");
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        query(&mut m, &state, "private plan");
+        assert_eq!(first_file(&m), Some(home));
+        assert_eq!(m.rows()[0].dir, "Private");
     }
 
     #[test]

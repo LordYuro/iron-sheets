@@ -7,6 +7,7 @@ use iron_sheets_app_core::i18n::{fill, tr, trn};
 use iron_sheets_app_core::sidebar::tree_select;
 use iron_sheets_core::FileKind;
 use iron_sheets_core::tree::{SortKey, TreeEntry, TreeRow, TreeSort};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const INDENT: f32 = 14.0;
@@ -38,8 +39,9 @@ pub struct FilesPanel {
     released: Option<(PathBuf, egui::Pos2, u64)>,
     accepted: u64,
     os_rect: Option<(egui::Rect, u64)>,
-    root_labels_roots: Vec<PathBuf>,
+    root_labels_key: (Vec<PathBuf>, BTreeMap<PathBuf, String>),
     root_labels: Vec<(String, String)>,
+    root_drag: Option<(PathBuf, u64)>,
     link: LinkMark,
 }
 
@@ -243,6 +245,7 @@ struct TreeOut {
     out: Vec<Command>,
     toggles: Vec<PathBuf>,
     drop_target: Option<(PathBuf, std::ops::Range<usize>)>,
+    root_slot: Option<usize>,
     pending: Option<(PathBuf, u8)>,
     reveal_active: bool,
     escape_to_editor: bool,
@@ -420,6 +423,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         &mut o.out,
         state.config.update_links == iron_sheets_core::config::UpdateLinks::Ask,
     );
+    if let Some((path, _)) = state.ui.files.root_drag.clone() {
+        if ctx.input(|i| i.pointer.primary_down()) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            ctx.request_repaint();
+        } else {
+            state.ui.files.root_drag = None;
+            let from = state.workspace.roots.iter().position(|r| *r == path);
+            if let (Some(from), Some(slot)) = (from, o.root_slot) {
+                let to = if slot > from { slot - 1 } else { slot };
+                o.out.push(Command::MoveRoot { from, to });
+            }
+        }
+    }
     if o.reveal_active {
         state.reveal_request = f.active.clone();
     }
@@ -662,6 +678,16 @@ fn drag_upkeep(files: &mut FilesPanel, ctx: &egui::Context, frame: u64) {
     if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
         files.press = Some(o);
     }
+    files.root_drag = files
+        .root_drag
+        .take()
+        .filter(|(_, f)| *f + 1 >= frame)
+        .map(|(p, _)| (p, frame));
+    if files.root_drag.is_some()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        files.root_drag = None;
+    }
     if files
         .drag
         .as_ref()
@@ -765,8 +791,9 @@ fn place_anim(
 }
 
 fn root_labels(state: &mut AppState, roots: &[PathBuf]) -> Vec<(String, String)> {
-    if state.ui.files.root_labels_roots != roots {
-        state.ui.files.root_labels_roots = roots.to_vec();
+    let key = &state.ui.files.root_labels_key;
+    if key.0 != roots || key.1 != state.workspace.labels {
+        state.ui.files.root_labels_key = (roots.to_vec(), state.workspace.labels.clone());
         state.ui.files.root_labels = (0..roots.len())
             .map(|i| {
                 let normal = state.workspace.root_label(i);
@@ -931,11 +958,61 @@ fn viewport_ui(
             ui.scroll_with_delta(vec2(0.0, 12.0));
         }
     }
+    if let (Some(from), Some(p)) = (
+        state
+            .ui
+            .files
+            .root_drag
+            .as_ref()
+            .and_then(|d| f.roots.iter().position(|r| *r == d.0)),
+        ui.ctx().pointer_latest_pos(),
+    ) && f.tree_rect.contains(p)
+    {
+        let y_of = |i: usize| {
+            top + (i as f32 - block.filter(|a| i >= a.s + a.k).map_or(0.0, |a| a.hidden)) * pitch
+        };
+        let all_rows = state.tree.rows();
+        let under = row_at(p.y - top).floor().max(0.0) as usize;
+        let slot = all_rows
+            .get(under)
+            .and_then(|r| f.roots.iter().position(|x| *x == r.entry.path))
+            .map(|j| j + usize::from(p.y >= y_of(under) + f.row_h / 2.0))
+            .filter(|s| *s != from && *s != from + 1);
+        if let Some(slot) = slot {
+            o.root_slot = Some(slot);
+            let y = match f.roots.get(slot) {
+                Some(r) => all_rows
+                    .iter()
+                    .position(|x| x.entry.path == *r)
+                    .map_or(top, y_of),
+                None => y_of(n),
+            } - ui.spacing().item_spacing.y / 2.0;
+            let y = y.max(top + 1.0);
+            ui.set_clip_rect(base_clip);
+            ui.painter().hline(
+                left..=left + width,
+                y,
+                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            );
+        }
+    }
     if bg.clicked() {
         o.clear_marks = true;
     }
     bg_menu(&bg, state, f, o);
     range
+}
+
+fn root_focus_id() -> Id {
+    Id::NULL.with("iron_sheets_tree_root_focus")
+}
+
+pub fn focused_root(ctx: &egui::Context, roots: &[PathBuf]) -> Option<usize> {
+    let (id, path) = ctx.data(|d| d.get_temp::<(Id, PathBuf)>(root_focus_id()))?;
+    if ctx.memory(egui::Memory::focused) != Some(id) {
+        return None;
+    }
+    roots.iter().position(|r| *r == path)
 }
 
 fn salted(id: Id, salt: u64) -> Id {
@@ -1064,13 +1141,21 @@ fn item_row(
         resp.request_focus();
         o.pending = None;
     }
-    let root_idx = f.roots.iter().position(|r| *r == e.path);
+    let root_idx = f
+        .roots
+        .iter()
+        .position(|r| *r == e.path)
+        .filter(|_| row.is_root);
     let name: &str = match root_idx {
         Some(i) => &f.root_labels[i].0,
         None => &e.name,
     };
-    if root_idx.is_none() {
-        start_drag(ui.ctx(), files, &resp, rect, e, &f.roots);
+    match root_idx {
+        None => start_drag(ui.ctx(), files, &resp, rect, e, &f.roots),
+        Some(_) if files.root_drag.is_none() && drag_moved(ui.ctx(), &resp, rect) => {
+            files.root_drag = Some((e.path.clone(), ui.ctx().cumulative_frame_nr()));
+        }
+        Some(_) => {}
     }
     let selected = f.active.as_ref() == Some(&e.path)
         || (row.folder_note.is_some() && row.folder_note == f.active)
@@ -1117,6 +1202,10 @@ fn item_row(
     }
     guides(ui, rect, row.depth, f.indent);
     focus_ring(ui, rect, &resp);
+    if resp.has_focus() && root_idx.is_some() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(root_focus_id(), (resp.id, e.path.clone())));
+    }
     if resp.has_focus() {
         let (key, extend) = row_keys(ui, resp.id, f.has_focus_dir, !files.marked.is_empty(), o);
         let (del, copy, paste) = ui.input_mut(|i| {
@@ -1236,6 +1325,16 @@ fn item_row(
     f.row_menu(&resp, e, root_idx, &files.marked, o);
 }
 
+fn drag_moved(ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect) -> bool {
+    resp.dragged_by(egui::PointerButton::Primary)
+        && ctx.input(|i| {
+            i.pointer
+                .press_origin()
+                .zip(i.pointer.latest_pos())
+                .is_some_and(|(o, p)| !rect.contains(p) || o.distance(p) >= DRAG_START)
+        })
+}
+
 fn start_drag(
     ctx: &egui::Context,
     files: &mut FilesPanel,
@@ -1244,34 +1343,26 @@ fn start_drag(
     e: &TreeEntry,
     roots: &[PathBuf],
 ) {
-    if resp.dragged_by(egui::PointerButton::Primary) && files.drag.is_none() {
-        let moved = ctx.input(|i| {
-            i.pointer
-                .press_origin()
-                .zip(i.pointer.latest_pos())
-                .is_some_and(|(o, p)| !rect.contains(p) || o.distance(p) >= DRAG_START)
+    if files.drag.is_none() && drag_moved(ctx, resp, rect) {
+        let items = picked(&files.marked, e);
+        let lead = items
+            .iter()
+            .find(|m| e.path.starts_with(&m.path) && !roots.contains(&m.path))
+            .unwrap_or(e)
+            .clone();
+        let extra = items
+            .into_iter()
+            .filter(|m| m.path != lead.path && !roots.contains(&m.path))
+            .collect();
+        files.drag = Some(Drag {
+            path: lead.path,
+            name: lead.name,
+            extra,
+            is_dir: lead.is_dir,
+            cancelled: false,
+            frame: ctx.cumulative_frame_nr(),
+            hinted: false,
         });
-        if moved {
-            let items = picked(&files.marked, e);
-            let lead = items
-                .iter()
-                .find(|m| e.path.starts_with(&m.path) && !roots.contains(&m.path))
-                .unwrap_or(e)
-                .clone();
-            let extra = items
-                .into_iter()
-                .filter(|m| m.path != lead.path && !roots.contains(&m.path))
-                .collect();
-            files.drag = Some(Drag {
-                path: lead.path,
-                name: lead.name,
-                extra,
-                is_dir: lead.is_dir,
-                cancelled: false,
-                frame: ctx.cumulative_frame_nr(),
-                hinted: false,
-            });
-        }
     }
 }
 
@@ -2005,13 +2096,34 @@ impl TreeFrame {
                 )
                 .on_hover_text(tr("Left out of the tree, the index, links and search"));
             }
-            if root_idx.is_none() {
+            if e.is_dir && !self.roots.contains(&e.path) {
                 item(
+                    ui,
+                    tr("Set as root folder"),
+                    Command::AddRoot(e.path.clone()),
+                )
+                .on_hover_text(tr("Adds this folder to the workspace as its own root"));
+            }
+            match root_idx {
+                None => item(
                     ui,
                     tr("Rename..."),
                     Command::Rename {
                         path: e.path.clone(),
                     },
+                ),
+                Some(i) => item(ui, tr("Rename..."), Command::RenameRoot(i)).on_hover_text(tr(
+                    "Changes the name shown in the workspace, not the folder on disk",
+                )),
+            };
+            if let Some(i) = root_idx.filter(|i| *i > 0) {
+                item(ui, tr("Move up"), Command::MoveRoot { from: i, to: i - 1 });
+            }
+            if let Some(i) = root_idx.filter(|i| i + 1 < self.roots.len()) {
+                item(
+                    ui,
+                    tr("Move down"),
+                    Command::MoveRoot { from: i, to: i + 1 },
                 );
             }
             if let Some(c) = trash_cmd(items.clone(), &self.roots) {

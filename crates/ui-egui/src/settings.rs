@@ -795,7 +795,11 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let cur = if cfg.daily_root.is_empty() {
                         tr("First folder").to_string()
                     } else {
-                        cfg.daily_root.clone()
+                        let ws = &state.workspace;
+                        ws.roots
+                            .iter()
+                            .position(|r| *r.to_string_lossy() == cfg.daily_root)
+                            .map_or_else(|| cfg.daily_root.clone(), |i| ws.root_label(i))
                     };
                     egui::ComboBox::from_id_salt("opt_dailyroot")
                         .icon(combo_icon("opt_dailyroot"))
@@ -808,10 +812,14 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                                 cfg.daily_root.clear();
                                 changed = true;
                             }
-                            for r in &state.workspace.roots {
+                            for (i, r) in state.workspace.roots.iter().enumerate() {
                                 let s = r.to_string_lossy();
                                 if ui
-                                    .selectable_label(cfg.daily_root == *s, s.as_ref())
+                                    .selectable_label(
+                                        cfg.daily_root == *s,
+                                        state.workspace.root_label(i),
+                                    )
+                                    .on_hover_text(s.as_ref())
                                     .clicked()
                                 {
                                     cfg.daily_root = s.into_owned();

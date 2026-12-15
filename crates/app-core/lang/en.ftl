@@ -437,10 +437,12 @@ delete = Delete
 delete-workspace-2 = Delete workspace
 delete-workspace-name-your-files-are = Delete workspace "{ $name }"? Your files are not touched.
 folder-is-already-in-the-workspace = Folder is already in the workspace
+name-shown-in-the-workspace-the = Name shown in the workspace (the folder on disk keeps its name)
 nothing-to-undo = Nothing to undo
 path-is-no-longer-a-folder = { $path } is no longer a folder
 path-is-not-a-folder = { $path } is not a folder
 removed-name-from-workspace = Removed { $name } from workspace
+rename-folder-in-workspace = Rename folder in workspace
 rescanning = Rescanning...
 save-changes-before-deleting-this-workspace = Save changes before deleting this workspace?
 save-changes-before-switching-workspace = Save changes before switching workspace?
@@ -2149,8 +2151,10 @@ we = We
 
 ## crates/ui-egui/src/sidebar/files.rs
 
+adds-this-folder-to-the-workspace = Adds this folder to the workspace as its own root
 ascending = Ascending
 can-t-read-folder-error = Can't read folder: { $error }
+changes-the-name-shown-in-the = Changes the name shown in the workspace, not the folder on disk
 collapse-all = Collapse all
 copied-n-items-paste-them-into =
     { $n ->
@@ -2184,11 +2188,13 @@ left-out-of-the-tree-the = Left out of the tree, the index, links and search
 modified-asc = Modified, asc.
 modified-date = Modified: { $date }
 modified-desc = Modified, desc.
+move-down = Move down
 move-n-items-to-trash =
     { $n ->
         [one] Move { $n } item to trash
        *[other] Move { $n } items to trash
     }
+move-up = Move up
 name-asc = Name, asc.
 name-desc = Name, desc.
 no-folders-in-this-workspace-yet = No folders in this workspace yet.
@@ -2199,6 +2205,7 @@ order = Order
 remove-folder-from-workspace = Remove folder from workspace
 rename-2 = Rename...
 reveal-active-note = Reveal active note
+set-as-root-folder = Set as root folder
 share-2 = Share...
 show-only-these-n-folders = Show only these { $n } folders
 show-only-this-folder = Show only this folder

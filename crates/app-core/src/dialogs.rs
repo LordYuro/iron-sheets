@@ -30,6 +30,9 @@ pub enum PromptAction {
     },
     NewWorkspace,
     RenameWorkspace,
+    RenameRoot {
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
