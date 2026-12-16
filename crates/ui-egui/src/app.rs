@@ -376,6 +376,7 @@ impl App {
             st.start_runtime();
         }
         st.poll_persist();
+        iron_sheets_app_core::settings_model::poll_transfer(st);
         iron_sheets_app_core::sidebar::moves::poll(st);
         command::poll_trash(st);
         command::poll_copies(st);
@@ -979,6 +980,7 @@ impl App {
 
     pub fn on_quit(&mut self) {
         let st = &mut self.state;
+        crate::settings::commit_text_edits(st);
         if st.config.autosave {
             command::save_all(st);
         }

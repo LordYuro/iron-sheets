@@ -315,6 +315,20 @@ pub struct Workspace {
     pub tree_sort: crate::tree::TreeSort,
     #[serde(skip_serializing_if = "WorkspaceGit::is_empty")]
     pub git: WorkspaceGit,
+    #[serde(
+        skip_serializing_if = "serde_json::Map::is_empty",
+        deserialize_with = "object_or_empty"
+    )]
+    pub settings: crate::overrides::Overrides,
+}
+
+fn object_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::overrides::Overrides, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Object(m) => m,
+        _ => Default::default(),
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +380,7 @@ impl Workspace {
             session: Session::default(),
             tree_sort: Default::default(),
             git: WorkspaceGit::default(),
+            settings: Default::default(),
         }
     }
 
@@ -604,6 +619,25 @@ impl WorkspaceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_overrides_round_trip_and_a_broken_value_loads_as_none() {
+        let t = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(&AppDirs::at(t.path()));
+        let mut ws = Workspace::new("w");
+        ws.settings
+            .insert("show_line_numbers".into(), serde_json::Value::Bool(true));
+        store.save(&ws).unwrap();
+        assert_eq!(store.load("w").unwrap().settings, ws.settings);
+        std::fs::write(store.file("v"), br#"{"roots": [], "settings": 3}"#).unwrap();
+        assert!(store.load("v").unwrap().settings.is_empty());
+        store.save(&Workspace::new("u")).unwrap();
+        assert!(
+            !String::from_utf8(std::fs::read(store.file("u")).unwrap())
+                .unwrap()
+                .contains("settings")
+        );
+    }
 
     #[cfg(unix)]
     #[test]

@@ -80,6 +80,8 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
         #[cfg(feature = "collab")]
         Command::Collab(op) => crate::collab::frontend(state, platform, &w, op),
         Command::OpenFileDialog => dialogs::pick_files(&mut state.dialogs, &w),
+        Command::ExportSettings => dialogs::transfer_settings(state, &w, true),
+        Command::ImportSettings => dialogs::transfer_settings(state, &w, false),
         Command::SaveAsDialog { path, after } => {
             let name = suggested_name(state, &path);
             dialogs::pick_save(&mut state.dialogs, &w, path, after, &name, None);

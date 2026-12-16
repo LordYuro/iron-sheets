@@ -14,6 +14,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use iron_sheets_core::config::{AppConfig, ViewMode};
 use iron_sheets_core::glob::ExcludeSet;
 use iron_sheets_core::index::Indexer;
+use iron_sheets_core::overrides::workspace_key;
 use iron_sheets_core::paths::AppDirs;
 use iron_sheets_core::tree::{TreeCacheSnapshot, TreeModel};
 use iron_sheets_core::watch::{FsEvent, Watcher};
@@ -229,6 +230,7 @@ pub struct AppState<U = ()> {
     pub waker: Arc<dyn Waker>,
     pub dirs: AppDirs,
     pub config: AppConfig,
+    pub config_global: AppConfig,
     pub store: WorkspaceStore,
     pub workspace: Workspace,
     pub docs: DocStore,
@@ -358,7 +360,11 @@ impl Drop for PersistWorker {
 }
 
 fn save_workspace_if_needed(store: &WorkspaceStore, ws: &Workspace) -> std::io::Result<bool> {
-    if !ws.roots.is_empty() || !ws.session.tabs.is_empty() || store.list().contains(&ws.name) {
+    if !ws.roots.is_empty()
+        || !ws.session.tabs.is_empty()
+        || !ws.settings.is_empty()
+        || store.list().contains(&ws.name)
+    {
         store.save(ws)?;
         return Ok(true);
     }
@@ -563,6 +569,12 @@ pub(crate) fn globs_sig(globs: &[String]) -> u64 {
     h ^ (h >> 31)
 }
 
+fn effective_config(global: &AppConfig, ws: &mut Workspace) -> (AppConfig, Vec<String>) {
+    let (config, ignored) = global.with_overrides(&ws.settings, workspace_key);
+    ws.settings.retain(|k, _| !ignored.contains(k));
+    (config, ignored)
+}
+
 fn start_runtime(
     waker: &Arc<dyn Waker>,
     dirs_store: &WorkspaceStore,
@@ -612,6 +624,7 @@ pub(crate) struct CoreMut<'a> {
     pub(crate) waker: &'a mut Arc<dyn Waker>,
     pub(crate) dirs: &'a mut AppDirs,
     pub(crate) config: &'a mut AppConfig,
+    pub(crate) config_global: &'a mut AppConfig,
     pub(crate) store: &'a mut WorkspaceStore,
     pub(crate) workspace: &'a mut Workspace,
     pub(crate) docs: &'a mut DocStore,
@@ -719,8 +732,10 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
             .load("Default")
             .unwrap_or_else(|| Workspace::new("Default"))
     };
-    let mut config = config;
-    config.last_workspace = Some(ws.name.clone());
+    let mut config_global = config;
+    config_global.last_workspace = Some(ws.name.clone());
+    let mut ws = ws;
+    let (config, ignored) = effective_config(&config_global, &mut ws);
     let (tree, indexer, watcher, fs_rx) =
         start_runtime(&waker, &store, &ws, &config, index_start_timeout);
     let mut perf = Perf::new(start);
@@ -746,6 +761,7 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         waker,
         dirs,
         config,
+        config_global,
         store,
         workspace: ws,
         docs: DocStore::new(untitled_dir.clone()),
@@ -834,6 +850,10 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
     if let Some(e) = config_error {
         st.status.error(e);
     }
+    st.core_mut().report_ignored_overrides(&ignored);
+    if !ignored.is_empty() {
+        st.session_dirty_at = Some(Instant::now());
+    }
     if !st.keymap.warnings.is_empty() {
         let w = st.keymap.warnings.join("; ");
         st.status
@@ -859,6 +879,7 @@ impl AppState<()> {
             waker: self.waker,
             dirs: self.dirs,
             config: self.config,
+            config_global: self.config_global,
             store: self.store,
             workspace: self.workspace,
             docs: self.docs,
@@ -1103,6 +1124,7 @@ impl CoreMut<'_> {
     }
 
     pub(crate) fn load_workspace(&mut self, ws: Workspace) {
+        self.route_config(false);
         self.flush_session();
         self.flush_tree_cache();
         self.invalidate_workspace_list();
@@ -1120,7 +1142,15 @@ impl CoreMut<'_> {
         self.docs.set_waker(self.waker);
         *self.tabs = Tabs::new(untitled_dir);
         *self.workspace = ws;
+        self.config_global.last_workspace = Some(self.workspace.name.clone());
+        let (config, ignored) = effective_config(self.config_global, self.workspace);
+        *self.config = config;
+        self.report_ignored_overrides(&ignored);
+        if !ignored.is_empty() {
+            *self.session_dirty_at = Some(Instant::now());
+        }
         self.start_runtime();
+        crate::settings_model::apply_inner(self, false);
         self.restore_session();
         self.tabs.ensure_one();
         if let Some(active) = self.tabs.active_path().map(Path::to_path_buf) {
@@ -1383,9 +1413,33 @@ impl CoreMut<'_> {
         self.persist.wait_idle();
     }
 
+    pub(crate) fn route_config(&mut self, to_workspace: bool) -> bool {
+        let changed = self.config.route(
+            self.config_global,
+            &mut self.workspace.settings,
+            to_workspace,
+        );
+        if changed {
+            *self.session_dirty_at = Some(Instant::now());
+        }
+        changed
+    }
+
+    pub(crate) fn report_ignored_overrides(&mut self, ignored: &[String]) {
+        if !ignored.is_empty() {
+            self.status.error(fill(
+                tr("Ignored workspace settings: {list}"),
+                &[("list", &ignored.join(", "))],
+            ));
+        }
+    }
+
     pub(crate) fn save_config_now(&mut self) {
+        if self.route_config(false) {
+            self.flush_session();
+        }
         self.persist.drain_for_config();
-        if let Err(e) = self.config.save(self.dirs) {
+        if let Err(e) = self.config_global.save(self.dirs) {
             self.status.error(fill(
                 tr("Cannot save settings: {error}"),
                 &[("error", &e.to_string())],
@@ -1396,8 +1450,9 @@ impl CoreMut<'_> {
 
     pub(crate) fn save_config_async(&mut self) {
         *self.config_dirty_at = None;
+        self.route_config(false);
         self.persist
-            .enqueue_config(self.dirs.clone(), self.config.clone(), self.waker);
+            .enqueue_config(self.dirs.clone(), self.config_global.clone(), self.waker);
     }
 
     pub(crate) fn poll_persist(&mut self) {
@@ -1450,6 +1505,7 @@ impl<U> AppState<U> {
             waker: &mut self.waker,
             dirs: &mut self.dirs,
             config: &mut self.config,
+            config_global: &mut self.config_global,
             store: &mut self.store,
             workspace: &mut self.workspace,
             docs: &mut self.docs,
@@ -1609,6 +1665,10 @@ impl<U> AppState<U> {
 
     pub fn save_config_now(&mut self) {
         self.core_mut().save_config_now();
+    }
+
+    pub fn route_config(&mut self, to_workspace: bool) -> bool {
+        self.core_mut().route_config(to_workspace)
     }
 
     pub fn save_config_async(&mut self) {

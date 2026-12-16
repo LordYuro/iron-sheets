@@ -2724,3 +2724,27 @@ editor-and-preview = Editor und Vorschau
 highlight-the-target-of-a-hovered = Ziel eines Links unter dem Mauszeiger im Dateibaum hervorheben
 outline-the-file-of-the-wiki = Umrandet die Datei des Wiki-Links unter dem Mauszeiger, im Editor, in der Vorschau oder in beiden
 the-preview-could-not-convert-this = Die Vorschau konnte diese Notiz nicht umwandeln: bearbeite sie, um es erneut zu versuchen
+
+## crates/app-core/src/settings_model.rs, state.rs, command/mod.rs, crates/ui-egui/src/settings.rs, dialogs.rs (settings per workspace, export and import)
+
+export-settings = Einstellungen exportieren...
+import-settings = Einstellungen importieren...
+export-settings-2 = Einstellungen exportieren
+import-settings-2 = Einstellungen importieren
+import-export = Import & Export
+cannot-import-settings-error = Einstellungen können nicht importiert werden: { $error }
+cannot-export-settings-error = Einstellungen können nicht exportiert werden: { $error }
+no-native-file-dialog-available = Kein nativer Dateidialog verfügbar
+replaces-your-settings-with-the-ones = Ersetzt deine Einstellungen durch die aus einer exportierten Datei (oder einer config.json); ein Arbeitsbereich-Teil ersetzt die Einstellungen dieses Arbeitsbereichs. Fensterpositionen bleiben; Schlüssel, die nicht verwendet werden können, stehen in der Statusleiste
+settings-exported-to-path = Einstellungen exportiert nach { $path }
+settings-imported = Einstellungen importiert
+settings-imported-ignored-list = Einstellungen importiert; ignoriert: { $list }
+writes-your-settings-shortcuts-included-and = Schreibt deine Einstellungen samt Tastenkürzeln und die Einstellungen dieses Arbeitsbereichs in eine JSON-Datei. Fensterpositionen und Verlaufslisten bleiben außen vor
+ignored-workspace-settings-list = Ignorierte Arbeitsbereich-Einstellungen: { $list }
+all-workspaces = Alle Arbeitsbereiche
+applies-to-all-workspaces = Gilt für alle Arbeitsbereiche
+changes-apply-to = Änderungen gelten für:
+remove-this-workspace-s-own-value = Den eigenen Wert dieses Arbeitsbereichs entfernen; die Zeile folgt wieder der Einstellung für alle Arbeitsbereiche
+set-for-this-workspace = Für diesen Arbeitsbereich gesetzt
+this-workspace-name = Diesen Arbeitsbereich ({ $name })
+use-the-value-for-all-workspaces = Wert für alle Arbeitsbereiche verwenden
