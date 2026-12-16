@@ -144,3 +144,57 @@ fn folder_lists_are_items_with_remove_buttons_and_folder_hints() {
         decorated(h, &host, LINE) == 1
     });
 }
+
+#[test]
+fn font_and_image_files_that_do_not_load_say_so_under_their_field() {
+    let fx = Fx::new();
+    let bad_font = fx.dir.path().join("font.ttf");
+    let bad_image = fx.dir.path().join("broken.png");
+    std::fs::write(&bad_font, "not a font").expect("write");
+    std::fs::write(&bad_image, b"\x89PNG\r\n\x1a\nbroken").expect("write");
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    {
+        let s = st(&mut h);
+        s.config.preview_font_file = bad_font.display().to_string();
+        s.settings.open = true;
+        s.settings.search = "Preview font file".into();
+    }
+    until(&mut h, "the font check", |h| {
+        h.query_by_label_contains("not a TTF or OTF font").is_some()
+    });
+    shot(&mut h, "settings_inputs_bad_font");
+    {
+        let s = st(&mut h);
+        s.config.newtab_images = vec![bad_image.display().to_string()];
+        s.settings.search = "background image".into();
+    }
+    settle(&mut h);
+    until(&mut h, "the image check", |h| {
+        h.query_by_label("unexpected end of file").is_some()
+    });
+    shot(&mut h, "settings_inputs_bad_image");
+}
+
+#[test]
+fn exclude_patterns_and_excluded_link_words_say_what_they_match() {
+    let (_fx, mut h, _) = vlinks_fx(&[]);
+    {
+        let s = st(&mut h);
+        s.config.exclude_globs = vec!["Archive".into(), "node_module".into()];
+        s.config.vlinks_exclude = vec!["plan".into(), "nosuchnote".into()];
+        s.config.vlinks_exclude_folders = vec!["nomatch".into()];
+        s.settings.open = true;
+        s.settings.search = "Exclude patterns".into();
+    }
+    until(&mut h, "the pattern counts", |h| {
+        h.query_by_label("matches nothing").is_some()
+            && h.query_by_label_contains("hides 1 ").is_some()
+    });
+    shot(&mut h, "settings_inputs_exclude_counts");
+    st(&mut h).settings.search = "Excluded".into();
+    until(&mut h, "the excluded word hint", |h| {
+        h.query_all_by_label("matches no note name").count() == 1
+    });
+    h.get_by_label("not in this workspace");
+    shot(&mut h, "settings_inputs_vlinks_excludes");
+}

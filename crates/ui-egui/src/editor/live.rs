@@ -987,6 +987,13 @@ impl Live {
                 .filter(|r| r.start >= s)
                 .map(|r| r.start - s..r.end - s)
                 .collect();
+            if t.overflow() > 0.0 && ui.rect_contains_pointer(rect) {
+                let dx = ui.input(|i| i.smooth_scroll_delta.x);
+                if dx != 0.0 && t.scroll_by(-dx) {
+                    ui.ctx().input_mut(|i| i.smooth_scroll_delta.x = 0.0);
+                    ui.ctx().request_repaint();
+                }
+            }
             p.painted += usize::from(t.paint(
                 start - s,
                 rect,
@@ -1730,6 +1737,9 @@ fn table_controls(
     }
     if i == 0 {
         for (k, (x, w)) in t.columns().enumerate() {
+            if x + w / 2.0 < 0.0 || x + w / 2.0 > t.view_width() {
+                continue;
+            }
             let c = Rect::from_x_y_ranges(rect.left() + x..=rect.left() + x + w, rect.y_range());
             let col_id = id("col", k);
             let this_col = dragging.is_some_and(|d| d.table == s && !d.row && d.from == k);

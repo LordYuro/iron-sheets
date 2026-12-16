@@ -620,6 +620,13 @@ impl Engine {
         MathState::Pending
     }
 
+    pub fn check_equations(&self, eqs: &[&str]) -> Vec<bool> {
+        if eqs.is_empty() {
+            return Vec::new();
+        }
+        math::check_equations(&self.inner.shared(), eqs)
+    }
+
     pub fn set_document(
         &self,
         id: DocId,

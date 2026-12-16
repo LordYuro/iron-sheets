@@ -21,6 +21,7 @@ pub mod dialogs;
 pub mod dock;
 pub mod editor;
 pub mod elide;
+pub mod file_check;
 #[cfg(feature = "git")]
 pub mod git_dialogs;
 #[cfg(feature = "git")]

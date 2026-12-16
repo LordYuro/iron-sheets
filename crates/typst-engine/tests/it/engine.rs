@@ -180,6 +180,28 @@ fn math_color_is_applied() {
 }
 
 #[test]
+fn check_equations_flags_only_the_failing_ones() {
+    let h = harness(false);
+    let eqs = [
+        "$a + b$",
+        "$foo$",
+        "$ x^2 $",
+        "$#`$",
+        "$#h(1em) sum_i$",
+        "$#nope(1)$",
+    ];
+    assert_eq!(
+        h.engine.check_equations(&eqs),
+        vec![true, false, true, false, true, false]
+    );
+    assert!(h.engine.check_equations(&[]).is_empty());
+    assert_eq!(
+        h.engine.check_equations(&["$\"x$", "$y\"$"]),
+        vec![false, false]
+    );
+}
+
+#[test]
 fn math_invalid_is_error_with_message() {
     let h = harness(false);
     match h.math("x_", false) {

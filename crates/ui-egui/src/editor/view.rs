@@ -337,14 +337,130 @@ pub(crate) fn request_plain_paste(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
 }
 
+#[derive(Clone)]
+struct PendingPaste {
+    id: egui::Id,
+    text: String,
+    since: std::time::Instant,
+    told: bool,
+    rx: crossbeam_channel::Receiver<Option<String>>,
+    sel: Selections,
+    version: u64,
+    held: Vec<egui::Event>,
+}
+
+const PASTE_TELL: std::time::Duration = std::time::Duration::from_millis(150);
+const PASTE_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn pending_paste_id() -> egui::Id {
+    egui::Id::NULL.with("iron_sheets_pending_paste")
+}
+
+fn paste_replay_id() -> egui::Id {
+    egui::Id::NULL.with("iron_sheets_paste_replay")
+}
+
+fn typed(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Text(_)
+            | egui::Event::Paste(_)
+            | egui::Event::Key { .. }
+            | egui::Event::Copy
+            | egui::Event::Cut
+            | egui::Event::Ime(_)
+    )
+}
+
+fn take_typed(ui: &Ui) -> Vec<egui::Event> {
+    ui.input_mut(|i| {
+        let (typed, rest) = std::mem::take(&mut i.events).into_iter().partition(typed);
+        i.events = rest;
+        typed
+    })
+}
+
+struct Here<'a> {
+    id: egui::Id,
+    sel: &'a mut Selections,
+    map: &'a dyn Fn(u64, &Selections) -> Option<Selections>,
+}
+
+fn finish_paste(
+    ui: &Ui,
+    here: &mut Here<'_>,
+    status: &mut Status,
+    fit: impl FnOnce(&str, &Selections) -> Option<String>,
+) -> bool {
+    let Some(mut p) = ui.data(|d| d.get_temp::<PendingPaste>(pending_paste_id())) else {
+        return false;
+    };
+    let focused = ui.memory(|m| m.has_focus(p.id));
+    if p.id != here.id && focused {
+        return false;
+    }
+    let html = match p.rx.try_recv() {
+        Ok(h) => h,
+        Err(crossbeam_channel::TryRecvError::Empty)
+            if focused && p.since.elapsed() < PASTE_GIVE_UP =>
+        {
+            if !p.told && p.since.elapsed() >= PASTE_TELL {
+                status.info(tr("Pasting: waiting for the clipboard…"));
+                p.told = true;
+            }
+            p.held.extend(take_typed(ui));
+            ui.data_mut(|d| d.insert_temp(pending_paste_id(), p));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(15));
+            return true;
+        }
+        Err(_) => None,
+    };
+    ui.data_mut(|d| d.remove::<PendingPaste>(pending_paste_id()));
+    if !focused {
+        status.error(tr("The paste was dropped: the editor lost focus"));
+        return p.id == here.id;
+    }
+    if p.told {
+        status.info(match &html {
+            Some(_) => tr("Pasted"),
+            None => tr("The clipboard did not answer: pasted as plain text"),
+        });
+    }
+    if let Some(sel) = (here.map)(p.version, &p.sel) {
+        *here.sel = sel;
+    }
+    let md = html
+        .filter(|h| iron_sheets_md::html_matches_text(h, &p.text))
+        .and_then(|h| iron_sheets_md::html_to_markdown(&h))
+        .map_or(p.text, |md| fit(&md, here.sel).unwrap_or(md));
+    p.held.extend(take_typed(ui));
+    if !p.held.is_empty() {
+        ui.data_mut(|d| d.insert_temp(paste_replay_id(), (p.id, p.held)));
+        ui.ctx().request_repaint();
+    }
+    ui.input_mut(|i| i.events.insert(0, egui::Event::Paste(md)));
+    true
+}
+
 fn rich_paste(
     ui: &Ui,
-    id: egui::Id,
+    (mut here, version, status): (Here<'_>, u64, &mut Status),
     html: Option<fn() -> Option<String>>,
     as_text: impl FnOnce() -> bool,
     link: impl FnOnce(&str) -> Option<String>,
+    fit: impl FnOnce(&str, &Selections) -> Option<String>,
 ) {
-    if !ui.memory(|m| m.has_focus(id)) {
+    type Replay = (egui::Id, Vec<egui::Event>);
+    if let Some((rid, events)) = ui.data_mut(|d| {
+        let r = d.get_temp::<Replay>(paste_replay_id());
+        d.remove::<Replay>(paste_replay_id());
+        r
+    }) && rid == here.id
+    {
+        ui.input_mut(|i| i.events.splice(0..0, events).for_each(drop));
+    }
+    if finish_paste(ui, &mut here, status, fit) || !ui.memory(|m| m.has_focus(here.id)) {
         return;
     }
     let plain_key = ui.input_mut(|i| {
@@ -356,31 +472,50 @@ fn rich_paste(
     if plain_key {
         request_plain_paste(ui.ctx());
     }
-    let Some(pasted) = ui.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            egui::Event::Paste(t) => Some(t.clone()),
-            _ => None,
-        })
+    let Some(at) = ui.input(|i| {
+        i.events
+            .iter()
+            .position(|e| matches!(e, egui::Event::Paste(_)))
     }) else {
+        return;
+    };
+    let Some(egui::Event::Paste(pasted)) = ui.input(|i| i.events.get(at).cloned()) else {
         return;
     };
     let now = ui.ctx().cumulative_frame_nr();
     let plain = ui
         .data_mut(|d| d.remove_temp::<u64>(plain_paste_id()))
         .is_some_and(|f| now <= f + 10);
-    let Some(md) = (!plain).then(|| link(&pasted)).flatten().or_else(|| {
-        html.filter(|_| !plain && !as_text())
-            .and_then(|f| f())
-            .filter(|h| iron_sheets_md::html_matches_text(h, &pasted))
-            .and_then(|h| iron_sheets_md::html_to_markdown(&h))
-    }) else {
-        return;
+    let md = match (!plain).then(|| link(&pasted)).flatten() {
+        Some(md) => md,
+        None => {
+            let Some(f) = html.filter(|_| !plain && !as_text()) else {
+                return;
+            };
+            let held = ui.input_mut(|i| {
+                let tail = i.events.split_off(at);
+                let (held, rest): (Vec<_>, Vec<_>) = tail.into_iter().skip(1).partition(typed);
+                i.events.extend(rest);
+                held
+            });
+            let p = PendingPaste {
+                id: here.id,
+                text: pasted,
+                since: std::time::Instant::now(),
+                told: false,
+                rx: crate::os_clip::read_async(f),
+                sel: here.sel.clone(),
+                version,
+                held,
+            };
+            ui.data_mut(|d| d.insert_temp(pending_paste_id(), p));
+            ui.ctx().request_repaint();
+            return;
+        }
     };
     ui.input_mut(|i| {
-        for e in &mut i.events {
-            if let egui::Event::Paste(t) = e {
-                t.clone_from(&md);
-            }
+        if let Some(egui::Event::Paste(t)) = i.events.get_mut(at) {
+            t.clone_from(&md);
         }
     });
 }
@@ -1549,6 +1684,7 @@ pub(super) fn show_tab(
         docs,
         ui: ustate,
         modules,
+        status,
         #[cfg(feature = "collab")]
         collab,
         ..
@@ -1571,13 +1707,27 @@ pub(super) fn show_tab(
         let at = tab.sel.primary().head;
         let text = &doc.text;
         let sel = (tab.sel.ranges().len() == 1).then(|| tab.sel.primary_range());
+        let before = tab.sel.clone();
+        let map = |v: u64, s: &Selections| doc.map_selections(v, s);
+        let here = Here {
+            id,
+            sel: &mut tab.sel,
+            map: &map,
+        };
         rich_paste(
             ui,
-            id,
+            (here, doc.version, status),
             editor.clip_html,
             || iron_sheets_md::paste_as_text(text, at, source),
-            |p| iron_sheets_md::link_paste(text, sel?, p),
+            |p| iron_sheets_md::link_paste(text, sel.clone()?, p),
+            |md, s| {
+                let one = (source && s.ranges().len() == 1).then(|| s.primary_range())?;
+                iron_sheets_md::paste_on_line(text, one, md)
+            },
         );
+        if tab.sel != before {
+            tab.cursor = Some(tab.sel.primary_range());
+        }
     }
     let show_numbers = state.config.show_line_numbers && nested.is_none();
     let numbers_w = if show_numbers {

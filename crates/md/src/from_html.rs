@@ -259,7 +259,7 @@ fn style_has(attrs: &[(String, String)], key: &str, vals: &[&str]) -> bool {
 fn inline(nodes: &[Node], out: &mut String) {
     for n in nodes {
         match n {
-            Node::Text(t) => out.push_str(&collapse(t)),
+            Node::Text(t) => escape(&collapse(t), out),
             Node::El { name, attrs, kids } => {
                 let inner = || {
                     let mut s = String::new();
@@ -325,6 +325,47 @@ fn inline(nodes: &[Node], out: &mut String) {
     }
 }
 
+fn escape(s: &str, out: &mut String) {
+    let mut prev = None;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        let special = match c {
+            '\\' | '*' | '`' | '[' | ']' | '<' | '$' | '~' => true,
+            '_' => !(word(prev) && word(it.peek().copied())),
+            _ => false,
+        };
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+}
+
+fn escape_line_start(l: &str) -> String {
+    let digits = l.len() - l.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let after = |i: usize| l[i..].chars().next();
+    let marker = match l.chars().next() {
+        Some('#') => {
+            let hashes = l.len() - l.trim_start_matches('#').len();
+            matches!(after(hashes), None | Some(' ' | '\t')).then_some(0)
+        }
+        Some('>') => Some(0),
+        Some('-' | '+' | '=') => (matches!(after(1), None | Some(' '))
+            || l.chars().all(|c| matches!(c, '-' | '=' | ' ')))
+        .then_some(0),
+        _ if digits > 0 && digits <= 9 => (matches!(after(digits), Some('.' | ')'))
+            && matches!(l[digits + 1..].chars().next(), None | Some(' ')))
+        .then_some(digits),
+        _ => None,
+    };
+    match marker {
+        Some(i) => format!("{}\\{}", &l[..i], &l[i..]),
+        None => l.to_string(),
+    }
+}
+
 fn target(url: &str) -> String {
     if url.contains([' ', '(', ')']) {
         format!("<{}>", url.replace(['<', '>'], ""))
@@ -350,6 +391,7 @@ fn line(s: &str) -> String {
     s.split('\n')
         .map(str::trim)
         .filter(|l| !l.is_empty())
+        .map(escape_line_start)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -491,43 +533,70 @@ fn indent(s: &str, pad: &str) -> String {
 
 fn table(kids: &[Node]) -> Option<String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
-    fn walk(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
+    fn walk(nodes: &[Node], rows: &mut Vec<Vec<String>>, carry: &mut Vec<usize>) {
         for n in nodes {
             let Node::El { name, kids, .. } = n else {
                 continue;
             };
             match name.as_str() {
                 "tr" => {
-                    let cells = kids
-                        .iter()
-                        .filter_map(|c| match c {
-                            Node::El { name, kids, .. } if name == "td" || name == "th" => {
-                                let mut parts = Vec::new();
-                                blocks(kids, &mut parts);
-                                Some(
-                                    parts
-                                        .join("\n")
-                                        .lines()
-                                        .map(str::trim)
-                                        .filter(|l| !l.is_empty())
-                                        .collect::<Vec<_>>()
-                                        .join("<br>")
-                                        .replace('|', "\\|"),
-                                )
-                            }
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
+                    let mut cells = Vec::new();
+                    let fill = |cells: &mut Vec<String>, carry: &mut Vec<usize>| {
+                        while carry.get(cells.len()).is_some_and(|&c| c > 0) {
+                            carry[cells.len()] -= 1;
+                            cells.push(String::new());
+                        }
+                    };
+                    for c in kids {
+                        let Node::El { name, attrs, kids } = c else {
+                            continue;
+                        };
+                        if name != "td" && name != "th" {
+                            continue;
+                        }
+                        fill(&mut cells, carry);
+                        let span = |k: &str, max: usize| {
+                            attr(attrs, k)
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .map_or(1, |v| v.clamp(1, max))
+                        };
+                        let (cols, down) = (span("colspan", 64), span("rowspan", 1000));
+                        let mut parts = Vec::new();
+                        blocks(kids, &mut parts);
+                        let at = cells.len();
+                        cells.push(
+                            parts
+                                .join("\n")
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("<br>")
+                                .replace('|', "\\|"),
+                        );
+                        cells.resize(at + cols, String::new());
+                        if carry.len() < at + cols {
+                            carry.resize(at + cols, 0);
+                        }
+                        for c in &mut carry[at..at + cols] {
+                            *c = down - 1;
+                        }
+                    }
                     if !cells.is_empty() {
+                        while carry[cells.len()..].iter().any(|&c| c > 0) {
+                            let k = cells.len();
+                            carry[k] = carry[k].saturating_sub(1);
+                            cells.push(String::new());
+                        }
                         rows.push(cells);
                     }
                 }
                 "table" => {}
-                _ => walk(kids, rows),
+                _ => walk(kids, rows, carry),
             }
         }
     }
-    walk(kids, &mut rows);
+    walk(kids, &mut rows, &mut Vec::new());
     let n = rows.iter().map(Vec::len).max()?;
     let row = |r: &[String]| {
         let mut s = String::from("|");
@@ -642,6 +711,43 @@ mod tests {
             md("<table><tr><td>a<td>b<tr><td>c</table>"),
             "| a | b |\n| --- | --- |\n| c |  |",
             "implied end tags"
+        );
+    }
+
+    #[test]
+    fn spanned_cells_keep_their_columns() {
+        assert_eq!(
+            md(
+                "<table><tr><th colspan=\"2\">AB</th><th>C</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"
+            ),
+            "| AB |  | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |"
+        );
+        assert_eq!(
+            md(
+                "<table><tr><th>A</th><th>B</th></tr><tr><td rowspan=\"2\">x</td><td>1</td></tr><tr><td>2</td></tr></table>"
+            ),
+            "| A | B |\n| --- | --- |\n| x | 1 |\n|  | 2 |"
+        );
+    }
+
+    #[test]
+    fn copied_text_that_looks_like_markdown_stays_text() {
+        assert_eq!(
+            md(
+                "<p><b>Note</b>: a*b*c, _x_, `y`, [z](w), <span>&lt;tag&gt;</span>, $5 and back\\slash</p>"
+            ),
+            "**Note**: a\\*b\\*c, \\_x\\_, \\`y\\`, \\[z\\](w), \\<tag>, \\$5 and back\\\\slash"
+        );
+        assert_eq!(
+            md(
+                "<p><b>x</b></p><p># not a heading</p><p>1. not a list</p><p>- nor this</p><p>&gt; quote</p>"
+            ),
+            "**x**\n\n\\# not a heading\n\n1\\. not a list\n\n\\- nor this\n\n\\> quote"
+        );
+        assert_eq!(md("<p><b>snake_case</b> stays</p>"), "**snake_case** stays");
+        assert_eq!(
+            md("<p><b>x</b></p><p>#project and ## two</p><p>##</p>"),
+            "**x**\n\n#project and ## two\n\n\\##"
         );
     }
 

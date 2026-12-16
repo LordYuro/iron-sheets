@@ -1033,6 +1033,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         *f(cfg) = n;
                         changed = true;
                     }
+                    content_hint(ui, ui_state, it.label, &cur, (*k, at.base));
                 }
                 Kind::Action(button, cmd) => {
                     if ui.button(tr(button)).labelled_by(lab.id).clicked() {
@@ -1120,11 +1121,12 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         roots: &state.workspace.roots,
                         index: &state.indexer,
                     };
+                    let hints = match_hints(ui.ctx(), it.label, (cfg, &state.modules), &at);
                     changed |= lines_row(
                         ui,
                         (ui_state, &mut state.status),
                         (it.label, lab.id, *pk),
-                        &at,
+                        (&at, &hints),
                         f(cfg),
                     );
                 }
@@ -1139,7 +1141,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         ui,
                         (ui_state, &mut state.status),
                         (it.label, lab.id, *pk),
-                        &at,
+                        (&at, &[]),
                         f(&mut state.workspace),
                     );
                 }
@@ -1254,10 +1256,16 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
     if !it.help.is_empty() {
         ui.label(RichText::new(tr(it.help)).small().weak());
     }
-    if let Some(ex) = iron_sheets_app_core::settings_model::example(it.label, &state.config)
-        .or_else(|| attachment_example(it.label, state))
+    match iron_sheets_app_core::settings_model::example(it.label, &state.config)
+        .or_else(|| attachment_example(it.label, state).map(Ok))
     {
-        ui.label(RichText::new(ex).small());
+        Some(Ok(ex)) => {
+            ui.label(RichText::new(ex).small());
+        }
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e).small());
+        }
+        None => {}
     }
     ui.add_space(4.0);
     changed
@@ -1267,13 +1275,13 @@ fn lines_row(
     ui: &mut egui::Ui,
     (ui_state, status): (&mut SettingsUi, &mut iron_sheets_app_core::state::Status),
     (label, lab_id, pk): (&'static str, egui::Id, Option<PathKind>),
-    at: &Places,
+    (at, hints): (&Places, &[Option<(String, bool)>]),
     list: &mut Vec<String>,
 ) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
         let (mut remove, mut hint) = (None, None);
-        for e in list.iter() {
+        for (i, e) in list.iter().enumerate() {
             ui.horizontal(|ui| {
                 if ui_state.editing.as_ref().is_some_and(|x| x.is(label, e)) {
                     let lost = edit_text(ui, &mut ui_state.editing, e);
@@ -1296,6 +1304,23 @@ fn lines_row(
                         text: n,
                         ..LineEdit::new(label, e)
                     });
+                }
+                if let Some(k) = pk {
+                    content_hint(ui, ui_state, label, e, (k, at.base));
+                }
+                let missing = pk.is_some_and(|k| {
+                    matches!(
+                        ui_state.path_states.get(&(e.clone(), k)),
+                        Some(PathState::Missing | PathState::Outside(_))
+                    )
+                });
+                if let Some(Some((text, warn))) = hints.get(i).filter(|_| !missing) {
+                    let text = RichText::new(text).small();
+                    if *warn {
+                        ui.colored_label(ui.visuals().warn_fg_color, text);
+                    } else {
+                        ui.weak(text);
+                    }
                 }
             });
         }
@@ -1482,6 +1507,122 @@ fn path_hint(
             ui.link(RichText::new(text).small())
                 .clicked()
                 .then_some(near)
+        }
+    }
+}
+
+const COUNT_LIMIT: usize = 200_000;
+
+fn match_hints(
+    ctx: &egui::Context,
+    label: &str,
+    (cfg, modules): (&AppConfig, &iron_sheets_app_core::modules::Registry),
+    at: &Places,
+) -> Vec<Option<(String, bool)>> {
+    #[cfg(not(feature = "spell"))]
+    let _ = modules;
+    let hint = |text: &str, warn: bool| Some((text.to_string(), warn));
+    match label.trim() {
+        #[cfg(feature = "spell")]
+        "Dictionary folders" => {
+            use iron_sheets_app_core::settings_model::expand_home;
+            let Some(langs) = modules
+                .get::<iron_sheets_app_core::spell::SpellModule>(
+                    iron_sheets_app_core::modules::SPELL,
+                )
+                .and_then(|m| m.langs())
+            else {
+                return Vec::new();
+            };
+            cfg.spell_dirs
+                .iter()
+                .map(|d| {
+                    let dir = expand_home(d);
+                    if langs.iter().any(|l| l.dic.parent() == Some(dir.as_path())) {
+                        None
+                    } else {
+                        hint(tr("no dictionary used from this folder"), true)
+                    }
+                })
+                .collect()
+        }
+        "Exclude patterns" => {
+            let (roots, pats) = (at.roots.to_vec(), cfg.exclude_globs.clone());
+            let key = (roots.clone(), pats.clone());
+            let Some(Some(counts)) = crate::file_check::cached(ctx, key, None, move || {
+                iron_sheets_core::glob::count_matches(&roots, &pats, COUNT_LIMIT)
+            }) else {
+                return Vec::new();
+            };
+            cfg.exclude_globs
+                .iter()
+                .zip(counts)
+                .map(|(p, n)| match (p.trim(), n) {
+                    ("", _) => None,
+                    (p, _) if p.starts_with('#') => None,
+                    (_, 0) => hint(tr("matches nothing"), true),
+                    _ => hint(
+                        &trn("hides {n} file or folder", "hides {n} files or folders", n),
+                        false,
+                    ),
+                })
+                .collect()
+        }
+        "Excluded words" => {
+            let index = at.index.index();
+            let generation = index.try_read().map(|i| i.link_generation());
+            let o = iron_sheets_app_core::vlinks::Opts::of(cfg);
+            let key = (
+                o.exclude.clone(),
+                o.folders.clone(),
+                o.exclude_folders.clone(),
+                o.min_len,
+                o.headings,
+            );
+            let Some(unused) = crate::file_check::cached(ctx, key, generation, move || {
+                iron_sheets_app_core::vlinks::unused_excludes(index.read().notes(), &o)
+            }) else {
+                return Vec::new();
+            };
+            cfg.vlinks_exclude
+                .iter()
+                .map(|w| {
+                    if unused.contains(w) {
+                        hint(tr("matches no note name"), true)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn content_hint(
+    ui: &mut egui::Ui,
+    ui_state: &SettingsUi,
+    label: &str,
+    entry: &str,
+    (kind, config_dir): (PathKind, &std::path::Path),
+) {
+    use crate::file_check::{Check, result};
+    let Some(check) = Check::of_row(label).filter(|_| !entry.trim().is_empty()) else {
+        return;
+    };
+    if matches!(
+        ui_state.path_states.get(&(entry.to_string(), kind)),
+        Some(PathState::Missing | PathState::Outside(_))
+    ) {
+        return;
+    }
+    match result(ui.ctx(), &check.path(entry, config_dir), check) {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e).small());
+        }
+        None => {
+            ui.weak(RichText::new(tr("checking…")).small());
         }
     }
 }

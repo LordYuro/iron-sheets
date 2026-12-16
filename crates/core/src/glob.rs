@@ -50,6 +50,54 @@ impl ExcludeSet {
     }
 }
 
+pub fn count_matches<S: AsRef<str>>(
+    roots: &[std::path::PathBuf],
+    patterns: &[S],
+    limit: usize,
+) -> Option<Vec<usize>> {
+    let sets: Vec<ExcludeSet> = patterns
+        .iter()
+        .map(|p| ExcludeSet::new(std::slice::from_ref(p)))
+        .collect();
+    let mut counts = vec![0; sets.len()];
+    let mut seen = 0usize;
+    let skip = crate::index::nested_roots(roots);
+    let mut stack: Vec<(std::path::PathBuf, String)> =
+        roots.iter().map(|r| (r.clone(), String::new())).collect();
+    while let Some((dir, rel)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > limit {
+                return None;
+            }
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || crate::tree::os_hidden_entry(&e) {
+                continue;
+            }
+            let child = if rel.is_empty() {
+                name.to_string()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let mut hit = false;
+            for (c, set) in counts.iter_mut().zip(&sets) {
+                if !set.is_empty() && set.matches(&child, &name) {
+                    *c += 1;
+                    hit = true;
+                }
+            }
+            if !hit && e.file_type().is_ok_and(|t| t.is_dir()) && !skip.contains(&e.path()) {
+                stack.push((e.path(), child));
+            }
+        }
+    }
+    Some(counts)
+}
+
 pub fn glob_match(pat: &str, text: &str) -> bool {
     let p = pat.as_bytes();
     let t = text.as_bytes();
@@ -140,6 +188,41 @@ pub fn glob_match(pat: &str, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn count_matches_counts_what_each_pattern_hides() {
+        let d = tempfile::tempdir().expect("tempdir");
+        for f in [
+            "a/node_modules/x.js",
+            "b/node_modules/y.js",
+            "notes/x.bak",
+            "drafts/one.md",
+            "keep.md",
+        ] {
+            let p = d.path().join(f);
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            std::fs::write(p, "").expect("write");
+        }
+        let roots = [d.path().to_path_buf()];
+        let pats = [
+            "node_modules",
+            "node_module",
+            "*.bak",
+            "drafts/**",
+            "# comment",
+            "",
+        ];
+        assert_eq!(
+            count_matches(&roots, &pats, 1000),
+            Some(vec![2, 0, 1, 1, 0, 0])
+        );
+        assert_eq!(count_matches(&roots, &pats, 2), None);
+        let nested = [d.path().to_path_buf(), d.path().join("a")];
+        assert_eq!(
+            count_matches(&nested, &pats, 1000),
+            Some(vec![2, 0, 1, 1, 0, 0])
+        );
+    }
+
     use super::*;
 
     fn ref_glob_match(pat: &str, text: &str) -> bool {

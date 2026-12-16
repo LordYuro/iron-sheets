@@ -533,7 +533,9 @@ fn table_start(paste: &str) -> bool {
 fn block_end(paste: &str) -> bool {
     let last = paste.lines().last().unwrap_or("").trim();
     !paste.ends_with('\n')
-        && (last.starts_with('|') && last.ends_with('|') && table_start(paste)
+        && (last.starts_with('|')
+            && last.ends_with('|')
+            && table_start(paste.rsplit("\n\n").next().unwrap_or(paste))
             || block_start(paste) && (last.starts_with("```") || last.starts_with("~~~"))
             || paste.lines().count() == 1 && block_start(paste))
 }
