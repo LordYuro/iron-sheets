@@ -755,6 +755,19 @@ Windows takes the icon from the `.exe` resource (`crates/app/build.rs`). On Linu
 `<prefix>/share/applications/` and `<prefix>/share/icons/hicolor/`; the window sets `app_id = "iron-sheets"` so
 Wayland task bars and launchers match that entry without the binary writing desktop files at runtime.
 
+### Icons
+
+Toolbar, tab, sidebar and file tree icons are glyphs of the Phosphor icon font (Regular, MIT) through `egui-phosphor`
+0.15, cut at compile time to the 52 glyphs used (13.5 KB in the binary; the whole font is 488 KB); `ActualSize`,
+`Word` and `Regex` have no Phosphor glyph and stay hand-drawn ([adr](adr/ui-icons.md)). The font is registered with
+the other fonts in `theme::install_fonts`, before the first frame. Cost (perf profile, old and new test binaries run
+in turn three times, medians): first frame of a fresh harness 3.99 / 4.06 / 4.05 -> 4.32 / 4.54 / 4.33 ms (+0.3-0.5
+ms: the icons of the first frame are rasterized into the atlas once); idle frame with 3 leaves and 60 tabs
+0.33 / 0.34 / 0.34 -> 0.32 / 0.32 / 0.32 ms; file tree idle frame (180 rows) 0.19 / 0.19 / 0.19 -> 0.17 / 0.17 /
+0.17 ms (a cached glyph is cheaper than the stroke shapes) (`general::startup_first_frame`,
+`dock_perf::dock_idle_frame_three_leaves_sixty_tabs`, `uxpolish_perf::uxperf_file_tree_nested_idle_frame`). A rebuild
+of `ui-egui` evaluates the subset: about 0.1 s more (stub crate, dev profile, 190 vs 95 ms).
+
 ### Callouts
 
 Obsidian callouts `> [!type]` in the preview: every type has a colour group shared with the editor's Live view (`theme::callout_color`; note/info/todo blue, abstract/tip cyan, success green, question/warning orange, failure/danger/bug red, example purple, quote grey). `> [!type]-` starts folded and `> [!type]+` open; a click on the title (with its ▸/▾ arrow) folds or opens it. Folding is one pass over the blocks when the document or a fold changes (`layout::folds`), folded blocks take no height and are not laid out. Limits: [issues/ui-preview-callout-fold-limits.md](issues/ui-preview-callout-fold-limits.md).

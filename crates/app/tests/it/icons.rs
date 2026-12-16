@@ -61,6 +61,8 @@ const ALL: &[Icon] = &[
     Icon::Remotes,
     #[cfg(feature = "git")]
     Icon::Stage,
+    #[cfg(feature = "graph")]
+    Icon::Graph,
 ];
 
 const COLS: usize = 8;
@@ -88,6 +90,11 @@ fn sheet(dark: bool, ppp: f32) -> image::RgbaImage {
     let mut h = Harness::builder()
         .with_size(egui::vec2(COLS as f32 * CELL, rows as f32 * CELL))
         .with_pixels_per_point(ppp)
+        .with_context_setup(|ctx| {
+            let mut fonts = egui::FontDefinitions::default();
+            icons::add_font(&mut fonts);
+            ctx.set_fonts(fonts);
+        })
         .build_ui(move |ui| {
             let p = ui.painter();
             p.rect_filled(ui.ctx().content_rect(), 0.0, bg);
