@@ -43,7 +43,11 @@ fn click_opens_file_in_tab_and_navigation_replaces() {
     click_label(&mut h, "Ideas.md");
     let st = &h.state_mut().app().state;
     assert_eq!(st.tabs.tabs.len(), 1, "plain click replaces the active tab");
-    assert_eq!(st.tabs.tabs[0].history.len(), 2);
+    assert_eq!(
+        st.tabs.tabs[0].history.len(),
+        3,
+        "the empty start page, Welcome, Ideas"
+    );
 }
 
 #[test]

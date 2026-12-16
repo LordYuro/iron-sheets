@@ -2652,3 +2652,49 @@ fn a_chained_explicit_save_announces_once_its_write_is_back_and_survives_a_move(
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
     assert_eq!(saved_msgs(&state), 1);
 }
+
+#[test]
+fn the_empty_tab_is_a_back_forward_history_entry() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "alpha"), ("b.md", "beta")]);
+    let a = state.vault_path("a.md");
+    let b = state.vault_path("b.md");
+    let open = |state: &mut crate::state::AppState, path: &PathBuf| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::OpenPath {
+                path: path.clone(),
+                new_tab: false,
+                line: None,
+            },
+        );
+        while state.is_active_tab_loading() {
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let _ = execute(&mut state, &mut TestPlatform, Command::NewTab);
+    let i = state.tabs.active.expect("active");
+    open(&mut state, &a);
+    assert_eq!(state.tabs.active, Some(i));
+    assert!(state.tabs.tabs[i].can_back());
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryBack);
+    assert!(
+        state.tabs.active_is_empty(),
+        "back returns to the empty tab"
+    );
+    assert!(state.tabs.tabs[i].can_forward());
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryForward);
+    while state.is_active_tab_loading() {
+        poll_open(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(state.tabs.active_path(), Some(a.as_path()));
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryBack);
+    open(&mut state, &b);
+    assert_eq!(
+        state.tabs.tabs[i].history,
+        vec![PathBuf::new(), b],
+        "opening from the empty entry drops the forward entries"
+    );
+}
