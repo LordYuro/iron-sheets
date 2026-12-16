@@ -54,6 +54,7 @@ pub struct EguiUi {
     pub regex_help: bool,
     #[cfg(feature = "graph")]
     pub graph: crate::graph::GraphUi,
+    pub settings_win: Option<crate::settings::SettingsWindow>,
 }
 
 pub type AppState = iron_sheets_app_core::state::AppState<EguiUi>;

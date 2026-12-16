@@ -10,7 +10,7 @@ use iron_sheets_core::overrides::workspace_key;
 use iron_sheets_core::workspace::Workspace;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Section {
     #[default]
     General,
@@ -3328,17 +3328,26 @@ pub fn set_bindings<U>(state: &mut AppState<U>, entry: usize, bindings: &[Shortc
 }
 
 fn set_bindings_inner(state: &mut CoreMut<'_>, entry: usize, bindings: &[Shortcut]) {
-    let id = state.keymap.entries[entry].id;
-    if bindings == state.keymap.entries[entry].default.as_slice() {
-        state.config.keybindings.remove(id);
+    set_bindings_of(state.config, state.keymap, entry, bindings);
+    state.touch_config();
+}
+
+pub fn set_bindings_of(
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    entry: usize,
+    bindings: &[Shortcut],
+) {
+    let id = keymap.entries[entry].id;
+    if bindings == keymap.entries[entry].default.as_slice() {
+        config.keybindings.remove(id);
     } else {
-        state.config.keybindings.insert(
+        config.keybindings.insert(
             id.to_string(),
             bindings.iter().map(format_shortcut).collect(),
         );
     }
-    *state.keymap = Keymap::build(&state.config.keybindings);
-    state.touch_config();
+    *keymap = Keymap::build(&config.keybindings);
 }
 
 pub fn reset_all_bindings<U>(state: &mut AppState<U>) {
@@ -3346,9 +3355,13 @@ pub fn reset_all_bindings<U>(state: &mut AppState<U>) {
 }
 
 fn reset_all_bindings_inner(state: &mut CoreMut<'_>) {
-    state.config.keybindings.clear();
-    *state.keymap = Keymap::build(&state.config.keybindings);
+    reset_all_bindings_of(state.config, state.keymap);
     state.touch_config();
+}
+
+pub fn reset_all_bindings_of(config: &mut AppConfig, keymap: &mut Keymap) {
+    config.keybindings.clear();
+    *keymap = Keymap::build(&config.keybindings);
 }
 
 pub fn sidebar_layout(list: &[String]) -> Vec<(SidebarView, bool)> {
@@ -3519,26 +3532,41 @@ pub fn reset_all<U>(state: &mut AppState<U>) {
 }
 
 fn reset_all_inner(state: &mut CoreMut<'_>) {
-    let keep = AppConfig {
-        last_workspace: state.config.last_workspace.clone(),
-        window: state.config.window,
-        settings_window: state.config.settings_window,
-        collab_window: state.config.collab_window,
-        panel_windows: state.config.panel_windows.clone(),
-        sidebar_visible: state.config.sidebar_visible,
-        sidebar_width: state.config.sidebar_width,
-        right_sidebar_visible: state.config.right_sidebar_visible,
-        right_sidebar_width: state.config.right_sidebar_width,
-        ..Default::default()
-    };
-    *state.config = keep;
-    *state.config_global = state.config.clone();
-    if !state.workspace.settings.is_empty() {
-        state.workspace.settings.clear();
+    if reset_all_of(
+        state.config,
+        state.config_global,
+        &mut state.workspace.settings,
+        state.keymap,
+    ) {
         *state.session_dirty_at = Some(std::time::Instant::now());
     }
-    *state.keymap = Keymap::build(&state.config.keybindings);
     state.touch_config();
+}
+
+pub fn reset_all_of(
+    config: &mut AppConfig,
+    config_global: &mut AppConfig,
+    ws_settings: &mut iron_sheets_core::overrides::Overrides,
+    keymap: &mut Keymap,
+) -> bool {
+    let keep = AppConfig {
+        last_workspace: config.last_workspace.clone(),
+        window: config.window,
+        settings_window: config.settings_window,
+        collab_window: config.collab_window,
+        panel_windows: config.panel_windows.clone(),
+        sidebar_visible: config.sidebar_visible,
+        sidebar_width: config.sidebar_width,
+        right_sidebar_visible: config.right_sidebar_visible,
+        right_sidebar_width: config.right_sidebar_width,
+        ..Default::default()
+    };
+    *config = keep;
+    *config_global = config.clone();
+    *keymap = Keymap::build(&config.keybindings);
+    let pinned = !ws_settings.is_empty();
+    ws_settings.clear();
+    pinned
 }
 
 pub fn row_scope(kind: &Kind) -> Option<bool> {
@@ -3652,60 +3680,74 @@ pub fn handle_captured<U>(state: &mut AppState<U>, captured: Captured) -> bool {
 }
 
 fn handle_captured_inner(state: &mut CoreMut<'_>, captured: Captured) -> bool {
-    let Some(entry) = state.settings.recording else {
-        return false;
+    let (handled, changed) = capture_into(state.settings, state.config, state.keymap, captured);
+    if changed {
+        state.touch_config();
+    }
+    handled
+}
+
+pub fn capture_into(
+    settings: &mut SettingsUi,
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    captured: Captured,
+) -> (bool, bool) {
+    let Some(entry) = settings.recording else {
+        return (false, false);
     };
     match captured {
         Captured::Nothing => {}
         Captured::Cancelled => {
-            state.settings.recording = None;
-            state.settings.record_replaces = false;
-            state.settings.note = tr("Recording cancelled").into();
+            settings.recording = None;
+            settings.record_replaces = false;
+            settings.note = tr("Recording cancelled").into();
         }
         Captured::Key(sc) => {
-            state.settings.recording = None;
-            let replace = std::mem::take(&mut state.settings.record_replaces);
+            settings.recording = None;
+            let replace = std::mem::take(&mut settings.record_replaces);
             match bindable(&sc) {
                 Err(m) => {
-                    state.settings.note = fill(
+                    settings.note = fill(
                         tr("{shortcut} not set: {reason}"),
                         &[("shortcut", &shortcut_label(&sc)), ("reason", tr(m))],
                     );
                 }
                 Ok(()) => {
-                    let mut v = state.keymap.bindings[entry].clone();
+                    let mut v = keymap.bindings[entry].clone();
                     if replace {
                         v.clear();
                     }
                     if !v.contains(&sc) {
                         v.push(sc);
                     }
-                    let others = state.keymap.others_with(&sc, entry);
+                    let others = keymap.others_with(&sc, entry);
                     let text = shortcut_label(&sc);
-                    set_bindings_inner(state, entry, &v);
-                    state.settings.note = if others.is_empty() {
+                    set_bindings_of(config, keymap, entry, &v);
+                    settings.note = if others.is_empty() {
                         fill(
                             tr("{shortcut} set for {command}"),
                             &[
                                 ("shortcut", &text),
-                                ("command", tr(state.keymap.entries[entry].title)),
+                                ("command", tr(keymap.entries[entry].title)),
                             ],
                         )
                     } else {
                         let names: Vec<&str> = others
                             .iter()
-                            .map(|&i| tr(state.keymap.entries[i].title))
+                            .map(|&i| tr(keymap.entries[i].title))
                             .collect();
                         fill(
                             tr("Conflict: {shortcut} is also used by {commands}"),
                             &[("shortcut", &text), ("commands", &names.join(", "))],
                         )
                     };
+                    return (true, true);
                 }
             }
         }
     }
-    true
+    (true, false)
 }
 
 pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
@@ -3803,11 +3845,21 @@ pub fn remove_binding<U>(state: &mut AppState<U>, entry: usize, binding: usize) 
 }
 
 fn remove_binding_inner(state: &mut CoreMut<'_>, entry: usize, binding: usize) {
-    let mut v = state.keymap.bindings[entry].clone();
+    remove_binding_of(state.config, state.keymap, entry, binding);
+    state.touch_config();
+}
+
+pub fn remove_binding_of(
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    entry: usize,
+    binding: usize,
+) {
+    let mut v = keymap.bindings[entry].clone();
     if binding < v.len() {
         v.remove(binding);
     }
-    set_bindings_inner(state, entry, &v);
+    set_bindings_of(config, keymap, entry, &v);
 }
 
 pub fn reset_binding<U>(state: &mut AppState<U>, entry: usize) {
@@ -3815,8 +3867,13 @@ pub fn reset_binding<U>(state: &mut AppState<U>, entry: usize) {
 }
 
 fn reset_binding_inner(state: &mut CoreMut<'_>, entry: usize) {
-    let d: Vec<Shortcut> = state.keymap.entries[entry].default.into_iter().collect();
-    set_bindings_inner(state, entry, &d);
+    reset_binding_of(state.config, state.keymap, entry);
+    state.touch_config();
+}
+
+pub fn reset_binding_of(config: &mut AppConfig, keymap: &mut Keymap, entry: usize) {
+    let d: Vec<Shortcut> = keymap.entries[entry].default.into_iter().collect();
+    set_bindings_of(config, keymap, entry, &d);
 }
 
 pub fn toggle_recording(ui: &mut SettingsUi, entry: usize) {

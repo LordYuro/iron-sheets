@@ -95,7 +95,7 @@ where
     }
     f.running = true;
     drop(f);
-    let (fam2, ctx2) = (fam.clone(), ctx.clone());
+    let (fam2, ctx2, vid) = (fam.clone(), ctx.clone(), ctx.viewport_id());
     let spawned = std::thread::Builder::new()
         .name("iron-sheets-bg-check".into())
         .spawn(move || {
@@ -111,7 +111,7 @@ where
             );
             f.running = false;
             drop(f);
-            ctx2.request_repaint();
+            ctx2.request_repaint_of(vid);
         });
     if spawned.is_err() {
         fam.lock().running = false;

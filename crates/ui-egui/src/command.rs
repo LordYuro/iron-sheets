@@ -6,7 +6,16 @@ use iron_sheets_app_core::layout::Area;
 use iron_sheets_app_core::platform::Platform;
 
 pub fn collect_shortcuts(ctx: &egui::Context, state: &mut AppState) {
-    if crate::settings::handle_recording(state, ctx) {
+    let (handled, changed) = crate::settings::handle_recording(
+        ctx,
+        &mut state.settings,
+        (&mut state.config, &mut state.keymap),
+        state.palette.rebind.is_some(),
+    );
+    if changed {
+        state.touch_config();
+    }
+    if handled {
         return;
     }
     if state.settings.open && ctx.embed_viewports() {

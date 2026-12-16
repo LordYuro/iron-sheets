@@ -38,7 +38,7 @@ pub struct PluginCmd {
     pub plugin: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PluginState {
     New,
     Enabled,

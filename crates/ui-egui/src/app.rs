@@ -324,6 +324,7 @@ impl App {
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
+        crate::settings::reclaim(&mut self.state);
         self.frames += 1;
         if ctx.input(|i| {
             !i.keys_down.contains(&egui::Key::AltRight) && crate::keys_egui::learn_labels(&i.events)
@@ -345,6 +346,7 @@ impl App {
         self.tick_timers(&ctx);
         self.after_panels(&ctx);
         self.finish_frame(&ctx, t0);
+        crate::settings::lend(&ctx, &mut self.state);
     }
 
     fn refresh_theme(&mut self, ctx: &egui::Context) {
@@ -984,6 +986,7 @@ impl App {
     }
 
     pub fn on_quit(&mut self) {
+        crate::settings::reclaim(&mut self.state);
         let st = &mut self.state;
         crate::settings::commit_text_edits(st);
         if st.config.autosave {
@@ -1009,7 +1012,9 @@ impl eframe::App for App {
         crate::aux_window::activate(ui.ctx(), frame);
         self.frame(ui);
         #[cfg(all(feature = "webview", windows))]
-        crate::webtab_win::end_frame(frame, ui.ctx(), &mut self.state);
+        crate::settings::with_lent(&mut self.state, |st| {
+            crate::webtab_win::end_frame(frame, ui.ctx(), st)
+        });
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
