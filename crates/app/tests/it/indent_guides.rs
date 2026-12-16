@@ -99,3 +99,50 @@ fn no_guides_over_rendered_blocks_in_a_nested_list() {
         assert_eq!(diff(&on, &off), 0, "the rendered {name} gets no guides");
     }
 }
+
+fn guide_runs(h: &mut H) -> Vec<usize> {
+    let w = {
+        let r = h.get_by_role(Role::MultilineTextInput).rect();
+        let ppp = h.ctx.pixels_per_point();
+        let img = h.render().expect("render");
+        ((r.right() * ppp) as u32).min(img.width()) as usize - (r.left() * ppp) as usize
+    };
+    let on = toggle(h, true);
+    let off = toggle(h, false);
+    on.chunks(w)
+        .zip(off.chunks(w))
+        .map(|(a, b)| {
+            let d: Vec<bool> = a.iter().zip(b).map(|(x, y)| x != y).collect();
+            d.windows(2).filter(|p| p[1] && !p[0]).count() + usize::from(d.first() == Some(&true))
+        })
+        .collect()
+}
+
+#[test]
+fn guides_carry_across_blank_lines() {
+    let blank = "```\nfn f() {\n        a();\n\n\n\n\n\n        b();\n}\n```\n";
+    let filled = "```\nfn f() {\n        a();\n        a();\n        a();\n        a();\n        a();\n        a();\n        b();\n}\n```\n";
+    let mut rows = Vec::new();
+    for text in [blank, filled] {
+        let fx = Fx::new();
+        let mut h = open_text(&fx, text, ViewMode::Source, true);
+        let runs = guide_runs(&mut h);
+        let _ = shot(&mut h, "indent_guides_blank");
+        rows.push(runs.iter().filter(|&&n| n == 4).count());
+    }
+    eprintln!(
+        "rows with four guides: blank {} filled {}",
+        rows[0], rows[1]
+    );
+    assert!(rows[1] > 50, "{rows:?}");
+    assert!(rows[0] * 10 >= rows[1] * 9, "{rows:?}");
+}
+
+#[test]
+fn guides_for_deep_indentation() {
+    let text = format!("```\n{}x\n```\n", "  ".repeat(24));
+    let fx = Fx::new();
+    let mut h = open_text(&fx, &text, ViewMode::Source, true);
+    let most = guide_runs(&mut h).into_iter().max().unwrap_or(0);
+    assert_eq!(most, 24);
+}

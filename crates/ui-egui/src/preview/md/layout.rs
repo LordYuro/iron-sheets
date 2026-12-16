@@ -40,6 +40,7 @@ pub struct Env<'a> {
     pub mermaid_hold: bool,
     pub mermaid_ordinal: u32,
     pub block_index: usize,
+    pub blocks: &'a [Block],
     pub nbsp_ratio: f32,
     pub ppp: f32,
     pub embeds: &'a mut EmbedCache,
@@ -251,8 +252,12 @@ pub struct DiagramBody {
 pub const ERROR_RED: Color32 = Color32::from_rgb(220, 70, 70);
 
 fn math_slot(env: &Env, nth: usize) -> u64 {
+    math_slot_at(env, env.block_index, nth)
+}
+
+fn math_slot_at(env: &Env, block: usize, nth: usize) -> u64 {
     use std::hash::BuildHasher;
-    rustc_hash::FxBuildHasher.hash_one(("md-math", env.note, env.stack.len(), env.block_index, nth))
+    rustc_hash::FxBuildHasher.hash_one(("md-math", env.note, env.stack.len(), block, nth))
 }
 
 pub struct DiagramEdge {
@@ -434,9 +439,10 @@ pub struct TextOpts {
     pub width: f32,
     pub objects: bool,
     pub line: f32,
+    pub first: f32,
 }
 
-pub fn line_factor(b: &Block, spacing: [f32; 3]) -> f32 {
+pub fn line_factor(b: &Block, spacing: [f32; 3]) -> (f32, f32) {
     use iron_sheets_md::LineKind;
     let kind = match &b.kind {
         BlockKind::Heading { .. } => LineKind::Heading,
@@ -448,9 +454,12 @@ pub fn line_factor(b: &Block, spacing: [f32; 3]) -> f32 {
             LineKind::List
         }
         BlockKind::Paragraph(_) => LineKind::Other,
-        _ => return 1.0,
+        _ => return (1.0, 1.0),
     };
-    crate::theme::spacing_for(spacing, kind)
+    (
+        spacing[0],
+        crate::theme::spacing_for(spacing, kind) / spacing[0],
+    )
 }
 
 fn family(bold: bool, italic: bool) -> FontFamily {
@@ -933,6 +942,16 @@ fn build_text_with(
                     &fmt,
                     o,
                     pending,
+                    &|s: &str| {
+                        (1..)
+                            .zip(&inl.objects)
+                            .filter(|&(k, x)| {
+                                k != oi
+                                    && matches!(&x.kind, ObjectKind::Math { source } if source == s)
+                            })
+                            .map(|(k, _)| math_slot(env, k))
+                            .collect()
+                    },
                 ),
                 ObjectKind::Image {
                     src,
@@ -1021,6 +1040,7 @@ fn build_text_with(
         .map(|(_, c)| (c, fill, border))
         .collect();
     crate::theme::stretch_rows(env.ctx, &mut job.sections, o.line);
+    job.first_row_min_height = crate::theme::first_row_height(env.ctx, &job.sections, o.first);
     let galley = layout_job(env.ctx, job);
     let kbds = kbd_boxes(&galley, &runs);
     TextBox {
@@ -1164,6 +1184,7 @@ fn push_math(
     fmt: &TextFormat,
     o: &TextOpts,
     pending: &mut bool,
+    copies: &dyn Fn(&str) -> Vec<u64>,
 ) {
     let pt = o.size * 0.75;
     let held = env.math.math_in_slot(
@@ -1173,6 +1194,7 @@ fn push_math(
         pt,
         color_rgba(fmt.color),
         env.ppp * 4.0 / 3.0,
+        copies,
     );
     *pending |= held.pending;
     match held.result {
@@ -1445,6 +1467,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     width: w,
                     objects: false,
                     line: 1.0,
+                    first: 1.0,
                 },
             );
             head_h += tb.galley.size().y + 4.0;
@@ -1460,6 +1483,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         width: w,
         objects: true,
         line: 1.0,
+        first: 1.0,
     };
     if fold.is_some() {
         return BlockLayout {
@@ -1480,7 +1504,8 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
     let (body, body_h) = match &b.kind {
         BlockKind::Paragraph(inl) => {
             let o = TextOpts {
-                line: line_factor(b, st.spacing),
+                line: line_factor(b, st.spacing).0,
+                first: line_factor(b, st.spacing).1,
                 ..base
             };
             let tb = build_text(env, inl, &o, &mut pending);
@@ -1499,7 +1524,8 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 size: size * heading_scale(*level),
                 bold: true,
                 color: st.heading,
-                line: line_factor(b, st.spacing),
+                line: line_factor(b, st.spacing).0,
+                first: line_factor(b, st.spacing).1,
                 ..base
             };
             let tb = build_text(env, content, &o, &mut pending);
@@ -1529,6 +1555,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     width: w,
                     objects: false,
                     line: 1.0,
+                    first: 1.0,
                 };
                 let g = plain_text(env, &note, &o).galley;
                 head_h += g.size().y + 4.0;
@@ -1551,6 +1578,17 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 pt,
                 color_rgba(st.text),
                 env.ppp * 4.0 / 3.0,
+                &|s: &str| {
+                    env.blocks
+                        .iter()
+                        .enumerate()
+                        .filter(|&(j, x)| {
+                            j != env.block_index
+                                && matches!(&x.kind, BlockKind::Math { source } if source == s)
+                        })
+                        .map(|(j, _)| math_slot_at(env, j, usize::MAX))
+                        .collect()
+                },
             );
             pending |= held.pending;
             match held.result {
@@ -2636,6 +2674,7 @@ fn embed_body(
                     .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty),
             mermaid_ordinal: 0,
             block_index: 0,
+            blocks: &edoc.blocks,
             nbsp_ratio: env.nbsp_ratio,
             ppp: env.ppp,
             embeds: &mut *env.embeds,

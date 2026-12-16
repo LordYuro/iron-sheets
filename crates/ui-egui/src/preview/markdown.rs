@@ -567,8 +567,10 @@ fn rebuild_heights(
                 } else if keep_old && old.len() == n && old[i] > 0.0 {
                     old[i]
                 } else {
-                    estimate(&doc.blocks[i], width, size, st.soft_breaks)
-                        * line_factor(&doc.blocks[i], st.spacing)
+                    estimate(&doc.blocks[i], width, size, st.soft_breaks) * {
+                        let (l, f) = line_factor(&doc.blocks[i], st.spacing);
+                        l * f
+                    }
                 };
                 dv.heights.push(h);
                 dv.exact.push(false);
@@ -746,6 +748,7 @@ fn get_layout(
             mermaid_hold: dv.hold,
             mermaid_ordinal: layout::mermaid_ordinal(doc, i),
             block_index: i,
+            blocks: &doc.blocks,
             nbsp_ratio: c.nbsp_ratio,
             ppp,
             embeds: &mut c.embeds,

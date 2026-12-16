@@ -371,3 +371,65 @@ fn caret_align_composes_with_typewriter_and_preview_wheel_scroll() {
         "next caret move re-centers typewriter and preview at 0.5: ef2={ef2}, pf2={pf2}"
     );
 }
+
+#[test]
+fn editor_follows_the_preview_line_while_its_layout_settles() {
+    let mut text = String::new();
+    for i in 0..1500 {
+        text.push_str(&format!(
+            "# H{i}\n\n| a | b |\n|---|---|\n| {i} | x |\n\n- item\n  - nested **bold**\n\n"
+        ));
+        text.push_str(&"word ".repeat(20 + (i * 37) % 160));
+        text.push_str("\n\n");
+    }
+    let (_fx, mut h, _path) = open_split(&text, SyncAlign::Top);
+    st(&mut h).tabs.active_tab_mut().expect("tab").split_modes.0 = ViewMode::Live;
+    steps(&mut h, 500);
+    let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
+    let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
+    let (mut worst, mut seen) = (0.0f32, 0);
+    for k in 0..4 {
+        h.event(Event::PointerMoved(preview_pos));
+        h.step();
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -30000.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        steps(&mut h, 400);
+        h.set_size(egui::vec2(800.0 + 100.0 * (k % 2) as f32, 720.0));
+        for _ in 0..80 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+            let t = st(&mut h).tabs.active_tab().expect("tab");
+            let e = &t.editor_scroll;
+            if let Some(iron_sheets_app_core::scrollsync::Follow::Line(l)) = e.follow
+                && !e.map.is_empty()
+            {
+                let y = e.map.y_for_line(l);
+                worst = worst.max((e.offset - y).abs());
+                seen += 1;
+            }
+        }
+    }
+    let _ = shot(&mut h, "scroll-align-follow-settle");
+    assert!(
+        seen > 40,
+        "the editor followed the preview in {seen} frames"
+    );
+    assert!(worst < 2.0, "editor off the preview's line by {worst}px");
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(0..0);
+    steps(&mut h, 500);
+    let e = &st(&mut h).tabs.active_tab().expect("tab").editor_scroll;
+    assert!(
+        e.offset < 50.0,
+        "the caret jump wins over the old follow: {}",
+        e.offset
+    );
+}

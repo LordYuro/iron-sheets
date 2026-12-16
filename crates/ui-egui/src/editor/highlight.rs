@@ -161,8 +161,113 @@ fn math_toks(body: &str, latex: bool) -> MathToks {
     })
 }
 
+fn auto_math() -> bool {
+    MATH_SYNTAX.with(std::cell::Cell::get) == Some(iron_sheets_core::config::MathSyntax::Auto)
+}
+
+const MATH_SPAN: usize = 64;
+
+fn math_around(
+    text: &str,
+    lines: Range<usize>,
+    is_math: impl Fn(usize, usize) -> bool,
+) -> Range<usize> {
+    let line_at = |a: usize| a..text[a..].find('\n').map_or(text.len(), |p| a + p + 1);
+    let mut lo = lines.start;
+    for _ in 0..MATH_SPAN {
+        if lo == 0 {
+            break;
+        }
+        let prev = line_at(text[..lo - 1].rfind('\n').map_or(0, |p| p + 1));
+        if !is_math(prev.start, prev.end) {
+            break;
+        }
+        lo = prev.start;
+    }
+    let mut hi = lines.end;
+    for _ in 0..MATH_SPAN {
+        if hi >= text.len() {
+            break;
+        }
+        let next = line_at(hi);
+        if !is_math(next.start, next.end) {
+            break;
+        }
+        hi = next.end;
+    }
+    lo..hi
+}
+
+fn line_end(text: &str, a: usize) -> usize {
+    let b = text.as_bytes();
+    b[a..]
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(b.len(), |p| a + p + 1)
+}
+
+fn line_start(text: &str, at: usize) -> usize {
+    text.as_bytes()[..at]
+        .iter()
+        .rposition(|&c| c == b'\n')
+        .map_or(0, |p| p + 1)
+}
+
+fn math_block(
+    text: &str,
+    start: usize,
+    is_math: impl Fn(usize, usize) -> bool,
+) -> Option<Range<usize>> {
+    let a = line_start(text, start);
+    let b = line_end(text, a);
+    is_math(a, b).then(|| math_around(text, a..b, is_math))
+}
+
+fn grow_over_math(
+    text: &str,
+    dirty: Range<usize>,
+    is_math: impl Fn(usize, usize) -> bool,
+) -> Range<usize> {
+    if dirty.is_empty() || dirty.end > text.len() {
+        return dirty;
+    }
+    let first = line_start(text, dirty.start);
+    let last = line_start(text, dirty.end - 1).max(first);
+    if !is_math(first, line_end(text, first)) && !is_math(last, line_end(text, last)) {
+        return dirty;
+    }
+    let r = math_around(text, first..line_end(text, last), is_math);
+    r.start.min(dirty.start)..r.end.max(dirty.end)
+}
+
+pub(super) fn grow_big_math(
+    hl: &WindowHighlighter,
+    text: &str,
+    dirty: Range<usize>,
+) -> Range<usize> {
+    grow_over_math(text, dirty, |a, _| hl.in_math_block(a))
+}
+
+fn block_latex(
+    memo: &std::cell::Cell<Option<(usize, usize, bool)>>,
+    text: &str,
+    start: usize,
+    is_math: impl Fn(usize, usize) -> bool,
+) -> Option<bool> {
+    if !auto_math() {
+        return None;
+    }
+    if let Some((_, _, latex)) = memo.get().filter(|&(a, b, _)| a <= start && start < b) {
+        return Some(latex);
+    }
+    let r = math_block(text, start, is_math)?;
+    let latex = iron_sheets_md::looks_like_latex(&text[r.clone()]);
+    memo.set(Some((r.start, r.end, latex)));
+    Some(latex)
+}
+
 #[cfg(feature = "typst")]
-fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats) {
+fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats, block: Option<bool>) {
     use iron_sheets_core::config::MathSyntax;
     let Some(syntax) = MATH_SYNTAX.with(std::cell::Cell::get) else {
         return;
@@ -191,7 +296,7 @@ fn refine_math(text: &str, out: &mut Vec<LayoutSection>, fmts: &Formats) {
             .max(lead);
         let body = &seg[lead..body_end];
         let latex = match syntax {
-            MathSyntax::Auto => iron_sheets_md::looks_like_latex(body),
+            MathSyntax::Auto => block.unwrap_or_else(|| iron_sheets_md::looks_like_latex(body)),
             s => s == MathSyntax::Latex,
         };
         let mut last = None;
@@ -246,7 +351,7 @@ pub(super) fn math_fence(_info: &str, _body: &str) -> Option<CodeHl> {
 }
 
 #[cfg(not(feature = "typst"))]
-fn refine_math(_text: &str, _out: &mut Vec<LayoutSection>, _fmts: &Formats) {}
+fn refine_math(_text: &str, _out: &mut Vec<LayoutSection>, _fmts: &Formats, _block: Option<bool>) {}
 
 #[derive(Clone, Copy)]
 enum F {
@@ -811,7 +916,10 @@ impl MdEntry {
                 end_line += 1;
             }
         }
-        self.lines[start_line].0 as usize..self.lines[end_line].0 as usize
+        let dirty = self.lines[start_line].0 as usize..self.lines[end_line].0 as usize;
+        grow_over_math(text, dirty, |a, _| {
+            line_slice(&self.lines, a).is_some_and(|(_, _, x, y)| all_math(&spans[x..y]))
+        })
     }
 }
 
@@ -905,7 +1013,8 @@ pub struct BigSource<'a> {
     memo: std::cell::RefCell<Option<Memo>>,
     pending: std::cell::Cell<bool>,
     decos: Option<Decos<'a>>,
-    spacing: f32,
+    spacing: [f32; 3],
+    math_memo: std::cell::Cell<Option<(usize, usize, bool)>>,
 }
 
 type CodeSpan = (usize, usize, Option<CodeClass>);
@@ -926,6 +1035,13 @@ fn block_memo(
     (body, spans, pending.get())
 }
 
+impl BigSource<'_> {
+    fn block_latex(&self, text: &str, start: usize) -> Option<bool> {
+        let hl = self.hl?;
+        block_latex(&self.math_memo, text, start, |a, _| hl.in_math_block(a))
+    }
+}
+
 pub fn big_source<'a>(hl: Option<&'a WindowHighlighter>, style: &EditorStyle) -> BigSource<'a> {
     BigSource {
         hl,
@@ -935,7 +1051,8 @@ pub fn big_source<'a>(hl: Option<&'a WindowHighlighter>, style: &EditorStyle) ->
         memo: Default::default(),
         pending: Default::default(),
         decos: None,
-        spacing: style.spacing[0],
+        spacing: style.spacing,
+        math_memo: Default::default(),
     }
 }
 
@@ -952,7 +1069,6 @@ impl<'a> BigSource<'a> {
 
     fn code_spans(
         &self,
-        code: &dyn CodeHighlighter,
         hl: &WindowHighlighter,
         text: &str,
         ls: usize,
@@ -962,7 +1078,7 @@ impl<'a> BigSource<'a> {
         if !memo.as_ref().is_some_and(|(r, ..)| r.contains(&ls)) {
             *memo = hl
                 .fence_block(text, ls)
-                .map(|(op, body)| block_memo(code, text, op, body));
+                .map(|(op, body)| fence_memo(self.code, text, op, body));
         }
         let Some((_, spans, pending)) = memo.as_ref() else {
             return Vec::new();
@@ -1150,6 +1266,29 @@ fn emit_spans(
     }
 }
 
+fn all_math(toks: &[(u32, Tok)]) -> bool {
+    !toks.is_empty() && toks.iter().all(|&(l, t)| t == Tok::Math || l == 0)
+}
+
+fn fence_memo(
+    code: Option<&dyn CodeHighlighter>,
+    text: &str,
+    op: Range<usize>,
+    body: Range<usize>,
+) -> Memo {
+    let math = text[op.clone()]
+        .trim_start_matches(['`', '~'])
+        .trim()
+        .eq_ignore_ascii_case("math");
+    match code {
+        Some(c) => block_memo(c, text, op, body),
+        None if math && cfg!(feature = "typst") => {
+            block_memo(&iron_sheets_app_core::services::NoHighlight, text, op, body)
+        }
+        None => (body, Vec::new(), false),
+    }
+}
+
 fn md_fence_block(
     text: &str,
     lines: &[(u32, u32)],
@@ -1202,6 +1341,17 @@ pub(super) struct IncrementalSource<'a> {
     known: Option<&'a (usize, Vec<usize>)>,
     chunks: RefCell<Option<Vec<usize>>>,
     spacing: [f32; 3],
+    math_memo: std::cell::Cell<Option<(usize, usize, bool)>>,
+}
+
+impl IncrementalSource<'_> {
+    fn block_latex(&self, text: &str, start: usize) -> Option<bool> {
+        block_latex(&self.math_memo, text, start, |a, _| {
+            with_md_slot(text, &self.slot, |e| {
+                line_slice(&e.lines, a).is_some_and(|(_, _, x, y)| all_math(&e.hl.tokens()[x..y]))
+            })
+        })
+    }
 }
 
 pub(super) fn incremental_source<'a>(
@@ -1253,6 +1403,7 @@ pub(super) fn incremental_source_lazy<'a>(
         known: None,
         chunks: RefCell::default(),
         spacing: style.spacing,
+        math_memo: Default::default(),
     }
 }
 
@@ -1649,7 +1800,8 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
                 .then_some(&mut marks),
         );
         if self.kind == FileKind::Markdown {
-            refine_math(&text[start..end], out, &self.fmts);
+            let block = self.block_latex(text, start);
+            refine_math(&text[start..end], out, &self.fmts, block);
         }
         literalize(&text[start..end], out, &self.fmts);
         if let Some(d) = self.decos.filter(|_| start < end) {
@@ -1703,6 +1855,21 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
         self.live.map_or(0, |l| l.state(start, end))
     }
 
+    fn context(&self, text: &str, start: usize, _end: usize) -> u64 {
+        if self.kind != FileKind::Markdown || text.is_empty() {
+            return 0;
+        }
+        let block = self.block_latex(text, start);
+        with_md_slot(text, &self.slot, |entry| {
+            line_slice(&entry.lines, start).map_or(0, |(_, _, a, b)| {
+                std::hash::BuildHasher::hash_one(
+                    &rustc_hash::FxBuildHasher,
+                    (&entry.hl.tokens()[a..b], block),
+                )
+            })
+        })
+    }
+
     fn replaced(&self, start: usize, end: usize) -> Option<f32> {
         match self.live?.unit(start, end) {
             UnitLook::Hidden(h) | UnitLook::Boxed(h) => Some(h),
@@ -1748,14 +1915,11 @@ impl IncrementalSource<'_> {
                             .map(|(r, m)| (r.start.max(a) - a..r.end.min(b) - a, m)),
                     );
                 }
-                if let Some(code) = self
-                    .code
-                    .filter(|_| line_spans.iter().any(|&(_, t)| t == Tok::CodeBlock))
-                {
+                if line_spans.iter().any(|&(_, t)| t == Tok::CodeBlock) {
                     let mut memo = self.memo.borrow_mut();
                     if !memo.as_ref().is_some_and(|(r, ..)| r.contains(&line_start)) {
                         *memo = md_fence_block(text, &entry.lines, spans, li)
-                            .map(|(op, body)| block_memo(code, text, op, body));
+                            .map(|(op, body)| fence_memo(self.code, text, op, body));
                     }
                     if let Some((_, code_spans, pending)) =
                         memo.as_ref().filter(|(_, s, _)| !s.is_empty())
@@ -1840,8 +2004,28 @@ impl super::paragraphs::Sections for BigSource<'_> {
         self.plain.clone()
     }
 
-    fn line_factor(&self, _text: &str, _start: usize) -> f32 {
-        self.spacing
+    fn line_factor(&self, text: &str, start: usize) -> f32 {
+        let Some(hl) = self
+            .hl
+            .filter(|_| self.spacing[1..] != [1.0, 1.0] && !text.is_empty())
+        else {
+            return self.spacing[0];
+        };
+        let end = text[start..].find('\n').map_or(text.len(), |p| start + p);
+        let mut toks = Vec::new();
+        hl.tokens(text, start, end, &mut toks);
+        crate::theme::spacing_for(self.spacing, md_line_kind(&toks))
+    }
+
+    fn context(&self, text: &str, start: usize, end: usize) -> u64 {
+        let mut toks = Vec::new();
+        if let Some(hl) = self.hl {
+            hl.tokens(text, start, end, &mut toks);
+        }
+        let block = all_math(&toks)
+            .then(|| self.block_latex(text, start))
+            .flatten();
+        std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, (&toks, block))
     }
 
     fn pending(&self) -> bool {
@@ -1851,7 +2035,8 @@ impl super::paragraphs::Sections for BigSource<'_> {
     fn sections(&self, text: &str, start: usize, end: usize, out: &mut Vec<LayoutSection>) {
         self.pending.set(false);
         let toks = self.raw_sections(text, start, end, out);
-        refine_math(&text[start..end], out, &self.fmts);
+        let block = self.block_latex(text, start);
+        refine_math(&text[start..end], out, &self.fmts, block);
         literalize(&text[start..end], out, &self.fmts);
         if let Some(d) = self.decos.filter(|_| start < end) {
             let mut skip = Vec::new();
@@ -1896,12 +2081,10 @@ impl BigSource<'_> {
             }
             return toks;
         }
-        let slots: Vec<(u32, F)> = match self
-            .code
-            .filter(|_| toks.iter().any(|t| t.1 == Tok::CodeBlock))
-        {
-            Some(code) => with_code(&toks, &self.code_spans(code, hl, text, start, end)),
-            None => toks.iter().map(|&(l, t)| (l, md_slot(t))).collect(),
+        let slots: Vec<(u32, F)> = if toks.iter().any(|t| t.1 == Tok::CodeBlock) {
+            with_code(&toks, &self.code_spans(hl, text, start, end))
+        } else {
+            toks.iter().map(|&(l, t)| (l, md_slot(t))).collect()
         };
         for (len, slot) in slots {
             if at >= end {
@@ -2018,7 +2201,7 @@ pub fn layout_decorated(
     }
     let mut job = job;
     if kind == FileKind::Markdown {
-        refine_math(&job.text, &mut job.sections, &formats(style));
+        refine_math(&job.text, &mut job.sections, &formats(style), None);
     }
     literalize(&job.text, &mut job.sections, &formats(style));
     if let Some(d) = decos.filter(|_| kind == FileKind::Markdown) {
@@ -2221,6 +2404,85 @@ mod tests {
             st.math,
             "math off: one colour"
         );
+    }
+
+    #[test]
+    fn math_growth_takes_ranges_inside_a_character() {
+        let text = "$$\nab\u{1F600}c\nx\n$$\n";
+        let all = |_: usize, _: usize| true;
+        assert_eq!(grow_over_math(text, 3..8, all), 0..text.len());
+        assert_eq!(math_block(text, 7, all), Some(0..text.len()));
+    }
+
+    #[test]
+    fn an_edit_in_a_display_block_restyles_the_whole_block() {
+        use super::super::paragraphs::Sections;
+        let st = style();
+        let a = "intro\n\n$$\nsin alpha\ny\nx\n$$\n\nend\n";
+        let b = "intro\n\n$$\nsin alpha\ny\n\\frac{a}{2}\n$$\n\nend\n";
+        set_math_syntax(Some(iron_sheets_core::config::MathSyntax::Auto));
+        incremental_source(a, FileKind::Markdown, &st, None);
+        let line2 = a.find("sin").expect("line 2");
+        let ctx_a = incremental_source(a, FileKind::Markdown, &st, None)
+            .0
+            .context(a, line2, line2 + 10);
+        let (src, dirty) = incremental_source(b, FileKind::Markdown, &st, None);
+        assert!(
+            dirty.start <= line2,
+            "the line above the edit changes syntax too: dirty {dirty:?}"
+        );
+        assert!(
+            !b[dirty.end..].contains("$$"),
+            "dirty reaches the closing $$: {dirty:?}"
+        );
+        assert!(
+            !b[..dirty.start].contains("$$"),
+            "and the opening one: {dirty:?}"
+        );
+        assert_ne!(
+            src.context(b, line2, line2 + 10),
+            ctx_a,
+            "the minimap row of line 2 is redrawn"
+        );
+        let mut hl = WindowHighlighter::new();
+        hl.update(None, a);
+        let d = hl.update(Some(a), b);
+        let d = grow_big_math(&hl, b, d);
+        assert!(d.start <= line2, "big notes too: {d:?}");
+        set_math_syntax(None);
+    }
+
+    #[cfg(feature = "typst")]
+    #[test]
+    fn a_display_block_has_one_syntax_and_a_math_fence_needs_no_code_highlighter() {
+        use super::super::paragraphs::Sections;
+        use iron_sheets_core::config::MathSyntax;
+        let st = style();
+        let text = "$$\n\\frac{a}{2}\nsin alpha\n$$\n\n```math\n\\frac{a}{2}\n```\n";
+        set_math_syntax(Some(MathSyntax::Auto));
+        let colour = |needle: &str, from: usize| {
+            let (src, _) = incremental_source(text, FileKind::Markdown, &st, None);
+            let at = from + text[from..].find(needle).expect("needle");
+            let line = text[..at].rfind('\n').map_or(0, |p| p + 1);
+            let end = line + text[line..].find('\n').map_or(text.len() - line, |p| p + 1);
+            let mut out = Vec::new();
+            src.sections(text, line, end, &mut out);
+            out.iter()
+                .find(|s| s.byte_range.start.0 <= at - line && at - line < s.byte_range.end.0)
+                .map(|s| s.format.color)
+        };
+        assert_ne!(
+            colour("alpha", 0),
+            Some(st.tag),
+            "the LaTeX block keeps alpha plain"
+        );
+        let fence = text.find("```math").expect("fence");
+        assert_eq!(
+            colour("\\frac", fence),
+            colour("\\frac", 0),
+            "math fence as math"
+        );
+        set_math_syntax(None);
     }
 
     #[cfg(feature = "typst")]

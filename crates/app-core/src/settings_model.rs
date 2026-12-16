@@ -424,6 +424,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Indent guides",
                     "Minimap",
                     "    Minimap width",
+                    "    Minimap zoom",
                     "    Render characters as blocks",
                     "End space (fraction of viewport)",
                     "Top space (fraction of viewport)",
@@ -1465,6 +1466,15 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Width of the minimap in points"),
         false,
         Kind::F32(|c| &mut c.minimap_width, 40.0, 200.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Minimap zoom"),
+        crate::tr_noop!(
+            "Size of the minimap rows and columns: 1 draws a line 2 points high and a character 1 point wide"
+        ),
+        false,
+        Kind::F32(|c| &mut c.minimap_zoom, 0.5, 4.0),
     ),
     item(
         S::Editor,

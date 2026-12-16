@@ -90,3 +90,10 @@ block comment
 %%
 
 last
+
+Setext title
+===
+
+Second *setext*
+---
+
