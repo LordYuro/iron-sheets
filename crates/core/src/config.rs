@@ -853,10 +853,7 @@ impl AppConfig {
     }
 
     pub fn from_json(bytes: &[u8], what: &str) -> (Self, Option<String>) {
-        Self::from_json_with(bytes, what, |id| {
-            let (id, text) = crate::themes::BUILTIN.iter().find(|(b, _)| *b == id)?;
-            crate::themes::parse(id, text).ok()
-        })
+        Self::from_json_with(bytes, what, Self::builtin_theme)
     }
 
     fn from_json_with(
@@ -865,6 +862,12 @@ impl AppConfig {
         theme: impl Fn(&str) -> Option<crate::themes::ThemeFile>,
     ) -> (Self, Option<String>) {
         let (mut c, note) = Self::parse_json(bytes, what);
+        c.migrate(theme);
+        (c, note)
+    }
+
+    pub(crate) fn migrate(&mut self, theme: impl Fn(&str) -> Option<crate::themes::ThemeFile>) {
+        let c = self;
         if c.themes_rev == 0 {
             let loaded = Some(c.theme_file.as_str())
                 .filter(|id| !id.is_empty())
@@ -896,7 +899,11 @@ impl AppConfig {
         if !old.trim().is_empty() && !c.newtab_images.contains(&old) {
             c.newtab_images.push(old);
         }
-        (c, note)
+    }
+
+    pub(crate) fn builtin_theme(id: &str) -> Option<crate::themes::ThemeFile> {
+        let (id, text) = crate::themes::BUILTIN.iter().find(|(b, _)| *b == id)?;
+        crate::themes::parse(id, text).ok()
     }
 
     fn parse_json(bytes: &[u8], what: &str) -> (Self, Option<String>) {
@@ -932,7 +939,10 @@ impl AppConfig {
     }
 
     pub fn save(&self, dirs: &AppDirs) -> io::Result<()> {
-        let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        let json = self
+            .stored()
+            .and_then(|m| serde_json::to_vec_pretty(&m))
+            .map_err(io::Error::other)?;
         std::fs::create_dir_all(&dirs.config)?;
         crate::textio::atomic_write(&Self::file(dirs), &json)
     }

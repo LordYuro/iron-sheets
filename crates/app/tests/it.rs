@@ -230,6 +230,8 @@ mod search_pulse;
 mod settings;
 #[path = "it/settings_inputs.rs"]
 mod settings_inputs;
+#[path = "it/settings_scope.rs"]
+mod settings_scope;
 #[path = "it/settings_tree.rs"]
 mod settings_tree;
 #[path = "it/settings_window.rs"]

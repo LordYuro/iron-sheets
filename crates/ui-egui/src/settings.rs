@@ -81,6 +81,10 @@ fn sync_open(state: &mut AppState, open: bool) {
 
 pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if !state.settings.open {
+        if commit_text_edits(state) {
+            state.touch_config();
+            apply(state, false);
+        }
         state.settings.browse = None;
         state.settings.editing = None;
         state.settings.edits_done.clear();
@@ -104,6 +108,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let focus = std::mem::take(&mut state.settings.focus_request);
     let mut geom = state.config.settings_window.unwrap_or_default();
     let mut ui_state = std::mem::take(&mut state.settings);
+    if ui_state.routed_gen != state.config_gen {
+        state.route_config(false);
+        ui_state.routed_gen = state.config_gen;
+    }
     let mut changed = false;
     let spec = crate::aux_window::AuxSpec {
         title: tr(SPEC.title),
@@ -133,6 +141,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if changed {
         state.touch_config();
         apply(state, false);
+        state.route_config(state.settings.scope_workspace);
+        state.settings.routed_gen = state.config_gen;
     }
     if changed && ctx.data(|d| d.get_temp(saved_ws_id())).as_ref() != Some(&state.workspace.git) {
         state.flush_session_async();
@@ -210,6 +220,18 @@ fn content(
                 *changed = true;
             }
         });
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Changes apply to:"));
+        ui.selectable_value(&mut ui_state.scope_workspace, false, tr("All workspaces"));
+        ui.selectable_value(
+            &mut ui_state.scope_workspace,
+            true,
+            fill(
+                tr("This workspace ({name})"),
+                &[("name", &state.workspace.name)],
+            ),
+        );
     });
     ui.separator();
     egui::Panel::left("settings_sections")
@@ -990,28 +1012,12 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         .labelled_by(lab.id);
                 }
                 Kind::Text(f) => {
-                    let r = ui
-                        .add(
-                            egui::TextEdit::singleline(f(cfg))
-                                .hint_text(tr("none"))
-                                .desired_width(260.0),
-                        )
-                        .labelled_by(lab.id);
-                    if r.lost_focus() {
-                        changed = true;
-                    }
+                    changed |= text_field(ui, &mut ui_state.text_edits, it.label, f(cfg), lab.id).1;
                 }
                 Kind::Path(f, k) => {
-                    let r = ui
-                        .add(
-                            egui::TextEdit::singleline(f(cfg))
-                                .hint_text(tr("none"))
-                                .desired_width(260.0),
-                        )
-                        .labelled_by(lab.id);
-                    if r.lost_focus() {
-                        changed = true;
-                    }
+                    let (r, commit) =
+                        text_field(ui, &mut ui_state.text_edits, it.label, f(cfg), lab.id);
+                    changed |= commit;
                     browse_button(
                         ui,
                         ui_state,
@@ -1252,6 +1258,10 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
             );
             changed = true;
         }
+        if changed {
+            state.route_config(ui_state.scope_workspace);
+        }
+        changed |= scope_mark(ui, state, ui_state, it);
     });
     if !it.help.is_empty() {
         ui.label(RichText::new(tr(it.help)).small().weak());
@@ -1269,6 +1279,89 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
     }
     ui.add_space(4.0);
     changed
+}
+
+fn scope_mark(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    ui_state: &mut SettingsUi,
+    it: &Item,
+) -> bool {
+    use iron_sheets_app_core::settings_model::{keys_scope, row_keys};
+    let keys = ui_state
+        .row_keys
+        .entry(it.label)
+        .or_insert_with(|| row_keys(&it.kind));
+    let pinned = keys
+        .iter()
+        .any(|k| state.workspace.settings.contains_key(k));
+    if pinned {
+        ui.label(RichText::new(tr("Set for this workspace")).small().strong());
+        let reset = ui
+            .small_button(tr("Use the value for all workspaces"))
+            .on_hover_text(tr(
+                "Remove this workspace's own value; the row follows the setting for all workspaces again",
+            ))
+            .clicked();
+        if reset {
+            state
+                .config
+                .unpin(&state.config_global, &mut state.workspace.settings, keys);
+            state.session_dirty_at = Some(std::time::Instant::now());
+        }
+        return reset;
+    }
+    if ui_state.scope_workspace && keys_scope(keys) == Some(false) {
+        ui.label(
+            RichText::new(tr("Applies to all workspaces"))
+                .small()
+                .weak(),
+        );
+    }
+    false
+}
+
+fn text_field(
+    ui: &mut egui::Ui,
+    edits: &mut std::collections::HashMap<&'static str, String>,
+    label: &'static str,
+    value: &mut String,
+    lab: egui::Id,
+) -> (egui::Response, bool) {
+    let mut text = edits.get(label).unwrap_or(value).clone();
+    let r = ui
+        .add(
+            egui::TextEdit::singleline(&mut text)
+                .hint_text(tr("none"))
+                .desired_width(260.0),
+        )
+        .labelled_by(lab);
+    if r.has_focus() {
+        edits.insert(label, text);
+        return (r, false);
+    }
+    let commit = edits.remove(label).is_some();
+    if commit {
+        *value = text;
+    }
+    (r, commit)
+}
+
+pub fn commit_text_edits(state: &mut AppState) -> bool {
+    let edits = std::mem::take(&mut state.settings.text_edits);
+    for (label, text) in &edits {
+        if let Some(Kind::Text(f) | Kind::Path(f, _)) = ITEMS
+            .iter()
+            .find(|it| it.label == *label)
+            .map(|it| &it.kind)
+        {
+            *f(&mut state.config) = text.clone();
+        }
+    }
+    if !edits.is_empty() {
+        state.route_config(state.settings.scope_workspace);
+    }
+    !edits.is_empty()
 }
 
 fn lines_row(

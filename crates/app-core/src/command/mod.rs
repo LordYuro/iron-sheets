@@ -276,6 +276,8 @@ pub enum Command {
     ReloadThemes,
     Quit,
     OpenFileDialog,
+    ExportSettings,
+    ImportSettings,
     ExportPdf,
     Export,
     About,
@@ -446,6 +448,20 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         sc(C, Key::Comma),
         |_| Some(Command::OpenSettings)
+    ),
+    cmd!(
+        "app.export_settings",
+        crate::tr_noop!("Export settings..."),
+        Some("File"),
+        None,
+        |_| Some(Command::ExportSettings)
+    ),
+    cmd!(
+        "app.import_settings",
+        crate::tr_noop!("Import settings..."),
+        Some("File"),
+        None,
+        |_| Some(Command::ImportSettings)
     ),
     cmd!(
         "file.quick_open",
@@ -1599,6 +1615,8 @@ fn execute_inner(
     match cmd {
         c @ (Command::AddRootDialog
         | Command::OpenFileDialog
+        | Command::ExportSettings
+        | Command::ImportSettings
         | Command::ExportPdf
         | Command::Export
         | Command::CopyAsFile(_)

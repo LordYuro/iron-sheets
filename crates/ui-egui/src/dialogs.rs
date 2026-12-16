@@ -1131,6 +1131,66 @@ fn folder_rows(
     go
 }
 
+pub fn transfer_settings(state: &mut crate::state::AppState, waker: &Arc<dyn Waker>, export: bool) {
+    use iron_sheets_app_core::settings_model::Transfer;
+    if state.settings.transfer.is_some() {
+        return;
+    }
+    let bytes = if export {
+        match iron_sheets_app_core::settings_model::export_bytes(state) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                state.status.error(fill(
+                    tr("Cannot export settings: {error}"),
+                    &[("error", &e)],
+                ));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let w = waker.clone();
+    let started = std::time::Instant::now();
+    let spawned = std::thread::Builder::new()
+        .name("iron-sheets-settings-file".into())
+        .spawn(move || {
+            let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+            let picked = match &bytes {
+                Some(_) => dlg
+                    .set_title(tr("Export settings"))
+                    .set_file_name("iron-sheets-settings.json")
+                    .save_file(),
+                None => dlg.set_title(tr("Import settings")).pick_file(),
+            };
+            let msg = match (picked, bytes) {
+                (None, _) if started.elapsed().as_millis() < 150 => Transfer::Unavailable,
+                (None, _) => Transfer::Cancelled,
+                (Some(p), Some(b)) => match iron_sheets_core::textio::atomic_write(&p, &b) {
+                    Ok(()) => Transfer::Exported(p),
+                    Err(e) => Transfer::Failed(fill(
+                        tr("Cannot export settings: {error}"),
+                        &[("error", &e.to_string())],
+                    )),
+                },
+                (Some(p), None) => match iron_sheets_core::overrides::read_file(&p) {
+                    Ok(f) => Transfer::Imported(f),
+                    Err(e) => Transfer::Failed(fill(
+                        tr("Cannot import settings: {error}"),
+                        &[("error", &e)],
+                    )),
+                },
+            };
+            let _ = tx.send(msg);
+            w.wake();
+        });
+    match spawned {
+        Ok(_) => state.settings.transfer = Some(rx),
+        Err(e) => state.status.error(e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -21,6 +21,7 @@ pub mod index;
 pub mod kind;
 pub mod links;
 pub mod ops;
+pub mod overrides;
 pub mod paths;
 pub mod plugins;
 pub mod relink;

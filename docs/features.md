@@ -950,3 +950,22 @@ Tab / Shift+Tab on a numbered list item renumbers the lists it changes (`md::edi
 Fenced code inside list items and quotes/callouts (B10) is coloured in the source view: the code highlighter gets the body with the list indent (up to the opener's indent) and the `>` markers of the opener's prefix stripped, and the runs are mapped back per line; `>` keeps the quote colour (`codehl::fenced`, `md::highlight::fence_info`; tests `fences_in_lists_and_quotes_highlight_without_their_prefix`, `fences_in_lists_and_callouts_are_code`, kittest `codehl::fences_in_lists_and_callouts_are_coloured_in_the_source_view`). Only fences with a prefix copy their body (one `String` per fence and highlight call); not measured separately.
 
 Typst main file (B11): opening a `.typ` file that a workspace `.typ` file includes or imports (directly or through other files; `#include "..."`, `#import "...": ...`, paths relative to the including file or to its root with a leading `/`) previews and compiles that top file, with the open file's unsaved text in place of its file on disk (`Engine::set_document_focus`); anchors, diagnostics without a file name and preview clicks refer to the open file. The search reads the workspace's `.typ` files from the index on a background thread when the preview tab is created (`core::typst_main::find_main_in`); until it answers the preview shows its page placeholder. Tests: `typst_main::*` (core), `engine::a_focus_file_compiles_inside_its_main_with_its_own_lines`, kittest `typst_main::an_included_file_previews_its_main_with_the_unsaved_buffer`. Limits: [issues/typst-main-file-limits.md](issues/typst-main-file-limits.md).
+
+### Settings per workspace, stored as differences, export and import (WP6)
+
+`config.json` holds only the keys that differ from the defaults plus `excludes_rev` / `themes_rev`; a workspace file may
+carry a `settings` object of overrides for the keys in `iron_sheets_core::overrides::WORKSPACE_KEYS`
+(design: [adr/core-settings-overrides.md](adr/core-settings-overrides.md), limits:
+[issues/core-settings-overrides-limits.md](issues/core-settings-overrides-limits.md)). Tests: core
+`overrides::tests::*` (diff save, old full file, fresh config keeps its migrations, merge with bad keys, routing,
+export/import round trip and ignored keys), `workspace::tests::settings_overrides_round_trip_and_a_broken_value_loads_as_none`,
+app-core `settings_model::tests::{rows_of_the_per_workspace_sections_map_to_workspace_keys_and_others_stay_global,
+a_workspace_override_stays_in_its_workspace_and_saves_to_its_file, import_replaces_the_settings_and_reports_ignored_keys}`,
+kittests `settings_scope::*` (no leak into another workspace, no mark for one frame after a global change, pins equal to the global value, half-typed text never reaching the global config, also on quit); review fixes: core `a_foreign_key_in_the_workspace_file_never_captures_changes`, `import_of_a_plain_config_drops_runtime_keys_silently_and_runs_migrations`, `a_file_over_one_megabyte_is_rejected`, `unpin_restores_the_global_value_of_the_row_keys`, app-core `foreign_keys_in_a_workspace_file_are_stripped_and_reported_once`, `overrides_of_a_fresh_rootless_workspace_are_saved`.
+
+Cost on the UI thread (`cargo test -p iron-sheets-core --release --lib bench_route_and_merge -- --ignored --nocapture`,
+2000 runs): routing the effective config back before a save or after a Settings change takes 0.4 us without workspace
+overrides (a clone, as before) and 154 us with two overrides (both configs serialised and compared); merging the
+overrides at start or on a workspace switch takes 83 us. A config save still serialises on the persist thread; nothing
+runs per frame or per keystroke in the editor.
+

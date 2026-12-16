@@ -6,6 +6,7 @@ use crate::state::{AppState, CoreMut, SidebarView};
 pub use iron_sheets_core::config::SymbolInsertMode as InsertMode;
 use iron_sheets_core::config::{AppConfig, ChoiceId, MathSyntax, SyncAlign};
 use iron_sheets_core::glob::ExcludeSet;
+use iron_sheets_core::overrides::workspace_key;
 use iron_sheets_core::workspace::Workspace;
 use std::path::{Path, PathBuf};
 
@@ -329,6 +330,10 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             ),
             (crate::tr_noop!("Terminal"), &["Terminal shell"]),
             (crate::tr_noop!("Updates"), &["Automatic updates"]),
+            (
+                crate::tr_noop!("Import & export"),
+                &["Export settings", "Import settings"],
+            ),
         ],
     ),
     (
@@ -990,6 +995,28 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Text(|c| &mut c.web_search_url),
+    ),
+    item(
+        S::General,
+        crate::tr_noop!("Export settings"),
+        crate::tr_noop!(
+            "Writes your settings, shortcuts included, and the settings of this workspace to a JSON file. Window positions and recent lists are left out"
+        ),
+        false,
+        Kind::Action(crate::tr_noop!("Export settings..."), || {
+            crate::command::Command::ExportSettings
+        }),
+    ),
+    item(
+        S::General,
+        crate::tr_noop!("Import settings"),
+        crate::tr_noop!(
+            "Replaces your settings with the ones from an exported file (or a config.json); a workspace part replaces the settings of this workspace. Window positions stay; keys that cannot be used are listed in the status bar"
+        ),
+        false,
+        Kind::Action(crate::tr_noop!("Import settings..."), || {
+            crate::command::Command::ImportSettings
+        }),
     ),
     item(
         S::General,
@@ -2739,6 +2766,19 @@ pub struct SettingsUi {
     pub editing: Option<LineEdit>,
     pub edits_done: Vec<LineEdit>,
     pub defaults: Option<Box<AppConfig>>,
+    pub scope_workspace: bool,
+    pub row_keys: std::collections::HashMap<&'static str, Vec<String>>,
+    pub text_edits: std::collections::HashMap<&'static str, String>,
+    pub routed_gen: u64,
+    pub transfer: Option<crossbeam_channel::Receiver<Transfer>>,
+}
+
+pub enum Transfer {
+    Exported(PathBuf),
+    Imported(iron_sheets_core::overrides::SettingsFile),
+    Failed(String),
+    Unavailable,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3428,10 +3468,19 @@ pub fn reset_item(
             differs
         }
         Kind::Color(key) => {
-            let differs = cfg.colors_dark.contains_key(*key) || cfg.colors_light.contains_key(*key);
-            if apply {
-                cfg.colors_dark.remove(*key);
-                cfg.colors_light.remove(*key);
+            let k = *key;
+            let mut differs = false;
+            for (c, d) in [
+                (&mut cfg.colors_dark, &def.colors_dark),
+                (&mut cfg.colors_light, &def.colors_light),
+            ] {
+                differs |= c.get(k) != d.get(k);
+                if apply {
+                    match d.get(k) {
+                        Some(v) => c.insert(k.into(), v.clone()),
+                        None => c.remove(k),
+                    };
+                }
             }
             differs
         }
@@ -3457,8 +3506,118 @@ fn reset_all_inner(state: &mut CoreMut<'_>) {
         ..Default::default()
     };
     *state.config = keep;
+    *state.config_global = state.config.clone();
+    if !state.workspace.settings.is_empty() {
+        state.workspace.settings.clear();
+        *state.session_dirty_at = Some(std::time::Instant::now());
+    }
     *state.keymap = Keymap::build(&state.config.keybindings);
     state.touch_config();
+}
+
+pub fn row_scope(kind: &Kind) -> Option<bool> {
+    keys_scope(&row_keys(kind))
+}
+
+pub fn keys_scope(keys: &[String]) -> Option<bool> {
+    (!keys.is_empty()).then(|| keys.iter().all(|k| workspace_key(k)))
+}
+
+pub fn row_keys(kind: &Kind) -> Vec<String> {
+    fn other<T: PartialEq + Copy>(v: &mut T, lo: T, hi: T) {
+        *v = if *v == hi { lo } else { hi };
+    }
+    let def = AppConfig::default();
+    let mut c = def.clone();
+    match kind {
+        Kind::Bool(f) => *f(&mut c) ^= true,
+        Kind::F32(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::U32(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::Slider(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::Lines(f, _) => f(&mut c).push("x".into()),
+        Kind::Path(f, _) | Kind::Text(f) | Kind::Rgb(f) => f(&mut c).push('x'),
+        Kind::Choice(f, opts) => {
+            let v = f(&mut c);
+            if let Some((id, _)) = opts.iter().find(|o| o.0 != v.id()) {
+                v.set_id(id);
+            }
+        }
+        Kind::DailyRoot => c.daily_root.push('x'),
+        Kind::Theme => c.theme_file.push('x'),
+        Kind::Snippets => c.snippets.push("x".into()),
+        Kind::View => other(
+            &mut c.default_view,
+            iron_sheets_core::config::ViewMode::Source,
+            iron_sheets_core::config::ViewMode::Preview,
+        ),
+        Kind::MathSyntax => other(&mut c.math_syntax, MathSyntax::Auto, MathSyntax::Typst),
+        Kind::SidebarViews => c.sidebar_views.push("x".into()),
+        Kind::NewtabQuote => c.newtab_quote.push('x'),
+        Kind::NewtabImage => c.newtab_image_pick.push('x'),
+        #[cfg(feature = "spell")]
+        Kind::SpellLangs => c.spell_langs_off.push("x".into()),
+        Kind::Color(key) => {
+            c.colors_dark.insert((*key).into(), "#000000".into());
+            c.colors_light.insert((*key).into(), "#000000".into());
+        }
+        _ => return Vec::new(),
+    }
+    c.diff(&def)
+        .map(|m| m.into_iter().map(|(k, _)| k).collect())
+        .unwrap_or_default()
+}
+
+pub fn export_bytes<U>(state: &mut AppState<U>) -> Result<Vec<u8>, String> {
+    state.route_config(false);
+    iron_sheets_core::overrides::export(&state.config_global, &state.workspace.settings)
+        .map_err(|e| e.to_string())
+}
+
+pub fn poll_transfer<U>(state: &mut AppState<U>) {
+    let Some(rx) = &state.settings.transfer else {
+        return;
+    };
+    let t = match rx.try_recv() {
+        Ok(t) => t,
+        Err(crossbeam_channel::TryRecvError::Empty) => return,
+        Err(crossbeam_channel::TryRecvError::Disconnected) => Transfer::Cancelled,
+    };
+    state.settings.transfer = None;
+    match t {
+        Transfer::Exported(p) => state.status.info(fill(
+            tr("Settings exported to {path}"),
+            &[("path", &p.display().to_string())],
+        )),
+        Transfer::Imported(file) => import_file(state, file),
+        Transfer::Failed(e) => state.status.error(e),
+        Transfer::Unavailable => state.status.error(tr("No native file dialog available")),
+        Transfer::Cancelled => {}
+    }
+}
+
+pub fn import_file<U>(state: &mut AppState<U>, file: iron_sheets_core::overrides::SettingsFile) {
+    state.route_config(false);
+    let imp = iron_sheets_core::overrides::import(file, &state.config_global);
+    state.config_global = imp.global;
+    if let Some(w) = imp.workspace {
+        state.workspace.settings = w;
+    }
+    state.session_dirty_at = Some(std::time::Instant::now());
+    let (config, _) = state
+        .config_global
+        .with_overrides(&state.workspace.settings, workspace_key);
+    state.config = config;
+    state.keymap = Keymap::build(&state.config.keybindings);
+    state.touch_config();
+    apply(state, false);
+    if imp.ignored.is_empty() {
+        state.status.info(tr("Settings imported"));
+    } else {
+        state.status.error(fill(
+            tr("Settings imported; ignored: {list}"),
+            &[("list", &imp.ignored.join(", "))],
+        ));
+    }
 }
 
 pub fn handle_captured<U>(state: &mut AppState<U>, captured: Captured) -> bool {
@@ -3664,6 +3823,177 @@ pub fn example(label: &str, cfg: &AppConfig) -> Option<Result<String, String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_of_the_per_workspace_sections_map_to_workspace_keys_and_others_stay_global() {
+        use iron_sheets_core::overrides::WORKSPACE_KEYS;
+        const FEATURE_ROWS: [&str; 10] = [
+            "newtab_quotes",
+            "newtab_quotes_file",
+            "newtab_quote",
+            "page_embed_width",
+            "page_embed_height",
+            "render_mermaid",
+            "mermaid_render",
+            "md_preview_engine",
+            "typst_embed",
+            "hide_os_hidden_files",
+        ];
+        let mut reached = std::collections::BTreeSet::new();
+        for it in ITEMS {
+            let keys = row_keys(&it.kind);
+            let scope = row_scope(&it.kind);
+            match it.section {
+                Section::General | Section::Toolbars | Section::Extensions | Section::Keyboard => {
+                    assert_ne!(scope, Some(true), "{} is global only", it.label);
+                }
+                _ => {}
+            }
+            if matches!(
+                it.label,
+                "Language"
+                    | "Keep undo history after closing"
+                    | "Use system fonts"
+                    | "Custom title bar"
+            ) {
+                assert_eq!(scope, Some(false), "{}", it.label);
+            }
+            if scope == Some(true) {
+                reached.extend(keys);
+            }
+        }
+        let missing: Vec<_> = WORKSPACE_KEYS
+            .iter()
+            .filter(|k| !reached.contains(**k) && !FEATURE_ROWS.contains(*k))
+            .collect();
+        assert!(missing.is_empty(), "no Settings row sets {missing:?}");
+    }
+
+    #[test]
+    fn a_workspace_override_stays_in_its_workspace_and_saves_to_its_file() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        let def = AppConfig::default();
+        st.config.show_line_numbers = !def.show_line_numbers;
+        assert!(st.route_config(true));
+        st.config.tab_width = 6;
+        st.route_config(false);
+        st.save_config_now();
+        st.flush_session();
+        assert_eq!(st.config_global.show_line_numbers, def.show_line_numbers);
+        let on_disk = AppConfig::load(&st.dirs);
+        assert_eq!(on_disk.show_line_numbers, def.show_line_numbers);
+        assert_eq!(on_disk.tab_width, 6);
+        assert!(
+            st.store
+                .load("test")
+                .unwrap()
+                .settings
+                .get("show_line_numbers")
+                .is_some_and(|v| *v == !def.show_line_numbers)
+        );
+
+        st.load_workspace(Workspace::new("other"));
+        assert_eq!(st.config.show_line_numbers, def.show_line_numbers);
+        assert_eq!(st.config.tab_width, 6);
+        st.config.show_line_numbers = def.show_line_numbers;
+        let back = st.store.load("test").unwrap();
+        st.load_workspace(back);
+        assert_eq!(st.config.show_line_numbers, !def.show_line_numbers);
+        assert_eq!(st.config.tab_width, 6);
+    }
+
+    #[test]
+    fn foreign_keys_in_a_workspace_file_are_stripped_and_reported_once() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        let mut ws = Workspace::new("odd");
+        ws.roots = st.workspace.roots.clone();
+        ws.settings.insert("sidebar_width".into(), 100.into());
+        ws.settings.insert("show_line_numbers".into(), true.into());
+        st.store.save(&ws).unwrap();
+        st.load_workspace(ws);
+        let errors = |st: &AppState| st.status.msgs.iter().filter(|m| m.error).count();
+        assert_eq!(errors(&st), 1);
+        assert!(!st.workspace.settings.contains_key("sidebar_width"));
+        st.config.sidebar_width = 400.0;
+        st.save_config_now();
+        assert!(
+            st.session_dirty_at.is_some(),
+            "the stripped file is written back"
+        );
+        st.flush_session();
+        assert_eq!(st.config_global.sidebar_width, 400.0);
+        assert!(
+            !st.store
+                .load("odd")
+                .unwrap()
+                .settings
+                .contains_key("sidebar_width")
+        );
+        st.status.msgs.clear();
+        let again = st.store.load("odd").unwrap();
+        st.load_workspace(Workspace::new("other"));
+        st.load_workspace(again);
+        assert_eq!(errors(&st), 0);
+    }
+
+    #[test]
+    fn overrides_of_a_fresh_rootless_workspace_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = crate::state::AppOptions::new(iron_sheets_core::paths::AppDirs::at(dir.path()));
+        let mut st = AppState::new(
+            std::sync::Arc::new(crate::test_support::NoopWaker),
+            opts,
+            (),
+        );
+        assert!(st.workspace.roots.is_empty());
+        st.config.show_line_numbers = !st.config.show_line_numbers;
+        st.route_config(true);
+        st.flush_session();
+        let name = st.workspace.name.clone();
+        assert!(
+            st.store
+                .load(&name)
+                .is_some_and(|w| w.settings.contains_key("show_line_numbers"))
+        );
+    }
+
+    #[test]
+    fn import_replaces_the_settings_and_reports_ignored_keys() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        st.config.ui_zoom = 1.5;
+        st.route_config(false);
+        st.config.show_line_numbers = true;
+        st.route_config(true);
+        let bytes = export_bytes(&mut st).unwrap();
+        st.config.ui_zoom = 1.0;
+        st.config.show_line_numbers = false;
+        st.route_config(false);
+        st.workspace.settings.clear();
+        import_file(&mut st, iron_sheets_core::overrides::parse(&bytes).unwrap());
+        assert_eq!(st.config.ui_zoom, 1.5);
+        assert!(st.config.show_line_numbers);
+        assert!(st.workspace.settings.contains_key("show_line_numbers"));
+        assert!(
+            !st.status.msgs.iter().any(|m| m.error),
+            "{:?}",
+            st.status.msgs.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+
+        import_file(
+            &mut st,
+            iron_sheets_core::overrides::parse(
+                br#"{"global": {"tab_width": "wide", "ui_zoom": 2.0}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(st.config.ui_zoom, 2.0);
+        assert!(
+            st.status
+                .msgs
+                .iter()
+                .any(|m| m.error && m.text.contains("tab_width"))
+        );
+    }
+
     #[cfg(feature = "calendar")]
     #[test]
     fn daily_name_settings_show_todays_path() {

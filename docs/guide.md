@@ -169,6 +169,24 @@ View > New terminal (also the palette, Ctrl+Shift+` or Ctrl+; which is Ctrl+Ö o
 ### Settings
 Ctrl+,, or `--settings` at start. Pages (General, Appearance, Editor, Preview, Toolbars, Files & links, Typst, Extensions, Keyboard) with headings; the sidebar lists the open page's headings, marks the one in view while you scroll, and a click jumps there (the heading flashes). The search finds options by name, help text and heading.
 
+Per workspace: "Changes apply to" at the top of Settings picks All workspaces or This workspace. With This workspace, a
+change to a row of Appearance, Editor, Preview, Files & links or Typst is stored in the workspace file and applies only
+there; switching workspace applies its own values at once. Such rows show "Set for this workspace" and a button "Use the
+value for all workspaces" that removes the override. A row set for this workspace keeps its own value, also when it
+equals the value for all workspaces or that value changes later, and keeps changing this workspace's value until it is
+reset. To pin the current value of all workspaces, choose This workspace and change the row away and back. Language, custom title bar, undo history, Typst system fonts and the General, Toolbars, Extensions
+and Keyboard pages always apply to all workspaces ("Applies to all workspaces").
+
+`config.json` stores only the settings that differ from the defaults (plus two migration markers), so a default changed
+in a later version reaches everyone who left it alone; an older file with every setting loads as before and is
+rewritten as a diff on the next save.
+
+Export and import: Settings > General > Import & export, or the palette commands "Export settings..." and
+"Import settings...". Export writes a JSON file with your settings (shortcuts included) and this workspace's own
+settings, without window places, sidebar sizes and recent lists. Import replaces your settings with the file's (a plain
+`config.json` works too; window places and other runtime values in it are skipped) and this workspace's settings when
+the file has a workspace part; keys it cannot use are listed in the status bar. Files over 1 MB are refused.
+
 ### Accessibility
 
 all controls and list rows carry accessible names, roles and selection state (AccessKit); the file tree and lists work with the keyboard; focus is visible; text colours meet WCAG AA contrast in dark, light and high-contrast themes (checked by a test); state is never shown by colour alone. The editor exposes to a screen reader only the text of the lines in view (and the selection within them), for every note: there is no whole-note text node and no SetValue, so a screen reader reads a note by scrolling it. Until slice S8 notes up to 500 KB kept egui's `TextEdit` while a screen reader was connected, which exposed the whole note; that editor is gone.
