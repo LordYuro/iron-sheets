@@ -433,3 +433,42 @@ fn editor_follows_the_preview_line_while_its_layout_settles() {
         e.offset
     );
 }
+
+fn edge_lines(h: &mut H) -> ((f32, f32), (f32, f32)) {
+    let t = st(h).tabs.active_tab().expect("tab");
+    let (e, p) = (&t.editor_scroll, &t.preview_scroll);
+    let at = |s: &iron_sheets_app_core::scrollsync::PaneScroll| {
+        (
+            s.map.line_for_y(s.offset),
+            s.map.line_for_y(s.offset + s.viewport_h),
+        )
+    };
+    (at(e), at(p))
+}
+
+#[test]
+fn bottom_align_keeps_the_bottom_lines_of_both_panes_together() {
+    let (_fx, mut h, _path) = open_split(&mixed_note(80), SyncAlign::Bottom);
+    let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
+    wheel_over(&mut h, ed_rect.center(), -900.0);
+    let ((et, eb), (pt, pb)) = edge_lines(&mut h);
+    assert!(et > 5.0, "the editor scrolled: top line {et}");
+    assert!(
+        (eb - pb).abs() < 1.5,
+        "bottom lines meet: editor {eb}, preview {pb}"
+    );
+    assert!(
+        (et - pt).abs() > 5.0,
+        "the tops differ, so it is not top alignment: editor {et}, preview {pt}"
+    );
+    let _ = shot(&mut h, "scroll-align-bottom");
+
+    let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
+    wheel_over(&mut h, preview_pos, -600.0);
+    let ((_, eb2), (_, pb2)) = edge_lines(&mut h);
+    assert!(pb2 > pb + 2.0, "the preview scrolled: {pb} -> {pb2}");
+    assert!(
+        (eb2 - pb2).abs() < 1.5,
+        "the editor follows the preview's bottom line: editor {eb2}, preview {pb2}"
+    );
+}

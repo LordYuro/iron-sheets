@@ -92,6 +92,7 @@ pub enum Kind {
     Color(&'static str),
     NewtabQuote,
     NewtabImage,
+    NewtabButtons,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -217,6 +218,7 @@ pub const SEARCH_ENGINES: &[(&str, &str)] = &[
 pub const SYNC_ALIGN: &[(&str, &str)] = &[
     ("top", crate::tr_noop!("Top of viewport")),
     ("caret", crate::tr_noop!("Caret position")),
+    ("bottom", crate::tr_noop!("Bottom of viewport")),
 ];
 
 #[cfg(feature = "updater")]
@@ -236,9 +238,15 @@ pub const COLLAB_ON_END: &[(&str, &str)] = &[
 ];
 
 pub const WEEK_STARTS: &[(&str, &str)] = &[
-    ("", crate::tr_noop!("Follow the app language")),
+    ("", crate::tr_noop!("Follow the calendar language")),
     ("monday", crate::tr_noop!("Monday")),
     ("sunday", crate::tr_noop!("Sunday")),
+];
+
+pub const CALENDAR_LANGUAGES: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Follow the app language")),
+    ("en", "English"),
+    ("de", "Deutsch"),
 ];
 
 pub const UNTITLED_VIEWS: &[(&str, &str)] = &[
@@ -402,6 +410,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             (
                 crate::tr_noop!("New-tab page"),
                 &[
+                    "New-tab buttons",
                     "New-tab quotes",
                     "Quotes file",
                     "    New-tab quote",
@@ -673,6 +682,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "    Daily notes workspace folder",
                     "    Daily note name",
                     "    Daily note template",
+                    "    Calendar language",
                     "    First day of the week",
                     "    Daily notes in subfolders",
                 ],
@@ -937,7 +947,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("Synchronized scroll alignment"),
         crate::tr_noop!(
-            "Which point in split view stays aligned: the top of the pane or the caret line"
+            "Which point in split view stays aligned: the top of the pane, the caret line or the bottom of the pane"
         ),
         false,
         Kind::Choice(|c| &mut c.sync_align, SYNC_ALIGN),
@@ -1132,6 +1142,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::NewtabImage,
+    ),
+    item(
+        S::Appearance,
+        crate::tr_noop!("New-tab buttons"),
+        crate::tr_noop!(
+            "Buttons on an empty tab, from all palette commands; the arrows or dragging a name reorder them"
+        ),
+        false,
+        Kind::NewtabButtons,
     ),
     item(
         S::Appearance,
@@ -2498,10 +2517,16 @@ pub static ITEMS: &[Item] = &[
     #[cfg(feature = "calendar")]
     item(
         S::Extensions,
+        crate::tr_noop!("    Calendar language"),
+        crate::tr_noop!("Calendar: language of the month and weekday names"),
+        false,
+        Kind::Choice(|c| &mut c.calendar_language, CALENDAR_LANGUAGES),
+    ),
+    #[cfg(feature = "calendar")]
+    item(
+        S::Extensions,
         crate::tr_noop!("    First day of the week"),
-        crate::tr_noop!(
-            "Calendar: the column the weeks start with; the weekday names follow the app language"
-        ),
+        crate::tr_noop!("Calendar: the column the weeks start with"),
         false,
         Kind::Choice(|c| &mut c.calendar_week_start, WEEK_STARTS),
     ),
@@ -3457,6 +3482,7 @@ pub fn reset_item(
         Kind::SidebarViews => one(&mut cfg.sidebar_views, &def.sidebar_views, apply),
         Kind::NewtabQuote => one(&mut cfg.newtab_quote, &def.newtab_quote, apply),
         Kind::NewtabImage => one(&mut cfg.newtab_image_pick, &def.newtab_image_pick, apply),
+        Kind::NewtabButtons => one(&mut cfg.newtab_buttons, &def.newtab_buttons, apply),
         #[cfg(feature = "spell")]
         Kind::SpellLangs => one(&mut cfg.spell_langs_off, &def.spell_langs_off, apply),
         Kind::Choice(f, _) => {
@@ -3554,6 +3580,7 @@ pub fn row_keys(kind: &Kind) -> Vec<String> {
         Kind::SidebarViews => c.sidebar_views.push("x".into()),
         Kind::NewtabQuote => c.newtab_quote.push('x'),
         Kind::NewtabImage => c.newtab_image_pick.push('x'),
+        Kind::NewtabButtons => c.newtab_buttons.push("x".into()),
         #[cfg(feature = "spell")]
         Kind::SpellLangs => c.spell_langs_off.push("x".into()),
         Kind::Color(key) => {

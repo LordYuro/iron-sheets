@@ -2698,3 +2698,79 @@ fn the_empty_tab_is_a_back_forward_history_entry() {
         "opening from the empty entry drops the forward entries"
     );
 }
+
+#[test]
+fn a_setting_toggled_from_the_palette_goes_global_unless_the_workspace_overrides_it() {
+    use crate::setting_cmds::{entry_command, entry_title, setting_cmds};
+    let cmd = |id: &str| match setting_cmds().iter().find(|c| c.id == id) {
+        Some(c) => c.command(),
+        None => panic!("no {id}"),
+    };
+    let (_d, mut st) = crate::test_support::state_with(&[]);
+    let before = st.config.show_line_numbers;
+    let _ = execute(&mut st, &mut TestPlatform, cmd("setting:Show line numbers"));
+    assert_eq!(st.config.show_line_numbers, !before);
+    assert_eq!(st.config_global.show_line_numbers, !before);
+    assert!(st.workspace.settings.is_empty());
+
+    st.workspace
+        .settings
+        .insert("editor_wrap".into(), true.into());
+    st.config.editor_wrap = true;
+    let _ = execute(&mut st, &mut TestPlatform, cmd("setting:Wrap long lines"));
+    assert!(!st.config.editor_wrap);
+    assert_eq!(
+        st.workspace.settings.get("editor_wrap"),
+        Some(&false.into()),
+        "the workspace override takes the change"
+    );
+    assert!(st.config_global.editor_wrap, "global stays");
+
+    let _ = execute(
+        &mut st,
+        &mut TestPlatform,
+        cmd("setting:Synchronized scroll alignment=bottom"),
+    );
+    assert_eq!(
+        st.config_global.sync_align,
+        iron_sheets_core::config::SyncAlign::Bottom
+    );
+
+    let _ = execute(&mut st, &mut TestPlatform, cmd("settings.page:Editor"));
+    assert!(st.settings.open);
+    assert_eq!(st.settings.section, crate::settings_model::Section::Editor);
+    assert!(matches!(
+        entry_command("setting:Show line numbers", &st.tabs),
+        Some(Command::SetSetting { value: None, .. })
+    ));
+    assert_eq!(entry_title("file.new_note").as_deref(), Some("New note"));
+}
+
+#[test]
+fn a_palette_setting_that_does_not_show_at_once_says_why() {
+    use crate::setting_cmds::{Target, setting_cmds};
+    let restart = setting_cmds()
+        .iter()
+        .find(|c| matches!(c.target, Target::Toggle(it) if it.restart))
+        .expect("a restart-only toggle");
+    assert!(restart.title().ends_with("(applies after restart)"));
+    let (_d, mut st) = crate::test_support::state_with(&[]);
+    let _ = execute(&mut st, &mut TestPlatform, restart.command());
+    let last = |st: &AppState| st.status.msgs.last().map(|m| m.text.clone());
+    assert_eq!(last(&st), Some(restart.title()));
+
+    let trail = setting_cmds()
+        .iter()
+        .find(|c| c.id == "setting:Caret trail")
+        .expect("caret trail");
+    st.status.msgs.clear();
+    let _ = execute(&mut st, &mut TestPlatform, trail.command());
+    assert_eq!(last(&st), None, "shows at once without professional mode");
+    st.config.professional = true;
+    let _ = execute(&mut st, &mut TestPlatform, trail.command());
+    assert!(
+        last(&st).is_some_and(|t| t.starts_with("Professional mode is on")),
+        "{:?}",
+        last(&st)
+    );
+}

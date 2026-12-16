@@ -1223,6 +1223,7 @@ toolbar-back-and-forward-buttons = Symbolleiste: Schaltflächen „Zurück“ un
 toolbar-sync-button = Symbolleiste: Schaltfläche „Sync“
 toolbar-view-mode-buttons = Symbolleiste: Schaltflächen für den Ansichtsmodus
 top-of-viewport = Oberer Rand der Ansicht
+bottom-of-viewport = Unterer Rand der Ansicht
 trail-length-ms = Länge der Spur (ms)
 trail-opacity = Deckkraft der Spur
 trail-width-fraction-of-caret-height = Breite der Spur (Anteil der Höhe der Schreibmarke)
@@ -1249,7 +1250,7 @@ view-mode-switch-the-split-button = Ansichtsschalter: Schaltfläche „Geteilt�
 view-used-when-a-note-is = Ansicht beim Öffnen einer Notiz
 what-clicking-a-symbol-inserts = Was ein Klick auf ein Symbol einfügt
 where-pasted-images-are-saved = Wohin eingefügte Bilder gespeichert werden
-which-point-in-split-view-stays = Welcher Punkt in der geteilten Ansicht ausgerichtet bleibt: der obere Rand des Bereichs oder die Zeile der Schreibmarke
+which-point-in-split-view-stays-2 = Welcher Punkt in der geteilten Ansicht ausgerichtet bleibt: der obere Rand des Bereichs, die Zeile der Schreibmarke oder der untere Rand des Bereichs
 while-typing = Beim Tippen
 while-typing-after-a-short-pause = Beim Tippen: nach einer kurzen Pause. Beim Speichern: das letzte Bild bleibt, bis die Notiz gespeichert wird (automatisches Speichern zählt). Ein Syntaxfehler behält das letzte Bild und zeigt die Meldung darunter
 whole-line = Ganze Zeile
@@ -1761,29 +1762,10 @@ unbound = nicht belegt
 
 ## crates/ui-egui/src/sidebar/calendar.rs
 
-april = April
-august = August
-december = Dezember
-february = Februar
-fr = Fr
 has-a-note = , hat eine Notiz
-january = Januar
-july = Juli
-june = Juni
-march = März
-may = Mai
-mo = Mo
 next-month-page-down = Nächster Monat (Bild ab)
-november = November
-october = Oktober
 previous-month-page-up = Vorheriger Monat (Bild auf)
-sa = Sa
-september = September
-su = So
-th = Do
 today = Heute
-tu = Di
-we = Mi
 
 ## crates/ui-egui/src/sidebar/files.rs
 
@@ -2646,7 +2628,17 @@ the-graph-view-could-not-start-2 = Die Graphansicht konnte nicht starten
 ## ux3: find in selection, setting reset, line spacing, virtual link colour, calendar week, folder tooltips, new-tab pick
 
 calendar-also-mark-and-open-daily = Kalender: Tagesnotizen auch in Unterordnern des Tagesnotizen-Ordners markieren und öffnen (aus dem Index)
-calendar-the-column-the-weeks-start = Kalender: mit welchem Tag die Wochen beginnen; die Wochentagsnamen folgen der App-Sprache
+calendar-the-column-the-weeks-start-2 = Kalender: mit welchem Tag die Wochen beginnen
+calendar-language = {"    "}Sprache des Kalenders
+calendar-language-of-the-month-and = Kalender: Sprache der Monats- und Wochentagsnamen
+follow-the-calendar-language = Wie die Sprache des Kalenders
+new-tab-buttons = Schaltflächen im neuen Tab
+buttons-on-an-empty-tab-from = Schaltflächen in einem leeren Tab, aus allen Befehlen der Palette; die Pfeile oder Ziehen am Namen ändern die Reihenfolge
+add-a-button-search-the-palette = Schaltfläche hinzufügen: Befehle der Palette durchsuchen
+on = Ein
+current = Aktuell
+open-settings-page = Einstellungen öffnen: { $page }
+not-available-on-the-new-tab = auf der Seite „Neuer Tab“ nicht verfügbar
 daily-notes-in-subfolders = {"    "}Tagesnotizen in Unterordnern
 first-day-of-the-week = {"    "}Erster Tag der Woche
 follow-the-app-language = Wie die App-Sprache

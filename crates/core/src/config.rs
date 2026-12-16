@@ -141,7 +141,7 @@ choice!(
     TreeHoverLink { Both = "", Source = "source", Preview = "preview", Off = "off" }
 );
 choice!(
-    SyncAlign { Top = "top", Caret = "caret" }
+    SyncAlign { Top = "top", Caret = "caret", Bottom = "bottom" }
 );
 choice!(
     MathFallback { Latex = "latex", Typst = "typst" }
@@ -173,6 +173,15 @@ impl SearchEngine {
         }
     }
 }
+
+pub const NEWTAB_BUTTONS: &[&str] = &[
+    "file.new_note",
+    "file.new_untitled",
+    "file.quick_open",
+    "file.random_note",
+    "edit.palette",
+    "web.new",
+];
 
 choice!(
     WeekStart { Auto = "", Monday = "monday", Sunday = "sunday" }
@@ -564,6 +573,8 @@ pub struct AppConfig {
     pub tree_folder_tips: bool,
     pub newtab_quote: String,
     pub newtab_image_pick: String,
+    pub newtab_buttons: Vec<String>,
+    pub calendar_language: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -819,6 +830,8 @@ impl Default for AppConfig {
             tree_folder_tips: false,
             newtab_quote: String::new(),
             newtab_image_pick: String::new(),
+            newtab_buttons: NEWTAB_BUTTONS.iter().map(ToString::to_string).collect(),
+            calendar_language: String::new(),
         }
     }
 }
@@ -1284,6 +1297,8 @@ mod tests {
         assert_eq!(c.calendar_week_start, WeekStart::Auto);
         assert!(!c.calendar_subfolders && !c.tree_folder_tips);
         assert!(c.newtab_quote.is_empty() && c.newtab_image_pick.is_empty());
+        assert_eq!(c.newtab_buttons, NEWTAB_BUTTONS);
+        assert!(c.calendar_language.is_empty());
         let (c, _) = AppConfig::from_json(
             br#"{"line_spacing": 1.5, "calendar_week_start": "sunday"}"#,
             "t",

@@ -88,7 +88,7 @@ Without it: no Git code and no `git` processes
 
 Calendar sidebar tab and daily notes (Settings toggle)
 
-Daily note names use the Moment.js date tokens Obsidian uses: `YYYY YY Y`, `Q Qo`, `M MM Mo MMM MMMM`, `D DD Do`, `DDD DDDo DDDD` (day of year), `d do dd ddd dddd` and `e`/`E` (weekday), `W WW Wo` + `GGGG GG` (ISO week and its year), `w ww wo` + `gggg gg` + `e` (locale week); `[text]` is literal, every other letter stays as typed. A name that does not fix one day (year with month and day, or with day of year, or a week year with week and weekday) falls back to `YYYY-MM-DD`. Like Obsidian (Moment's locale follows the app language), names, ordinals and the locale week follow the app language, with Moment's own locale data: English `Sa`/`Sat`/`Saturday`, `7th`, weeks start Sunday and week 1 holds 1 January; German `Sa`/`Sa.`/`Samstag`, `7.`, `März`/`Okt.`, weeks start Monday and week 1 holds 4 January (ISO). Switching the app language therefore renames future daily notes whose format uses names or ordinals. No time tokens (a daily note has no time).
+Daily note names use the Moment.js date tokens Obsidian uses: `YYYY YY Y`, `Q Qo`, `M MM Mo MMM MMMM`, `D DD Do`, `DDD DDDo DDDD` (day of year), `d do dd ddd dddd` and `e`/`E` (weekday), `W WW Wo` + `GGGG GG` (ISO week and its year), `w ww wo` + `gggg gg` + `e` (locale week); `[text]` is literal, every other letter stays as typed. A name that does not fix one day (year with month and day, or with day of year, or a week year with week and weekday) falls back to `YYYY-MM-DD`. Like Obsidian (Moment's locale follows the app language), names, ordinals and the locale week follow the app language, with Moment's own locale data: English `Sa`/`Sat`/`Saturday`, `7th`, weeks start Sunday and week 1 holds 1 January; German `Sa`/`Sa.`/`Samstag`, `7.`, `März`/`Okt.`, weeks start Monday and week 1 holds 4 January (ISO). Switching the app language therefore renames future daily notes whose format uses names or ordinals. No time tokens (a daily note has no time). The calendar view itself (month heading, weekday row, and the first day of the week when that follows the language; a day's screen-reader label stays in the app language) uses Settings > Extensions > "Calendar language" (default: the app language; English or German; `calendar::lang`); daily note names stay with the app language.
 
 Without it: no calendar code
 
@@ -689,6 +689,13 @@ Quick open builds and ranks on a worker above 2 000 files (`docs/adr/appcore-pal
 |first query after an index change|39.7-42.2 ms|0.00 ms|53-62 ms when typed at once on opening|
 |keystrokes "no" ... "note 123"|10.4-14.6 ... 1.5-2.1 ms|0.00-0.01 ms|12-16 ... 2 ms|
 |first query while scanning, 50 000 loaded tree files|35.7-44.0 ms|2.2-3.2 ms, one outlier of 13.5 ms|62-75 ms|
+
+Settings in the command palette (generated rows: one per on/off setting, one per choice of a choice setting, one per
+Settings page, `crates/app-core/src/setting_cmds.rs`): ranking the command rows per keystroke, best of 20,
+`cargo test -p iron-sheets-app-core --profile perf --lib -- --ignored command_rows_rebuild --nocapture --test-threads 1`:
+before 0.009 / 0.013 / 0.007 / 0.004 ms, after 0.021 / 0.049 / 0.039 / 0.027 ms (queries "", "s", "show",
+"show line numbers"; the titles are translated and the config cloned once per rebuild, only while the palette is open
+in command mode).
 
 Outside changes, 5 000 notes in a workspace of 10 000
 (`cargo test -p iron-sheets-core --profile perf --test it -- --ignored outside_changes --nocapture`):

@@ -182,6 +182,8 @@ mod own_editor_edit;
 mod own_editor_keys;
 #[path = "it/own_integration.rs"]
 mod own_integration;
+#[path = "it/palette_settings.rs"]
+mod palette_settings;
 #[path = "it/panel_windows.rs"]
 mod panel_windows;
 #[path = "it/panels.rs"]

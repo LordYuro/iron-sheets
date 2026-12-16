@@ -715,6 +715,19 @@ review = Review
 cannot-start-background-reader = cannot start background reader
 is-a-folder = is a folder
 
+## crates/app-core/src/setting_cmds.rs
+
+browser-tab = Browser tab
+current = Current
+empty-note-start-typing = Empty note (start typing)
+label-applies-after-restart = { $label } (applies after restart)
+new-note-2 = New note...
+off = Off
+on = On
+open-note = Open note
+open-settings-page = Open settings: { $page }
+professional-mode-is-on-appearance-settings = Professional mode is on: appearance settings apply when you turn it off
+
 ## crates/app-core/src/settings_model.rs
 
 a-gutter-left-of-the-source = A gutter left of the source editor
@@ -762,14 +775,18 @@ behind-the-text-only = Behind the text only
 big-notes = Big notes
 block-quotes-in-the-editor = Block quotes in the editor
 bold-text-in-the-editor = Bold text in the editor
+bottom-of-viewport = Bottom of viewport
 built-in = Built-in
 built-in-the-fast-native-preview = Built-in: the fast native preview. Typst (PDF): the note is converted to Typst and shown as pages, like its PDF export, with find, zoom and click-to-source
+buttons-on-an-empty-tab-from = Buttons on an empty tab, from all palette commands; the arrows or dragging a name reorder them
 calendar = Calendar
 calendar-also-mark-and-open-daily = Calendar: also mark and open daily notes in any subfolder of the daily notes folder (found in the index)
 calendar-file-name-without-md-yyyy-2 = Calendar: file name without .md; YYYY, MM, DD and the other Moment.js date tokens (dddd weekday, Do 1st, MMMM month, WW ISO week; [text] stays literal); the name must pin down one day; / makes subfolders
 calendar-folder-under-the-first-workspace = Calendar: folder under the first workspace folder; empty = the folder itself
+calendar-language = {"    "}Calendar language
+calendar-language-of-the-month-and = Calendar: language of the month and weekday names
 calendar-note-whose-text-starts-a = Calendar: note whose text starts a new daily note (path under the first workspace folder); empty = a heading with the date
-calendar-the-column-the-weeks-start = Calendar: the column the weeks start with; the weekday names follow the app language
+calendar-the-column-the-weeks-start-2 = Calendar: the column the weeks start with
 calendar-which-workspace-folder-holds-the = Calendar: which workspace folder holds the daily notes and the template; empty = the first
 caret = Caret
 caret-glide-ms = Caret glide (ms)
@@ -859,6 +876,7 @@ folder-indent-px = Folder indent (px)
 folder-notes = Folder notes
 folders-opening-and-closing-with-the = Folders opening and closing, with the arrow turning
 follow-the-app-language = Follow the app language
+follow-the-calendar-language = Follow the calendar language
 follow-the-system = Follow the system
 font = Font
 general = General
@@ -1003,6 +1021,7 @@ never-look-for-repositories-in-these = {"    "}Never look for repositories in th
 new-note-extensions = New note extensions
 new-tab-background-image = {"    "}New-tab background image
 new-tab-background-images = New-tab background images
+new-tab-buttons = New-tab buttons
 new-tab-page = New-tab page
 new-tab-quote = {"    "}New-tab quote
 new-tab-quotes = New-tab quotes
@@ -1021,7 +1040,6 @@ notes-with-front-matter-kanban-plugin = Notes with front matter kanban-plugin sh
 number-colour = Number colour
 number-of-indexed-notes-indexing-progress = Number of indexed notes (indexing progress always shows)
 numbers-in-the-editor = Numbers in the editor
-off = Off
 off-collaborators-carets-do-not-glide = Off: collaborators' carets do not glide or blink; your own caret keeps its animation
 off-gives-a-horizontal-scroll-bar = Off gives a horizontal scroll bar
 off-the-system-browser-on-a = Off: the system browser. On: a browser tab, whose page shows in a separate window
@@ -1239,7 +1257,7 @@ when-a-host-stops-sharing = When a host stops sharing
 when-others-are-in-the-same = When others are in the same note, a mark in their colour on the editor's scroll bar shows where their caret is
 where-a-long-name-in-the = Where a long name in the file tree is shortened: 0 at the start, 100 at the end
 where-pasted-images-are-saved = Where pasted images are saved
-which-point-in-split-view-stays = Which point in split view stays aligned: the top of the pane or the caret line
+which-point-in-split-view-stays-2 = Which point in split view stays aligned: the top of the pane, the caret line or the bottom of the pane
 while-typing = While typing
 while-typing-after-a-short-pause = While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it
 whole-line = Whole line
@@ -2037,6 +2055,7 @@ workspace-search-and-find-in-the = Workspace search and find in the note use thi
 
 ## crates/ui-egui/src/settings.rs
 
+add-a-button-search-the-palette = Add a button: search the palette commands
 add-then-press-enter = Add, then press Enter
 all-shortcuts-reset-to-their-defaults = All shortcuts reset to their defaults
 all-workspaces = All workspaces
@@ -2084,7 +2103,6 @@ ignore = Ignore
 install-plugin = Install plugin…
 install-plugin-2 = Install plugin
 jump-to-heading = Jump to { $heading }
-label-applies-after-restart = { $label } (applies after restart)
 low-contrast-ratio-1 = low contrast ({ $ratio }:1)
 matches-no-note-name = matches no note name
 matches-nothing = matches nothing
@@ -2107,6 +2125,7 @@ no-words-added-yet = No words added yet.
 none-2 = none
 none-in-the-snippets-folder = none in the snippets folder
 not-approved = not approved
+not-available-on-the-new-tab = not available on the new-tab page
 not-in-this-workspace = not in this workspace
 not-usable-error = {" "}(not usable: { $error })
 open-a-new-tab-to-see = Open a new tab to see the new-tab page
@@ -2120,7 +2139,6 @@ plugin-plugin-toml-wasm = Plugin (plugin.toml, *.wasm)
 press-a-key-combination-to-list = Press a key combination to list the commands bound to it
 press-a-shortcut-esc-cancels = Press a shortcut (Esc cancels)
 press-keys-esc-cancels = Press keys (Esc cancels)
-professional-mode-is-on-appearance-settings = Professional mode is on: appearance settings apply when you turn it off
 random = Random
 read = read
 read-notes = read notes
@@ -2164,30 +2182,11 @@ write-notes = write notes
 ## crates/ui-egui/src/sidebar/calendar.rs
 
 add-a-folder-to-the-workspace-2 = Add a folder to the workspace to use daily notes.
-april = April
-august = August
 calendar-is-off-settings-modules-2 = Calendar is off (Settings, Modules).
-december = December
-february = February
-fr = Fr
 has-a-note = , has a note
-january = January
-july = July
-june = June
-march = March
-may = May
-mo = Mo
 next-month-page-down = Next month (Page Down)
-november = November
-october = October
 previous-month-page-up = Previous month (Page Up)
-sa = Sa
-september = September
-su = Su
-th = Th
 today = Today
-tu = Tu
-we = We
 
 ## crates/ui-egui/src/sidebar/files.rs
 
@@ -2452,7 +2451,6 @@ write-the-file-again-from-my = Write the file again from my version
 ## crates/ui-egui/src/tab_ui.rs
 
 browser = Browser
-browser-tab = Browser tab
 browser-tab-click-to-show-it = Browser tab: click to show it
 browser-tabs-are-not-in-this = Browser tabs are not in this build
 can-t-open-name = Can't open { $name }
@@ -2464,14 +2462,11 @@ close-others = Close others
 editor-and-preview-side-by-side = Editor and preview side by side
 editor-only = Editor only
 editor-with-the-markdown-rendered-outside = Editor with the Markdown rendered outside the caret line
-empty-note-start-typing = Empty note (start typing)
 hide-button = Hide button
 left-half = Left half
 mode = Mode
-new-note-2 = New note...
 new-tab-click-to-use-it = New tab: click to use it
 open-in-system-browser = Open in system browser
-open-note = Open note
 open-tabs = Open tabs
 plugins-are-not-in-this-build = Plugins are not in this build
 preview-only = Preview only

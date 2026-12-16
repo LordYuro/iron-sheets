@@ -1,0 +1,191 @@
+setting:Animate other people's carets
+setting:Animations
+setting:Animations: caret
+setting:Animations: file tree
+setting:Animations: menus
+setting:Animations: sidebar slide
+setting:Animations: zoom
+setting:Arrow keys navigate completion popup
+setting:Attachment location=
+setting:Attachment location=folder
+setting:Attachment location=root
+setting:Attachment location=same
+setting:Auto-close brackets and quotes
+setting:Automatic updates=
+setting:Automatic updates=auto
+setting:Automatic updates=off
+setting:Autosave
+setting:Calendar
+setting:Calendar language=
+setting:Calendar language=de
+setting:Calendar language=en
+setting:Caret trail
+setting:Check spelling in quote callouts
+setting:Check spelling inside quotation marks
+setting:Code block background in Source view=
+setting:Code block background in Source view=line
+setting:Code highlighting
+setting:Complete links and tags while typing
+setting:Confirm before adding a dropped folder
+setting:Confirm before moving to trash
+setting:Ctrl+E skips hidden view buttons
+setting:Custom title bar
+setting:Daily notes in subfolders
+setting:Dark mode=
+setting:Dark mode=dark
+setting:Dark mode=light
+setting:Default fonts and sizes
+setting:Double-click on a table opens its source
+setting:Editor font=
+setting:Editor font=lilex
+setting:Editor font=sans
+setting:Embeds=
+setting:Embeds=collapsed
+setting:Embeds=link
+setting:Fallback math syntax for empty blocks=latex
+setting:Fallback math syntax for empty blocks=typst
+setting:Files dropped into a note from outside the workspace=
+setting:Files dropped into a note from outside the workspace=copy
+setting:Files dropped into a note from outside the workspace=link
+setting:First day of the week=
+setting:First day of the week=monday
+setting:First day of the week=sunday
+setting:Folder notes
+setting:Git integration
+setting:Graph: attachments and missing notes
+setting:Graph: colour by tag
+setting:Graph: show orphans
+setting:Graph: tag gravity
+setting:Hide folder notes
+setting:High contrast
+setting:Highlight the link target in the tree
+setting:Highlight the target of a hovered link in the tree=
+setting:Highlight the target of a hovered link in the tree=off
+setting:Highlight the target of a hovered link in the tree=preview
+setting:Highlight the target of a hovered link in the tree=source
+setting:Highlight the visible part of big notes
+setting:Indent guides
+setting:Inline HTML
+setting:Insert spaces for Tab
+setting:Kanban boards
+setting:Keep the tab of a deleted note
+setting:Keep undo history after closing
+setting:Label display math with its syntax
+setting:Label inline math with its syntax
+setting:Language=
+setting:Language=de
+setting:Language=en
+setting:Lenient inline math
+setting:Ligatures
+setting:Ligatures in code
+setting:Ligatures in preview
+setting:Line breaks as typed
+setting:Link a note to itself
+setting:List notes in folder tooltips
+setting:Live button
+setting:Live preview
+setting:Mark other people's carets on the scroll bar
+setting:Markdown preview engine=
+setting:Markdown preview engine=typst
+setting:Match case
+setting:Match headings
+setting:Match words=
+setting:Match words=any
+setting:Match words=start
+setting:Math autocomplete
+setting:Middle-click pastes the selection
+setting:Minimap
+setting:Mouse back/forward buttons
+setting:New-tab quotes
+setting:No caret trail
+setting:No colour overrides, themes or snippets
+setting:No new-tab image or quotes
+setting:No performance overlay
+setting:Open links in a new tab
+setting:Open web links in a browser tab
+setting:Page preview on hover=
+setting:Page preview on hover=always
+setting:Page preview on hover=off
+setting:Plugins
+setting:Preview button
+setting:Preview font=
+setting:Preview font=lilex
+setting:Preview font=mono
+setting:Preview full width
+setting:Professional mode
+setting:Professional theme=
+setting:Professional theme=keep
+setting:Professional theme=system
+setting:Pulse search hits when jumping
+setting:Re-render Mermaid diagrams=
+setting:Re-render Mermaid diagrams=save
+setting:Readable line length in editor
+setting:Render Mermaid diagrams
+setting:Render characters as blocks
+setting:Render math in Markdown
+setting:Restore session
+setting:Reveal the opened note in the file tree
+setting:Search engine=
+setting:Search engine=custom
+setting:Search engine=duckduckgo
+setting:Search engine=google
+setting:Search engine=startpage
+setting:Search folders
+setting:Show 'Open random note'
+setting:Show cursor in preview
+setting:Show embeds in Source
+setting:Show hidden files
+setting:Show line numbers
+setting:Show non-note files
+setting:Show other people's carets in the preview
+setting:Source button
+setting:Spell check
+setting:Split button
+setting:Split view: a mode for each half
+setting:Status bar: cursor position
+setting:Status bar: note count
+setting:Status bar: save state
+setting:Status bar: word and character count
+setting:Status bar: workspace name
+setting:Symbol panel insert mode=auto
+setting:Symbol panel insert mode=char
+setting:Symbol panel insert mode=name
+setting:Symbol panel insert mode=sym
+setting:Synchronized scroll alignment=bottom
+setting:Synchronized scroll alignment=caret
+setting:Synchronized scroll alignment=top
+setting:Synchronized scrolling
+setting:Syntax labels in the source view too
+setting:Syntax labels only in Auto mode
+setting:Toolbar: back and forward buttons
+setting:Toolbar: new tab button
+setting:Toolbar: sidebar button
+setting:Toolbar: sync button
+setting:Toolbar: view mode buttons
+setting:Typewriter mode
+setting:Typst embeds show=
+setting:Typst embeds show=source
+setting:Unfocused panes keep their view mode
+setting:Untitled notes when the default view is Preview=live
+setting:Untitled notes when the default view is Preview=source
+setting:Untitled notes when the default view is Preview=split
+setting:Update links on rename=
+setting:Update links on rename=always
+setting:Update links on rename=never
+setting:Use editor font in preview
+setting:Use system fonts
+setting:Virtual links
+setting:When a host stops sharing=
+setting:When a host stops sharing=delete
+setting:When a host stops sharing=keep
+setting:Wrap long lines
+settings.page:Appearance
+settings.page:Editor
+settings.page:Extensions
+settings.page:Files & links
+settings.page:General
+settings.page:Keyboard
+settings.page:Plugins
+settings.page:Preview
+settings.page:Toolbars
+settings.page:Typst

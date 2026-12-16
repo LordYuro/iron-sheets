@@ -550,7 +550,7 @@ fn typing_sync_report() {
         let (e0, e1) = (t.frames[0].0, t.frames[t.driven - 1].0);
         let n = t.frames.len();
         let ((lmax, lmean), rest) = match align {
-            SyncAlign::Top => (lag(&t, true), rest_error(&t, true)),
+            SyncAlign::Top | SyncAlign::Bottom => (lag(&t, true), rest_error(&t, true)),
             SyncAlign::Caret => (
                 caret_error(&t, &carets, 3..t.driven),
                 caret_error(&t, &carets, n - 1..n).0,

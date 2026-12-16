@@ -46,6 +46,7 @@ pub mod prefetch;
 mod saver;
 pub mod scrollsync;
 pub mod services;
+pub mod setting_cmds;
 pub mod settings_model;
 pub mod sidebar;
 #[cfg(feature = "spell")]

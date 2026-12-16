@@ -41,6 +41,7 @@ pub enum RowKind {
     Folder(PathBuf),
     Create(String),
     Cmd(usize),
+    Setting(usize),
     #[cfg(feature = "plugins")]
     PluginCmd(Arc<str>),
     Tag(String),
@@ -893,8 +894,22 @@ impl PaletteModel {
             }
             Effective::Commands => {
                 let cmds = all_commands();
-                let mk = |kind: RowKind, pos: Vec<u32>| {
+                let sets = crate::setting_cmds::setting_cmds();
+                let set_titles: Vec<String> = sets
+                    .iter()
+                    .map(crate::setting_cmds::SettingCmd::title)
+                    .collect();
+                let mut cfg = config.clone();
+                let mut mk = |kind: RowKind, pos: Vec<u32>| {
+                    let mut dir = String::new();
                     let (name, hint) = match &kind {
+                        RowKind::Setting(i) => {
+                            dir = tr(sets[*i].section().title()).to_string();
+                            (
+                                set_titles[*i].clone(),
+                                sets[*i].state_hint(&mut cfg).to_string(),
+                            )
+                        }
                         #[cfg(feature = "plugins")]
                         RowKind::PluginCmd(id) => self
                             .plugin_cmds
@@ -910,7 +925,7 @@ impl PaletteModel {
                     Row {
                         kind,
                         name,
-                        dir: String::new(),
+                        dir,
                         name_pos: pos,
                         dir_pos: Vec::new(),
                         hint,
@@ -920,31 +935,50 @@ impl PaletteModel {
                     .iter()
                     .enumerate()
                     .filter(|(_, c)| !crate::command::hidden(config, c.id))
-                    .map(|(i, c)| (RowKind::Cmd(i), tr(c.title)));
+                    .map(|(i, c)| (RowKind::Cmd(i), tr(c.title)))
+                    .chain(
+                        set_titles
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, _)| sets[i].offered())
+                            .map(|(i, t)| (RowKind::Setting(i), t.as_str())),
+                    );
                 #[cfg(feature = "plugins")]
                 let shown = shown.chain(
                     self.plugin_cmds
                         .iter()
                         .map(|c| (RowKind::PluginCmd(c.id.clone()), c.title.as_str())),
                 );
-                let ranked = fuzzy_rank(&q, shown, LIMIT)
-                    .into_iter()
-                    .map(|(k, m)| mk(k, m.positions.to_vec()));
+                let ranked = fuzzy_rank(&q, shown, LIMIT);
                 if q.trim().is_empty() {
-                    let top: Vec<usize> = recent
+                    let top: Vec<RowKind> = recent
                         .iter()
-                        .filter_map(|id| cmds.iter().position(|c| c.id == id))
+                        .filter_map(|id| {
+                            cmds.iter()
+                                .position(|c| c.id == id)
+                                .map(RowKind::Cmd)
+                                .or_else(|| {
+                                    sets.iter()
+                                        .position(|c| c.id == *id && c.offered())
+                                        .map(RowKind::Setting)
+                                })
+                        })
                         .collect();
-                    top.iter()
-                        .map(|&i| mk(RowKind::Cmd(i), Vec::new()))
-                        .chain(
-                            ranked
-                                .filter(|r| !matches!(r.kind, RowKind::Cmd(i) if top.contains(&i))),
-                        )
-                        .take(LIMIT)
-                        .collect()
+                    let mut rows: Vec<Row> =
+                        top.iter().map(|k| mk(k.clone(), Vec::new())).collect();
+                    rows.extend(
+                        ranked
+                            .into_iter()
+                            .filter(|(k, _)| !top.contains(k))
+                            .map(|(k, m)| mk(k, m.positions.to_vec())),
+                    );
+                    rows.truncate(LIMIT);
+                    rows
                 } else {
-                    ranked.collect()
+                    ranked
+                        .into_iter()
+                        .map(|(k, m)| mk(k, m.positions.to_vec()))
+                        .collect()
                 }
             }
             Effective::Tags => ix
@@ -1016,8 +1050,12 @@ impl PaletteModel {
     }
 
     pub fn activate<U>(&mut self, i: usize, new_tab: bool, state: &mut AppState<U>) {
-        if let Some(RowKind::Cmd(c)) = self.rows.get(i).map(|r| &r.kind) {
-            let id = all_commands()[*c].id;
+        let id = match self.rows.get(i).map(|r| &r.kind) {
+            Some(RowKind::Cmd(c)) => Some(all_commands()[*c].id),
+            Some(RowKind::Setting(c)) => Some(crate::setting_cmds::setting_cmds()[*c].id.as_str()),
+            _ => None,
+        };
+        if let Some(id) = id {
             let r = &mut state.config.palette_recent;
             r.retain(|x| x != id);
             r.insert(0, id.to_string());
@@ -1070,6 +1108,11 @@ impl PaletteModel {
             RowKind::Cmd(c) => {
                 if let Some(cmd) = (all_commands()[*c].make)(tabs) {
                     commands.push(cmd);
+                }
+            }
+            RowKind::Setting(i) => {
+                if let Some(c) = crate::setting_cmds::setting_cmds().get(*i) {
+                    commands.push(c.command());
                 }
             }
             #[cfg(feature = "plugins")]
@@ -1199,6 +1242,24 @@ mod tests {
 
     #[test]
     #[ignore = "perf measurement"]
+    fn command_rows_rebuild_time_per_keystroke() {
+        let (_d, state) = state_with(&[]);
+        let mut best = [f64::MAX; 4];
+        for _ in 0..20 {
+            let mut m = PaletteModel::default();
+            m.begin(PaletteMode::Commands);
+            for (i, q) in ["", "s", "show", "show line numbers"].iter().enumerate() {
+                m.query = (*q).into();
+                let t = std::time::Instant::now();
+                m.refresh(&state);
+                best[i] = best[i].min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        eprintln!("command rows rebuild ms (\"\", s, show, show line numbers): {best:.3?}");
+    }
+
+    #[test]
+    #[ignore = "perf measurement"]
     fn palette_rebuild_time_at_50k_notes() {
         let (_d, mut state) = state_with_many(50_000);
         for folders in [true, false] {
@@ -1283,7 +1344,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         m.refresh(&state);
         assert!(
-            m.rows().iter().all(|r| matches!(r.kind, RowKind::Cmd(_))),
+            m.rows()
+                .iter()
+                .all(|r| matches!(r.kind, RowKind::Cmd(_) | RowKind::Setting(_))),
             "a late answer does not replace the commands"
         );
 
@@ -1587,6 +1650,28 @@ mod tests {
         m.query = "save".into();
         m.refresh(&state);
         assert!(m.rows()[0].name.to_lowercase().contains("save"));
+    }
+
+    #[test]
+    fn a_setting_row_run_from_the_palette_comes_first_next_time() {
+        let (_d, mut state) = state_with(VAULT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Commands);
+        m.query = "show line numbers".into();
+        m.refresh(&state);
+        assert!(matches!(m.rows()[0].kind, RowKind::Setting(_)));
+        m.activate(0, false, &mut state);
+        assert_eq!(state.config.palette_recent, ["setting:Show line numbers"]);
+        m.begin(PaletteMode::Commands);
+        m.refresh(&state);
+        assert_eq!(m.rows()[0].name, "Show line numbers");
+        assert_eq!(
+            m.rows()
+                .iter()
+                .filter(|r| r.name == "Show line numbers")
+                .count(),
+            1
+        );
     }
 
     #[test]

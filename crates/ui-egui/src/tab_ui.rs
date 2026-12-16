@@ -547,50 +547,26 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let no_roots = state.workspace.roots.is_empty();
     let take_focus = std::mem::take(&mut state.focus_empty_page);
-    let mut rows: Vec<(&str, &str, Command)> = vec![
-        (
-            tr("New note..."),
-            hint_of(state, "file.new_note"),
-            Command::NewNote { dir: None },
-        ),
-        (
-            tr("Empty note (start typing)"),
-            "",
-            Command::StartUntitled {
-                text: String::new(),
-            },
-        ),
-        (
-            tr("Open note"),
-            hint_of(state, "file.quick_open"),
-            Command::QuickOpen,
-        ),
-        (
-            tr("Open random note"),
-            hint_of(state, "file.random_note"),
-            Command::OpenRandomNote,
-        ),
-        (
-            tr("Command palette"),
-            hint_of(state, "edit.palette"),
-            Command::CommandPalette,
-        ),
-    ];
-    if !state.config.newtab_random_note || no_roots {
-        rows.retain(|r| !matches!(r.2, Command::OpenRandomNote));
-    }
-    #[cfg(feature = "webview")]
-    rows.push((
-        tr("Browser tab"),
-        "",
-        Command::OpenWeb {
-            url: String::new(),
-            new_tab: false,
-        },
-    ));
+    let mut rows: Vec<(String, &str, Command)> = state
+        .config
+        .newtab_buttons
+        .iter()
+        .filter(|id| {
+            !iron_sheets_app_core::command::hidden(&state.config, id)
+                && !(no_roots && *id == "file.random_note")
+        })
+        .filter_map(|id| {
+            let (label, cmd) = iron_sheets_app_core::setting_cmds::newtab_button(id, &state.tabs)?;
+            Some((label, hint_of(state, id), cmd))
+        })
+        .collect();
     if no_roots {
-        rows.push((tr("Add folder"), "", Command::AddRootDialog));
-        rows.push((tr("Add folder by path..."), "", Command::AddRootByPath));
+        rows.push((tr("Add folder").into(), "", Command::AddRootDialog));
+        rows.push((
+            tr("Add folder by path...").into(),
+            "",
+            Command::AddRootByPath,
+        ));
     }
     ui.vertical_centered(|ui| {
         ui.set_max_width(420.0);
