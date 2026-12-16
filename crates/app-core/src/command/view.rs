@@ -107,6 +107,11 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
         OpenSettings => {
             state.settings.open = true;
         }
+        OpenSettingsAt(s) => {
+            state.settings.open = true;
+            state.settings.go(s, None, 0.0);
+        }
+        SetSetting { label, value } => crate::setting_cmds::run(state, label, value),
         About => state.notify(
             format!("iron sheets {}", env!("CARGO_PKG_VERSION")),
             Some((tr("README"), Command::OpenUrl(crate::readme_url()))),

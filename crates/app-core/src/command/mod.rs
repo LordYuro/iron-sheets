@@ -283,6 +283,11 @@ pub enum Command {
     About,
     RegexHelp,
     OpenSettings,
+    OpenSettingsAt(crate::settings_model::Section),
+    SetSetting {
+        label: &'static str,
+        value: Option<&'static str>,
+    },
     #[cfg(feature = "graph")]
     OpenGraph,
     Dock(DockOp),

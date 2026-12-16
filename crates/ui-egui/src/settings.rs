@@ -589,6 +589,120 @@ pub fn rgb_row(ui: &mut egui::Ui, value: &mut String, auto: Color32, label: egui
     changed
 }
 
+fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bool {
+    use iron_sheets_app_core::setting_cmds::newtab_label;
+    let pick_id = egui::Id::NULL.with("newtab_button_pick");
+    let mut query: String = ui.data_mut(|d| d.get_temp(pick_id).unwrap_or_default());
+    let found: Vec<(&'static str, String)> = if query.trim().is_empty() {
+        Vec::new()
+    } else {
+        let all: Vec<_> = iron_sheets_app_core::setting_cmds::newtab_entries(cfg)
+            .filter(|(id, _)| !cfg.newtab_buttons.iter().any(|b| b == id))
+            .collect();
+        iron_sheets_core::fuzzy::fuzzy_rank(
+            &query,
+            all.iter().enumerate().map(|(i, e)| (i, e.1.as_str())),
+            8,
+        )
+        .into_iter()
+        .map(|(i, _)| all[i].clone())
+        .collect()
+    };
+    let empty = iron_sheets_app_core::tabs::Tabs::default();
+    let list = &mut cfg.newtab_buttons;
+    let (mut moved, mut removed, mut added) = (None, None, None);
+    let mut rows = Vec::new();
+    let mut dragged = None;
+    ui.vertical(|ui| {
+        let n = list.len();
+        for (i, id) in list.iter().enumerate() {
+            let name = newtab_label(id).unwrap_or_else(|| id.clone());
+            let shown = iron_sheets_app_core::setting_cmds::entry_command(id, &empty).is_some();
+            let row = ui.horizontal(|ui| {
+                let r = ui
+                    .add(
+                        egui::Label::new(&name)
+                            .selectable(false)
+                            .sense(egui::Sense::drag()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if r.drag_stopped() {
+                    dragged = Some(i);
+                }
+                if !shown {
+                    ui.weak(tr("not available on the new-tab page"));
+                }
+                for (delta, icon, tip, ok) in [
+                    (-1, crate::icons::Icon::Up, tr("Move {name} up"), i > 0),
+                    (
+                        1,
+                        crate::icons::Icon::Down,
+                        tr("Move {name} down"),
+                        i + 1 < n,
+                    ),
+                ] {
+                    let tip = fill(tip, &[("name", &name)]);
+                    if ui
+                        .add_enabled_ui(ok, |ui| crate::icons::button(ui, icon, &tip))
+                        .inner
+                        .clicked()
+                    {
+                        moved = Some((i, i.saturating_add_signed(delta)));
+                    }
+                }
+                let tip = fill(tr("Remove {item}"), &[("item", &name)]);
+                if crate::icons::button(ui, crate::icons::Icon::Close, &tip).clicked() {
+                    removed = Some(i);
+                }
+            });
+            rows.push(row.response.rect.bottom());
+        }
+        ui.horizontal(|ui| {
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text(tr("Add a button: search the palette commands"))
+                        .desired_width(260.0),
+                )
+                .labelled_by(label);
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter && let Some((id, _)) = found.first() {
+                added = Some(*id);
+                r.request_focus();
+            }
+        });
+        for (id, title) in &found {
+            if ui.button(title).clicked() {
+                added = Some(*id);
+            }
+        }
+    });
+    if let (Some(from), Some(p)) = (dragged, ui.ctx().pointer_interact_pos()) {
+        let to = rows
+            .iter()
+            .position(|&b| p.y < b)
+            .unwrap_or(rows.len().saturating_sub(1));
+        moved = Some((from, to));
+    }
+    let mut changed = false;
+    if let Some((from, to)) = moved.filter(|(f, t)| f != t && *t < list.len()) {
+        let id = list.remove(from);
+        list.insert(to, id);
+        changed = true;
+    }
+    if let Some(i) = removed {
+        list.remove(i);
+        changed = true;
+    }
+    if let Some(id) = added {
+        list.push(id.to_string());
+        query.clear();
+        changed = true;
+    }
+    ui.data_mut(|d| d.insert_temp(pick_id, query));
+    changed
+}
+
 fn pick_row(
     ui: &mut egui::Ui,
     id: &'static str,
@@ -989,7 +1103,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let cur = f(cfg).id().to_owned();
                     let list: Vec<_> = list
                         .iter()
-                        .filter(|(id, _)| cfg!(feature = "font-lilex") || *id != "lilex")
+                        .filter(|(id, _)| iron_sheets_app_core::setting_cmds::choice_offered(id))
                         .collect();
                     let text = list
                         .iter()
@@ -1067,6 +1181,9 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         let cur = &mut state.config.newtab_quote;
                         changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
                     }
+                }
+                Kind::NewtabButtons => {
+                    changed |= newtab_buttons(ui, cfg, lab.id);
                 }
                 Kind::NewtabImage => {
                     let c = &mut state.config;

@@ -154,6 +154,7 @@ impl App {
     pub fn new(ctx: &egui::Context, opts: AppOptions) -> App {
         ctx.add_plugin(AtlasSide);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        iron_sheets_app_core::setting_cmds::set_lilex_available(cfg!(feature = "font-lilex"));
         let mut state =
             crate::state::new_state(Arc::new(crate::platform_egui::EguiWaker(ctx.clone())), opts);
         let saved_window = state.config.window;
@@ -577,7 +578,9 @@ impl App {
             }
             let mut platform = crate::platform_egui::EguiPlatform::new(ctx, st.waker.clone());
             for c in std::mem::take(&mut st.commands) {
-                if matches!(c, Command::OpenSettings) && st.settings.open {
+                if matches!(c, Command::OpenSettings | Command::OpenSettingsAt(_))
+                    && st.settings.open
+                {
                     st.settings.focus_request = true;
                 }
                 command::execute(st, &mut platform, c);
