@@ -1,3 +1,4 @@
+use iron_sheets_app_core::i18n::tr;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
@@ -30,6 +31,11 @@ impl Check {
     fn run(self, p: &Path) -> Result<(), String> {
         match self {
             Check::Font => crate::theme::load_font_file(&p.to_string_lossy()).map(drop),
+            Check::Image if p.is_dir() => match crate::newtab::folder_images(p) {
+                Ok(v) if v.is_empty() => Err(tr("no images in this folder").into()),
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            },
             Check::Image => crate::preview::markdown::images::check(p),
         }
     }

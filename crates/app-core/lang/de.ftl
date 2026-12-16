@@ -181,9 +181,13 @@ sidebar = Seitenleiste
 theme = Farbschema
 zoom = Zoom
 
-## crates/ui-egui/src/newtab.rs
+## crates/ui-egui/src/newtab.rs, file_check.rs
 
-the-quotes-file-could-not-be = Die Zitatdatei konnte nicht gelesen werden
+reading-a-new-tab-file-failed = Eine Datei der Neuer-Tab-Seite konnte nicht gelesen werden
+new-tab-image-folder-folder-error = Bildordner der Neuer-Tab-Seite { $folder }: { $error }
+new-tab-background-image-file-error = Hintergrundbild der Neuer-Tab-Seite { $file }: { $error }
+no-images-in-this-folder = keine Bilder in diesem Ordner
+browse-folder = Ordner durchsuchen …
 
 ## crates/app-core/src/calendar.rs
 

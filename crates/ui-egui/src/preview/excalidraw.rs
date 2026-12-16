@@ -344,8 +344,17 @@ fn raster_tree(
     })
 }
 
+fn has_text(svg: &str) -> bool {
+    svg.contains("<text") || svg.contains(":text")
+}
+
 pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> {
-    let fonts = crate::preview::markdown::svgfonts::fonts();
+    let textless = job.svg && job.source.as_deref().is_some_and(|s| !has_text(s));
+    let fonts = if textless {
+        Arc::default()
+    } else {
+        crate::preview::markdown::svgfonts::fonts()
+    };
     let job = job.clone();
     guarded(move || rasterise_now(&job, fonts))
 }
@@ -1090,6 +1099,13 @@ fn source(state: &AppState, path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_elements_with_a_namespace_prefix_count_as_text() {
+        assert!(super::has_text("<svg><text>a</text></svg>"));
+        assert!(super::has_text("<s:svg><s:text>a</s:text></s:svg>"));
+        assert!(!super::has_text("<svg><rect/></svg>"));
+    }
+
     use super::*;
 
     #[test]
