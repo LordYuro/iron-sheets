@@ -13,6 +13,8 @@ mod general;
 #[cfg(feature = "graph")]
 #[path = "perf/graph_perf.rs"]
 mod graph_perf;
+#[path = "perf/newtab_perf.rs"]
+mod newtab_perf;
 #[cfg(feature = "plugins")]
 #[path = "perf/plugins_perf.rs"]
 mod plugins_perf;

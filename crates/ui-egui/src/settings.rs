@@ -94,10 +94,11 @@ pub struct Lent {
     index: Arc<RwLock<iron_sheets_core::index::Index>>,
     active_path: Option<PathBuf>,
     quotes: Arc<[String]>,
+    images: Arc<[String]>,
     palette_rebind: bool,
     changed: bool,
-    wants_quotes: bool,
-    quotes_fed: bool,
+    wants_lists: bool,
+    lists_fed: bool,
     status_seen: Option<Instant>,
     shows_live: bool,
     focus_search: bool,
@@ -128,10 +129,11 @@ impl Lent {
             index: state.indexer.index(),
             active_path: None,
             quotes: Arc::new([]),
+            images: Arc::new([]),
             palette_rebind: false,
             changed: false,
-            wants_quotes: false,
-            quotes_fed: false,
+            wants_lists: false,
+            lists_fed: false,
             status_seen: None,
             shows_live: false,
             focus_search: false,
@@ -163,7 +165,7 @@ impl Lent {
             || self.geom_changed
             || !self.commands.is_empty()
             || self.status.msgs.last().map(|m| m.until) != self.status_seen
-            || (self.wants_quotes && !self.quotes_fed)
+            || (self.wants_lists && !self.lists_fed)
     }
 }
 
@@ -262,6 +264,7 @@ fn view_sig(state: &AppState, l: &Lent) -> u64 {
     )
         .hash(&mut h);
     (Arc::as_ptr(&l.quotes) as *const () as usize).hash(&mut h);
+    (Arc::as_ptr(&l.images) as *const () as usize).hash(&mut h);
     if l.shows_live {
         live_sig(state, &mut h);
     }
@@ -354,11 +357,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         l.active_path = state.tabs.active_path().map(PathBuf::from);
     }
     l.palette_rebind = state.palette.rebind.is_some();
-    #[cfg(feature = "quotes")]
-    if l.wants_quotes {
-        l.quotes = crate::newtab::quote_lines(ctx, state);
+    if l.wants_lists {
+        #[cfg(feature = "quotes")]
+        {
+            l.quotes = crate::newtab::quote_lines(ctx, state);
+        }
+        l.images = crate::newtab::image_lines(ctx, state);
     }
-    l.quotes_fed = l.wants_quotes;
+    l.lists_fed = l.wants_lists;
     let spec = crate::aux_window::AuxSpec {
         title: tr(SPEC.title),
         ..SPEC
@@ -452,7 +458,7 @@ fn content(
 ) {
     ui.visuals_mut().text_cursor.blink = false;
     state.shows_live = false;
-    state.wants_quotes = false;
+    state.wants_lists = false;
     if !ui.ctx().embed_viewports() {
         nav_keys(ui.ctx(), ui_state, state.config.mouse_nav_buttons);
     }
@@ -1030,7 +1036,13 @@ fn pick_row(
                 cur.clear();
                 changed = true;
             }
+            let row = egui::vec2(0.0, ui.spacing().interact_size.y);
             for s in list {
+                let at = egui::Rect::from_min_size(ui.cursor().min, row);
+                if !ui.is_rect_visible(at.expand2(egui::vec2(1.0, row.y))) {
+                    ui.allocate_space(row);
+                    continue;
+                }
                 if ui
                     .selectable_label(cur == s, short(s))
                     .on_hover_text(s)
@@ -1476,7 +1488,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
                 Kind::NewtabQuote => {
                     #[cfg(feature = "quotes")]
                     {
-                        state.wants_quotes = true;
+                        state.wants_lists = true;
                         let list = state.quotes.clone();
                         let cur = &mut state.config.newtab_quote;
                         changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
@@ -1486,9 +1498,10 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
                     changed |= newtab_buttons(ui, cfg, lab.id);
                 }
                 Kind::NewtabImage => {
-                    let c = &mut state.config;
-                    let (cur, list) = (&mut c.newtab_image_pick, &c.newtab_images);
-                    changed |= pick_row(ui, it.label, cur, list, lab.id, &mut state.commands);
+                    state.wants_lists = true;
+                    let list = state.images.clone();
+                    let cur = &mut state.config.newtab_image_pick;
+                    changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
                 }
                 Kind::SidebarViews => {
                     ui.vertical(|ui| {
@@ -1958,16 +1971,27 @@ fn browse_button(
     roots: &[std::path::PathBuf],
     status: &mut iron_sheets_app_core::state::Status,
 ) -> bool {
-    let r = ui
-        .add_enabled(ui_state.browse.is_none(), egui::Button::new(tr("Browse…")))
-        .on_hover_text(tr("Choose with the system file dialog"));
-    if !r.clicked() {
+    let free = ui_state.browse.is_none();
+    let tip = tr("Choose with the system file dialog");
+    let mut folder = matches!(kind, PathKind::Folder | PathKind::WsFolder);
+    let mut clicked = ui
+        .add_enabled(free, egui::Button::new(tr("Browse…")))
+        .on_hover_text(tip)
+        .clicked();
+    if kind == PathKind::FileOrFolder
+        && ui
+            .add_enabled(free, egui::Button::new(tr("Browse folder…")))
+            .on_hover_text(tip)
+            .clicked()
+    {
+        (clicked, folder) = (true, true);
+    }
+    if !clicked {
         return false;
     }
     let start = matches!(kind, PathKind::WsFile | PathKind::WsFolder)
         .then(|| roots.first().cloned())
         .flatten();
-    let folder = matches!(kind, PathKind::Folder | PathKind::WsFolder);
     let tx = ui_state.start_browse(label);
     let title = tr(label).trim().to_string();
     if let Err(e) = crate::dialogs::pick_path(folder, title, start, ui.ctx().clone(), tx) {

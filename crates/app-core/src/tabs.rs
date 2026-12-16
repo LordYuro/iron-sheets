@@ -89,25 +89,23 @@ pub fn hit_range(text: &str, line: u32, col: u32, len: u32) -> Range<usize> {
     s..crate::editor::floor_boundary(text, (s + len as usize).min(le))
 }
 
-fn clock() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
+fn seed_for(id: u64) -> u64 {
+    static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let salt = SALT.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64)
+    });
+    mix(id ^ salt)
 }
 
 pub fn pick(seed: u64, domain: u64, len: usize) -> Option<usize> {
     (len > 0).then(|| (mix(seed ^ domain) % len as u64) as usize)
 }
 
-pub fn choose<T>(
-    list: &[T],
-    fixed: &str,
-    key: impl Fn(&T) -> String,
-    seed: u64,
-    domain: u64,
-) -> Option<usize> {
+pub fn choose<T>(list: &[T], fixed: impl Fn(&T) -> bool, seed: u64, domain: u64) -> Option<usize> {
     list.iter()
-        .position(|x| !fixed.is_empty() && key(x) == fixed)
+        .position(fixed)
         .or_else(|| pick(seed, domain, list.len()))
 }
 
@@ -159,7 +157,7 @@ impl Tab {
             pane: None,
             restore: None,
             pdf: None,
-            seed: mix(id ^ clock()),
+            seed: seed_for(id),
         }
     }
 
@@ -499,6 +497,10 @@ impl Tabs {
         self.tabs.iter().any(|t| t.path == path)
     }
 
+    pub fn next_seed(&self) -> u64 {
+        seed_for(self.next_id + 1)
+    }
+
     pub fn push_tab(&mut self, path: PathBuf, view: ViewMode, at_end: bool) -> usize {
         self.next_id += 1;
         let mut t = Tab::new(self.next_id, path);
@@ -734,16 +736,16 @@ mod tests {
     #[test]
     fn a_chosen_entry_wins_over_the_random_pick() {
         let list = ["a", "b", "c"];
-        let key = |s: &&str| s.to_string();
-        let random = choose(&list, "", key, 7, 1);
+        let is = |f: &'static str| move |s: &&str| *s == f;
+        let random = choose(&list, |_| false, 7, 1);
         assert_eq!(random, pick(7, 1, 3));
-        assert_eq!(choose(&list, "c", key, 7, 1), Some(2));
+        assert_eq!(choose(&list, is("c"), 7, 1), Some(2));
         assert_eq!(
-            choose(&list, "gone", key, 7, 1),
+            choose(&list, is("gone"), 7, 1),
             random,
             "a stale choice falls back"
         );
-        assert_eq!(choose::<&str>(&[], "a", key, 7, 1), None);
+        assert_eq!(choose::<&str>(&[], is("a"), 7, 1), None);
     }
 
     #[test]
@@ -946,6 +948,9 @@ mod tests {
             })
             .collect();
         assert!(seeds.len() > 15, "new tabs get different seeds");
+        let next = t.next_seed();
+        let i = t.new_empty();
+        assert_eq!(t.tabs[i].seed, next, "the next tab's seed is known ahead");
         assert_eq!(t.tabs[a].pick(0, 0), None);
         let picks: std::collections::HashSet<usize> =
             t.tabs.iter().filter_map(|x| x.pick(1, 10)).collect();

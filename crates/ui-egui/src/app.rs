@@ -197,6 +197,12 @@ impl App {
 
     fn handle_fs(state: &mut AppState, evs: Vec<FsEvent>) {
         state.modules.on_fs_event(&evs);
+        for ev in &evs {
+            state.ui.newtab.fs_changed(match ev {
+                FsEvent::Changed(p) | FsEvent::Removed(p) => Some(p),
+                FsEvent::Rescan => None,
+            });
+        }
         iron_sheets_app_core::change_history::on_fs(state, &evs);
         for ev in evs {
             match &ev {
@@ -691,6 +697,9 @@ impl App {
                 self.settings_milestone = true;
                 st.perf.milestone("settings window built");
             }
+        }
+        if self.frames > 3 {
+            crate::newtab::prefetch(ctx, st);
         }
         let mut pal = std::mem::take(&mut st.ui.palette);
         pal.show(ctx, st);

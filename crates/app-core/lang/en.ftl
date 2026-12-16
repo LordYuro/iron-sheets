@@ -1763,6 +1763,10 @@ the-paste-was-dropped-the-editor = The paste was dropped: the editor lost focus
 
 listing-files = Listing files...
 
+## crates/ui-egui/src/file_check.rs
+
+no-images-in-this-folder = no images in this folder
+
 ## crates/ui-egui/src/git_dialogs.rs
 
 back-to-the-list = Back to the list
@@ -1910,7 +1914,9 @@ workspace = Workspace
 
 ## crates/ui-egui/src/newtab.rs
 
-the-quotes-file-could-not-be = The quotes file could not be read
+new-tab-background-image-file-error = New-tab background image { $file }: { $error }
+new-tab-image-folder-folder-error = New-tab image folder { $folder }: { $error }
+reading-a-new-tab-file-failed = Reading a new-tab file failed
 
 ## crates/ui-egui/src/palette.rs
 
@@ -2068,6 +2074,7 @@ automatic-2 = automatic
 back = Back
 back-alt-left = Back (Alt+Left)
 back-to-the-theme-theme-s = Back to the { $theme } theme's own colour
+browse-folder = Browse folder…
 cannot-open-the-file-dialog-error = Cannot open the file dialog: { $error }
 changes-apply-to = Changes apply to:
 checking = checking…

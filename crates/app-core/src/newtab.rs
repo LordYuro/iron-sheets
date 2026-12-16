@@ -114,9 +114,35 @@ pub fn load(file: &str) -> (Vec<Quote>, Option<String>) {
     (list, err)
 }
 
+pub fn load_settled(file: &str, wait: std::time::Duration) -> (Vec<Quote>, Option<String>) {
+    let first = load(file);
+    if first.1.is_none() || !std::path::Path::new(file.trim()).is_file() {
+        return first;
+    }
+    std::thread::sleep(wait);
+    load(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_caught_mid_save_is_read_again_before_it_counts_as_broken() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("q.txt");
+        std::fs::write(&f, "").unwrap();
+        let f2 = f.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::fs::write(&f2, "Later — Me\n").unwrap();
+        });
+        let (q, e) = load_settled(f.to_str().unwrap(), std::time::Duration::from_millis(400));
+        t.join().unwrap();
+        assert_eq!((q[0].text.as_str(), e), ("Later", None));
+        let (_, e) = load_settled("/no/such/file", std::time::Duration::from_secs(60));
+        assert!(e.is_some(), "a missing file is reported at once");
+    }
 
     #[test]
     fn parses_lines_authors_and_skips_junk() {

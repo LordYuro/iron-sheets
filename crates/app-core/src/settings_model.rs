@@ -99,6 +99,7 @@ pub enum Kind {
 pub enum PathKind {
     File,
     Folder,
+    FileOrFolder,
     WsFile,
     WsFolder,
 }
@@ -1132,7 +1133,7 @@ pub static ITEMS: &[Item] = &[
             "Images shown dimmed behind an empty tab; each new tab picks one at random and keeps it"
         ),
         false,
-        Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::File)),
+        Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::FileOrFolder)),
     ),
     item(
         S::Appearance,
@@ -2973,8 +2974,12 @@ pub fn path_state(
     let is = |p: &Path| match kind {
         PathKind::File | PathKind::WsFile => p.is_file(),
         PathKind::Folder | PathKind::WsFolder => p.is_dir(),
+        PathKind::FileOrFolder => p.exists(),
     };
-    if matches!(kind, PathKind::File | PathKind::Folder) {
+    if matches!(
+        kind,
+        PathKind::File | PathKind::Folder | PathKind::FileOrFolder
+    ) {
         return if is(&base.join(expand_home(entry))) {
             PathState::Ok
         } else {

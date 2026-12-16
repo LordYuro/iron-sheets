@@ -704,13 +704,41 @@ impl ImageCache {
             if let Some(z) = self.zoom.iter_mut().find(|z| z.as_ref() == Some(&p)) {
                 *z = None;
                 self.drop_entry(&p);
-            } else if let Some(Entry::Ready { bytes, dims, .. }) = self
-                .entries
-                .insert(p.clone(), Entry::Loading { dims: None })
-            {
-                self.bytes = self.bytes.saturating_sub(bytes);
-                self.entries.insert(p, Entry::Sized(dims));
+            } else {
+                self.unload(p);
             }
+        }
+    }
+
+    fn unload(&mut self, p: PathBuf) {
+        if let Some(Entry::Ready { bytes, dims, .. }) = self.entries.remove(&p) {
+            self.bytes = self.bytes.saturating_sub(bytes);
+            self.entries.insert(p, Entry::Sized(dims));
+        }
+    }
+
+    pub fn loaded(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|e| matches!(e, Entry::Ready { .. }))
+            .count()
+    }
+
+    pub fn keep_recent(&mut self, n: usize) {
+        if self.loaded() <= n {
+            return;
+        }
+        let mut ready: Vec<(u64, PathBuf)> = self
+            .entries
+            .iter()
+            .filter_map(|(p, e)| match e {
+                Entry::Ready { used, .. } => Some((*used, p.clone())),
+                _ => None,
+            })
+            .collect();
+        ready.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        for (_, p) in ready.drain(n..) {
+            self.unload(p);
         }
     }
 }
@@ -743,9 +771,32 @@ fn header(p: &Path) -> Result<[u32; 2], String> {
     if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
         return crate::preview::excalidraw::svg_file_dims(p);
     }
-    image::image_dimensions(p)
-        .map(|(w, h)| [w, h])
-        .map_err(|e| e.to_string())
+    let mut d = image::ImageReader::open(p)
+        .map_err(|e| e.to_string())?
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let (w, h) = image::ImageDecoder::dimensions(&d);
+    Ok(if turned(image::ImageDecoder::orientation(&mut d)) {
+        [h, w]
+    } else {
+        [w, h]
+    })
+}
+
+fn turned(o: image::ImageResult<image::metadata::Orientation>) -> bool {
+    use image::metadata::Orientation as O;
+    matches!(
+        o,
+        Ok(O::Rotate90 | O::Rotate270 | O::Rotate90FlipH | O::Rotate270FlipH)
+    )
+}
+
+pub(crate) fn open(p: &Path) -> image::ImageResult<image::DynamicImage> {
+    let mut d = image::ImageReader::open(p)?.into_decoder()?;
+    let o = image::ImageDecoder::orientation(&mut d);
+    let mut img = image::DynamicImage::from_decoder(d)?;
+    img.apply_orientation(o.unwrap_or(image::metadata::Orientation::NoTransforms));
+    Ok(img)
 }
 
 pub fn check(p: &Path) -> Result<(), String> {
@@ -754,7 +805,7 @@ pub fn check(p: &Path) -> Result<(), String> {
     if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
         return crate::preview::excalidraw::svg_file_image(p, Some(64)).map(drop);
     }
-    image::open(p).map(drop).map_err(|e| e.to_string())
+    open(p).map(drop).map_err(|e| e.to_string())
 }
 
 fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
@@ -772,11 +823,13 @@ fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
             Err(e) => fail(e),
         };
     }
-    let img = match image::open(p) {
+    let img = match open(p) {
         Ok(i) => i,
         Err(e) => return fail(e.to_string()),
     };
     let w = want_w.map_or(MAX_SIDE, |w| w.min(MAX_SIDE));
+    let k = (img.width() / w.max(1)).max(img.height() / MAX_SIDE);
+    let img = shrink(img, k);
     let img = if img.width() > w || img.height() > MAX_SIDE {
         img.resize(w, MAX_SIDE, image::imageops::FilterType::Triangle)
     } else {
@@ -790,6 +843,36 @@ fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
         None,
         None,
     ));
+}
+
+fn shrink(img: image::DynamicImage, k: u32) -> image::DynamicImage {
+    use image::DynamicImage as D;
+    if k < 2 || img.width() < k || img.height() < k {
+        return img;
+    }
+    let rgba = match img {
+        D::ImageRgba8(i) => i,
+        other => other.to_rgba8(),
+    };
+    let (sw, k) = (rgba.width() as usize, k as usize);
+    let (w, h) = (sw / k, rgba.height() as usize / k);
+    let mut out = Vec::with_capacity(w * h * 4);
+    let mut acc = vec![[0u32; 4]; w];
+    for band in rgba.as_raw().chunks_exact(k * sw * 4).take(h) {
+        acc.fill([0; 4]);
+        for row in band.chunks_exact(sw * 4) {
+            for (a, px) in acc.iter_mut().zip(row.chunks_exact(k * 4)) {
+                for p in px.as_chunks::<4>().0 {
+                    for (s, v) in a.iter_mut().zip(p) {
+                        *s += u32::from(*v);
+                    }
+                }
+            }
+        }
+        let n = (k * k) as u32;
+        out.extend(acc.iter().flat_map(|a| a.map(|v| (v / n) as u8)));
+    }
+    image::RgbaImage::from_raw(w as u32, h as u32, out).map_or(D::ImageRgba8(rgba), D::ImageRgba8)
 }
 
 fn split(img: ColorImage, ctx: &Context) -> Tiled<ColorImage> {
@@ -843,6 +926,61 @@ fn render_excalidraw(key: &Path, job: &ExcalidrawEmbedJob, tx: &Sender<Msg>, ctx
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_most_recently_shown_textures_are_kept() {
+        let mut c = ImageCache::default();
+        for (k, used) in [("a", 3), ("b", 9), ("c", 5)] {
+            ready(&mut c, k);
+            if let Some(Entry::Ready { used: u, .. }) = c.entries.get_mut(Path::new(k)) {
+                *u = used;
+            }
+        }
+        c.keep_recent(2);
+        assert_eq!(c.loaded(), 2);
+        assert!(matches!(
+            c.entries.get(Path::new("a")),
+            Some(Entry::Sized(_))
+        ));
+        assert!(c.queue.is_empty(), "nothing is decoded again until shown");
+    }
+
+    #[test]
+    fn exif_orientation_turns_the_image_and_its_size() {
+        let p = std::env::temp_dir().join(format!(
+            "iron-sheets-img-test-{}-exif.jpg",
+            std::process::id()
+        ));
+        let img = image::RgbImage::from_fn(4, 2, |x, _| image::Rgb([x as u8 * 60, 0, 0]));
+        let mut exif = b"II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let mut bytes = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        image::ImageEncoder::set_exif_metadata(&mut enc, exif).expect("exif");
+        image::ImageEncoder::write_image(enc, img.as_raw(), 4, 2, image::ExtendedColorType::Rgb8)
+            .expect("jpeg");
+        std::fs::write(&p, bytes).expect("write");
+        assert_eq!(header(&p), Ok([2, 4]), "the probed size is the turned size");
+        let got = open(&p).expect("decode");
+        assert_eq!((got.width(), got.height()), (2, 4));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn shrink_averages_whole_blocks_and_keeps_small_images() {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(9, 4, |x, _| {
+            image::Rgb([if x % 2 == 0 { 0 } else { 200 }, 10, 20])
+        }));
+        let out = super::shrink(img.clone(), 2).to_rgba8();
+        assert_eq!(out.dimensions(), (4, 2));
+        assert_eq!(out.get_pixel(0, 0).0, [100, 10, 20, 255]);
+        assert_eq!(super::shrink(img.clone(), 1).width(), 9);
+        assert_eq!(
+            super::shrink(img, 5).height(),
+            4,
+            "never shrinks to nothing"
+        );
+    }
+
     use super::*;
 
     fn job(s: &str) -> mermaid::Job {
