@@ -450,16 +450,12 @@ fn caret_band(h: &mut H) -> Option<f32> {
         walk(&c.shape, &mut |s| shapes.push(s.clone()));
     }
     let line = shapes.iter().find_map(|s| match s {
-        egui::Shape::LineSegment { points, stroke }
-            if same(stroke.color)
-                && points[0].x == points[1].x
-                && points[1].y - points[0].y > 8.0 =>
-        {
-            Some(Rect::from_two_pos(points[0], points[1]))
+        egui::Shape::Rect(r) if same(r.fill) && r.rect.height() > 8.0 && r.rect.width() < 4.0 => {
+            Some(r.rect)
         }
         _ => None,
     })?;
-    let band = line.expand2(egui::vec2(3.0, 0.0));
+    let band = line.expand2(egui::vec2(1.5, 0.0));
 
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     let mut add = |a: f32, b: f32| {
@@ -470,13 +466,8 @@ fn caret_band(h: &mut H) -> Option<f32> {
     };
     for s in &shapes {
         match s {
-            egui::Shape::LineSegment { points, stroke }
-                if same(stroke.color) && band.contains(points[0]) =>
-            {
-                add(
-                    points[0].x - stroke.width / 2.0,
-                    points[0].x + stroke.width / 2.0,
-                );
+            egui::Shape::Rect(r) if same(r.fill) && band.contains(r.rect.center()) => {
+                add(r.rect.left(), r.rect.right());
             }
             egui::Shape::Mesh(m)
                 if m.vertices
@@ -500,7 +491,8 @@ fn the_caret_keeps_its_width_while_it_moves_types_and_trails() {
     let text =
         "plain words here\n中文 text\n# Head x\n\n| a b | c |\n|---|---|\n| 1 | 2 |\n\nend\n";
     let mut h = open_dt(&fx, "C.md", text, true, 1.0 / 60.0);
-    let width = h.ctx.global_style().visuals.text_cursor.stroke.width;
+    let ppp = h.ctx.pixels_per_point();
+    let width = (1.5 * ppp).floor().max(1.0) / ppp;
     let at = caret(&mut h, 6).center();
     click(&mut h, at);
     let mut seen = 0;

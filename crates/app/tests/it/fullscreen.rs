@@ -1,0 +1,149 @@
+use crate::common::*;
+use iron_sheets::command::Command;
+use iron_sheets_core::config::ViewMode;
+use std::time::{Duration, Instant};
+
+fn note() -> String {
+    let mut s = String::new();
+    for i in 0..300 {
+        s.push_str(&format!(
+            "## Section {i}\n\nParagraph {i}: Lorem ipsum dolor sit amet, **consectetur** adipiscing elit, sed do eiusmod tempor [[Ideas]] and `code` with some more words to wrap.\n\n- item one {i}\n- [ ] task {i}\n\n> quote {i}\n\n"
+        ));
+    }
+    s
+}
+
+fn diff(a: &image::RgbaImage, b: &image::RgbaImage) -> (usize, [u32; 4]) {
+    let mut bb = [u32::MAX, u32::MAX, 0, 0];
+    let mut n = 0;
+    for (x, y, p) in a.enumerate_pixels() {
+        if b.get_pixel(x, y) != p {
+            n += 1;
+            bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
+        }
+    }
+    (n, bb)
+}
+
+fn resize(wheel: bool) -> (usize, Vec<String>) {
+    let fx = Fx::new();
+    let p = fx.notes().join("Long.md");
+    std::fs::write(&p, note()).expect("write");
+    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 1.0 / 60.0);
+    let st = &mut h.state_mut().app().state;
+    st.commands.push(Command::OpenPath {
+        path: p,
+        new_tab: true,
+        line: Some(400),
+    });
+    st.commands.push(Command::SetViewMode(ViewMode::Split));
+    for _ in 0..60 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut h);
+    if wheel {
+        h.event(egui::Event::PointerMoved(egui::pos2(500.0, 300.0)));
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -3.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        for _ in 0..60 {
+            h.step();
+        }
+        settle(&mut h);
+    }
+    h.set_size(egui::vec2(1600.0, 1000.0));
+    let mut log = Vec::new();
+    let mut prev: Option<image::RgbaImage> = None;
+    let mut last_change = 0;
+    for f in 0..60 {
+        let t = Instant::now();
+        h.step();
+        let ms = t.elapsed().as_secs_f32() * 1e3;
+        std::thread::sleep(Duration::from_millis(5));
+        let img = h.render().expect("render");
+        let (d, bb) = prev.as_ref().map_or((0, [0; 4]), |p| diff(p, &img));
+        if d > 1000 {
+            last_change = f;
+        }
+        let sc = h
+            .state_mut()
+            .app()
+            .state
+            .tabs
+            .active_tab()
+            .map(|t| {
+                let (e, p) = (&t.editor_scroll, &t.preview_scroll);
+                format!(
+                    "ed off {:.0} force {:?} follow {:?} | pv off {:.0} h {:.0} force {:?} follow {:?}",
+                    e.offset, e.force, e.follow, p.offset, p.content_h, p.force, p.follow
+                )
+            })
+            .unwrap_or_default();
+        log.push(format!("{f}: {ms:.1} ms, {d} px changed in {bb:?} {sc}"));
+        if f == 30 {
+            shot(&mut h, &format!("fullscreen-{wheel}"));
+        }
+        prev = Some(img);
+    }
+    (last_change, log)
+}
+
+#[test]
+fn fullscreen_resize_settles_in_a_few_frames() {
+    let mut fails = Vec::new();
+    for wheel in [false, true] {
+        let (last, log) = resize(wheel);
+        println!("wheel {wheel}:\n{}", log.join("\n"));
+        if last > 3 {
+            fails.push(wheel);
+        }
+    }
+    assert!(
+        fails.is_empty(),
+        "the window keeps changing after a resize: {fails:?}"
+    );
+}
+
+#[test]
+fn a_restored_split_tab_keeps_the_preview_on_the_editor_line() {
+    let fx = Fx::new();
+    let p = fx.notes().join("Long.md");
+    std::fs::write(&p, note()).expect("write");
+    let store = iron_sheets_core::workspace::WorkspaceStore::new(&fx.dirs());
+    let mut ws = iron_sheets_core::workspace::Workspace::new("restored");
+    ws.add_root(&fx.notes());
+    ws.session.tabs = vec![iron_sheets_core::workspace::TabState {
+        path: p,
+        view: ViewMode::Split,
+        scroll: 6000.0,
+        cursor: note().find("Section 40\n").unwrap_or(0) as u32,
+        split_ratio: 0.5,
+        split_modes: (ViewMode::Source, ViewMode::Preview),
+        ..Default::default()
+    }];
+    ws.session.active = Some(0);
+    store.save(&ws).expect("save");
+    let mut o = fx.opts(vec![]);
+    o.workspace = Some("restored".into());
+    let mut h = harness_dt(o, 1.0 / 60.0);
+    for _ in 0..60 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut h);
+    let st = &h.state_mut().app().state;
+    let t = st.tabs.active_tab().expect("tab");
+    let (e, pv) = (&t.editor_scroll, &t.preview_scroll);
+    let (el, pl) = (e.map.line_for_y(e.offset), pv.map.line_for_y(pv.offset));
+    assert!(el > 100.0, "the editor scroll was restored: line {el}");
+    assert!(
+        (el - pl).abs() < 6.0,
+        "editor line {el}, preview line {pl}, follow {:?}",
+        pv.follow
+    );
+}

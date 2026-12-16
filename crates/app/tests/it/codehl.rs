@@ -295,3 +295,23 @@ fn adding_a_shebang_recolours_every_line() {
     let c = unit_colors(&mut h, line2 + "#!/bin/sh\n".len());
     assert!(c.len() > 2, "coloured after the shebang: {c:?}");
 }
+
+#[test]
+fn fences_in_lists_and_callouts_are_coloured_in_the_source_view() {
+    for (name, text) in [
+        (
+            "list",
+            "* bullet\n   * sub\n     ```json\n     { \"test\": \"test\", \"n\": 42, \"ok\": true }\n     ```\n",
+        ),
+        (
+            "callout",
+            "> [!note]\n> ```rust\n> fn main() { let s = \"hi\"; // greet\n> }\n> ```\n",
+        ),
+    ] {
+        let (_fx, mut on) = open_file(&format!("{name}.md"), text, true, ViewMode::Source);
+        let a = colors(&shot(&mut on, &format!("codehl-nested-{name}")));
+        let (_fx2, mut off) = open_file(&format!("{name}.md"), text, false, ViewMode::Source);
+        let b = colors(&shot(&mut off, &format!("codehl-nested-{name}-off")));
+        assert!(a > b + 20, "{name}: on {a} colours vs off {b}");
+    }
+}

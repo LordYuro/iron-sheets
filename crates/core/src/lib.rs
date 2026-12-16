@@ -29,6 +29,7 @@ pub mod search;
 pub mod textio;
 pub mod themes;
 pub mod tree;
+pub mod typst_main;
 pub mod untitled;
 pub mod watch;
 pub mod workspace;

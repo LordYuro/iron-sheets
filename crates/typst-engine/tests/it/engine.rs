@@ -1061,3 +1061,80 @@ fn ide_traces_never_hold_up_page_renders() {
         );
     }
 }
+
+#[test]
+fn a_focus_file_compiles_inside_its_main_with_its_own_lines() {
+    let h = harness(false);
+    let dir = tmp_dir("focus");
+    let main = dir.join("main.typ");
+    let ch = dir.join("ch").join("a.typ");
+    std::fs::create_dir_all(dir.join("ch")).unwrap();
+    let main_text =
+        "#set page(width: 300pt, height: 200pt)\nMain intro.\n\n#include \"ch/a.typ\"\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&ch, "Disk text.\n").unwrap();
+    let focus = |text: &str| Some((ch.clone(), text.to_string()));
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        main_text.into(),
+        1,
+        focus("Line zero.\n\nLine two from the buffer.\n"),
+    );
+    let snap = h.doc(1, 1);
+    assert!(snap.ok, "{:?}", snap.diagnostics);
+    let lines: Vec<u32> = snap.anchors.iter().map(|a| a.line).collect();
+    assert_eq!(lines, [0, 2], "anchors are lines of the focus buffer");
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        main_text.into(),
+        2,
+        focus("ok\n#nosuchfn()\n"),
+    );
+    let snap = h.doc(1, 2);
+    let err = snap.diagnostics.iter().find(|d| d.error).unwrap();
+    assert_eq!((err.file.as_ref(), err.line), (None, 1), "{err:?}");
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        format!("{main_text}#nosuchfn()\n"),
+        3,
+        focus("ok\n"),
+    );
+    let snap = h.doc(1, 3);
+    let err = snap.diagnostics.iter().find(|d| d.error).unwrap();
+    assert_eq!(err.file.as_deref(), Some(main.as_path()), "{err:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_focus_file_exports_its_main_with_alt_text_from_both_files() {
+    let h = harness(false);
+    let dir = tmp_dir("focus-export");
+    let main = dir.join("main.typ");
+    let ch = dir.join("ch").join("a.typ");
+    std::fs::create_dir_all(dir.join("ch")).unwrap();
+    let main_text = "Main $x + 1$ text.\n\n#include \"ch/a.typ\"\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&ch, "Disk.\n").unwrap();
+    h.engine.set_document_focus(
+        1,
+        Some(main),
+        Some(dir.clone()),
+        main_text.into(),
+        1,
+        Some((ch, "Buffer $a + b$ here.\n".into())),
+    );
+    assert!(h.doc(1, 1).ok);
+    let out = exported(&h, 1, dir.join("out.md"), ExportFormat::Markdown);
+    let md = std::fs::read_to_string(out).unwrap();
+    for want in ["![x + 1](", "![a + b](", "Buffer", "Main"] {
+        assert!(md.contains(want), "missing {want:?} in:\n{md}");
+    }
+    assert!(!md.contains("Disk"), "{md}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

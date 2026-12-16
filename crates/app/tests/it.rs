@@ -25,6 +25,8 @@ mod buttons;
 mod calendar;
 #[path = "it/caret_anim.rs"]
 mod caret_anim;
+#[path = "it/caret_width.rs"]
+mod caret_width;
 #[cfg(feature = "codehl")]
 #[path = "it/codehl.rs"]
 mod codehl;
@@ -67,6 +69,8 @@ mod find_regex;
 mod fixes;
 #[path = "it/folder_notes.rs"]
 mod folder_notes;
+#[path = "it/fullscreen.rs"]
+mod fullscreen;
 #[cfg(feature = "git")]
 #[path = "it/git.rs"]
 mod git;
@@ -289,6 +293,9 @@ mod typewriter;
 #[cfg(feature = "typst")]
 #[path = "it/typst_ide.rs"]
 mod typst_ide;
+#[cfg(feature = "typst")]
+#[path = "it/typst_main.rs"]
+mod typst_main;
 #[cfg(feature = "typst")]
 #[path = "it/typst_ui.rs"]
 mod typst_ui;

@@ -50,6 +50,7 @@ pub struct DocWorld {
     fonts: Arc<Fonts>,
     main: FileId,
     main_source: Source,
+    focus: Option<Source>,
     root: Option<FsRoot>,
     files: Arc<DocFiles>,
     epoch: u64,
@@ -71,6 +72,7 @@ impl DocWorld {
             fonts,
             main: main_source.id(),
             main_source,
+            focus: None,
             root: root.map(FsRoot::new),
             files,
             epoch,
@@ -85,6 +87,7 @@ impl DocWorld {
             fonts: self.fonts.clone(),
             main: self.main,
             main_source: Source::new(self.main, text),
+            focus: self.focus.clone(),
             root: self.root.clone(),
             files: self.files.clone(),
             epoch: self.epoch,
@@ -95,6 +98,19 @@ impl DocWorld {
 
     pub fn main_source(&self) -> &Source {
         &self.main_source
+    }
+
+    pub fn with_focus(mut self, focus: Option<Source>) -> Self {
+        self.focus = focus.filter(|f| f.id() != self.main);
+        self
+    }
+
+    pub fn focus_source(&self) -> &Source {
+        self.focus.as_ref().unwrap_or(&self.main_source)
+    }
+
+    fn focused(&self, id: FileId) -> Option<&Source> {
+        self.focus.as_ref().filter(|f| f.id() == id)
     }
 
     pub fn display_path(&self, id: FileId) -> PathBuf {
@@ -121,7 +137,7 @@ impl DocWorld {
             return SourceTarget::Nothing;
         };
         let (line, column) = (line as u32, column as u32);
-        if id == self.main {
+        if id == self.focus_source().id() {
             return SourceTarget::Main { line, column };
         }
         match (id.root(), &self.root) {
@@ -216,6 +232,9 @@ impl World for DocWorld {
         if id == self.main {
             return Ok(self.main_source.clone());
         }
+        if let Some(f) = self.focused(id) {
+            return Ok(f.clone());
+        }
         let mut slots = self.files.slots.lock();
         let slot = slots.entry(id).or_insert_with(Slot::new);
         self.refresh(slot, id);
@@ -239,6 +258,9 @@ impl World for DocWorld {
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.main {
             return Ok(Bytes::from_string(self.main_source.clone()));
+        }
+        if let Some(f) = self.focused(id) {
+            return Ok(Bytes::from_string(f.clone()));
         }
         let mut slots = self.files.slots.lock();
         let slot = slots.entry(id).or_insert_with(Slot::new);

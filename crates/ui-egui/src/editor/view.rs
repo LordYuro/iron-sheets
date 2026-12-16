@@ -3926,8 +3926,13 @@ fn paint_carets(
         if let (Some(first), Some(last)) = (canvas.lines.range(p.visible.start), last) {
             let (rs, primary) = (sel.ranges(), sel.primary_index());
             let painter = ui.painter_at(viewport);
-            let mut stroke = ui.visuals().text_cursor.stroke;
-            stroke.color = stroke.color.gamma_multiply(caret.alpha);
+            let color = ui
+                .visuals()
+                .text_cursor
+                .stroke
+                .color
+                .gamma_multiply(caret.alpha);
+            let ppp = ui.pixels_per_point();
             let from = rs.partition_point(|s| s.head < first.start);
             let heads = rs
                 .iter()
@@ -3937,7 +3942,8 @@ fn paint_carets(
                 .filter(|&(i, _)| i != primary)
                 .map(|(_, s)| s.head);
             for c in canvas.caret_rects(heads) {
-                painter.line_segment([c.center_top(), c.center_bottom()], stroke);
+                let bar = crate::caret::bar(c.center_top(), c.height(), ppp, viewport.left());
+                painter.rect_filled(bar, 0.0, color);
             }
         }
     }

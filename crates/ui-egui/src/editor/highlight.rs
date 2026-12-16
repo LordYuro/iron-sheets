@@ -1276,10 +1276,8 @@ fn fence_memo(
     op: Range<usize>,
     body: Range<usize>,
 ) -> Memo {
-    let math = text[op.clone()]
-        .trim_start_matches(['`', '~'])
-        .trim()
-        .eq_ignore_ascii_case("math");
+    let math = iron_sheets_md::highlight::fence_info(&text[op.clone()])
+        .is_some_and(|(_, info)| info.eq_ignore_ascii_case("math"));
     match code {
         Some(c) => block_memo(c, text, op, body),
         None if math && cfg!(feature = "typst") => {
@@ -1297,7 +1295,11 @@ fn md_fence_block(
 ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
     let is_plain_code_line = |idx: usize| -> bool {
         let (a, b) = (lines[idx].1 as usize, lines[idx + 1].1 as usize);
-        matches!(&spans[a..b], [(_, Tok::CodeBlock)])
+        let line = &spans[a..b];
+        line.iter().any(|t| t.1 == Tok::CodeBlock)
+            && line
+                .iter()
+                .all(|t| matches!(t.1, Tok::CodeBlock | Tok::QuoteMark))
     };
     if !is_plain_code_line(li) {
         return None;
@@ -1313,8 +1315,8 @@ fn md_fence_block(
     let (op_a, op_b) = (lines[op_idx].1 as usize, lines[op_idx + 1].1 as usize);
     let opener_start = lines[op_idx].0 as usize;
     let opener_end = lines[lo].0 as usize;
-    if !matches!(&spans[op_a..op_b], [(_, Tok::CodeFence)])
-        || !matches!(text.as_bytes().get(opener_start), Some(b'`' | b'~'))
+    if !matches!(spans[op_a..op_b].last(), Some((_, Tok::CodeFence)))
+        || iron_sheets_md::highlight::fence_info(&text[opener_start..opener_end]).is_none()
     {
         return None;
     }
@@ -1925,7 +1927,28 @@ impl IncrementalSource<'_> {
                         memo.as_ref().filter(|(_, s, _)| !s.is_empty())
                     {
                         self.pending.set(self.pending.get() || *pending);
-                        emit_code_sections(start, end, code_spans, &self.fmts, out);
+                        if line_spans.iter().any(|t| t.1 == Tok::QuoteMark) {
+                            let line_end = entry.lines[li + 1].0 as usize;
+                            let rel: Vec<CodeSpan> = code_spans
+                                .iter()
+                                .filter(|s| s.1 > line_start && s.0 < line_end)
+                                .map(|&(a, b, c)| {
+                                    (a.max(line_start) - line_start, b - line_start, c)
+                                })
+                                .collect();
+                            let slots = with_code(line_spans, &rel);
+                            emit_line_sections(
+                                line_start,
+                                start,
+                                end,
+                                &slots,
+                                |f| f,
+                                &self.fmts,
+                                out,
+                            );
+                        } else {
+                            emit_code_sections(start, end, code_spans, &self.fmts, out);
+                        }
                         return;
                     }
                 }
@@ -2890,6 +2913,25 @@ mod tests {
         );
         assert_eq!(at(0), st.text);
         assert!(per_byte(&layout(text, FileKind::Markdown, &st, 500.0)) != per_byte(&job));
+        let t3 = "> ```rs\n> fn x\n> ```\n\n- a\n  ```rs\n  fn y\n  ```\n";
+        let j3 = layout_with(t3, FileKind::Markdown, &st, 500.0, Some(&Fake));
+        check_job(&j3, t3);
+        let col = |b: usize| per_byte(&j3)[b].color;
+        assert_eq!(
+            col(t3.find("fn x").unwrap_or(0)),
+            st.keyword,
+            "quoted fence"
+        );
+        assert_eq!(
+            col(t3.find("> fn").unwrap_or(0)),
+            st.quote,
+            "quote mark stays"
+        );
+        assert_eq!(
+            col(t3.find("fn y").unwrap_or(0)),
+            st.keyword,
+            "fence in a list"
+        );
     }
 
     #[test]

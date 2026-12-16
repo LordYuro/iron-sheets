@@ -18,6 +18,7 @@ pub struct Input {
     pub root: Option<PathBuf>,
     pub text: String,
     pub version: u64,
+    pub focus: Option<(PathBuf, String)>,
 }
 
 pub struct Good {
@@ -79,34 +80,35 @@ pub(crate) fn main_id(path: &Option<PathBuf>, root: &Option<PathBuf>) -> (FileId
     }
 }
 
+fn reuse(slot: &mut Option<Source>, id: FileId, text: &str) -> Source {
+    match slot {
+        Some(source) if source.id() == id => {
+            source.replace(text);
+            source.clone()
+        }
+        _ => slot.insert(Source::new(id, text.to_string())).clone(),
+    }
+}
+
 pub fn compile(
     shared: &Arc<Shared>,
     input: &Input,
     files: Arc<DocFiles>,
-    main_source: &mut Option<Source>,
+    sources: &mut [Option<Source>; 2],
     epoch: u64,
 ) -> Outcome {
     let (id, root) = main_id(&input.path, &input.root);
-    let source = match main_source {
-        Some(source) if source.id() == id => {
-            source.replace(&input.text);
-            source.clone()
-        }
-        _ => {
-            let source = Source::new(id, input.text.clone());
-            *main_source = Some(source.clone());
-            source
-        }
-    };
+    let [main_slot, focus_slot] = sources;
+    let source = reuse(main_slot, id, &input.text);
+    let focus = input.focus.as_ref().and_then(|(path, text)| {
+        let vpath = VirtualPath::virtualize(root.as_deref()?, path).ok()?;
+        let id = RootedPath::new(VirtualRoot::Project, vpath).intern();
+        Some(reuse(focus_slot, id, text))
+    });
     let fonts = shared.fonts();
-    let world = Arc::new(DocWorld::new(
-        shared.clone(),
-        fonts,
-        source,
-        root,
-        files,
-        epoch,
-    ));
+    let world = Arc::new(
+        DocWorld::new(shared.clone(), fonts, source, root, files, epoch).with_focus(focus),
+    );
 
     let Warned { output, warnings } = typst::compile::<PagedDocument>(&*world);
     let mut diagnostics = Vec::new();
@@ -123,7 +125,7 @@ pub fn compile(
                     [s.x.to_pt() as f32, s.y.to_pt() as f32]
                 })
                 .collect();
-            let anchors = build_anchors(&doc, world.main_source());
+            let anchors = build_anchors(&doc, world.focus_source());
             good = Some((Arc::new(doc), world.clone(), pages, anchors));
         }
         Err(errors) => {
@@ -157,7 +159,7 @@ fn convert(world: &DocWorld, d: &SourceDiagnostic) -> Diagnostic {
             line = l as u32;
             column = c as u32;
         }
-        if id != world.main() {
+        if id != world.focus_source().id() {
             file = Some(world.display_path(id));
         }
     }
