@@ -66,6 +66,18 @@ fn main() -> iron_sheets::RunResult {
     iron_sheets::core::i18n::use_system_locale();
     iron_sheets::core::opener::allow_other_programs();
     let dirs = iron_sheets_core::paths::AppDirs::discover();
+    if let [link] = &paths[..]
+        && let Some(link) = link
+            .to_str()
+            .filter(|l| iron_sheets_core::applink::is_app_link(l))
+        && workspace.is_none()
+        && !bench
+        && screenshot.is_none()
+        && !open_settings
+        && iron_sheets_core::handoff::hand_over(&dirs.link_handoff(), link)
+    {
+        return Ok(());
+    }
     let crash_log = dirs.crash_log();
     iron_sheets_core::crash::log_panics(crash_log.clone());
     let (config, config_error) = iron_sheets_core::config::AppConfig::load_checked(&dirs);

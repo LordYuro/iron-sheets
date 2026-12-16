@@ -26,6 +26,7 @@ mod nav;
 mod save;
 mod tabs;
 mod view;
+pub(crate) use save::wait_for_saves;
 pub(crate) use view::keep_top_lines;
 mod workspace;
 

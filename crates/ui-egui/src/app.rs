@@ -217,32 +217,27 @@ impl App {
                         state.tree.invalidate(parent);
                     }
                     state.tree.invalidate(&p);
-                    let mut dirty = false;
+                    let open = state.docs.get(&p).is_some();
+                    let gone = (removed || open) && !p.exists();
                     if let Some(d) = state.docs.get_mut(&p) {
-                        d.deleted = !p.exists();
+                        d.deleted = gone;
                     }
-                    if removed && !p.exists() {
+                    if removed && gone {
                         state.tabs.forget(&p);
                     }
                     #[cfg(feature = "collab")]
                     if !removed {
                         iron_sheets_app_core::collab::session::fs_changed(state, &p);
                     }
-                    if !removed && state.docs.changed_on_disk(&p) {
-                        if let Some(d) = state.docs.get_mut(&p).filter(|d| d.is_dirty()) {
-                            d.external_change = true;
-                            dirty = true;
-                        } else {
-                            state.docs.reload_async(&p, state.waker.clone());
-                        }
-                    } else if state
+                    if !removed && open {
+                        state.docs.set_waker(&state.waker);
+                        state.docs.verify(&p);
+                    }
+                    if !state
                         .docs
                         .get(&p)
                         .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty)
                     {
-                        dirty = true;
-                    }
-                    if !dirty {
                         state.indexer.file_changed(p);
                     }
                 }
@@ -407,6 +402,10 @@ impl App {
         while let Ok(evs) = st.fs_rx.try_recv() {
             Self::handle_fs(st, evs);
         }
+        let stale = st.docs.prefetch.take_stale();
+        if !stale.is_empty() {
+            Self::handle_fs(st, stale.into_iter().map(FsEvent::Changed).collect());
+        }
         while let Ok(p) = st.dialogs.rx.try_recv() {
             st.dialogs.picking = false;
             match p {
@@ -527,7 +526,9 @@ impl App {
 
     fn poll_modules(st: &mut AppState, ctx: &egui::Context) {
         crate::preview::typst::poll(st, ctx);
-        iron_sheets_app_core::applink::poll(st);
+        if iron_sheets_app_core::applink::poll(st) {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
         #[cfg(feature = "pdf-view")]
         {
             st.ui.pdf_preview.professional = st.config.professional;
@@ -977,6 +978,7 @@ impl App {
         if st.config.autosave {
             command::save_all(st);
         }
+        st.docs.flush();
         st.flush_session();
         st.flush_tree_cache();
         if let Some(g) = self.geom {

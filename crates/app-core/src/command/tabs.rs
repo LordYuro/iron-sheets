@@ -9,7 +9,7 @@ pub(super) fn drop_untitled(state: &mut CoreMut<'_>, path: &Path) {
     if state.tabs.is_open(path) || !state.tabs.is_untitled(path) {
         return;
     }
-    state.docs.remove(path);
+    state.docs.discard(path);
     if let Err(e) = std::fs::remove_file(path) {
         if e.kind() != std::io::ErrorKind::NotFound {
             state.status.error(fill(

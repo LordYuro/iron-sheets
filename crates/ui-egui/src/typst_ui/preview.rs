@@ -233,7 +233,7 @@ fn feed_embeds(me: &mut TypstPreview, state: &mut AppState, ctx: &egui::Context)
                         state.docs.prefetch.request(path);
                         e.asked = true;
                     }
-                    if let Some(l) = state.docs.prefetch.take(path) {
+                    if let Some(l) = state.docs.prefetch.take_checked(path, &state.waker) {
                         let v = iron_sheets_app_core::prefetch::text_hash(&l.text);
                         e.disk = Some((l.text, v));
                     } else {

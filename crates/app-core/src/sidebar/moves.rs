@@ -170,7 +170,21 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
             }
         },
     };
-    state.docs.wait_saved_under(&from);
+    let again = Command::Move {
+        from: from.clone(),
+        to: to.clone(),
+        links: Some(update),
+        dnd,
+    };
+    if crate::command::wait_for_saves(state, &from, again) {
+        *state.pending_move = Some(Pending {
+            from,
+            to,
+            plan,
+            incomplete,
+        });
+        return;
+    }
     if let Err(e) = ops::rename(&from, &to) {
         return state.status.error(fill(
             tr("Cannot move: {error}"),
