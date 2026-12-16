@@ -604,3 +604,24 @@ fn vlinks_line_time() {
         );
     }
 }
+
+#[test]
+fn excluded_words_that_name_no_link_target_are_reported() {
+    let o = Opts {
+        exclude: vec![
+            "rust".into(),
+            "TYPST".into(),
+            "Ownership".into(),
+            "Rsut".into(),
+            " ".into(),
+        ],
+        ..opts()
+    };
+    let n = notes();
+    assert_eq!(unused_excludes(n.iter(), &o), ["Ownership", "Rsut"]);
+    let o = Opts {
+        headings: true,
+        ..o
+    };
+    assert_eq!(unused_excludes(n.iter(), &o), ["Rsut"]);
+}

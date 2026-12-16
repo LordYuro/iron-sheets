@@ -69,6 +69,7 @@ reset-all = Alles zurücksetzen
 add-then-press-enter = Eingeben und mit der Eingabetaste hinzufügen
 browse = Durchsuchen …
 cannot-open-the-file-dialog-error = Der Dateidialog lässt sich nicht öffnen: { $error }
+checking = wird geprüft…
 choose-with-the-system-file-dialog = Mit dem Dateidialog des Systems auswählen
 did-you-mean-folder = Meintest du { $folder }?
 does-not-exist = existiert nicht
@@ -1461,6 +1462,10 @@ edit-refused-error = Bearbeitung abgelehnt: { $error }
 live-preview-is-off-above-size = Die Live-Vorschau ist über { $size } KB aus (die Hervorhebungsgrenze): Die Notiz wird als Quelltext gezeigt
 note-editor = Notizeditor
 paste-refused-size-mb-is-above = Einfügen abgelehnt: { $size } MB liegt über der Grenze von { $limit } MB
+pasted = Eingefügt
+the-paste-was-dropped-the-editor = Einfügen verworfen: der Editor hat den Fokus verloren
+pasting-waiting-for-the-clipboard = Einfügen: warte auf die Zwischenablage…
+the-clipboard-did-not-answer-pasted = Die Zwischenablage hat nicht geantwortet: als reiner Text eingefügt
 that-undo-step-is-outside-this = Dieser Rückgängig-Schritt liegt außerhalb dieses eingebetteten Abschnitts: Öffne die Notiz, um ihn rückgängig zu machen
 
 ## crates/ui-egui/src/editor/wiki.rs
@@ -1709,10 +1714,13 @@ fixed-key-action = Fest: { $key } – { $action }
 id-missing = { $id } (fehlt)
 jump-to-heading = Zu { $heading } springen
 low-contrast-ratio-1 = geringer Kontrast ({ $ratio }:1)
+matches-no-note-name = passt zu keinem Notiznamen
+matches-nothing = trifft nichts
 move-name-down = { $name } nach unten verschieben
 move-name-up = { $name } nach oben verschieben
 ms-ms-to-load = {" "}(lädt in { $ms } ms)
 no-dictionary-found-in-these-folders = Kein Wörterbuch in diesen Ordnern gefunden.
+no-dictionary-used-from-this-folder = aus diesem Ordner wird kein Wörterbuch verwendet
 no-matching-command = Kein passender Befehl
 none-in-the-snippets-folder = keine im Snippet-Ordner
 not-usable-error = {" "}(nicht nutzbar: { $error })
@@ -2214,10 +2222,14 @@ vector-pages-one-file-per-page = Vektorseiten, eine Datei pro Seite, sofern nich
 an-export-of-this-note-is = Ein Export dieser Notiz läuft noch
 export-cancelled-the-note-was-closed = Export abgebrochen: die Notiz wurde geschlossen
 export-stopped-the-note-has-compile = Export angehalten: die Notiz hat Kompilierfehler (siehe Vorschau)
-the-index-is-busy-export-again = Der Index ist noch beschäftigt: bitte gleich noch einmal exportieren
 also-in-place = Auch in { $place }
 back-alt-left = Zurück (Alt+Links)
 forward-alt-right = Vorwärts (Alt+Rechts)
+hides-n-files-or-folders =
+    { $n ->
+        [one] verbirgt { $n } Datei oder Ordner
+       *[other] verbirgt { $n } Dateien oder Ordner
+    }
 typst-in-markdown-notes = Typst in Markdown-Notizen
 
 ## crates/app-core/src/command/mod.rs, settings_model.rs (view mode, new tab)
@@ -2707,3 +2719,4 @@ off-the-tree-stays-where-it = Aus: Der Dateibaum bleibt, wo er ist; „Aktive No
 editor-and-preview = Editor und Vorschau
 highlight-the-target-of-a-hovered = Ziel eines Links unter dem Mauszeiger im Dateibaum hervorheben
 outline-the-file-of-the-wiki = Umrandet die Datei des Wiki-Links unter dem Mauszeiger, im Editor, in der Vorschau oder in beiden
+the-preview-could-not-convert-this = Die Vorschau konnte diese Notiz nicht umwandeln: bearbeite sie, um es erneut zu versuchen

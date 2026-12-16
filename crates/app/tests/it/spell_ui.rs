@@ -197,3 +197,21 @@ fn the_personal_word_list_is_shown_and_edited_in_settings() {
     settle(&mut h);
     shot(&mut h, "spell_words_removed");
 }
+
+#[test]
+fn a_dictionary_folder_without_a_dictionary_says_so_next_to_it() {
+    let (fx, mut h, _) = setup("the fox\n");
+    let empty = fx.dir.path().join("empty-dicts");
+    std::fs::create_dir_all(&empty).expect("dir");
+    let mut dirs = st(&mut h).config.spell_dirs.clone();
+    dirs.push(empty.to_string_lossy().into_owned());
+    st(&mut h).config.spell_dirs = dirs;
+    iron_sheets_app_core::settings_model::apply(st(&mut h), true);
+    open_spell_settings(&mut h);
+    until(&mut h, "the folder hint", |h| {
+        h.query_all_by_label("no dictionary used from this folder")
+            .count()
+            == 1
+    });
+    shot(&mut h, "spell-folder-without-dictionary");
+}

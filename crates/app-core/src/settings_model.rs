@@ -3643,23 +3643,20 @@ pub fn toggle_recording(ui: &mut SettingsUi, entry: usize) {
     ui.note.clear();
 }
 
-pub fn example(label: &str, cfg: &AppConfig) -> Option<String> {
+pub fn example(label: &str, cfg: &AppConfig) -> Option<Result<String, String>> {
     #[cfg(feature = "calendar")]
     if matches!(label.trim(), "Daily note name" | "Daily notes folder") {
         let today = crate::calendar::Ymd::today();
-        let name = crate::calendar::format_name(&cfg.daily_format, today);
-        let folder = cfg.daily_folder.trim().trim_matches(['/', '\\']);
-        let p = if folder.is_empty() {
-            format!("{name}.md")
-        } else {
-            format!("{folder}/{name}.md")
+        let p = match crate::calendar::daily_path(cfg, Path::new(""), today) {
+            Ok(p) => p.to_string_lossy().replace('\\', "/"),
+            Err(e) => return Some(Err(e)),
         };
         let note = if !crate::calendar::format_pins_one_day(&cfg.daily_format) {
             tr("Today: {path} (the name does not pin down one day, so the default is used)")
         } else {
             tr("Today: {path}")
         };
-        return Some(fill(note, &[("path", &p)]));
+        return Some(Ok(fill(note, &[("path", &p)])));
     }
     let _ = (label, cfg);
     None
@@ -3672,20 +3669,34 @@ mod tests {
     fn daily_name_settings_show_todays_path() {
         let today = crate::calendar::format_name("YYYY-MM-DD", crate::calendar::Ymd::today());
         let mut cfg = AppConfig {
-            daily_folder: "journal/".into(),
+            daily_folder: "journal".into(),
             daily_format: "YYYY-MM-DD".into(),
             ..Default::default()
         };
         assert_eq!(
-            example("    Daily note name", &cfg).as_deref(),
-            Some(format!("Today: journal/{today}.md").as_str())
+            example("    Daily note name", &cfg),
+            Some(Ok(format!("Today: journal/{today}.md")))
         );
         cfg.daily_format = "MMMM".into();
         assert!(
             example("    Daily notes folder", &cfg)
-                .is_some_and(|e| e.contains(&today) && e.contains("default"))
+                .is_some_and(|e| e.is_ok_and(|e| e.contains(&today) && e.contains("default")))
         );
         assert_eq!(example("Show line numbers", &cfg), None);
+        for (folder, format) in [
+            ("..", "YYYY"),
+            ("/abs", "YYYY"),
+            ("journal/", "YYYY"),
+            ("a", "YYYY-MM-DD/"),
+        ] {
+            cfg.daily_folder = folder.into();
+            cfg.daily_format = format.into();
+            assert!(
+                example("    Daily notes folder", &cfg)
+                    .is_some_and(|e| e.is_err_and(|e| e.contains("must be a relative path"))),
+                "{folder} / {format}"
+            );
+        }
     }
 
     use super::*;

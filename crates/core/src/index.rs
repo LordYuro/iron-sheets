@@ -1594,7 +1594,7 @@ struct ComputeStats {
     all_notes_unchanged: bool,
 }
 
-fn nested_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn nested_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     roots
         .iter()
         .filter(|a| roots.iter().any(|b| *a != b && a.starts_with(b)))

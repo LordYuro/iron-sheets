@@ -449,6 +449,59 @@ fn render_one_typst(shared: &Arc<Shared>, job: &MathJob, key: u64) -> Result<Mat
     result.unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))))
 }
 
+pub fn check_equations(shared: &Arc<Shared>, eqs: &[&str]) -> Vec<bool> {
+    let mut ok: Vec<bool> = eqs
+        .iter()
+        .map(|e| !typst::syntax::parse(e).diagnosis().errors)
+        .collect();
+    let mut todo: Vec<usize> = (0..eqs.len()).filter(|&i| ok[i]).collect();
+    while !todo.is_empty() {
+        let mut text = String::new();
+        let mut ranges = Vec::with_capacity(todo.len());
+        for &i in &todo {
+            let start = text.len();
+            text.push_str(eqs[i]);
+            ranges.push(start..text.len());
+            text.push_str("\n\n");
+        }
+        let world = MathWorld::new(shared.clone(), text);
+        let failed: Vec<usize> = match catch_unwind(AssertUnwindSafe(|| compile_world(&world))) {
+            Ok(Ok(_)) => break,
+            Ok(Err(errors)) => errors
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .filter_map(|d| world.range(d.span))
+                .filter_map(|r| {
+                    ranges
+                        .iter()
+                        .position(|x| x.start <= r.start && r.start < x.end)
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if failed.is_empty() {
+            if todo.len() == 1 {
+                ok[todo[0]] = false;
+                break;
+            }
+            for i in std::mem::take(&mut todo) {
+                ok[i] = check_equations(shared, &[eqs[i]])[0];
+            }
+            break;
+        }
+        for &p in &failed {
+            ok[todo[p]] = false;
+        }
+        todo = todo
+            .iter()
+            .enumerate()
+            .filter(|(p, _)| !failed.contains(p))
+            .map(|(_, &i)| i)
+            .collect();
+    }
+    ok
+}
+
 pub fn render_batch(
     shared: &Arc<Shared>,
     jobs: &[(MathJob, u64)],

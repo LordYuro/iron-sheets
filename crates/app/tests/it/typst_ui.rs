@@ -516,6 +516,48 @@ fn the_preview_is_the_pdf_viewer_with_find_jump_and_no_blank_frame() {
 const MD: &str = "---\ntags: [x]\n---\n# Markdown via Typst\n\nSome *italic*, **bold**, ~~gone~~ and `code` with a [[Doc.typ|link]] and a [[Missing]] one.\nSpecial: # $5 @me <tag> a_b 1. x // not a comment /* nor this */ [x] ~ \\ end.\n\n> [!warning] Careful\n> Body of the callout.\n\n- one\n- two\n  1. nested\n- [x] done\n- [ ] open\n\n| A | B |\n|:-|-:|\n| 1 | 2 |\n\nInline $x^2$ and display:\n\n$$\n\\frac{a}{b} + \\sum_{i=1}^n i\n$$\n\n```rust\nfn main() {}\n```\n\nA note[^1].\n\n[^1]: The footnote.\n\n---\n\n![[picture.png]]\n";
 
 #[test]
+fn a_broken_formula_does_not_fail_the_markdown_preview() {
+    let (fx, mut h) = setup();
+    let md = fx.notes().join("Bad.md");
+    std::fs::write(&md, "# Top\n\nText $foo$ and $#`$ here.\n\nTail words\n").expect("write md");
+    {
+        let st = &mut h.state_mut().app().state;
+        st.config.md_preview_engine = iron_sheets_core::config::MdPreviewEngine::Typst;
+        st.config.math_syntax = iron_sheets_core::config::MathSyntax::Typst;
+        st.indexer.wait_idle(Duration::from_secs(10));
+        st.commands.push(Command::OpenPath {
+            path: md.clone(),
+            new_tab: true,
+            line: None,
+        });
+        st.commands.push(Command::SetViewMode(
+            iron_sheets_core::config::ViewMode::Split,
+        ));
+    }
+    assert!(
+        wait(&mut h, 60, |h| snapshot_pages(h).is_some()),
+        "the note compiles"
+    );
+    assert!(
+        snapshot_pages(&mut h).is_some_and(|s| s.1),
+        "failing formulas are shown as code, the note still compiles"
+    );
+    assert!(
+        wait(&mut h, 20, |h| h
+            .state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .page_text(&md, 0)
+            .is_some_and(
+                |t| t.text.contains("Tail words") && t.text.contains("foo")
+            )),
+        "the rest of the note is on the page"
+    );
+}
+
+#[test]
 fn a_markdown_note_previews_through_typst_when_chosen() {
     let (fx, mut h) = setup();
     std::fs::write(fx.notes().join("Md.md"), MD).expect("write md");

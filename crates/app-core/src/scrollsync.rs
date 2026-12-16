@@ -64,8 +64,8 @@ impl PaneScroll {
         let y = match follow {
             Follow::Top => 0.0,
             Follow::Bottom => max_offset,
-            Follow::Line(l) => self.map.y_for_line(l),
-            Follow::Anchor { line, frac } => self.map.y_for_line(line) - frac * self.viewport_h,
+            Follow::Line(l) => y_at(&self.map, l),
+            Follow::Anchor { line, frac } => y_at(&self.map, line) - frac * self.viewport_h,
             Follow::Fraction(f) => f * max_offset,
         };
         y.clamp(0.0, max_offset)
@@ -73,6 +73,31 @@ impl PaneScroll {
 }
 
 const EDGE: f32 = 0.5;
+
+fn pad(map: &ScrollMap) -> (f32, f32) {
+    (
+        map.line_for_y(f32::NEG_INFINITY),
+        map.y_for_line(f32::NEG_INFINITY),
+    )
+}
+
+fn line_at(map: &ScrollMap, y: f32) -> f32 {
+    let (l0, y0) = pad(map);
+    if y0 > 0.0 && y < y0 {
+        l0 - (y0 - y.max(0.0)) / y0
+    } else {
+        map.line_for_y(y)
+    }
+}
+
+fn y_at(map: &ScrollMap, line: f32) -> f32 {
+    let (l0, y0) = pad(map);
+    if line < l0 {
+        y0 * (1.0 - (l0 - line)).max(0.0)
+    } else {
+        map.y_for_line(line)
+    }
+}
 
 fn drive_top(a: &PaneScroll, b: &PaneScroll) -> Follow {
     let max_a = a.max_offset();
@@ -83,7 +108,7 @@ fn drive_top(a: &PaneScroll, b: &PaneScroll) -> Follow {
     } else if a.map.is_empty() || b.map.is_empty() {
         Follow::Fraction(if max_a > 0.0 { a.shown / max_a } else { 0.0 })
     } else {
-        Follow::Line(a.map.line_for_y(a.shown))
+        Follow::Line(line_at(&a.map, a.shown))
     }
 }
 
@@ -107,7 +132,7 @@ fn drive(a: &PaneScroll, b: &mut PaneScroll, align: SyncAlign) {
                         0.0
                     };
                     Follow::Anchor {
-                        line: a.map.line_for_y(a.shown + anchor),
+                        line: line_at(&a.map, a.shown + anchor),
                         frac,
                     }
                 }
@@ -241,6 +266,45 @@ mod tests {
         assert!((t.preview_scroll.force.unwrap() - 600.0).abs() < 0.01);
         assert!(t.editor_scroll.force.is_none());
         assert!(!t.editor_scroll.user_scrolled);
+    }
+
+    #[test]
+    fn an_offset_inside_the_top_pad_maps_proportionally() {
+        let mut t = tab();
+        t.editor_scroll.map = ScrollMap::from_points(
+            (0..100)
+                .map(|l| (l as f32, 100.0 + l as f32 * 20.0))
+                .collect(),
+        );
+        t.preview_scroll.map = ScrollMap::from_points(
+            (0..100)
+                .map(|l| (l as f32, 60.0 + l as f32 * 30.0))
+                .collect(),
+        );
+        t.editor_scroll.offset = 50.0;
+        t.editor_scroll.shown = 50.0;
+        t.editor_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Top);
+        assert!((t.preview_scroll.force.unwrap() - 30.0).abs() < 0.01);
+        t.preview_scroll.force = None;
+        t.preview_scroll.offset = 15.0;
+        t.preview_scroll.shown = 15.0;
+        t.preview_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Top);
+        assert!((t.editor_scroll.force.unwrap() - 25.0).abs() < 0.01);
+        t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (99.0, 1980.0)]);
+        sync_from_editor(&mut t, 0.0 + 10.0);
+        assert!(
+            (t.preview_scroll.force.unwrap() - 75.0).abs() < 0.01,
+            "below the pad: line 0.5"
+        );
+    }
+
+    fn sync_from_editor(t: &mut Tab, y: f32) {
+        t.editor_scroll.offset = y;
+        t.editor_scroll.shown = y;
+        t.editor_scroll.user_scrolled = true;
+        sync(t, true, SyncAlign::Top);
     }
 
     #[test]

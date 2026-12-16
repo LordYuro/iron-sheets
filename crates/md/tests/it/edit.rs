@@ -606,6 +606,11 @@ fn block_markdown_pasted_after_text_starts_its_own_line() {
         paste_on_line(t, 3..3, "```\ncode\n```").as_deref(),
         Some("\n```\ncode\n```\n")
     );
+    assert_eq!(
+        paste_on_line(t, 3..3, "## H\n\ntext\n\n| a | b |\n| --- | --- |").as_deref(),
+        Some("\n## H\n\ntext\n\n| a | b |\n| --- | --- |\n"),
+        "a paste that ends in a table"
+    );
 }
 
 #[test]

@@ -24,6 +24,8 @@ pub(super) struct TableLook {
     one_line: f32,
     avail: f32,
     fresh: bool,
+    scroll: std::cell::Cell<f32>,
+    shown_cell: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,11 +75,53 @@ fn natural(fonts: &mut FontsView<'_>, shown: &str, secs: &[egui::text::LayoutSec
 
 impl TableLook {
     pub(super) fn width(&self) -> f32 {
-        self.width
+        self.width - self.scroll.get()
+    }
+
+    pub(super) fn view_width(&self) -> f32 {
+        self.avail
+    }
+
+    pub(super) fn overflow(&self) -> f32 {
+        (self.width - self.avail).max(0.0)
+    }
+
+    pub(super) fn scroll_by(&self, dx: f32) -> bool {
+        let old = self.scroll.get();
+        let new = (old + dx).clamp(0.0, self.overflow());
+        self.scroll.set(new);
+        (new - old).abs() > 0.01
     }
 
     pub(super) fn columns(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        self.cols.iter().map(|&(x, w)| (x, w + 2.0 * PAD_X))
+        let s = self.scroll.get();
+        self.cols
+            .iter()
+            .map(move |&(x, w)| (x - s, w + 2.0 * PAD_X))
+    }
+
+    fn reveal(&mut self, sel: &[Range<usize>], start: usize) -> bool {
+        let cell = match sel {
+            [r] if r.end >= start => self.cell_of(r.end - start),
+            _ => None,
+        };
+        if cell == self.shown_cell {
+            return false;
+        }
+        self.shown_cell = cell;
+        let Some(&(x, w)) = cell.and_then(|(_, k)| self.cols.get(k)) else {
+            return false;
+        };
+        let s = self.scroll.get();
+        let end = x + w + 2.0 * PAD_X;
+        let want = if x < s {
+            x
+        } else if end > s + self.avail {
+            (end - self.avail).min(x)
+        } else {
+            s
+        };
+        self.scroll_by(want - s)
     }
 
     pub(super) fn delim_and_last(&self) -> (usize, usize) {
@@ -152,6 +196,8 @@ impl TableLook {
             one_line: one_line + 2.0 * PAD_Y,
             avail,
             fresh: true,
+            scroll: std::cell::Cell::new(donor.map_or(0.0, |d| d.scroll.get())),
+            shown_cell: donor.and_then(|d| d.shown_cell),
         })
     }
 
@@ -311,7 +357,9 @@ impl TableLook {
                 }
             });
             changed = self.widths();
+            self.scroll_by(0.0);
         }
+        changed |= self.reveal(sel, start);
         let source = |i: usize| {
             sel.iter()
                 .filter(|r| r.start >= start)
@@ -422,7 +470,31 @@ impl TableLook {
         let Some(i) = self.row_at(off) else {
             return false;
         };
-        let (l, r) = (rect.left(), rect.left() + self.width);
+        let clipped;
+        let painter = if self.overflow() > 0.0 {
+            let view = Rect::from_x_y_ranges(
+                rect.left()..=rect.left() + self.avail + 1.0,
+                painter.clip_rect().y_range(),
+            );
+            clipped = painter.with_clip_rect(painter.clip_rect().intersect(view));
+            if i + 1 == self.rows.len() {
+                let track = rect.left()..=rect.left() + self.avail;
+                let k = self.avail / self.width.max(1.0);
+                let a = rect.left() + self.scroll.get() * k;
+                let y = rect.bottom() - 2.0;
+                clipped.hline(track, y, Stroke::new(3.0, stroke.color.gamma_multiply(0.4)));
+                clipped.hline(
+                    a..=a + self.avail * k,
+                    y,
+                    Stroke::new(3.0, visuals.weak_text_color()),
+                );
+            }
+            &clipped
+        } else {
+            painter
+        };
+        let l = rect.left() - self.scroll.get();
+        let r = l + self.width;
         if i == self.delim {
             painter.hline(
                 l..=r,
@@ -500,7 +572,7 @@ impl TableLook {
         Some((
             row.line.start,
             g.pos_from_cursor(CCursor::new(n))
-                .translate(Vec2::new(self.text_x(k, g), PAD_Y)),
+                .translate(Vec2::new(self.text_x(k, g) - self.scroll.get(), PAD_Y)),
         ))
     }
 
@@ -536,6 +608,7 @@ impl TableLook {
 
     pub(super) fn hit(&self, text: &str, start: usize, off: usize, p: Vec2) -> Option<usize> {
         let row = &self.rows[self.row_at(off)?];
+        let p = p + Vec2::X * self.scroll.get();
         let k = self
             .cols
             .iter()

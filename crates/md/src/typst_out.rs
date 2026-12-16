@@ -1,5 +1,6 @@
 use crate::model::*;
 use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write;
 
 pub struct TypstOut {
@@ -11,6 +12,7 @@ pub struct Hooks<'a> {
     pub resolve: &'a dyn Fn(&str) -> Option<String>,
     pub latex_math: bool,
     pub latex: &'a dyn Fn(&str) -> Result<String, String>,
+    pub math_ok: &'a dyn Fn(&str) -> bool,
 }
 
 const PREAMBLE: &str = r##"#let md-callout(kind, title, body) = block(
@@ -42,6 +44,8 @@ pub fn to_typst(markdown: &str, hooks: &Hooks<'_>) -> TypstOut {
     let mut w = W {
         hooks,
         notes: FxHashMap::default(),
+        line: Cell::new(None),
+        marks: RefCell::new(Vec::new()),
     };
     let mut defs: Vec<(&str, Vec<Item>)> = Vec::new();
     for b in &doc.blocks {
@@ -84,9 +88,26 @@ fn footnote_of(b: &Block) -> Option<(usize, &str)> {
 struct W<'h, 'a> {
     hooks: &'h Hooks<'a>,
     notes: FxHashMap<String, String>,
+    line: Cell<Option<(u32, u32)>>,
+    marks: RefCell<Vec<(u32, usize)>>,
 }
 
 impl W<'_, '_> {
+    fn mark(&self, newlines: usize, at: usize) {
+        let Some((mut line, end)) = self.line.get() else {
+            return;
+        };
+        let mut marks = self.marks.borrow_mut();
+        for _ in 0..newlines {
+            if line + 1 >= end {
+                break;
+            }
+            line += 1;
+            marks.push((line, at));
+        }
+        self.line.set(Some((line, end)));
+    }
+
     fn blocks<'b>(
         &self,
         items: impl Iterator<Item = Item<'b>>,
@@ -125,7 +146,17 @@ impl W<'_, '_> {
                 open_container(&c.kind, out);
                 open.push(c.id);
             }
+            let inner = lines.is_some() && matches!(b.kind, BlockKind::Paragraph(_));
+            if inner {
+                self.line.set(Some((b.lines.start, b.lines.end)));
+            }
             self.block(&b.kind, out);
+            if inner {
+                self.line.set(None);
+                if let Some(l) = lines.as_deref_mut() {
+                    l.append(&mut self.marks.borrow_mut());
+                }
+            }
         }
         for _ in open {
             out.push_str("];");
@@ -282,12 +313,22 @@ impl W<'_, '_> {
         }
         if style.contains(Style::SOFT_BREAK) {
             out.push('\n');
+            self.mark(1, out.len());
             return;
         }
         let code = style.intersects(Style::CODE | Style::KBD);
         let wraps = STYLES.iter().filter(|(s, _)| style.contains(*s)).count();
         if !code && wraps == 0 {
-            return text(seg, out);
+            let mut parts = seg.split('\n');
+            if let Some(l) = parts.next() {
+                esc(l, out);
+            }
+            for l in parts {
+                out.push_str("\\\n");
+                self.mark(1, out.len());
+                esc(l, out);
+            }
+            return;
         }
         let mut expr = String::with_capacity(seg.len() + 16);
         if code {
@@ -311,11 +352,15 @@ impl W<'_, '_> {
         out.push('#');
         out.push_str(&expr);
         out.push(';');
+        self.mark(seg.matches('\n').count(), out.len());
     }
 
     fn object(&self, kind: &ObjectKind, out: &mut String) {
         match kind {
-            ObjectKind::Math { source } => self.math(source, false, out),
+            ObjectKind::Math { source } => {
+                self.math(source, false, out);
+                self.mark(source.matches('\n').count(), out.len());
+            }
             ObjectKind::Image { src, alt, wiki, .. } => self.image(src, alt, *wiki, true, out),
         }
     }
@@ -380,13 +425,23 @@ impl W<'_, '_> {
         } else {
             source
         };
-        out.push_str(if display { "$ " } else { "$" });
-        let line_comment = math_body(src, out);
-        out.push_str(match (line_comment, display) {
+        let mut eq = String::with_capacity(src.len() + 4);
+        eq.push_str(if display { "$ " } else { "$" });
+        let line_comment = math_body(src, &mut eq);
+        eq.push_str(match (line_comment, display) {
             (true, _) => "\n$",
             (false, true) => " $",
             (false, false) => "$",
         });
+        if (self.hooks.math_ok)(&eq) {
+            out.push_str(&eq);
+        } else if display {
+            raw_block("", source, out);
+        } else {
+            out.push_str("#raw(");
+            str_lit(source, out);
+            out.push_str(");");
+        }
     }
 }
 

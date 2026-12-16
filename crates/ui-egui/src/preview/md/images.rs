@@ -748,6 +748,15 @@ fn header(p: &Path) -> Result<[u32; 2], String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn check(p: &Path) -> Result<(), String> {
+    header(p)?;
+    #[cfg(feature = "svg")]
+    if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
+        return crate::preview::excalidraw::svg_file_image(p, Some(64)).map(drop);
+    }
+    image::open(p).map(drop).map_err(|e| e.to_string())
+}
+
 fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
     let fail = |e: String| {
         let _ = tx.send(Msg::Failed(p.to_path_buf(), e));

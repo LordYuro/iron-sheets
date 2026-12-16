@@ -1714,7 +1714,11 @@ the-index-is-busy-drop-the = The index is busy: drop the file again
 live-preview-is-off-above-size = Live preview is off above { $size } KB (the highlight limit): the note is shown as source
 note-editor = Note editor
 paste-refused-size-mb-is-above = Paste refused: { $size } MB is above the { $limit } MB limit
+pasted = Pasted
+pasting-waiting-for-the-clipboard = Pasting: waiting for the clipboard…
 that-undo-step-is-outside-this = That undo step is outside this embedded section: open the note to undo it
+the-clipboard-did-not-answer-pasted = The clipboard did not answer: pasted as plain text
+the-paste-was-dropped-the-editor = The paste was dropped: the editor lost focus
 
 ## crates/ui-egui/src/editor/wiki.rs
 
@@ -2023,6 +2027,7 @@ back = Back
 back-alt-left = Back (Alt+Left)
 back-to-the-theme-theme-s = Back to the { $theme } theme's own colour
 cannot-open-the-file-dialog-error = Cannot open the file dialog: { $error }
+checking = checking…
 choose-a-language = Choose a language…
 choose-with-the-system-file-dialog = Choose with the system file dialog
 clear = Clear
@@ -2047,6 +2052,11 @@ first-folder = First folder
 fixed-key-action = Fixed: { $key } - { $action }
 forward = Forward
 forward-alt-right = Forward (Alt+Right)
+hides-n-files-or-folders =
+    { $n ->
+        [one] hides { $n } file or folder
+       *[other] hides { $n } files or folders
+    }
 id-downloaded = { $id } (downloaded)
 id-missing = { $id } (missing)
 ignore = Ignore
@@ -2055,6 +2065,8 @@ install-plugin-2 = Install plugin
 jump-to-heading = Jump to { $heading }
 label-applies-after-restart = { $label } (applies after restart)
 low-contrast-ratio-1 = low contrast ({ $ratio }:1)
+matches-no-note-name = matches no note name
+matches-nothing = matches nothing
 move-name-down = Move { $name } down
 move-name-up = Move { $name } up
 ms-ms-to-load = {" "}({ $ms } ms to load)
@@ -2064,6 +2076,7 @@ n-matching-shortcuts-in-keyboard =
        *[other] { $n } matching shortcuts in Keyboard
     }
 no-dictionary-found-in-these-folders = No dictionary found in these folders.
+no-dictionary-used-from-this-folder = no dictionary used from this folder
 no-matching-command = No matching command
 no-matching-option = No matching option
 no-native-file-dialog-available-drop = No native file dialog available; drop plugin.toml or .wasm onto the window
@@ -2575,7 +2588,7 @@ standard = Standard
 that-text-comes-from-name = That text comes from { $name }
 the-compiled-document-as-pdf = The compiled document as PDF
 the-document-s-text-in-reading = The document's text in reading order
-the-index-is-busy-export-again = The index is busy: export again in a moment
+the-preview-could-not-convert-this = The preview could not convert this note: edit it to try again
 typst-error-error = Typst error: { $error }
 typst-s-html-export-compiled-again = Typst's HTML export (compiled again for HTML)
 vector-pages-one-file-per-page = Vector pages, one file per page unless merged
