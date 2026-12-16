@@ -1,27 +1,38 @@
-use crate::keymap::{Captured, FIXED_KEYS};
+use crate::keymap::{Captured, FIXED_KEYS, Keymap};
 use crate::keys::Shortcut;
 use crate::keys::shortcut_label;
 pub use crate::settings_model::*;
 use crate::state::AppState;
 use crate::theme_model::{Rgba, contrast_ratio, format_hex};
 use egui::{Color32, RichText};
+use iron_sheets_app_core::command::Command;
 use iron_sheets_app_core::i18n::{fill, tr, trn};
 use iron_sheets_app_core::tr_noop;
-use iron_sheets_core::config::{AppConfig, MathSyntax, ViewMode};
+use iron_sheets_core::config::{AppConfig, AuxWindowGeom, MathSyntax, ViewMode};
+use iron_sheets_core::workspace::Workspace;
+use parking_lot::{Mutex, RwLock};
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
 
-pub fn handle_recording(state: &mut AppState, ctx: &egui::Context) -> bool {
+pub fn handle_recording(
+    ctx: &egui::Context,
+    settings: &mut SettingsUi,
+    (config, keymap): (&mut AppConfig, &mut Keymap),
+    from_palette: bool,
+) -> (bool, bool) {
     let waiting = kb_search(ctx).waiting;
-    if state.settings.recording.is_none() && !waiting {
+    if settings.recording.is_none() && !waiting {
         if crate::keys_egui::capture_pending(ctx).is_some() {
             crate::keys_egui::reset_capture(ctx);
         }
-        return false;
+        return (false, false);
     }
-    let from_palette = state.palette.rebind.is_some();
     if crate::aux_window::is_native(ctx)
         && (ctx.viewport_id() == egui::ViewportId::ROOT) != from_palette
     {
-        return false;
+        return (false, false);
     }
     if waiting {
         match crate::keys_egui::capture(ctx) {
@@ -35,9 +46,9 @@ pub fn handle_recording(state: &mut AppState, ctx: &egui::Context) -> bool {
                 },
             ),
         }
-        return true;
+        return (true, false);
     }
-    handle_captured(state, crate::keys_egui::capture(ctx))
+    capture_into(settings, config, keymap, crate::keys_egui::capture(ctx))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -69,6 +80,158 @@ const SPEC: crate::aux_window::AuxSpec<'static> = crate::aux_window::AuxSpec {
     min_size: egui::vec2(520.0, 320.0),
 };
 
+pub struct Lent {
+    config: AppConfig,
+    config_global: AppConfig,
+    workspace: Workspace,
+    keymap: Keymap,
+    settings: SettingsUi,
+    modules: iron_sheets_app_core::modules::Registry,
+    status: iron_sheets_app_core::state::Status,
+    commands: Vec<Command>,
+    session_dirty_at: Option<Instant>,
+    dirs: iron_sheets_core::paths::AppDirs,
+    index: Arc<RwLock<iron_sheets_core::index::Index>>,
+    active_path: Option<PathBuf>,
+    quotes: Arc<[String]>,
+    palette_rebind: bool,
+    changed: bool,
+    wants_quotes: bool,
+    quotes_fed: bool,
+    status_seen: Option<Instant>,
+    shows_live: bool,
+    focus_search: bool,
+    placed: Option<crate::aux_window::Placed>,
+    geom: AuxWindowGeom,
+    closed: bool,
+    geom_changed: bool,
+    sig: u64,
+    saved_git: iron_sheets_core::workspace::WorkspaceGit,
+    lent: bool,
+}
+
+pub type SettingsWindow = Arc<Mutex<Lent>>;
+
+impl Lent {
+    fn new(state: &AppState) -> Lent {
+        Lent {
+            config: AppConfig::default(),
+            config_global: AppConfig::default(),
+            workspace: Workspace::default(),
+            keymap: Keymap::build(&Default::default()),
+            settings: SettingsUi::default(),
+            modules: Default::default(),
+            status: Default::default(),
+            commands: Vec::new(),
+            session_dirty_at: None,
+            dirs: state.dirs.clone(),
+            index: state.indexer.index(),
+            active_path: None,
+            quotes: Arc::new([]),
+            palette_rebind: false,
+            changed: false,
+            wants_quotes: false,
+            quotes_fed: false,
+            status_seen: None,
+            shows_live: false,
+            focus_search: false,
+            placed: None,
+            geom: AuxWindowGeom::default(),
+            closed: false,
+            geom_changed: false,
+            sig: 0,
+            saved_git: state.workspace.git.clone(),
+            lent: false,
+        }
+    }
+
+    fn route_config(&mut self, to_workspace: bool) -> bool {
+        let changed = self.config.route(
+            &mut self.config_global,
+            &mut self.workspace.settings,
+            to_workspace,
+        );
+        if changed {
+            self.session_dirty_at = Some(Instant::now());
+        }
+        changed
+    }
+
+    fn outbox(&self) -> bool {
+        self.changed
+            || self.closed
+            || self.geom_changed
+            || !self.commands.is_empty()
+            || self.status.msgs.last().map(|m| m.until) != self.status_seen
+            || (self.wants_quotes && !self.quotes_fed)
+    }
+}
+
+fn exchange(state: &mut AppState, l: &mut Lent) {
+    use std::mem::swap;
+    swap(&mut state.config, &mut l.config);
+    swap(&mut state.config_global, &mut l.config_global);
+    swap(&mut state.workspace, &mut l.workspace);
+    swap(&mut state.keymap, &mut l.keymap);
+    swap(&mut state.settings, &mut l.settings);
+    swap(&mut state.modules, &mut l.modules);
+    swap(&mut state.status, &mut l.status);
+    swap(&mut state.commands, &mut l.commands);
+    swap(&mut state.session_dirty_at, &mut l.session_dirty_at);
+    l.lent = !l.lent;
+}
+
+pub fn lend(ctx: &egui::Context, state: &mut AppState) {
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    if crate::aux_window::is_native(ctx) && !l.lent {
+        l.status_seen = state.status.msgs.last().map(|m| m.until);
+        exchange(state, &mut l);
+    }
+}
+
+pub fn reclaim(state: &mut AppState) {
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    if !l.lent {
+        return;
+    }
+    exchange(state, &mut l);
+    state.commands.append(&mut l.commands);
+    state.status.msgs.append(&mut l.status.msgs);
+    if std::mem::take(&mut l.changed) {
+        after_edit(state, &mut l.saved_git);
+    }
+}
+
+pub fn with_lent<R>(state: &mut AppState, f: impl FnOnce(&mut AppState) -> R) -> R {
+    let m = state.ui.settings_win.clone();
+    let mut l = m.as_ref().map(|m| m.lock()).filter(|l| l.lent);
+    if let Some(l) = l.as_mut() {
+        exchange(state, l);
+    }
+    let r = f(state);
+    if let Some(l) = l.as_mut() {
+        exchange(state, l);
+    }
+    r
+}
+
+fn after_edit(state: &mut AppState, saved_git: &mut iron_sheets_core::workspace::WorkspaceGit) {
+    state.touch_config();
+    apply(state, false);
+    state.route_config(state.settings.scope_workspace);
+    state.settings.routed_gen = state.config_gen;
+    if *saved_git != state.workspace.git {
+        state.flush_session_async();
+        *saved_git = state.workspace.git.clone();
+    }
+}
+
 fn sync_open(state: &mut AppState, open: bool) {
     let cur = state.config.settings_window;
     if cur.is_some_and(|g| g.open) != open {
@@ -76,6 +239,69 @@ fn sync_open(state: &mut AppState, open: bool) {
         g.open = open;
         state.config.settings_window = Some(g);
         state.touch_config();
+    }
+}
+
+fn view_sig(state: &AppState, l: &Lent) -> u64 {
+    let mut h = rustc_hash::FxHasher::default();
+    let s = &state.settings;
+    (state.config_gen, state.settings_gen, s.section, &s.search).hash(&mut h);
+    (
+        s.recording,
+        s.record_replaces,
+        &s.note,
+        state.palette.rebind,
+    )
+        .hash(&mut h);
+    let ws = &state.workspace;
+    (
+        &ws.name,
+        &ws.roots,
+        ws.settings.len(),
+        &state.tabs.active_path(),
+    )
+        .hash(&mut h);
+    (Arc::as_ptr(&l.quotes) as *const () as usize).hash(&mut h);
+    if l.shows_live {
+        live_sig(state, &mut h);
+    }
+    h.finish()
+}
+
+fn live_sig(state: &AppState, h: &mut impl Hasher) {
+    state
+        .indexer
+        .index()
+        .try_read()
+        .map(|i| i.generation())
+        .hash(h);
+    #[cfg(feature = "spell")]
+    if let Some(sp) = state
+        .modules
+        .get::<iron_sheets_app_core::spell::SpellModule>(iron_sheets_app_core::modules::SPELL)
+    {
+        for l in sp.langs().unwrap_or_default() {
+            (&l.id, std::mem::discriminant(&l.state)).hash(h);
+        }
+        for (id, f) in sp.fetches() {
+            (id, std::mem::discriminant(f)).hash(h);
+        }
+        sp.words().hash(h);
+    }
+    #[cfg(feature = "plugins")]
+    if let Some(host) = state
+        .modules
+        .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+    {
+        for p in host.plugins().unwrap_or_default() {
+            (p.id(), host.state(p), p.log.len()).hash(h);
+        }
+    }
+    #[cfg(feature = "git")]
+    if let Some(g) = iron_sheets_app_core::git::GitModule::of(state) {
+        for r in &g.snapshot().repos {
+            r.repo_root.hash(h);
+        }
     }
 }
 
@@ -96,6 +322,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         if kb_search(ctx).waiting || kb_search(ctx).found.is_some() {
             set_kb_search(ctx, KbSearch::default());
         }
+        state.ui.settings_win = None;
         return;
     }
     sync_open(state, true);
@@ -103,65 +330,129 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if just_opened {
         ctx.data_mut(|d| d.insert_temp(opened_key(), true));
         state.settings.snippet_list = None;
-        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
     }
     let focus = std::mem::take(&mut state.settings.focus_request);
-    let mut geom = state.config.settings_window.unwrap_or_default();
-    let mut ui_state = std::mem::take(&mut state.settings);
-    if ui_state.routed_gen != state.config_gen {
+    if state.settings.routed_gen != state.config_gen {
         state.route_config(false);
-        ui_state.routed_gen = state.config_gen;
+        state.settings.routed_gen = state.config_gen;
     }
-    let mut changed = false;
+    if state.ui.settings_win.is_none() {
+        state.ui.settings_win = Some(Arc::new(Mutex::new(Lent::new(state))));
+    }
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    let ix = state.indexer.index();
+    if !Arc::ptr_eq(&l.index, &ix) {
+        l.index = ix;
+    }
+    if l.dirs != state.dirs {
+        l.dirs = state.dirs.clone();
+    }
+    if l.active_path.as_deref() != state.tabs.active_path() {
+        l.active_path = state.tabs.active_path().map(PathBuf::from);
+    }
+    l.palette_rebind = state.palette.rebind.is_some();
+    #[cfg(feature = "quotes")]
+    if l.wants_quotes {
+        l.quotes = crate::newtab::quote_lines(ctx, state);
+    }
+    l.quotes_fed = l.wants_quotes;
     let spec = crate::aux_window::AuxSpec {
         title: tr(SPEC.title),
         ..SPEC
     };
-    let shown = crate::aux_window::show(ctx, &spec, &mut geom, focus, |ui| {
-        if !ui.ctx().embed_viewports() {
-            let mut tmp = std::mem::take(&mut ui_state);
-            std::mem::swap(&mut state.settings, &mut tmp);
-            handle_recording(state, ui.ctx());
-            std::mem::swap(&mut state.settings, &mut tmp);
-            ui_state = tmp;
+    let mut changed = false;
+    let close = if crate::aux_window::is_native(ctx) {
+        if std::mem::take(&mut l.geom_changed) {
+            state.config.settings_window = Some(l.geom);
+            state.config_dirty_at = Some(Instant::now());
         }
-        content(ui, state, &mut ui_state, &mut changed, just_opened);
-    });
-    if shown.close {
-        ui_state.open = false;
-        ui_state.recording = None;
+        l.geom = state.config.settings_window.unwrap_or_default();
+        let close = std::mem::take(&mut l.closed);
+        l.focus_search |= just_opened;
+        let sig = view_sig(state, &l);
+        let placed = crate::aux_window::prepare(ctx, &spec, &l.geom, focus);
+        if let Some((builder, p)) = placed.filter(|_| !close) {
+            let p = l.placed.map_or(p, |old| old.merge(p));
+            l.placed = Some(p);
+            if sig != l.sig || p.pending() {
+                l.sig = sig;
+                ctx.request_repaint_of(p.viewport());
+            }
+            let w = m.clone();
+            ctx.show_viewport_deferred(p.viewport(), builder, move |ui, class| {
+                window(ui, class, &w);
+            });
+        }
+        close
+    } else {
+        exchange(state, &mut l);
+        let mut ui_state = std::mem::take(&mut l.settings);
+        let shown = crate::aux_window::show_embedded(ctx, &spec, focus, |ui| {
+            content(ui, &mut l, &mut ui_state, &mut changed, just_opened);
+        });
+        l.settings = ui_state;
+        exchange(state, &mut l);
+        changed |= std::mem::take(&mut l.changed);
+        shown.close
+    };
+    if close {
+        state.settings.open = false;
+        state.settings.recording = None;
         changed = true;
         ctx.request_repaint();
     }
-    state.settings = ui_state;
-    if shown.geom_changed {
-        state.config.settings_window = Some(geom);
-        state.config_dirty_at = Some(std::time::Instant::now());
-    }
     if changed {
-        state.touch_config();
-        apply(state, false);
-        state.route_config(state.settings.scope_workspace);
-        state.settings.routed_gen = state.config_gen;
-    }
-    if changed && ctx.data(|d| d.get_temp(saved_ws_id())).as_ref() != Some(&state.workspace.git) {
-        state.flush_session_async();
-        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
+        after_edit(state, &mut l.saved_git);
     }
 }
 
-fn saved_ws_id() -> egui::Id {
-    egui::Id::NULL.with("settings_saved_workspace_git")
+fn window(ui: &mut egui::Ui, class: egui::ViewportClass, m: &Mutex<Lent>) {
+    let mut guard = m.lock();
+    let l = &mut *guard;
+    let Some(placed) = l.placed.filter(|_| l.lent) else {
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        return;
+    };
+    let mut geom = l.geom;
+    let mut ui_state = std::mem::take(&mut l.settings);
+    let mut changed = false;
+    let focus_search = std::mem::take(&mut l.focus_search);
+    let shown = crate::aux_window::window_ui(ui, class, &placed, &mut geom, |ui| {
+        let (_, ch) = handle_recording(
+            ui.ctx(),
+            &mut ui_state,
+            (&mut l.config, &mut l.keymap),
+            l.palette_rebind,
+        );
+        changed |= ch;
+        content(ui, l, &mut ui_state, &mut changed, focus_search);
+    });
+    l.settings = ui_state;
+    if let Some(p) = l.placed.as_mut() {
+        p.consumed();
+    }
+    l.geom = geom;
+    l.changed |= changed;
+    l.closed |= shown.close;
+    l.geom_changed |= shown.geom_changed;
+    if l.outbox() {
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+    }
 }
 
 fn content(
     ui: &mut egui::Ui,
-    state: &mut AppState,
+    state: &mut Lent,
     ui_state: &mut SettingsUi,
     changed: &mut bool,
     focus_search: bool,
 ) {
     ui.visuals_mut().text_cursor.blink = false;
+    state.shows_live = false;
+    state.wants_quotes = false;
     if !ui.ctx().embed_viewports() {
         nav_keys(ui.ctx(), ui_state, state.config.mouse_nav_buttons);
     }
@@ -215,7 +506,14 @@ fn content(
                 .on_hover_text(tr("Reset every option and shortcut to its default"))
                 .clicked()
             {
-                reset_all(state);
+                if reset_all_of(
+                    &mut state.config,
+                    &mut state.config_global,
+                    &mut state.workspace.settings,
+                    &mut state.keymap,
+                ) {
+                    state.session_dirty_at = Some(Instant::now());
+                }
                 ui_state.lines_text.clear();
                 *changed = true;
             }
@@ -250,7 +548,7 @@ fn content(
             set_kb_search(ui.ctx(), KbSearch::default());
         }
         if !searching && ui_state.section == Section::Keyboard {
-            keyboard_section(ui, state, ui_state);
+            *changed |= keyboard_section(ui, state, ui_state);
             return;
         }
         egui::ScrollArea::vertical()
@@ -869,8 +1167,9 @@ fn also_links(
     });
 }
 
-fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, it: &Item) -> bool {
+fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
     let mut changed = false;
+    state.shows_live |= live_row(&it.kind);
     ui.horizontal_wrapped(|ui| {
         (|ui: &mut egui::Ui| {
             let cfg = &mut state.config;
@@ -1144,7 +1443,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &state.workspace.roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
                     if let Some(n) = (!r.has_focus())
                         .then(|| path_hint(ui, ui_state, &at, &cur, *k))
@@ -1177,7 +1476,8 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                 Kind::NewtabQuote => {
                     #[cfg(feature = "quotes")]
                     {
-                        let list = crate::newtab::quote_lines(ui.ctx(), state);
+                        state.wants_quotes = true;
+                        let list = state.quotes.clone();
                         let cur = &mut state.config.newtab_quote;
                         changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
                     }
@@ -1242,7 +1542,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &state.workspace.roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
                     let hints = match_hints(ui.ctx(), it.label, (cfg, &state.modules), &at);
                     changed |= lines_row(
@@ -1258,7 +1558,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
                     changed |= lines_row(
                         ui,
@@ -1398,12 +1698,22 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
     changed
 }
 
-fn scope_mark(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    ui_state: &mut SettingsUi,
-    it: &Item,
-) -> bool {
+fn live_row(kind: &Kind) -> bool {
+    match kind {
+        Kind::Lines(..) | Kind::WsLines(..) | Kind::Path(..) => true,
+        #[cfg(feature = "git")]
+        Kind::GitRepos => true,
+        #[cfg(feature = "spell")]
+        Kind::SpellLangs | Kind::SpellWords => true,
+        #[cfg(feature = "spell-download")]
+        Kind::SpellDownload => true,
+        #[cfg(feature = "plugins")]
+        Kind::Plugins => true,
+        _ => false,
+    }
+}
+
+fn scope_mark(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
     use iron_sheets_app_core::settings_model::{keys_scope, row_keys};
     let keys = ui_state
         .row_keys
@@ -1424,7 +1734,7 @@ fn scope_mark(
             state
                 .config
                 .unpin(&state.config_global, &mut state.workspace.settings, keys);
-            state.session_dirty_at = Some(std::time::Instant::now());
+            state.session_dirty_at = Some(Instant::now());
         }
         return reset;
     }
@@ -1573,10 +1883,13 @@ fn lines_row(
 }
 
 #[cfg(feature = "git")]
-fn git_repos_row(ui: &mut egui::Ui, state: &mut AppState) -> bool {
+fn git_repos_row(ui: &mut egui::Ui, state: &mut Lent) -> bool {
     use iron_sheets_app_core::git::GitModule;
     let mut changed = false;
-    let Some(git) = GitModule::of(state) else {
+    let Some(git) = state
+        .modules
+        .get::<GitModule>(iron_sheets_app_core::modules::GIT)
+    else {
         ui.weak(tr("Turn Git integration on to see the repositories."));
         return false;
     };
@@ -1670,11 +1983,10 @@ fn browse_button(
 struct Places<'a> {
     base: &'a std::path::Path,
     roots: &'a [std::path::PathBuf],
-    index: &'a iron_sheets_core::index::Indexer,
+    index: &'a Arc<RwLock<iron_sheets_core::index::Index>>,
 }
 
-fn refresh_folders(ui_state: &mut SettingsUi, index: &iron_sheets_core::index::Indexer) {
-    let index = index.index();
+fn refresh_folders(ui_state: &mut SettingsUi, index: &Arc<RwLock<iron_sheets_core::index::Index>>) {
     let Some(ix) = index.try_read() else { return };
     let g = ix.generation();
     if ui_state.folders.as_ref().is_some_and(|(old, _)| *old == g) {
@@ -1779,7 +2091,7 @@ fn match_hints(
                 .collect()
         }
         "Excluded words" => {
-            let index = at.index.index();
+            let index = at.index.clone();
             let generation = index.try_read().map(|i| i.link_generation());
             let o = iron_sheets_app_core::vlinks::Opts::of(cfg);
             let key = (
@@ -1837,11 +2149,11 @@ fn content_hint(
     }
 }
 
-fn attachment_example(label: &str, state: &AppState) -> Option<String> {
+fn attachment_example(label: &str, state: &Lent) -> Option<String> {
     if !label.starts_with("Attachment") {
         return None;
     }
-    let note = state.tabs.active_path().filter(|p| {
+    let note = state.active_path.as_deref().filter(|p| {
         iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Markdown
     })?;
     let roots = &state.workspace.roots;
@@ -2269,6 +2581,7 @@ fn plugins_row(
             {
                 let (tx, rx) = crossbeam_channel::bounded(1);
                 let ctx = ui.ctx().clone();
+                let vid = ctx.viewport_id();
                 let title = tr("Install plugin").to_string();
                 let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
                 let spawned = std::thread::Builder::new()
@@ -2289,7 +2602,7 @@ fn plugins_row(
                             None => PickedPlugin::Cancelled,
                         };
                         let _ = tx.send(msg);
-                        ctx.request_repaint();
+                        ctx.request_repaint_of(vid);
                     });
                 match spawned {
                     Ok(_) => install.rx = Some(rx),
@@ -2340,7 +2653,8 @@ fn cell(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) {
     );
 }
 
-fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi) {
+fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi) -> bool {
+    let mut changed = false;
     let mut search = kb_search(ui.ctx());
     let gaps = 2.0 * ui.spacing().item_spacing.x;
     let k = ((ui.available_width() - gaps) / (COL_CMD + COL_KEYS + COL_REC)).clamp(0.3, 1.0);
@@ -2373,7 +2687,8 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
             };
         }
         if ui.button(tr("Reset all shortcuts")).clicked() {
-            reset_all_bindings(state);
+            reset_all_bindings_of(&mut state.config, &mut state.keymap);
+            changed = true;
             ui_state.note = tr("All shortcuts reset to their defaults").into();
         }
     });
@@ -2521,11 +2836,14 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
         toggle_recording(ui_state, i);
     }
     if let Some((i, bi)) = remove {
-        remove_binding(state, i, bi);
+        remove_binding_of(&mut state.config, &mut state.keymap, i, bi);
+        changed = true;
     }
     if let Some(i) = reset {
-        reset_binding(state, i);
+        reset_binding_of(&mut state.config, &mut state.keymap, i);
+        changed = true;
     }
+    changed
 }
 
 #[cfg(test)]

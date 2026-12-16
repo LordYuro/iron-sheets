@@ -58,6 +58,7 @@ pub fn pick_path(
     tx: crossbeam_channel::Sender<Pick>,
 ) -> std::io::Result<()> {
     let started = std::time::Instant::now();
+    let vid = ctx.viewport_id();
     std::thread::Builder::new()
         .name("iron-sheets-pick".into())
         .spawn(move || {
@@ -77,7 +78,7 @@ pub fn pick_path(
                 None => Pick::Cancelled,
             };
             let _ = tx.send(msg);
-            ctx.request_repaint();
+            ctx.request_repaint_of(vid);
         })?;
     Ok(())
 }
