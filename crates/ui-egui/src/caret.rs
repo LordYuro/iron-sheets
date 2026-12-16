@@ -9,6 +9,14 @@ pub fn snap(delta: Vec2, view_h: f32) -> bool {
     delta.length() > view_h * SNAP_VIEWPORTS
 }
 
+pub fn bar(top: Pos2, h: f32, ppp: f32, min_x: f32) -> egui::Rect {
+    let w = (1.5 * ppp).floor().max(1.0);
+    let (x, left) = ((top.x * ppp - w / 2.0).round(), (min_x * ppp).ceil());
+    let x = if x + w >= left { x.max(left) } else { x };
+    let (y0, y1) = ((top.y * ppp).round(), ((top.y + h) * ppp).round());
+    egui::Rect::from_min_max(egui::pos2(x, y0) / ppp, egui::pos2(x + w, y1) / ppp)
+}
+
 pub fn glide(from: Pos2, to: Pos2, t0: f64, now: f64, dur: f32) -> (Pos2, bool) {
     if dur <= 0.0 || from == to || now >= t0 + f64::from(dur) {
         return (to, false);
@@ -166,17 +174,16 @@ impl Caret {
         };
         self.alpha = alpha;
         let top = p + origin.to_vec2();
+        let bar = bar(top, r.height(), ui.pixels_per_point(), clip.left());
         if alpha > 0.0 {
-            let stroke =
-                egui::Stroke::new(style.stroke.width, style.stroke.color.gamma_multiply(alpha));
             ui.painter_at(clip)
-                .line_segment([top, top + egui::vec2(0.0, r.height())], stroke);
+                .rect_filled(bar, 0.0, style.stroke.color.gamma_multiply(alpha));
         }
         self.trail_len = 0.0;
         let moving = lag > 0.0 && self.tail != self.to && now < self.t0 + f64::from(dur + lag);
         let t = tail(self.tail, self.to, self.t0, now, dur + lag) + origin.to_vec2();
         let h = r.height();
-        let gap = style.stroke.width / 2.0 + TRAIL_GAP;
+        let gap = bar.width() / 2.0 + TRAIL_GAP;
         let dx = t.x - top.x;
         let trailing = moving && trail_fits(self.to.y - self.tail.y, h) && dx.abs() > gap + 1.0;
         if trailing {
@@ -213,6 +220,33 @@ impl Caret {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn bar_is_whole_pixels_and_stays_inside_the_clip() {
+        for (ppp, w) in [(1.0, 1.0), (1.25, 1.0), (1.5, 2.0), (2.0, 3.0)] {
+            for x in [10.0, 10.3, 10.5, 10.77] {
+                let r = bar(pos2(x, 3.3), 17.0, ppp, 0.0);
+                assert!((r.width() * ppp - w).abs() < 1e-3, "{ppp} {x} {r:?}");
+                for v in [r.left(), r.top(), r.bottom()] {
+                    assert!(
+                        ((v * ppp) - (v * ppp).round()).abs() < 1e-3,
+                        "{ppp} {x} {r:?}"
+                    );
+                }
+                assert!(
+                    (r.center().x - x).abs() <= 0.5 / ppp + w / ppp / 2.0,
+                    "{ppp} {x} {r:?}"
+                );
+            }
+            let off = bar(pos2(4.0, 0.0), 17.0, ppp, 10.0);
+            assert!(off.right() <= 10.0, "scrolled off to the left: {off:?}");
+            let r = bar(pos2(10.0, 0.0), 17.0, ppp, 10.0);
+            assert!(
+                r.left() >= 10.0 - 1e-4 && (r.width() * ppp - w).abs() < 1e-3,
+                "column 0: {r:?}"
+            );
+        }
+    }
 
     #[test]
     fn glide_eases_from_old_to_new_and_ends() {

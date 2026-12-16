@@ -468,13 +468,11 @@ impl WindowHighlighter {
             .regions
             .get(self.regions.partition_point(|r| r.b < ls))
             .filter(|r| r.a <= ls)?;
-        if !matches!(r.st, State::Fence { quote: false, .. }) || r.a == 0 || r.a >= b.len() {
+        if !matches!(r.st, State::Fence { .. }) || r.a == 0 || r.a >= b.len() {
             return None;
         }
         let opener = prev_line_start(b, r.a);
-        if !matches!(b[opener], b'`' | b'~') {
-            return None;
-        }
+        super::fence_info(&text[opener..r.a])?;
         let mut scratch = Vec::new();
         let mut h = Hl {
             s: text,

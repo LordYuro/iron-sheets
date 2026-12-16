@@ -9,6 +9,7 @@ use typst::WorldExt;
 use typst::diag::{SourceDiagnostic, Warned};
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::model::{Document, LateLinkResolver};
+use typst::syntax::FileId;
 use typst_html::{HtmlDocument, HtmlElement, HtmlFrame, HtmlNode, attr};
 use typst_layout::PagedDocument;
 
@@ -603,22 +604,26 @@ fn backlink(e: &HtmlElement) -> Option<String> {
 }
 
 fn frame_source(world: &DocWorld, frame: &Frame) -> Option<String> {
-    let main = world.main();
-    let mut range: Option<std::ops::Range<usize>> = None;
+    let mut found: Option<(FileId, std::ops::Range<usize>)> = None;
     each_text(frame, Transform::identity(), &mut |_, text| {
         for glyph in &text.glyphs {
-            if glyph.span.0.id() != Some(main) {
+            let Some(id) = glyph.span.0.id() else {
+                continue;
+            };
+            if found.as_ref().is_some_and(|f| f.0 != id) {
                 continue;
             }
             if let Some(r) = world.range(glyph.span.0) {
-                range = Some(match range.take() {
-                    Some(old) => old.start.min(r.start)..old.end.max(r.end),
-                    None => r,
+                found = Some(match found.take() {
+                    Some((_, old)) => (id, old.start.min(r.start)..old.end.max(r.end)),
+                    None => (id, r),
                 });
             }
         }
     });
-    let text = world.main_source().text().get(range?)?;
+    let (id, range) = found?;
+    let source = world.source(id).ok()?;
+    let text = source.text().get(range)?;
     Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 

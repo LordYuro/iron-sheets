@@ -327,8 +327,9 @@ fn fence_block_finds_opener_and_body() {
     assert!(hl.fence_block(t, at("\n\nlet") + 1).is_some());
     assert!(hl.fence_block(t, t.rfind("```\n\n~~~").unwrap()).is_none());
     assert!(hl.fence_block(t, 0).is_none());
-    for s in ["> y", "  z"] {
-        assert!(hl.fence_block(t, ls(s)).is_none(), "{s}");
+    for (s, op) in [("> y", "> ```c\n"), ("  z", "  ```sh\n")] {
+        let (o, body) = hl.fence_block(t, ls(s)).unwrap();
+        assert_eq!((&t[o], &t[body]), (op, &t[ls(s)..=ls(s) + s.len()]));
     }
     let (op, body) = hl.fence_block(t, ls("open")).unwrap();
     assert_eq!((&t[op], &t[body]), ("```py\n", "open"));

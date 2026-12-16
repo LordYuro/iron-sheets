@@ -488,3 +488,39 @@ fn unmatched_backtick_runs_do_not_rescan_the_line() {
         );
     }
 }
+
+#[test]
+fn fences_in_lists_and_callouts_are_code() {
+    for (t, body) in [
+        (
+            "* bullet\n   * sub\n```json\n{ \"a\": 1 }\n```\n",
+            "{ \"a\": 1 }\n",
+        ),
+        (
+            "* bullet\n   * sub\n     ```json\n     { \"a\": 1 }\n     ```\n",
+            "     { \"a\": 1 }\n",
+        ),
+        (
+            "> [!note]\n> ```json\n> { \"a\": 1 }\n> ```\n",
+            " { \"a\": 1 }\n",
+        ),
+    ] {
+        let m = marked(t);
+        assert!(
+            m.iter()
+                .any(|(s, k)| *k == Tok::CodeFence && s.starts_with("```json")),
+            "{t:?}: {m:?}"
+        );
+        assert!(m.contains(&(body, Tok::CodeBlock)), "{t:?}: {m:?}");
+    }
+}
+
+#[test]
+fn fence_info_skips_list_and_quote_prefixes() {
+    use iron_sheets_md::highlight::fence_info;
+    assert_eq!(fence_info("```rs\n"), Some((0, "rs")));
+    assert_eq!(fence_info("  > ~~~ json \n"), Some((4, "json")));
+    assert_eq!(fence_info("- ```\n"), Some((2, "")));
+    assert_eq!(fence_info("text ```\n"), None);
+    assert_eq!(fence_info("> ``x\n"), None);
+}

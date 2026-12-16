@@ -1,5 +1,7 @@
 mod common;
 
+#[path = "perf/aux_perf.rs"]
+mod aux_perf;
 #[path = "perf/bignote_perf.rs"]
 mod bignote_perf;
 #[path = "perf/dock_perf.rs"]

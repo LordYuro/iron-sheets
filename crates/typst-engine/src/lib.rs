@@ -287,7 +287,7 @@ struct DocEntry {
     snapshot: Option<Arc<DocSnapshot>>,
     good: Option<Arc<Good>>,
     files: Arc<DocFiles>,
-    main_source: Option<typst::syntax::Source>,
+    sources: [Option<typst::syntax::Source>; 2],
     epoch: u64,
     fonts_gen: u64,
 }
@@ -635,11 +635,24 @@ impl Engine {
         text: String,
         version: u64,
     ) {
+        self.set_document_focus(id, path, root, text, version, None);
+    }
+
+    pub fn set_document_focus(
+        &self,
+        id: DocId,
+        path: Option<PathBuf>,
+        root: Option<PathBuf>,
+        text: String,
+        version: u64,
+        focus: Option<(PathBuf, String)>,
+    ) {
         let input = Arc::new(Input {
             path,
             root,
             text,
             version,
+            focus,
         });
         {
             let mut docs = self.inner.docs.lock();
@@ -656,7 +669,7 @@ impl Engine {
                 snapshot: None,
                 good: None,
                 files: Arc::new(DocFiles::default()),
-                main_source: None,
+                sources: [None, None],
                 epoch: 0,
                 fonts_gen: 0,
             });

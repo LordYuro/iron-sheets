@@ -57,6 +57,18 @@ pub fn highlight(text: &str, out: &mut Vec<HlSpan>) {
     h.run();
 }
 
+pub fn fence_info(line: &str) -> Option<(usize, &str)> {
+    let i = line.find(|c: char| {
+        !matches!(
+            c,
+            ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')' | '0'..='9'
+        )
+    })?;
+    let rest = &line[i..];
+    (rest.starts_with("```") || rest.starts_with("~~~"))
+        .then(|| (i, rest.trim_start_matches(['`', '~']).trim()))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Normal,
