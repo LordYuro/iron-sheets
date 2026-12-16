@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use typst::WorldExt;
 use typst::foundations::{Repr, Value};
-use typst::syntax::{Side, Source};
+use typst::syntax::{Side, Source, VirtualPath};
 use typst_ide::{CompletionKind, Definition, Tooltip};
 use typst_layout::PagedDocument;
 
@@ -120,6 +120,39 @@ fn floor(text: &str, at: usize) -> usize {
     at
 }
 
+fn close_string(text: &str, cursor: usize) -> Option<String> {
+    let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = text[cursor..].find('\n').map_or(text.len(), |i| cursor + i);
+    let (mut open, mut parens) = (false, 0usize);
+    let mut chars = text[line_start..cursor].chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if open => {
+                chars.next();
+            }
+            '"' => open = !open,
+            '/' if !open && chars.peek() == Some(&'/') => return None,
+            '(' if !open => parens += 1,
+            ')' if !open => parens = parens.saturating_sub(1),
+            _ => {}
+        }
+    }
+    (open && !text[cursor..line_end].contains('"')).then(|| {
+        format!(
+            "{}\"{}{}",
+            &text[..cursor],
+            ")".repeat(parens),
+            &text[cursor..]
+        )
+    })
+}
+
+fn rooted(dir: &VirtualPath, quoted: &str) -> Option<String> {
+    let rel = quoted.strip_prefix('"')?;
+    let (rel, close) = rel.strip_suffix('"').map_or((rel, ""), |r| (r, "\""));
+    Some(format!("\"{}{close}", dir.join(rel).ok()?.get_with_slash()))
+}
+
 pub(crate) fn answer(
     shared: &Arc<Shared>,
     cache: &mut IdeCache,
@@ -139,29 +172,56 @@ pub(crate) fn answer(
         }
     };
     cache.epoch += 1;
-    let world = DocWorld::new(
-        shared.clone(),
-        shared.fonts(),
-        source.clone(),
-        root,
-        cache.files.clone(),
-        cache.epoch,
-    );
+    let world_of = |source: &Source| {
+        DocWorld::new(
+            shared.clone(),
+            shared.fonts(),
+            source.clone(),
+            root.clone(),
+            cache.files.clone(),
+            cache.epoch,
+        )
+    };
+    let world = world_of(&source);
     let cursor = floor(&req.text, req.cursor);
     match req.ask {
         IdeAsk::Complete { explicit } => {
-            let Some((from, list)) =
-                typst_ide::autocomplete(&world, doc, &source, cursor, explicit)
-            else {
+            let mut retried = false;
+            let found = typst_ide::autocomplete(&world, doc, &source, cursor, explicit)
+                .filter(|(_, list)| !list.is_empty())
+                .or_else(|| {
+                    let mut closed = source.clone();
+                    closed.replace(&close_string(&req.text, cursor)?);
+                    retried = true;
+                    typst_ide::autocomplete(&world_of(&closed), doc, &closed, cursor, explicit)
+                });
+            let Some((from, list)) = found else {
                 return IdeAnswer::Nothing;
             };
+            let from = floor(&req.text, from);
+            let dir = req
+                .text
+                .get(from..cursor)
+                .is_some_and(|typed| typed.starts_with("\"/"))
+                .then(|| id.vpath().parent())
+                .flatten();
             let items = list
                 .into_iter()
                 .map(|c| {
-                    let (insert, select) = expand_snippet(c.apply.as_deref().unwrap_or(&c.label));
+                    let mut label = c.label.to_string();
+                    let mut apply = c.apply.as_deref().unwrap_or(&c.label).to_string();
+                    if let (Some(dir), CompletionKind::Path) = (&dir, &c.kind) {
+                        label = rooted(dir, &label).unwrap_or(label);
+                        apply = rooted(dir, &apply).unwrap_or(apply);
+                    }
+                    let (mut insert, mut select) = expand_snippet(&apply);
+                    if retried && label.starts_with('"') && !insert.ends_with('"') {
+                        insert.push('"');
+                        select = insert.len()..insert.len();
+                    }
                     let (kind, glyph) = kind_tag(&c.kind);
                     IdeItem {
-                        label: c.label.to_string(),
+                        label,
                         insert,
                         select,
                         detail: c.detail.map(|d| d.to_string()),
@@ -170,10 +230,7 @@ pub(crate) fn answer(
                     }
                 })
                 .collect();
-            IdeAnswer::Complete {
-                from: floor(&req.text, from),
-                items,
-            }
+            IdeAnswer::Complete { from, items }
         }
         IdeAsk::Tooltip => match typst_ide::tooltip(&world, doc, &source, cursor, Side::After) {
             Some(Tooltip::Text(t)) => IdeAnswer::Tooltip {
@@ -219,7 +276,43 @@ pub(crate) fn answer(
 
 #[cfg(test)]
 mod tests {
-    use super::expand_snippet;
+    use super::{close_string, expand_snippet, rooted};
+    use typst::syntax::VirtualPath;
+
+    #[test]
+    fn an_open_string_is_closed_at_the_caret_only() {
+        assert_eq!(
+            close_string("#image(\"im\n", 10).as_deref(),
+            Some("#image(\"im\")\n")
+        );
+        assert_eq!(close_string("#image(\"im\")", 10), None);
+        assert_eq!(
+            close_string("#import \"a", 10).as_deref(),
+            Some("#import \"a\"")
+        );
+        assert_eq!(close_string("#a(\"x\") #b(", 11), None);
+        assert_eq!(
+            close_string("#read(\"a\\\"b", 11).as_deref(),
+            Some("#read(\"a\\\"b\")")
+        );
+        assert_eq!(close_string("#a(\"x\\\"\") // \"im", 16), None);
+        assert_eq!(
+            close_string("#f(\"(\") #image(\"im", 18).as_deref(),
+            Some("#f(\"(\") #image(\"im\")")
+        );
+    }
+
+    #[test]
+    fn rooted_paths_start_at_the_project_root() {
+        let dir = VirtualPath::new("sub").unwrap();
+        assert_eq!(
+            rooted(&dir, "\"../img/a.png\"").as_deref(),
+            Some("\"/img/a.png\"")
+        );
+        assert_eq!(rooted(&dir, "\"p.typ\"").as_deref(), Some("\"/sub/p.typ\""));
+        assert_eq!(rooted(&dir, "\"p.typ").as_deref(), Some("\"/sub/p.typ"));
+        assert_eq!(rooted(&dir, "p.typ"), None);
+    }
 
     #[test]
     fn snippets_keep_placeholder_text_and_select_the_first() {

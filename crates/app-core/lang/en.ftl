@@ -6,8 +6,12 @@
 
 add-folder = Add folder
 cannot-open-the-iron-sheets-link = Cannot open the iron-sheets link: { $error }
+checking = checking…
 copied-link = Copied { $link }
 could-not-register-iron-sheets-links = Could not register iron-sheets links: { $error }
+could-not-unregister-iron-sheets-links = Could not unregister iron-sheets links: { $error }
+failed-error = Failed: { $error }
+iron-sheets-links-are-no-longer = iron-sheets links are no longer registered
 iron-sheets-links-now-open-in = iron-sheets links now open in this program
 it-does-not-start-with-iron = it does not start with iron-sheets://open?
 it-is-not-correctly-encoded = it is not correctly encoded
@@ -16,14 +20,20 @@ it-names-no-workspace-folder-root = it names no workspace folder (root=)
 its-line-is-not-a-number = its line is not a number from 1 on
 its-path-leaves-the-workspace-folder = its path leaves the workspace folder
 no-home-folder = no home folder
+not-registered = Not registered
 not-supported-on-this-system = not supported on this system
 path-is-not-in-a-workspace = { $path } is not in a workspace folder
+registered-for-another-program-program = Registered for another program: { $program }
+registered-for-another-program-program-2 = registered for another program: { $program }
+registered-iron-sheets-links-open-in = Registered: iron-sheets links open in this program
 show-folder = Show folder
 the-link-names-a-heading-and = The link names a heading and a line: it opens at the heading
 the-link-needs-a-workspace-folder = The link needs a workspace folder named { $root }: add it, then open the link again
 the-linked-file-does-not-exist = The linked file does not exist here: { $path }
+the-program-file-is-gone = the program file is gone
 the-program-s-path-cannot-be = the program's path cannot be written into a desktop entry
 the-worker-stopped = the worker stopped
+xdg-mime-not-found = xdg-mime not found
 
 ## crates/app-core/src/calendar.rs
 
@@ -329,6 +339,7 @@ reopen-closed-tab = Reopen closed tab
 rescan-workspace = Rescan workspace
 reset-pane-layout = Reset pane layout
 reset-zoom-and-font-sizes = Reset zoom and font sizes
+restart-iron-sheets = Restart iron sheets
 reveal-active-note-in-file-tree = Reveal active note in file tree
 reveal-in-file-manager = Reveal in file manager
 save = Save
@@ -728,6 +739,11 @@ review = Review
 cannot-start-background-reader = cannot start background reader
 is-a-folder = is a folder
 
+## crates/app-core/src/restart.rs
+
+cannot-restart-error = Cannot restart: { $error }
+cannot-restart-the-program-file-is = Cannot restart: the program file is gone
+
 ## crates/app-core/src/setting_cmds.rs
 
 browser-tab = Browser tab
@@ -969,7 +985,7 @@ layout = Layout
 leave-the-folder-note-out-of = Leave the folder note out of its folder's rows
 left-out-of-everything-tree-quick = Left out of everything: tree, quick open, index, links and search. Globs such as node_modules, *.bak, drafts/**
 lenient-inline-math = Lenient inline math
-lets-the-system-open-links-like = Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\Software\Classes\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press the button
+lets-the-system-open-links-like-2 = Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\Software\Classes\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press Register; Unregister removes it again. The line below says where such links open now
 ligatures = Ligatures
 ligatures-also-in-code-spans-and = Ligatures: also in code spans and code blocks (editor and preview; the preview needs the editor font to ligate)
 ligatures-in-code = {"    "}Ligatures in code
@@ -1103,7 +1119,6 @@ re-render-mermaid-diagrams = Re-render Mermaid diagrams
 readable-line-length-in-editor = Readable line length in editor
 recording-cancelled = Recording cancelled
 red-underline-under-unknown-words-in = Red underline under unknown words in the Markdown source editor (not in code, math, links, tags or front matter); right-click a word for suggestions. Uses the Hunspell dictionaries found in the folders below; none are bundled
-register-iron-sheets-links = Register iron-sheets links
 render-characters-as-blocks = {"    "}Render characters as blocks
 render-math-in-markdown = Render math in Markdown
 render-mermaid-diagrams = Render Mermaid diagrams
@@ -2088,7 +2103,6 @@ back-to-the-theme-theme-s = Back to the { $theme } theme's own colour
 browse-folder = Browse folder…
 cannot-open-the-file-dialog-error = Cannot open the file dialog: { $error }
 changes-apply-to = Changes apply to:
-checking = checking…
 choose-a-language = Choose a language…
 choose-with-the-system-file-dialog = Choose with the system file dialog
 clear = Clear
@@ -2167,6 +2181,7 @@ read-the-theme-and-snippet-files = Read the theme and snippet files again
 reading-the-word-list = Reading the word list...
 record = Record
 record-a-shortcut-for-command = Record a shortcut for { $command }
+register-iron-sheets-links = Register iron-sheets links
 remove-item = Remove { $item }
 remove-shortcut-from-command = Remove { $shortcut } from { $command }
 remove-this-workspace-s-own-value = Remove this workspace's own value; the row follows the setting for all workspaces again
@@ -2193,6 +2208,7 @@ turn-spell-check-on-to-download = Turn Spell check on to download dictionaries.
 turn-spell-check-on-to-edit = Turn Spell check on to edit the word list.
 turn-spell-check-on-to-see = Turn Spell check on to see the dictionaries.
 unbound = unbound
+unregister = Unregister
 use-a-colour-picked-for-you = Use a colour picked for you
 use-the-value-for-all-workspaces = Use the value for all workspaces
 wants-permissions = wants: { $permissions }

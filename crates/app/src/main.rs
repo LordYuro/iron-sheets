@@ -118,8 +118,7 @@ fn main() -> iron_sheets::RunResult {
         }
     }
     let r = r.unwrap_or_else(|_| std::process::exit(101));
-    #[cfg(feature = "updater")]
-    iron_sheets::core::update::restart_if_requested();
+    iron_sheets::core::restart::restart_if_requested();
     r
 }
 

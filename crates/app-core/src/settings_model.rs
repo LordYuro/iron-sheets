@@ -93,6 +93,7 @@ pub enum Kind {
     NewtabQuote,
     NewtabImage,
     NewtabButtons,
+    AppLinks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -1033,12 +1034,10 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("iron-sheets links"),
         crate::tr_noop!(
-            "Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\\Software\\Classes\\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press the button"
+            "Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\\Software\\Classes\\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press Register; Unregister removes it again. The line below says where such links open now"
         ),
         false,
-        Kind::Action(crate::tr_noop!("Register iron-sheets links"), || {
-            crate::command::Command::RegisterAppLinks
-        }),
+        Kind::AppLinks,
     ),
     #[cfg(feature = "collab")]
     item(

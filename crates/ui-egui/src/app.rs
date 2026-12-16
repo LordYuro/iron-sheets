@@ -404,6 +404,7 @@ impl App {
         iron_sheets_app_core::terminal::poll(st);
         #[cfg(feature = "updater")]
         iron_sheets_app_core::update::poll(st);
+        iron_sheets_app_core::restart::poll(st);
         #[cfg(feature = "collab")]
         if let Some(d) = iron_sheets_app_core::collab::session::poll(st) {
             ctx.request_repaint_after(d);

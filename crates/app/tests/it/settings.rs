@@ -759,3 +759,31 @@ fn settings_history_breadcrumb_and_grouped_caret_rows() {
     settle(&mut h);
     assert!(!st(&mut h).settings.open, "Esc closes");
 }
+
+#[test]
+fn link_registration_has_register_and_unregister_buttons_and_a_status_line() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    settle(&mut h);
+    h.state_mut().app().state.settings.search = "iron-sheets links".into();
+    settle(&mut h);
+    let t0 = std::time::Instant::now();
+    while h.query_by_label_contains("egistered").is_none()
+        && h.query_by_label_contains("Failed").is_none()
+    {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the status line never settled"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Register iron-sheets links");
+    h.get_by_label("Unregister");
+    shot(&mut h, "settings_app_links");
+    assert!(
+        h.state_mut().app().state.link_registration.is_none(),
+        "only checked, nothing registered"
+    );
+}

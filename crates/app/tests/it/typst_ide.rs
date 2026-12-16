@@ -247,3 +247,24 @@ fn path_completions_stay_open_inside_the_string() {
     let t = text(&mut h, &p);
     assert!(t.starts_with("#include \"chapter.typ\""), "{t:?}");
 }
+
+#[test]
+fn typing_a_path_in_image_offers_files_of_that_kind_and_enter_accepts() {
+    let (fx, mut h, p) = setup(&[("Main.typ", "\n"), ("lib.typ", "")]);
+    std::fs::create_dir_all(fx.notes().join("img")).expect("dir");
+    std::fs::write(fx.notes().join("img").join("a.png"), "").expect("write");
+    at(&mut h, 0);
+    typ(&mut h, "#image(\"im");
+    wait(&mut h, "the popup lists the image", |h| {
+        h.query_by_label_contains("\"img/a.png\"").is_some()
+    });
+    assert!(
+        h.query_by_label_contains("\"lib.typ\"").is_none(),
+        "only images"
+    );
+    shot(&mut h, "typst-complete-path");
+    h.key_press_modifiers(Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    let t = text(&mut h, &p);
+    assert!(t.starts_with("#image(\"img/a.png\")"), "{t:?}");
+}
