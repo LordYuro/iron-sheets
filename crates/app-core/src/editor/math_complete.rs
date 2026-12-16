@@ -138,7 +138,7 @@ fn context(text: &str, cursor: usize, syntax: MathSyntax, manual: bool) -> Optio
         start += 1;
     }
     let latex = match syntax {
-        MathSyntax::Auto => iron_sheets_md::looks_like_latex(formula),
+        MathSyntax::Auto => crate::services::math_looks_like_latex(formula),
         s => s == MathSyntax::Latex,
     };
     let before = start.checked_sub(1).map(|i| b[i]);
@@ -350,6 +350,15 @@ mod tests {
         );
         assert_eq!(expand("x"), ("x".into(), vec![1]));
         assert_eq!(expand("cost $ 5"), ("cost $ 5".into(), vec![8]));
+    }
+
+    #[test]
+    fn the_syntax_of_a_long_formula_comes_from_its_first_part() {
+        let mut t = String::from("$$\n");
+        t.push_str(&"x + 1\n".repeat(crate::services::MATH_SOURCE_LIMIT / 6 + 1));
+        t.push_str("\\frac{a}{b} + alp");
+        let c = context(&t, t.len(), MathSyntax::Auto, false).expect("Typst completion");
+        assert_eq!((&t[c.start..c.end], c.latex), ("alp", false));
     }
 
     #[test]

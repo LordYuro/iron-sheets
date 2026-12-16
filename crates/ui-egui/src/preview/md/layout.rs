@@ -6,7 +6,9 @@ use super::images::{ImageCache, ImgInfo};
 use super::mermaid;
 #[cfg(feature = "pdf-view")]
 use crate::pdf::{PdfEmbedStatus, PdfPreview};
-use crate::services::{CodeHighlighter, CodeHl, CodeRun, MathBitmap, MathRenderer, MathResult};
+use crate::services::{
+    CodeHighlighter, CodeHl, CodeRun, MATH_SOURCE_LIMIT, MathBitmap, MathRenderer, MathResult,
+};
 use crate::theme::{PreviewLigatureMode, PreviewStyle, families};
 use egui::epaint::text::Galley;
 use egui::text::{LayoutJob, TextFormat};
@@ -301,6 +303,18 @@ pub struct BlockLayout {
 }
 
 impl BlockLayout {
+    pub fn text_bytes(&self) -> usize {
+        let g = |g: &Galley| g.job.text.len();
+        self.titles.iter().map(|t| g(&t.1)).sum::<usize>()
+            + match &self.body {
+                Body::Text { tb, .. } => g(&tb.galley),
+                Body::Code { galley, .. } => g(galley),
+                Body::Table(t) => t.cells.iter().map(|c| g(&c.galley)).sum(),
+                Body::Embed(e) => e.items.iter().map(|(_, _, l)| l.text_bytes()).sum(),
+                _ => 0,
+            }
+    }
+
     pub fn diagrams_current(&self, images: &ImageCache) -> bool {
         match &self.body {
             Body::Diagram(d) => images.slot_key(d.slot) == Some(d.key.as_path()),
@@ -1622,8 +1636,19 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         ..base
                     };
                     let msg = mermaid::short(&e);
-                    let text = format!("{source}\n{msg}");
-                    let cut = source.len() as u32 + 1;
+                    let long = source.len() > MATH_SOURCE_LIMIT;
+                    let end = if long {
+                        source
+                            .match_indices('\n')
+                            .nth(7)
+                            .map_or(MATH_SOURCE_LIMIT, |(i, _)| i.min(MATH_SOURCE_LIMIT))
+                    } else {
+                        source.len()
+                    };
+                    let shown = &source[..source.floor_char_boundary(end)];
+                    let more = if long { "\n…" } else { "" };
+                    let text = format!("{shown}{more}\n{msg}");
+                    let cut = (shown.len() + more.len()) as u32 + 1;
                     let spans = vec![
                         Span {
                             range: 0..cut,
@@ -1650,7 +1675,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         PreviewLigatureMode::Off,
                     );
                     tb.links.push(LinkSpan {
-                        chars: 0..source.chars().count(),
+                        chars: 0..shown.chars().count(),
                         action: LinkAction::Tip,
                         tip: e.to_string(),
                     });

@@ -230,6 +230,24 @@ fn math_renders_an_image() {
     assert!(n >= 2, "inline and display formula painted, got {n}");
 }
 
+#[cfg(feature = "typst")]
+#[test]
+fn a_formula_over_the_size_limit_shows_its_source_and_a_message() {
+    let fx = Fx::new();
+    let mut text = String::from("# Open\n\n$$\n");
+    for i in 0..2_000 {
+        text.push_str(&format!("x_{i} + frac(a, {i})\n"));
+    }
+    text.push_str("$$\n");
+    write(&fx, "Open.md", &text);
+    let mut h = open(&fx, "Open.md", ViewMode::Preview);
+    wait_idle(&mut h);
+    let p = shot(&mut h, "md-math-too-long");
+    eprintln!("screenshot: {}", p.display());
+    find_hit(&mut h, "link:Formula too long to render");
+    assert_eq!(prev(&mut h).textures_painted, 0);
+}
+
 #[cfg(not(feature = "typst"))]
 #[test]
 fn math_shows_as_code_without_typst() {
@@ -1213,4 +1231,38 @@ fn laid(h: &mut Harness<'static, Slot>) {
         h.step();
     }
     settle(h);
+}
+
+#[test]
+fn two_preview_panes_over_the_layout_budget_keep_each_others_layouts() {
+    let fx = Fx::new();
+    let para = "word ".repeat(30_000);
+    write(&fx, "BigA.md", &format!("# A\n\n{para}\n"));
+    write(&fx, "BigB.md", &format!("# B\n\n{para}\n"));
+    let mut h = open(&fx, "BigA.md", ViewMode::Preview);
+    let a = h.state_mut().app().state.tabs.active_tab().expect("tab").id;
+    {
+        let st = &mut h.state_mut().app().state;
+        st.commands.push(Command::OpenPath {
+            path: fx.notes().join("BigB.md"),
+            new_tab: true,
+            line: None,
+        });
+        st.commands.push(Command::SetViewMode(ViewMode::Preview));
+    }
+    settle(&mut h);
+    split_off(&mut h.state_mut().app().state, a);
+    wait_idle(&mut h);
+    for _ in 0..5 {
+        h.step();
+    }
+    let before = prev(&mut h).laid_total;
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(
+        prev(&mut h).laid_total,
+        before,
+        "repaints of two panes lay out nothing new"
+    );
 }

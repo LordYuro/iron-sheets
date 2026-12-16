@@ -198,7 +198,7 @@ impl Labels {
     fn of(self, src: &str, block: bool) -> &'static str {
         use iron_sheets_core::config::MathSyntax;
         let latex = match self.syntax {
-            MathSyntax::Auto => iron_sheets_md::looks_like_latex(src),
+            MathSyntax::Auto => iron_sheets_app_core::services::math_looks_like_latex(src),
             s => s == MathSyntax::Latex,
         };
         match (latex, block) {
@@ -1993,6 +1993,18 @@ fn mermaid_source<'t>(text: &'t str, b: &Block) -> Option<&'t str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_badge_decides_a_long_formula_from_its_first_part() {
+        let labels = Labels {
+            block: true,
+            inline: true,
+            syntax: iron_sheets_core::config::MathSyntax::Auto,
+        };
+        let src = format!("{}\\alpha", "x + 1\n".repeat(1_500));
+        assert_eq!(labels.of(&src, true), "Typst");
+        assert_eq!(labels.of("\\alpha", true), "LaTeX");
+    }
 
     #[test]
     fn inline_formula_keys_follow_edits() {

@@ -435,3 +435,73 @@ fn edits_that_change_the_list_context_keep_the_rest_as_it_was() {
         "- a\n    - ```\n- [ ] x\n```\nz\n",
     );
 }
+
+#[test]
+fn an_edit_inside_an_open_math_block_rehighlights_only_its_lines() {
+    let mut text = String::from("# Open\n\n$$\n");
+    for i in 0..20_000 {
+        text.push_str(&format!("x_{i} + sin alpha\n"));
+    }
+    let mut w = WindowHighlighter::new();
+    w.update(None, &text);
+    let at = text.len() / 2;
+    let at = at + text[at..].find("sin").expect("word");
+    let mut edited = text.clone();
+    edited.insert(at, 'X');
+    let r = w.update(Some(&text), &edited);
+    let lines = edited[r.clone()].matches('\n').count();
+    assert!(lines <= 4, "dirty {r:?} covers {lines} lines");
+    let ls = edited[..at].rfind('\n').map_or(0, |p| p + 1);
+    let opener = text.find("$$").expect("opener");
+    assert_eq!(w.math_block(&edited, ls), Some(opener..edited.len()));
+    assert_eq!(w.math_block(&edited, opener), Some(opener..edited.len()));
+    assert_eq!(w.math_block(&edited, 0), None);
+    let (s0, got) = window_bytes(&w, &edited, ls, ls + 200);
+    assert_eq!(got[..], per_byte(&edited)[s0..s0 + got.len()]);
+}
+
+#[test]
+fn math_block_spans_opener_to_closer() {
+    let t = "a\n\n$$\nx\ny\n$$\nb\n";
+    let mut w = WindowHighlighter::new();
+    w.update(None, t);
+    let open = t.find("$$").expect("open");
+    let close_end = t.rfind("$$").expect("close") + 3;
+    for line in ["$$\nx", "x\n", "y\n", "$$\nb"] {
+        let ls = t.find(line).expect("line");
+        assert_eq!(w.math_block(t, ls), Some(open..close_end), "{line:?}");
+    }
+    assert_eq!(w.math_block(t, t.find("b\n").expect("b")), None);
+    edit_keeps_bytes_outside_dirty(t, "a\n\n$$\nx\nyz\n$$\nb\n");
+    edit_keeps_bytes_outside_dirty(t, "a\n\n$$\nx\ny $$\n$$\nb\n");
+}
+
+#[test]
+fn a_paste_that_splits_a_math_block_in_a_list_restyles_the_lines_after_it() {
+    let old = "- item\n  $$\n  a\n  b\n  $$\n    - x \n\nafter\n";
+    let at = old.find("  b").expect("b");
+    let new = format!("{}$$\nfoo\n$$\n{}", &old[..at], &old[at..]);
+    edit_keeps_bytes_outside_dirty(old, &new);
+    let mut w = WindowHighlighter::new();
+    w.update(None, old);
+    w.update(Some(old), &new);
+    let cont = new.find("    - x ").expect("cont");
+    let (s0, got) = window_bytes(&w, &new, cont, cont + 8);
+    assert_eq!(got[..], per_byte(&new)[s0..s0 + got.len()]);
+}
+
+#[test]
+fn no_math_block_opens_on_a_line_that_closes_another_region() {
+    for t in [
+        "<!--\nx\n--> $$\ny\n$$\n",
+        "```\nx\n``` $$\ny\n$$\n",
+        "$$\nx\n$$ $$\ny\n$$\n",
+    ] {
+        let mut w = WindowHighlighter::new();
+        w.update(None, t);
+        let y = t.find("y\n").expect("y");
+        let inside = per_byte(t)[y] == Tok::Math;
+        assert_eq!(w.math_block(t, y).is_some(), inside, "{t:?}");
+        same_from_every_line(&w, t);
+    }
+}

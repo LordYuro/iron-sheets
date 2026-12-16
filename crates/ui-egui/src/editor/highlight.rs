@@ -3,7 +3,9 @@ use crate::theme::{EditorStyle, families};
 use egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
 use egui::{Color32, FontFamily, FontId, Stroke};
 use iron_sheets_app_core::modules::{Deco, DecoStyle, Registry};
-use iron_sheets_app_core::services::{CodeClass, CodeHighlighter, CodeHl};
+use iron_sheets_app_core::services::{
+    CodeClass, CodeHighlighter, CodeHl, MATH_SOURCE_LIMIT, math_looks_like_latex,
+};
 use iron_sheets_core::FileKind;
 use iron_sheets_md::highlight::{IncrementalHighlighter, Tok, WindowHighlighter};
 use iron_sheets_md::live::Mark;
@@ -165,35 +167,26 @@ fn auto_math() -> bool {
     MATH_SYNTAX.with(std::cell::Cell::get) == Some(iron_sheets_core::config::MathSyntax::Auto)
 }
 
-const MATH_SPAN: usize = 64;
-
 fn math_around(
     text: &str,
     lines: Range<usize>,
     is_math: impl Fn(usize, usize) -> bool,
 ) -> Range<usize> {
-    let line_at = |a: usize| a..text[a..].find('\n').map_or(text.len(), |p| a + p + 1);
     let mut lo = lines.start;
-    for _ in 0..MATH_SPAN {
-        if lo == 0 {
+    while lo > 0 {
+        let prev = line_start(text, lo - 1);
+        if !is_math(prev, lo) {
             break;
         }
-        let prev = line_at(text[..lo - 1].rfind('\n').map_or(0, |p| p + 1));
-        if !is_math(prev.start, prev.end) {
-            break;
-        }
-        lo = prev.start;
+        lo = prev;
     }
     let mut hi = lines.end;
-    for _ in 0..MATH_SPAN {
-        if hi >= text.len() {
+    while hi < text.len() {
+        let next = line_end(text, hi);
+        if !is_math(hi, next) {
             break;
         }
-        let next = line_at(hi);
-        if !is_math(next.start, next.end) {
-            break;
-        }
-        hi = next.end;
+        hi = next;
     }
     lo..hi
 }
@@ -223,21 +216,31 @@ fn math_block(
     is_math(a, b).then(|| math_around(text, a..b, is_math))
 }
 
-fn grow_over_math(
+fn grow_over(
     text: &str,
     dirty: Range<usize>,
-    is_math: impl Fn(usize, usize) -> bool,
+    block: impl Fn(usize) -> Option<Range<usize>>,
 ) -> Range<usize> {
     if dirty.is_empty() || dirty.end > text.len() {
         return dirty;
     }
     let first = line_start(text, dirty.start);
     let last = line_start(text, dirty.end - 1).max(first);
-    if !is_math(first, line_end(text, first)) && !is_math(last, line_end(text, last)) {
-        return dirty;
+    let mut out = dirty.clone();
+    for b in [block(first), block(last)].into_iter().flatten() {
+        if dirty.start < b.start + MATH_SOURCE_LIMIT {
+            out = out.start.min(b.start)..out.end.max(b.end);
+        }
     }
-    let r = math_around(text, first..line_end(text, last), is_math);
-    r.start.min(dirty.start)..r.end.max(dirty.end)
+    out
+}
+
+fn grow_over_math(
+    text: &str,
+    dirty: Range<usize>,
+    is_math: impl Fn(usize, usize) -> bool,
+) -> Range<usize> {
+    grow_over(text, dirty, |l| math_block(text, l, &is_math))
 }
 
 pub(super) fn grow_big_math(
@@ -245,14 +248,14 @@ pub(super) fn grow_big_math(
     text: &str,
     dirty: Range<usize>,
 ) -> Range<usize> {
-    grow_over_math(text, dirty, |a, _| hl.in_math_block(a))
+    grow_over(text, dirty, |l| hl.math_block(text, l))
 }
 
 fn block_latex(
     memo: &std::cell::Cell<Option<(usize, usize, bool)>>,
     text: &str,
     start: usize,
-    is_math: impl Fn(usize, usize) -> bool,
+    block: impl FnOnce() -> Option<Range<usize>>,
 ) -> Option<bool> {
     if !auto_math() {
         return None;
@@ -260,8 +263,8 @@ fn block_latex(
     if let Some((_, _, latex)) = memo.get().filter(|&(a, b, _)| a <= start && start < b) {
         return Some(latex);
     }
-    let r = math_block(text, start, is_math)?;
-    let latex = iron_sheets_md::looks_like_latex(&text[r.clone()]);
+    let r = block()?;
+    let latex = math_looks_like_latex(&text[r.clone()]);
     memo.set(Some((r.start, r.end, latex)));
     Some(latex)
 }
@@ -1038,7 +1041,9 @@ fn block_memo(
 impl BigSource<'_> {
     fn block_latex(&self, text: &str, start: usize) -> Option<bool> {
         let hl = self.hl?;
-        block_latex(&self.math_memo, text, start, |a, _| hl.in_math_block(a))
+        block_latex(&self.math_memo, text, start, || {
+            hl.math_block(text, line_start(text, start))
+        })
     }
 }
 
@@ -1348,9 +1353,12 @@ pub(super) struct IncrementalSource<'a> {
 
 impl IncrementalSource<'_> {
     fn block_latex(&self, text: &str, start: usize) -> Option<bool> {
-        block_latex(&self.math_memo, text, start, |a, _| {
-            with_md_slot(text, &self.slot, |e| {
-                line_slice(&e.lines, a).is_some_and(|(_, _, x, y)| all_math(&e.hl.tokens()[x..y]))
+        block_latex(&self.math_memo, text, start, || {
+            math_block(text, start, |a, _| {
+                with_md_slot(text, &self.slot, |e| {
+                    line_slice(&e.lines, a)
+                        .is_some_and(|(_, _, x, y)| all_math(&e.hl.tokens()[x..y]))
+                })
             })
         })
     }
@@ -2506,6 +2514,64 @@ mod tests {
             "math fence as math"
         );
         set_math_syntax(None);
+    }
+
+    #[cfg(feature = "typst")]
+    #[test]
+    fn a_long_display_block_has_one_syntax_and_a_flip_restyles_all_of_it() {
+        use super::super::paragraphs::Sections;
+        use iron_sheets_core::config::MathSyntax;
+        let st = style();
+        let mut typ = String::from("intro\n\n$$\nx + 1\n");
+        for _ in 0..300 {
+            typ.push_str("sin alpha\n");
+        }
+        typ.push_str("$$\n\nend\n");
+        let latex = typ.replacen("x + 1", "\\frac{a}{2}", 1);
+        let colour = |src: &dyn Sections, text: &str| {
+            let at = text.rfind("alpha").expect("alpha");
+            let line = text[..at].rfind('\n').map_or(0, |p| p + 1);
+            let end = line + text[line..].find('\n').map_or(text.len() - line, |p| p + 1);
+            let mut out = Vec::new();
+            src.sections(text, line, end, &mut out);
+            out.iter()
+                .find(|s| s.byte_range.start.0 <= at - line && at - line < s.byte_range.end.0)
+                .map(|s| s.format.color)
+        };
+        set_math_syntax(Some(MathSyntax::Auto));
+        let last = latex.rfind("alpha").expect("alpha");
+        let (src, _) = incremental_source(&typ, FileKind::Markdown, &st, None);
+        let typst_colour = colour(&src, &typ);
+        let (src, dirty) = incremental_source(&latex, FileKind::Markdown, &st, None);
+        let latex_colour = colour(&src, &latex);
+        assert_ne!(
+            latex_colour, typst_colour,
+            "300 lines below, the block is still LaTeX"
+        );
+        assert!(
+            dirty.end > last,
+            "the flip restyles the whole block: {dirty:?}"
+        );
+        let mut hl = WindowHighlighter::new();
+        hl.update(None, &typ);
+        let d = hl.update(Some(&typ), &latex);
+        let d = grow_big_math(&hl, &latex, d);
+        assert!(d.end > last, "big notes too: {d:?}");
+        assert_eq!(colour(&big_source(Some(&hl), &st), &latex), latex_colour);
+        set_math_syntax(None);
+    }
+
+    #[test]
+    fn a_paste_ending_in_the_head_of_another_block_grows_to_its_end() {
+        let mut text = String::from("$$\na\n$$\n\n$$\nb\n");
+        text.push_str(&"c\n".repeat(300));
+        text.push_str("$$\n");
+        let mut hl = WindowHighlighter::new();
+        hl.update(None, &text);
+        let dirty = text.find('a').expect("a")..text.find('b').expect("b") + 1;
+        assert_eq!(grow_big_math(&hl, &text, dirty.clone()).end, text.len());
+        let all_math = |a: usize, _: usize| !text[a..].starts_with('\n');
+        assert_eq!(grow_over_math(&text, dirty, all_math).end, text.len());
     }
 
     #[cfg(feature = "typst")]

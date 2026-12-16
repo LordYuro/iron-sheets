@@ -317,7 +317,10 @@ struct TabView {
 struct Cached {
     layout: Arc<BlockLayout>,
     used: u64,
+    bytes: usize,
 }
+
+const LCACHE_TEXT_BYTES: usize = 256 * 1024;
 
 #[derive(Default)]
 struct Core {
@@ -357,6 +360,7 @@ pub struct MarkdownPreview {
     pub hits: Vec<(Rect, String)>,
     pub block_rects: Vec<(usize, Rect)>,
     pass: u64,
+    pass_frames: [u64; 2],
     pub image_full: Option<ImageWin>,
     pub image_win: Option<ImageWin>,
     pub diagram_full: Option<diagram::DiagramView>,
@@ -782,6 +786,7 @@ fn get_layout(
         c.lcache.insert(
             k,
             Cached {
+                bytes: l.text_bytes(),
                 layout: l.clone(),
                 used: frame,
             },
@@ -2993,6 +2998,7 @@ impl MarkdownPreview {
         let pass = ctx.cumulative_pass_nr();
         if self.pass != pass {
             self.pass = pass;
+            self.pass_frames = [self.pass_frames[1], self.frame];
             self.hits.clear();
             self.block_rects.clear();
             if ctx.input(|i| i.pointer.primary_pressed()) {
@@ -3154,11 +3160,15 @@ impl MarkdownPreview {
                 anchor_force = Some(off + d);
             }
         }
-        if self.core.lcache.len() > 600 {
+        let over = |c: &FxHashMap<Key, Cached>| {
+            c.len() > 600 || c.values().map(|e| e.bytes).sum::<usize>() > LCACHE_TEXT_BYTES
+        };
+        if over(&self.core.lcache) {
             let f = self.frame;
             self.core.lcache.retain(|_, e| e.used + 30 >= f);
-            if self.core.lcache.len() > 600 {
-                self.core.lcache.clear();
+            if over(&self.core.lcache) {
+                let since = self.pass_frames[0];
+                self.core.lcache.retain(|_, e| e.used >= since);
             }
         }
         (r, anchor_force)

@@ -167,7 +167,7 @@ pub fn markdown_source(
     };
     let auto = md.math == MathSyntax::Auto;
     let latex = |src: &str| -> Result<String, String> {
-        if auto && !iron_sheets_md::looks_like_latex(src) {
+        if auto && !iron_sheets_app_core::services::math_looks_like_latex(src) {
             Ok(src.to_string())
         } else {
             iron_sheets_typst::latex_to_typst(src)
@@ -199,6 +199,23 @@ pub fn markdown_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_decides_a_long_formula_from_its_first_part() {
+        let index = Index::default();
+        let md = MdSource {
+            index: &index,
+            math: MathSyntax::Auto,
+        };
+        let mut text = String::from("$$\n");
+        text.push_str(&"x + 1\n".repeat(1_500));
+        text.push_str("\\alpha\n$$\n");
+        let (out, _) = markdown_source(&text, Path::new("a.md"), None, &md, &|_| true);
+        assert!(
+            out.contains("\\alpha"),
+            "kept as Typst like the editor and the badge"
+        );
+    }
 
     #[test]
     fn a_dead_worker_is_dropped_and_the_next_send_starts_a_new_one() {

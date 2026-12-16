@@ -1453,6 +1453,7 @@ column = Spalte
 drag-to-move-click-for-more = Ziehen zum Verschieben, Klicken für weitere Aktionen
 edit-source = Quelltext bearbeiten
 mermaid-diagram-could-not-be-rendered = Mermaid-Diagramm konnte nicht dargestellt werden: { $error }
+formula-too-long-to-render-size = Formel zu lang zum Darstellen ({ $size } KB, Grenze { $limit } KB)
 more = Mehr
 row = Zeile
 
