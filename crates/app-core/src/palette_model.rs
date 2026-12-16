@@ -3,6 +3,7 @@ use crate::i18n::{Lang, fill, tr, trn};
 use crate::keymap::Keymap;
 use crate::latest::Latest;
 use crate::platform::Waker;
+use crate::sidebar::search_model::{SearchModel, SearchRow, hit_text};
 use crate::state::AppState;
 use crate::tabs::Tabs;
 use iron_sheets_core::FileKind;
@@ -26,6 +27,7 @@ pub enum PaletteMode {
     #[default]
     Files,
     Commands,
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,12 @@ pub enum RowKind {
     #[cfg(feature = "plugins")]
     PluginCmd(Arc<str>),
     Tag(String),
+    Hit {
+        path: PathBuf,
+        line: u32,
+        col: u32,
+        len: u32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -371,6 +379,50 @@ const REBUILD_EVERY: std::time::Duration = std::time::Duration::from_millis(150)
 
 const RECENT_COMMANDS: usize = 5;
 
+const MAX_HIT_ROWS: usize = 500;
+
+const HIT_LEAD: usize = 24;
+
+fn hit_rows(content: &SearchModel) -> Vec<Row> {
+    content
+        .rows()
+        .iter()
+        .filter_map(|r| match *r {
+            SearchRow::Hit(g, h) => Some((content.group(g), h)),
+            SearchRow::File(_) => None,
+        })
+        .map(|(grp, h)| {
+            let hit = &grp.hits[h];
+            let t = hit_text(hit);
+            let (s, e) = t.matched.unwrap_or((0, 0));
+            let lead = t.text[..s].chars().count();
+            let cut = if lead > HIT_LEAD { lead - 8 } else { 0 };
+            let dir = if cut > 0 {
+                std::iter::once('…')
+                    .chain(t.text.chars().skip(cut))
+                    .collect()
+            } else {
+                t.text.to_string()
+            };
+            let from = lead - cut + usize::from(cut > 0);
+            let n = t.text[s..e].chars().count();
+            Row {
+                kind: RowKind::Hit {
+                    path: grp.path.to_path_buf(),
+                    line: hit.line,
+                    col: hit.col,
+                    len: hit.match_range.len() as u32,
+                },
+                name: format!("{}:{}", grp.name, hit.line + 1),
+                dir,
+                name_pos: Vec::new(),
+                dir_pos: (from..from + n).map(|p| p as u32).collect(),
+                hint: grp.dir.clone(),
+            }
+        })
+        .collect()
+}
+
 type Loaded = (u64, Arc<[PathBuf]>);
 
 #[derive(Clone)]
@@ -549,6 +601,11 @@ pub struct PaletteModel {
     last: Option<RankKey>,
     pub rebind: Option<usize>,
     note: Option<String>,
+    content: SearchModel,
+    hits: Vec<Row>,
+    hits_rev: u64,
+    name_n: usize,
+    wake: Option<std::time::Duration>,
     #[cfg(feature = "plugins")]
     plugin_cmds: Vec<crate::plugins::PluginCmd>,
     #[cfg(feature = "plugins")]
@@ -568,11 +625,26 @@ impl PaletteModel {
         self.enter = None;
         self.rebind = None;
         self.note = None;
+        self.reset_search();
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.enter = None;
+        self.reset_search();
+    }
+
+    fn reset_search(&mut self) {
+        self.content = SearchModel::default();
+        self.content.max_hits = Some(MAX_HIT_ROWS);
+        self.hits.clear();
+        self.hits_rev = 0;
+        self.name_n = 0;
+        self.wake = None;
+    }
+
+    pub fn repaint_after(&self) -> Option<std::time::Duration> {
+        self.wake
     }
 
     pub fn effective(&self) -> Effective {
@@ -583,6 +655,7 @@ impl PaletteModel {
         let q = self.query.as_str();
         match self.mode {
             PaletteMode::Commands => (Effective::Commands, q.strip_prefix('>').unwrap_or(q)),
+            PaletteMode::Search => (Effective::Files, q),
             PaletteMode::Files => {
                 if let Some(r) = q.strip_prefix('>') {
                     (Effective::Commands, r)
@@ -596,6 +669,9 @@ impl PaletteModel {
     }
 
     pub fn placeholder(&self) -> &'static str {
+        if self.mode == PaletteMode::Search {
+            return tr("Search file names and note contents");
+        }
         match self.eff().0 {
             Effective::Commands => tr("Run a command..."),
             Effective::Tags => tr("Search a tag..."),
@@ -620,10 +696,16 @@ impl PaletteModel {
                 &[("command", tr(all_commands()[c].title))],
             ));
         }
-        self.note.clone().or_else(|| {
-            self.indexing
-                .map(|n| trn("Indexing... {n} note", "Indexing... {n} notes", n as usize))
-        })
+        self.note
+            .clone()
+            .or_else(|| {
+                self.indexing
+                    .map(|n| trn("Indexing... {n} note", "Indexing... {n} notes", n as usize))
+            })
+            .or_else(|| {
+                (self.mode == PaletteMode::Search && !self.content.query.is_empty())
+                    .then(|| self.content.status_text())
+            })
     }
 
     pub fn selected_cmd(&self) -> Option<usize> {
@@ -682,7 +764,15 @@ impl PaletteModel {
             .shown
             .as_ref()
             .is_some_and(|(e, shown)| *e == eff && shown == q);
-        if settled { self.enter.take() } else { None }
+        let hits_due = self.mode == PaletteMode::Search
+            && self.rows.is_empty()
+            && !self.content.query.is_empty()
+            && !self.content.status_finished();
+        if settled && !hits_due {
+            self.enter.take()
+        } else {
+            None
+        }
     }
 
     pub fn selected(&self) -> usize {
@@ -749,6 +839,41 @@ impl PaletteModel {
             (&state.tree, &state.workspace),
             st.scanning.then_some(st.notes),
         );
+        self.search_content(state);
+    }
+
+    fn search_content<U>(&mut self, state: &AppState<U>) {
+        if self.mode != PaletteMode::Search {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let q = self.query.trim();
+        if self.content.query != q {
+            self.content.query = q.to_string();
+            self.content.query_edited(now);
+            self.hits.clear();
+            self.hits_rev = self.content.rev();
+            self.rows.truncate(self.name_n);
+            self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+        }
+        self.wake = self.content.schedule(state, false, now);
+        self.content.poll(&state.workspace.roots);
+        if self.content.rev() == self.hits_rev {
+            return;
+        }
+        self.hits_rev = self.content.rev();
+        self.hits = hit_rows(&self.content);
+        let keep = self
+            .rows
+            .get(self.sel)
+            .filter(|_| self.sel >= self.name_n)
+            .map(|r| r.kind.clone());
+        self.rows.truncate(self.name_n);
+        self.rows.extend(self.hits.iter().cloned());
+        if let Some(i) = keep.and_then(|k| self.rows.iter().position(|r| r.kind == k)) {
+            self.sel = i;
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
     }
 
     #[cfg(test)]
@@ -761,6 +886,7 @@ impl PaletteModel {
             (&state.tree, &state.workspace),
             scanning,
         );
+        self.search_content(state);
     }
 
     fn refresh_with_parts(
@@ -1006,9 +1132,36 @@ impl PaletteModel {
         self.set_rows(rows, eff, q);
     }
 
-    fn set_rows(&mut self, rows: Vec<Row>, eff: Effective, q: String) {
+    fn set_rows(&mut self, mut rows: Vec<Row>, eff: Effective, q: String) {
+        let mut keep = None;
+        if self.mode == PaletteMode::Search {
+            let words: Vec<String> = query_words(&q)
+                .into_iter()
+                .map(|w| w.into_iter().collect())
+                .collect();
+            rows.retain(|r| match r.kind {
+                RowKind::File(_) | RowKind::Folder(_) => {
+                    let hay = query_words(&format!("{}/{}", r.dir, r.name))
+                        .into_iter()
+                        .map(|w| w.into_iter().collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    words.iter().all(|w| hay.contains(w.as_str()))
+                }
+                RowKind::Create(_) => false,
+                _ => true,
+            });
+            self.name_n = rows.len();
+            rows.extend(self.hits.iter().cloned());
+            keep = (self.shown.as_ref() == Some(&(eff, q.clone())))
+                .then(|| self.rows.get(self.sel).map(|r| r.kind.clone()))
+                .flatten();
+        }
         self.rows = rows;
         self.shown = Some((eff, q));
+        if let Some(i) = keep.and_then(|k| self.rows.iter().position(|r| r.kind == k)) {
+            self.sel = i;
+        }
         self.sel = self.sel.min(self.rows.len().saturating_sub(1));
     }
 
@@ -1123,8 +1276,20 @@ impl PaletteModel {
             RowKind::Tag(t) => commands.push(Command::GlobalSearch {
                 query: Some(format!("#{t}")),
             }),
+            RowKind::Hit {
+                path,
+                line,
+                col,
+                len,
+            } => commands.push(Command::OpenHit {
+                path: path.clone(),
+                new_tab,
+                line: *line,
+                col: *col,
+                len: *len,
+            }),
         }
-        self.open = false;
+        self.close();
     }
 }
 
@@ -2137,5 +2302,268 @@ mod tests {
         let ix = state.indexer.index();
         let ix = ix.read();
         assert!(ix.resolve("Diagram", None).is_some(), "still indexed");
+    }
+
+    fn search(m: &mut PaletteModel, state: &AppState, q: &str) {
+        m.query = q.into();
+        m.query_changed();
+        let t = std::time::Instant::now();
+        m.refresh(state);
+        while m.pending.is_some() || !m.content.status_finished() {
+            assert!(t.elapsed() < Duration::from_secs(20), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+            m.refresh(state);
+        }
+    }
+
+    const CONTENT: &[(&str, &str)] = &[
+        (
+            "Plan.md",
+            "# Plan\n\nfirst line\nthe zebracorn lives here\n",
+        ),
+        ("Zebra notes.md", "# Zebra\n\nnothing\n"),
+        ("Other.md", "  indented ZEBRACORN too\n"),
+    ];
+
+    #[test]
+    fn search_mode_lists_file_names_first_then_content_lines() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        assert_eq!(m.effective(), Effective::Files);
+        search(&mut m, &state, "zebra");
+        let rows = m.rows();
+        assert_eq!(
+            rows[0].kind,
+            RowKind::File(state.vault_path("Zebra notes.md"))
+        );
+        let hits: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Hit { .. }))
+            .collect();
+        let first_hit = rows
+            .iter()
+            .position(|r| matches!(r.kind, RowKind::Hit { .. }))
+            .expect("content rows");
+        assert!(
+            rows[first_hit..]
+                .iter()
+                .all(|r| matches!(r.kind, RowKind::Hit { .. })),
+            "file rows come first: {:?}",
+            names(&m)
+        );
+        assert!(!rows.iter().any(|r| matches!(r.kind, RowKind::Create(_))));
+        let plan = hits
+            .iter()
+            .find(|r| r.name == "Plan.md:4")
+            .expect("plan hit");
+        assert_eq!(plan.dir, "the zebracorn lives here");
+        assert_eq!(plan.dir_pos, vec![4, 5, 6, 7, 8]);
+        assert_eq!(
+            plan.kind,
+            RowKind::Hit {
+                path: state.vault_path("Plan.md"),
+                line: 3,
+                col: 4,
+                len: 5
+            }
+        );
+        let other = hits
+            .iter()
+            .find(|r| r.name == "Other.md:1")
+            .expect("case-insensitive hit");
+        assert_eq!(other.dir, "indented ZEBRACORN too");
+        assert_eq!(other.dir_pos, vec![9, 10, 11, 12, 13]);
+        assert_eq!(m.selected(), 0);
+    }
+
+    #[test]
+    fn a_word_only_inside_a_note_is_preselected_and_enter_opens_the_line() {
+        let (_d, mut state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        m.query = "zebracorn".into();
+        m.query_changed();
+        m.press_enter(false);
+        m.refresh(&state);
+        assert_eq!(m.take_enter(), None, "Enter waits for the content hits");
+        m.press_enter(false);
+        search(&mut m, &state, "zebracorn");
+        m.press_enter(false);
+        assert_eq!(m.selected(), 0);
+        assert!(matches!(m.rows()[0].kind, RowKind::Hit { .. }));
+        assert_eq!(m.take_enter(), Some(false));
+        m.activate(0, false, &mut state);
+        assert!(!m.open);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenHit { path, line: 0, col: 11, len: 9, new_tab: false })
+                if path == state.vault_path("Other.md")
+        ));
+    }
+
+    #[test]
+    fn search_mode_states_say_what_happens() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        m.query = "qqqxxyy".into();
+        m.query_changed();
+        m.refresh(&state);
+        assert_eq!(m.status().as_deref(), Some("..."));
+        assert!(m.repaint_after().is_some(), "the debounce wakes the UI");
+        search(&mut m, &state, "qqqxxyy");
+        assert!(m.rows().is_empty());
+        assert_eq!(m.status().as_deref(), Some("No results for 'qqqxxyy'"));
+        m.close();
+        assert!(m.content.query.is_empty(), "closing drops the search");
+    }
+
+    #[test]
+    fn a_path_that_only_holds_the_letters_in_order_does_not_beat_a_content_hit() {
+        let (_d, mut state) = state_with(&[
+            ("Zeb rac orn.md", "# x\n"),
+            ("Zoo.md", "a zebracorn here\n"),
+            ("Zebra/Plan.md", "# y\n"),
+        ]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebracorn");
+        assert!(
+            matches!(m.rows()[0].kind, RowKind::Hit { .. }),
+            "{:?}",
+            names(&m)
+        );
+        search(&mut m, &state, "zebra plan");
+        assert_eq!(
+            m.rows()[0].kind,
+            RowKind::File(state.vault_path("Zebra/Plan.md"))
+        );
+        search(&mut m, &state, "zebracorn");
+        m.press_enter(false);
+        assert_eq!(m.take_enter(), Some(false));
+        m.activate(0, false, &mut state);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenHit { path, .. }) if path == state.vault_path("Zoo.md")
+        ));
+    }
+
+    #[test]
+    fn enter_right_after_typing_never_opens_a_hit_of_the_old_query() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zeb");
+        assert!(
+            m.rows()
+                .iter()
+                .any(|r| matches!(r.kind, RowKind::Hit { .. }))
+        );
+        m.query = "zebu".into();
+        m.query_changed();
+        m.press_enter(false);
+        m.refresh(&state);
+        assert!(
+            !m.rows()
+                .iter()
+                .any(|r| matches!(r.kind, RowKind::Hit { .. })),
+            "{:?}",
+            names(&m)
+        );
+        assert_eq!(m.take_enter(), None);
+    }
+
+    #[test]
+    fn a_rebuilt_name_list_keeps_the_selected_row() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebra");
+        m.nav(Nav::Down);
+        let kind = m.rows()[m.selected()].kind.clone();
+        let (eff, q) = m.shown.clone().expect("shown");
+        let mut rows: Vec<Row> = m.rows()[..m.name_n].to_vec();
+        rows.insert(
+            0,
+            row_for_path(None, &state.vault_path("New.md"), "", false),
+        );
+        m.set_rows(rows, eff, q);
+        assert_eq!(m.rows()[m.selected()].kind, kind);
+    }
+
+    #[test]
+    fn a_hit_far_into_a_long_line_is_shown_with_its_match() {
+        let line = format!("{} needle end", "word ".repeat(12));
+        let (_d, state) = state_with(&[("Long.md", line.as_str())]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "needle");
+        let row = &m.rows()[0];
+        assert_eq!(row.dir, "…d word  needle end");
+        let shown: String = row
+            .dir
+            .chars()
+            .skip(row.dir_pos[0] as usize)
+            .take(6)
+            .collect();
+        assert_eq!(shown, "needle");
+    }
+
+    #[test]
+    fn selection_stays_on_its_hit_while_more_hits_stream_in() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebracorn");
+        m.nav(Nav::End);
+        let kind = m.rows()[m.selected()].kind.clone();
+        m.hits.clear();
+        m.hits_rev = u64::MAX;
+        m.refresh(&state);
+        assert_eq!(m.rows()[m.selected()].kind, kind);
+    }
+
+    #[test]
+    #[ignore = "perf measurement"]
+    fn search_mode_keystroke_cost_at_5k_notes() {
+        let files: Vec<(String, String)> = (0..5_000)
+            .map(|i| {
+                (
+                    format!("f{:02}/Note {i:05}.md", i % 50),
+                    format!("# N{i}\n\nsome text about topic {i}\nmore words here\n"),
+                )
+            })
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let (_d, state) = state_with(&refs);
+        for mode in [PaletteMode::Files, PaletteMode::Search] {
+            let mut m = PaletteModel::default();
+            m.begin(mode);
+            let mut ui = Vec::new();
+            let mut content = Vec::new();
+            for q in ["t", "to", "top", "topi", "topic", "topic 4", "topic 42"] {
+                m.query = q.into();
+                m.query_changed();
+                let t = std::time::Instant::now();
+                m.refresh(&state);
+                ui.push(t.elapsed().as_secs_f64() * 1000.0);
+                let mut worst = 0.0f64;
+                while m.pending.is_some()
+                    || (mode == PaletteMode::Search && !m.content.status_finished())
+                {
+                    std::thread::sleep(Duration::from_micros(200));
+                    let f = std::time::Instant::now();
+                    m.refresh(&state);
+                    worst = worst.max(f.elapsed().as_secs_f64() * 1000.0);
+                }
+                content.push((t.elapsed().as_secs_f64() * 1000.0, worst, m.rows().len()));
+            }
+            eprintln!("{mode:?} keystroke refresh ms: {ui:.3?}");
+            eprintln!("{mode:?} (until settled ms, worst refresh ms, rows): {content:.3?}");
+        }
     }
 }

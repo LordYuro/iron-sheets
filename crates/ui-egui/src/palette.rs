@@ -351,7 +351,10 @@ impl Palette {
                             );
                         }
                         let mid = resp.middle_clicked()
-                            && matches!(row.kind, RowKind::File(_) | RowKind::Create(_));
+                            && matches!(
+                                row.kind,
+                                RowKind::File(_) | RowKind::Create(_) | RowKind::Hit { .. }
+                            );
                         if (resp.clicked() || mid) && model.rebind.is_none() {
                             clicked = Some((i, mid || ui.input(|i| i.modifiers.command)));
                         }
@@ -370,6 +373,9 @@ impl Palette {
         }
         if model.throttled() {
             ctx.request_repaint_after(std::time::Duration::from_millis(160));
+        }
+        if let Some(d) = model.repaint_after() {
+            ctx.request_repaint_after(d);
         }
         match menu {
             Some((c, KeyAct::Set)) => {

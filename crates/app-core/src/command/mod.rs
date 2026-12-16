@@ -223,6 +223,7 @@ pub enum Command {
     ToggleSyncScroll,
     TogglePreviewFullWidth,
     QuickOpen,
+    SearchAll,
     CommandPalette,
     GlobalSearch {
         query: Option<String>,
@@ -480,6 +481,13 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         sc(C, Key::O),
         |_| Some(Command::QuickOpen)
+    ),
+    cmd!(
+        "file.search_all",
+        crate::tr_noop!("Search file names and contents"),
+        Some("File"),
+        sc(Mods::COMMAND.plus(Mods::ALT), Key::O),
+        |_| Some(Command::SearchAll)
     ),
     cmd!(
         "file.save",

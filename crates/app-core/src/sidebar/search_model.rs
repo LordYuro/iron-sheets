@@ -50,6 +50,7 @@ pub struct SearchModel {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    pub max_hits: Option<usize>,
     error: Option<String>,
     job: Option<SearchJob>,
     pending_since: Option<Instant>,
@@ -62,6 +63,7 @@ pub struct SearchModel {
     total: usize,
     finished: bool,
     sel: Option<usize>,
+    rev: u64,
 }
 
 impl SearchModel {
@@ -90,6 +92,14 @@ impl SearchModel {
         self.pending_since.is_some()
     }
 
+    fn limit(&self) -> usize {
+        self.max_hits.unwrap_or(MAX_HITS)
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
     pub fn rows(&self) -> &[SearchRow] {
         &self.rows
     }
@@ -114,6 +124,7 @@ impl SearchModel {
         self.total = 0;
         self.finished = false;
         self.sel = None;
+        self.rev += 1;
     }
 
     pub fn start<U>(&mut self, state: &AppState<U>) {
@@ -179,7 +190,7 @@ impl SearchModel {
             paths,
             open,
             self.search_query(),
-            MAX_HITS,
+            self.limit(),
             notify,
         ));
     }
@@ -270,11 +281,20 @@ impl SearchModel {
                 SearchRow::File(g) => (self.groups[g].path.clone(), None),
                 SearchRow::Hit(g, h) => (self.groups[g].path.clone(), Some(h)),
             });
+        let n = self.groups.len();
         for h in new {
             self.add_hit(h, roots);
         }
+        if self.groups.len() > n {
+            self.groups
+                .sort_by(|a, b| (&a.dir, &a.name).cmp(&(&b.dir, &b.name)));
+            self.index = (self.groups.iter().enumerate())
+                .map(|(i, g)| (g.path.clone(), i))
+                .collect();
+        }
         self.finished |= done;
         if changed {
+            self.rev += 1;
             self.rebuild();
             if let Some((path, h)) = sel {
                 let g = self.index[&path];
@@ -309,21 +329,13 @@ impl SearchModel {
                     .parent()
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_default();
-                let at = self
-                    .groups
-                    .partition_point(|g| (&g.dir, &g.name) <= (&dir, &name));
-                for v in self.index.values_mut().filter(|v| **v >= at) {
-                    *v += 1;
-                }
-                self.groups.insert(
-                    at,
-                    Group {
-                        path: h.path.clone(),
-                        name,
-                        dir,
-                        hits: Vec::new(),
-                    },
-                );
+                let at = self.groups.len();
+                self.groups.push(Group {
+                    path: h.path.clone(),
+                    name,
+                    dir,
+                    hits: Vec::new(),
+                });
                 self.index.insert(h.path.clone(), at);
                 at
             }
@@ -418,10 +430,10 @@ impl SearchModel {
                     ("files", &trn("{n} file", "{n} files", self.groups.len())),
                 ],
             );
-            if self.total >= MAX_HITS {
+            if self.total >= self.limit() {
                 s.push_str(&fill(
                     tr(" (limit of {n} reached)"),
-                    &[("n", &MAX_HITS.to_string())],
+                    &[("n", &self.limit().to_string())],
                 ));
             }
             if !self.finished {
