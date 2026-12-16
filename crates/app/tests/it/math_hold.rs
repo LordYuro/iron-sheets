@@ -106,6 +106,63 @@ fn preview_keeps_the_last_render_with_the_error() {
 }
 
 #[test]
+fn a_formula_inserted_before_another_does_not_borrow_its_render() {
+    let fx = Fx::new();
+    let (mut h, p) = open(&fx, ViewMode::Preview);
+    assert!(run_until(&mut h, 40, |h| painted(h) == 2), "both render");
+    edit(
+        &mut h,
+        &p,
+        "Inline $a + b$",
+        "Inline $a + b + frac($ $a + b$",
+    );
+    let borrowed = run_until(&mut h, 4, |h| painted(h) > 2);
+    shot(&mut h, "math-hold-inserted-before");
+    assert!(!borrowed, "the new formula borrowed a render");
+    assert_eq!(
+        painted(&mut h),
+        2,
+        "a + b and the block render, the new formula borrows nothing"
+    );
+}
+
+#[test]
+fn an_edited_copy_of_a_repeated_formula_keeps_its_render() {
+    for mode in [ViewMode::Preview, ViewMode::Live] {
+        let fx = Fx::new();
+        let (mut h, p) = open(&fx, mode);
+        if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        edit(&mut h, &p, "Inline $a + b$", "Inline $a + b$ and $a + b$");
+        settle(&mut h);
+        let shown = |h: &mut H| match mode {
+            ViewMode::Preview => painted(h),
+            _ => h.state_mut().app().state.ui.editor.live_painted,
+        };
+        assert!(
+            run_until(&mut h, 40, |h| shown(h) == 3),
+            "{mode:?}: all render"
+        );
+        edit(&mut h, &p, "Inline $a + b$", "Inline $a + b + frac($");
+        if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        for _ in 0..100 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        settle(&mut h);
+        shot(&mut h, &format!("math-hold-repeated-{mode:?}"));
+        assert_eq!(
+            shown(&mut h),
+            3,
+            "{mode:?}: the edited copy keeps its render"
+        );
+    }
+}
+
+#[test]
 fn live_keeps_the_last_render_with_an_error_badge() {
     let fx = Fx::new();
     let (mut h, p) = open(&fx, ViewMode::Live);

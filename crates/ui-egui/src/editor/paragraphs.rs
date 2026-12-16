@@ -23,6 +23,9 @@ pub trait Sections {
     fn state(&self, _start: usize, _end: usize) -> u64 {
         0
     }
+    fn context(&self, _text: &str, _start: usize, _end: usize) -> u64 {
+        0
+    }
     fn replaced(&self, _start: usize, _end: usize) -> Option<f32> {
         None
     }
@@ -79,6 +82,7 @@ struct Prog {
     stale: bool,
     cont: Arc<Vec<u32>>,
     hidden_n: usize,
+    rows: std::cell::OnceCell<Option<(Arc<[u32]>, u64)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -423,6 +427,28 @@ impl LineCache {
         }
     }
 
+    pub fn row_units(&self) -> Option<(Arc<[u32]>, u64)> {
+        let p = self.prog.as_ref()?;
+        p.rows
+            .get_or_init(|| {
+                if p.hidden_n == 0 && p.cont.is_empty() {
+                    return None;
+                }
+                let mut k = 0;
+                let rows: Arc<[u32]> = (0..p.paras.len() as u32)
+                    .filter(|&i| {
+                        while p.cont.get(k).is_some_and(|&c| c < i) {
+                            k += 1;
+                        }
+                        !p.paras[i as usize].hidden && p.cont.get(k) != Some(&i)
+                    })
+                    .collect();
+                let h = std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, &rows);
+                Some((rows, h))
+            })
+            .clone()
+    }
+
     pub fn line_of_unit(&self, i: usize) -> usize {
         self.prog
             .as_ref()
@@ -671,6 +697,7 @@ impl LineCache {
             let want = ranges.get(k).is_some_and(|r| r.start <= s);
             n += usize::from(want);
             if want != prog.paras[i].hidden {
+                prog.rows = Default::default();
                 prog.paras[i].hidden = want;
                 if want {
                     self.hide(prog, i);
@@ -758,7 +785,13 @@ impl LineCache {
         }
         let mut secs = Vec::new();
         src.sections(&prog.job.text, start, end, &mut secs);
-        crate::theme::stretch_rows(ui.ctx(), &mut secs, src.line_factor(&prog.job.text, start));
+        let base_k = src.line_factor("", 0);
+        crate::theme::stretch_rows(ui.ctx(), &mut secs, base_k);
+        let first = crate::theme::first_row_height(
+            ui.ctx(),
+            &secs,
+            src.line_factor(&prog.job.text, start) / base_k,
+        );
         let base = secs
             .iter()
             .rev()
@@ -812,7 +845,7 @@ impl LineCache {
             break_on_newline: prog.job.break_on_newline,
             halign: prog.job.halign,
             justify: prog.job.justify,
-            first_row_min_height: src.replaced(start, end).unwrap_or(0.0),
+            first_row_min_height: src.replaced(start, end).unwrap_or(0.0).max(first),
             round_output_to_gui: prog.job.round_output_to_gui,
             keep_trailing_whitespace: prog.job.keep_trailing_whitespace,
         };
@@ -1120,7 +1153,9 @@ impl LineCache {
         prog.paras[i].pending = src.pending();
         prog.paras[i].state = src.state(start, end);
         prog.paras[i].replaced = min_h.is_some();
-        crate::theme::stretch_rows(ui.ctx(), &mut secs, factor);
+        let base_k = src.line_factor("", 0);
+        crate::theme::stretch_rows(ui.ctx(), &mut secs, base_k);
+        let first = crate::theme::first_row_height(ui.ctx(), &secs, factor / base_k);
         let unit = shown.as_deref().unwrap_or(&prog.job.text[start..end]);
         prog.paras[i].key = key;
         let g = match self.map.get_mut(&key) {
@@ -1136,7 +1171,7 @@ impl LineCache {
                     break_on_newline: prog.job.break_on_newline,
                     halign: prog.job.halign,
                     justify: prog.job.justify,
-                    first_row_min_height: min_h.unwrap_or(0.0),
+                    first_row_min_height: min_h.unwrap_or(0.0).max(first),
                     round_output_to_gui: prog.job.round_output_to_gui,
                     keep_trailing_whitespace: prog.job.keep_trailing_whitespace,
                 };
@@ -1321,6 +1356,7 @@ impl LineCache {
             stale: false,
             cont: Arc::new(cont),
             hidden_n: 0,
+            rows: Default::default(),
         }
     }
 
@@ -1418,7 +1454,13 @@ impl LineCache {
             for x in &mut c[c1..] {
                 *x = (*x as isize + shift) as u32;
             }
+            if c[c0..c1] != conts[..] {
+                o.rows = Default::default();
+            }
             c.splice(c0..c1, conts);
+        }
+        if fresh_n != i1 + 1 - i0 || o.paras[i0..=i1].iter().any(|q| q.hidden) {
+            o.rows = Default::default();
         }
         o.sweep = if o.sweep > i1 {
             (o.sweep + fresh_n).saturating_sub(i1 + 1 - i0)
@@ -2239,6 +2281,42 @@ mod tests {
                 c.layout_big(ui, &text, 300.0, &Plain, 0..0, &top);
                 check(&c, &text);
             }
+        });
+    }
+
+    #[test]
+    fn row_units_are_cached_until_units_or_folds_change() {
+        let long = "w".repeat(CHUNK_CHARS * 2 + 500);
+        let base = format!("one\ntwo\n{long}\nfour\nfive\n");
+        run(|ui| {
+            let top = View {
+                y: 0.0,
+                h: 300.0,
+                carets: [None; 2],
+                target: None,
+            };
+            let fresh = |ui: &egui::Ui, text: &str, hidden: &[Range<usize>]| {
+                let mut c = LineCache::default();
+                c.set_hidden(hidden.into());
+                c.layout_big(ui, text, 300.0, &Plain, 0..0, &top);
+                c.row_units().map(|r| r.0.to_vec())
+            };
+            let mut c = LineCache::default();
+            c.layout_big(ui, &base, 300.0, &Plain, 0..0, &top);
+            let a = c.row_units().expect("continuations");
+            let b = c.row_units().expect("continuations");
+            assert!(Arc::ptr_eq(&a.0, &b.0), "a second frame reuses the rows");
+            let mut text = base.clone();
+            for (at, ins) in [(1, "x"), (0, "zero\n"), (base.len() / 2, "y\n")] {
+                text.insert_str(at, ins);
+                c.layout_big(ui, &text, 300.0, &Plain, 0..0, &top);
+                assert_eq!(c.row_units().map(|r| r.0.to_vec()), fresh(ui, &text, &[]));
+            }
+            let fold: Vec<Range<usize>> =
+                std::iter::once(0..text.find("two").unwrap() + 4).collect();
+            c.set_hidden(fold.as_slice().into());
+            c.refold(&top);
+            assert_eq!(c.row_units().map(|r| r.0.to_vec()), fresh(ui, &text, &fold));
         });
     }
 

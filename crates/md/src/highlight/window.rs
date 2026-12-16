@@ -276,6 +276,12 @@ impl WindowHighlighter {
         Self::default()
     }
 
+    pub fn in_math_block(&self, ls: usize) -> bool {
+        self.regions
+            .get(self.regions.partition_point(|r| r.b < ls))
+            .is_some_and(|r| r.a <= ls && r.st == State::Math)
+    }
+
     pub fn region_count(&self) -> usize {
         self.regions.len()
     }

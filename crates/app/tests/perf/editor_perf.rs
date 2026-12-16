@@ -2,7 +2,7 @@ use crate::common::*;
 use egui::Event;
 use egui_kittest::Harness;
 use iron_sheets::command::Command;
-use iron_sheets_core::config::ViewMode;
+use iron_sheets_core::config::{MathSyntax, ViewMode};
 use std::time::{Duration, Instant};
 
 type H = Harness<'static, Slot>;
@@ -900,6 +900,73 @@ fn typing_in_math(view: ViewMode, complete: bool) -> (String, String) {
         std::thread::sleep(Duration::from_millis(20));
     }
     (med(typed), med(after))
+}
+
+fn typing_after_unclosed_math(lines: usize, syntax: MathSyntax) -> (String, String) {
+    let fx = Fx::new();
+    let mut text = String::from("# Open block\n\n$$\n");
+    for i in 0..lines {
+        text.push_str(&format!("x_{i} + sin alpha + frac(a, {i})\n"));
+    }
+    let p = fx.notes().join("open.md");
+    std::fs::write(&p, &text).expect("write");
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.minimap = true;
+    o.config.math_syntax = syntax;
+    let mut h = harness(o);
+    h.state_mut()
+        .app()
+        .state
+        .indexer
+        .wait_idle(Duration::from_secs(10));
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: p,
+        new_tab: true,
+        line: None,
+    });
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    for _ in 0..60 {
+        frame(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mid = text[text.len() / 2..]
+        .find('\n')
+        .map_or(text.len() / 2, |i| text.len() / 2 + i);
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(mid..mid);
+    for _ in 0..20 {
+        frame(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (mut typed, mut after) = (Vec::new(), Vec::new());
+    for i in 0..40 {
+        let c = ["a", "l", "p", " "][i % 4];
+        typed.push(frame(&mut h, vec![Event::Text(c.into())]));
+        after.push(frame(&mut h, vec![]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (med(typed), med(after))
+}
+
+#[test]
+fn math_typing_after_an_unclosed_display_block() {
+    for lines in [2_000, 100_000] {
+        for syntax in [MathSyntax::Auto, MathSyntax::Typst] {
+            let (key, next) = typing_after_unclosed_math(lines, syntax);
+            eprintln!(
+                "[unclosed $$, {lines} lines below, minimap on, {syntax:?}] key frame {key}; next frame {next}"
+            );
+        }
+    }
 }
 
 #[test]

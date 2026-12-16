@@ -978,6 +978,7 @@ mermaid-blocks-as-images-off-shows = ```mermaid blocks as images; off shows the 
 middle-click-pastes-the-selection = Middle-click pastes the selection
 minimap = Minimap
 minimap-width = {"    "}Minimap width
+minimap-zoom = {"    "}Minimap zoom
 minimum-length = {"    "}Minimum length
 monday = Monday
 month-grid-in-the-sidebar-clicking = Month grid in the sidebar; clicking a day opens or creates its daily note (command: Open today's daily note)
@@ -1101,6 +1102,7 @@ shown-at-your-caret-in-shared = Shown at your caret in shared notes; empty = "Gu
 shown-for-the-active-note = Shown for the active note
 shows-and-hides-the-sidebar-left-2 = Shows and hides the sidebar, left of the back and forward buttons of the main area; Ctrl+B and the View menu stay
 sidebar-views = Sidebar views
+size-of-the-minimap-rows-and = Size of the minimap rows and columns: 1 draws a line 2 points high and a character 1 point wide
 snippets = Snippets
 source = Source
 source-button = {"    "}Source button

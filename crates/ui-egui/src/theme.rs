@@ -96,6 +96,21 @@ pub fn stretch_rows(ctx: &egui::Context, secs: &mut [egui::text::LayoutSection],
     });
 }
 
+pub fn first_row_height(ctx: &egui::Context, secs: &[egui::text::LayoutSection], k: f32) -> f32 {
+    if k == 1.0 {
+        return 0.0;
+    }
+    ctx.fonts_mut(|f| {
+        secs.iter()
+            .map(|s| {
+                s.format
+                    .line_height
+                    .unwrap_or_else(|| f.row_height(&s.format.font_id))
+            })
+            .fold(0.0, f32::max)
+    }) * k
+}
+
 impl EditorStyle {
     pub fn from_model(m: &EditorColors) -> EditorStyle {
         EditorStyle {

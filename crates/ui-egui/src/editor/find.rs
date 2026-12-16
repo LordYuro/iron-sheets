@@ -455,11 +455,12 @@ impl Find {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let matches = self.model.matches();
-        if !self.model.open || matches.is_empty() {
+        if !self.model.open {
             return;
         }
         let cur = self.model.current_index();
         let painter = ui.painter_at(clip);
+        let scope = self.model.scope();
         for i in visible {
             let Some(r) = canvas.lines.range(i) else {
                 continue;
@@ -474,6 +475,17 @@ impl Find {
                         .translate(move_),
                 )
             };
+            if let Some(sc) = scope
+                .as_ref()
+                .filter(|sc| sc.start < r.end && sc.end > r.start)
+                && let (Some(a), Some(b)) = (at(sc.start.max(r.start)), at(sc.end.min(r.end)))
+            {
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(clip.x_range(), a.top()..=b.bottom()),
+                    0.0,
+                    ui.visuals().selection.bg_fill.gamma_multiply(0.2),
+                );
+            }
             for (n, m) in matches
                 .iter()
                 .enumerate()

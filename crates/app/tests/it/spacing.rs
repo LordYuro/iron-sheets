@@ -227,3 +227,73 @@ fn code_lines_keep_the_body_spacing_in_the_editor() {
         );
     }
 }
+
+#[test]
+fn a_setext_title_gets_heading_spacing_in_the_editor() {
+    let text = "Title\n=====\n\nplain\n\nnext\n";
+    let (_fx, mut h, _) = open(text, ViewMode::Source);
+    let base = [1, 3, 5].map(|l| y_of(&mut h, false, l));
+    set(&mut h, |c| c.heading_spacing = 2.0);
+    let now = [1, 3, 5].map(|l| y_of(&mut h, false, l));
+    assert!(now[0] > base[0] + 5.0, "{base:?} -> {now:?}");
+    assert!(
+        ((now[2] - now[1]) - (base[2] - base[1])).abs() < 1.0,
+        "{base:?} -> {now:?}"
+    );
+}
+
+#[test]
+fn spacing_is_a_gap_above_a_wrapped_item_not_a_taller_row() {
+    let long = "word ".repeat(120);
+    let text = format!("# Head {long}\n\n- {long}\n- b\n\nend\n");
+    for (view, preview) in [(ViewMode::Source, false), (ViewMode::Preview, true)] {
+        let (_fx, mut h, _) = open(&text, view);
+        h.set_size(egui::vec2(700.0, 900.0));
+        settle(&mut h);
+        let d = |h: &mut H| {
+            let y = [0, 2, 3, 4].map(|l| y_of(h, preview, l));
+            (y[1] - y[0], y[3] - y[2], y[2] - y[1])
+        };
+        let (h1, l1, item1) = d(&mut h);
+        set(&mut h, |c| {
+            c.heading_spacing = 2.0;
+            c.list_spacing = 2.0;
+        });
+        let (h2, l2, item2) = d(&mut h);
+        shot(&mut h, &format!("spacing_wrapped_{view:?}"));
+        eprintln!(
+            "{view:?}: heading {h1} -> {h2}, item {item1} -> {item2}, one-row item {l1} -> {l2}"
+        );
+        let row = l1;
+        assert!(
+            item2 - item1 < 1.5 * row,
+            "{view:?}: item {item1} -> {item2}, row {row}"
+        );
+        assert!(
+            item2 - item1 > 0.5 * row,
+            "{view:?}: item {item1} -> {item2}, row {row}"
+        );
+        assert!(h2 - h1 < 0.6 * h1, "{view:?}: heading {h1} -> {h2}");
+    }
+}
+
+#[test]
+fn big_notes_get_heading_and_list_spacing() {
+    let mut text = String::new();
+    while text.len() < 400 * 1024 {
+        text.push_str("# Heading\n\nplain line of text\n\n- item\n- item\n\n");
+    }
+    let (_fx, mut h, _) = open(&text, ViewMode::Source);
+    let ys = |h: &mut H| [1, 3, 5].map(|l| y_of(h, false, l));
+    let base = ys(&mut h);
+    set(&mut h, |c| {
+        c.heading_spacing = 2.0;
+        c.list_spacing = 2.0;
+    });
+    let now = ys(&mut h);
+    assert!(now[0] > base[0] + 5.0, "heading: {base:?} -> {now:?}");
+    assert!(
+        now[2] - now[1] > base[2] - base[1] + 5.0,
+        "list: {base:?} -> {now:?}"
+    );
+}

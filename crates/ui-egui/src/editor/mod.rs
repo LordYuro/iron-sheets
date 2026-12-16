@@ -69,6 +69,7 @@ pub struct EditorState {
     cache: FxHashMap<u64, Cached>,
     focused: Option<(u64, u64)>,
     pub passive: bool,
+    pub beside_preview: bool,
     caret: crate::caret::Caret,
     live_tex: FxHashMap<u64, egui::TextureHandle>,
     pub live_painted: usize,
@@ -295,6 +296,13 @@ impl paragraphs::Sections for LazySections<'_> {
         }
     }
 
+    fn context(&self, text: &str, start: usize, end: usize) -> u64 {
+        match self {
+            LazySections::Big(s) => s.context(text, start, end),
+            LazySections::Inc(s) => s.context(text, start, end),
+        }
+    }
+
     fn replaced(&self, start: usize, end: usize) -> Option<f32> {
         match self {
             LazySections::Big(_) => None,
@@ -427,11 +435,9 @@ fn relayout(
         entry.lines.layout_big(ui, text, wrap, &src, dirty, view)
     } else {
         let dirty = if path == 2 {
-            entry.big.get_or_insert_with(Default::default).update_with(
-                entry.lines.text(),
-                text,
-                known,
-            )
+            let hl = entry.big.get_or_insert_with(Default::default);
+            let d = hl.update_with(entry.lines.text(), text, known);
+            highlight::grow_big_math(hl, text, d)
         } else {
             0..0
         };

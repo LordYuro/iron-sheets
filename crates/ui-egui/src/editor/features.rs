@@ -264,14 +264,8 @@ impl EditorFeatures {
         match state.docs.get(&tab.path) {
             Some(doc) if ok && doc.kind == FileKind::Markdown && !doc.read_only => {
                 let sel = cursor_range(tab, doc);
-                self.math.sync(
-                    &doc.text,
-                    &sel,
-                    &tab.path,
-                    doc.version,
-                    state.config.math_syntax,
-                    false,
-                );
+                self.math
+                    .sync(doc, &sel, &tab.path, state.config.math_syntax, false);
             }
             _ => {
                 self.math.close();
@@ -484,14 +478,8 @@ impl EditorFeatures {
         iron_sheets_app_core::editor::math_complete::warm();
         if manual {
             let sel = cursor_range(tab, doc);
-            self.math.sync(
-                &doc.text,
-                &sel,
-                &tab.path,
-                doc.version,
-                state.config.math_syntax,
-                true,
-            );
+            self.math
+                .sync(doc, &sel, &tab.path, state.config.math_syntax, true);
         }
         match self.math.keys(ui, &state.config) {
             Some(math_popup::MathKey::Accept(op)) => self.math_apply(state, ti, op),

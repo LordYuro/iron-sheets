@@ -975,7 +975,9 @@ fn editor_and_preview(
         && FileKind::from_path(&state.tabs.tabs[i].path) != FileKind::Typst;
     let sync_align = state.config.sync_align;
     let show_editor = |ui: &mut egui::Ui, state: &mut AppState| {
+        state.ui.editor.beside_preview = true;
         half(ui, editor_rect, |ui| show_mode(ui, state, i, editor_mode));
+        state.ui.editor.beside_preview = false;
     };
     let show_preview = |ui: &mut egui::Ui, state: &mut AppState| {
         half(ui, preview_rect.shrink2(vec2(4.0, 0.0)), |ui| {

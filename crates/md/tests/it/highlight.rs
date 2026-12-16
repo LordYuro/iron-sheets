@@ -53,6 +53,26 @@ fn empty_and_tiny() {
 }
 
 #[test]
+fn setext_title_lines_are_headings() {
+    let m = marked("Title one\n===\n\nTitle *two*\n---\n\nplain\n\n- item\n---\n    code\n===\n");
+    assert!(m.contains(&("Title one\n", Tok::Heading(1))), "{m:?}");
+    assert!(m.contains(&("Title ", Tok::Heading(2))), "{m:?}");
+    assert!(m.contains(&("===\n", Tok::HeadingMark)), "{m:?}");
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("item") && matches!(t, Tok::Heading(_)))
+    );
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("code") && matches!(t, Tok::Heading(_)))
+    );
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("plain") && matches!(t, Tok::Heading(_)))
+    );
+}
+
+#[test]
 fn headings() {
     let m = marked("# Title\n## Two ##\n###### Six\n####### seven\n#hashtag\n");
     assert!(m.contains(&("#", Tok::HeadingMark)));

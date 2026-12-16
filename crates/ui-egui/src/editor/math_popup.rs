@@ -27,10 +27,9 @@ impl MathPopup {
 
     pub fn sync(
         &mut self,
-        text: &str,
+        doc: &iron_sheets_app_core::docs::Doc,
         sel: &Range<usize>,
         path: &Path,
-        version: u64,
         syntax: MathSyntax,
         manual: bool,
     ) {
@@ -39,7 +38,7 @@ impl MathPopup {
             self.doc = Some(path.to_path_buf());
         }
         if sel.is_empty() {
-            self.model.update(text, sel.start, version, syntax, manual);
+            self.model.update(doc, sel.start, syntax, manual);
         } else {
             self.close();
         }

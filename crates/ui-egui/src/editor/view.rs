@@ -1708,7 +1708,8 @@ pub(super) fn show_tab(
             }
         },
         follows_preview: config.sync_scroll
-            && tab.view == ViewMode::Split
+            && editor.beside_preview
+            && nested.is_none()
             && kind != FileKind::Typst,
         show_numbers,
         numbers_w,
@@ -3025,6 +3026,9 @@ fn keep_place(
     jumped: bool,
     typewriter_active: bool,
 ) -> bool {
+    if jumped {
+        scroll.follow = None;
+    }
     let follow = if env.follows_preview && !typewriter_active {
         scroll.follow
     } else {
@@ -3376,6 +3380,7 @@ fn paint(
         #[cfg(feature = "pdf-view")]
         open_pdf: None,
     });
+    let mut guides = Guides::default();
     for i in visible.clone() {
         let (y, _) = match lines.paragraph(i) {
             Some(p) if !lines.hidden(i) => p,
@@ -3405,15 +3410,23 @@ fn paint(
         }
         painter.galley(at, Arc::clone(&g), Color32::PLACEHOLDER);
         if env.config.indent_guides
-            && !lines.replaced(i)
             && let Some(r) = lines.range(i)
             && (r.start == 0 || text.as_bytes().get(r.start - 1) == Some(&b'\n'))
         {
-            let h = lines
-                .paragraph(i + 1)
-                .map_or(g.rect.height(), |(ny, _)| ny - y);
-            let stroke = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-            indent_guides(&painter, at, &g, h, env.config.tab_width, stroke);
+            if lines.replaced(i) {
+                guides = Guides::default();
+            } else {
+                let h = lines
+                    .paragraph(i + 1)
+                    .map_or(g.rect.height(), |(ny, _)| ny - y);
+                let stroke = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+                let xs = (!g.text().trim().is_empty()).then(|| guide_xs(&g, env.config.tab_width));
+                guides.unit(at, h, xs, |at, h, xs| {
+                    for x in xs {
+                        painter.vline(at.x + x, at.y..=at.y + h, stroke);
+                    }
+                });
+            }
         }
         squiggles(&painter, at, &g);
         if let Some(m) = canvas.newline_marker(i, &painted) {
@@ -3654,21 +3667,12 @@ fn report_scroll(
     }
 }
 
-fn indent_guides(
-    painter: &egui::Painter,
-    at: egui::Pos2,
-    g: &Galley,
-    h: f32,
-    tab_width: u8,
-    stroke: egui::Stroke,
-) {
+fn guide_xs(g: &Galley, tab_width: u8) -> Vec<f32> {
     let w = usize::from(tab_width.max(1));
-    let (mut col, mut starts) = (0, [0usize; 16]);
-    let mut n = 0;
+    let (mut col, mut starts) = (0, Vec::new());
     for (ci, c) in g.text().chars().enumerate() {
-        if col % w == 0 && n < starts.len() {
-            starts[n] = ci;
-            n += 1;
+        if col % w == 0 {
+            starts.push(ci);
         }
         col = match c {
             ' ' => col + 1,
@@ -3676,9 +3680,39 @@ fn indent_guides(
             _ => break,
         };
     }
-    for &ci in &starts[..n.min(col / w)] {
-        let x = at.x + g.pos_from_cursor(egui::text::CCursor::new(ci)).min.x + 0.5;
-        painter.vline(x, at.y..=at.y + h, stroke);
+    starts.truncate(col / w);
+    starts
+        .into_iter()
+        .map(|ci| g.pos_from_cursor(egui::text::CCursor::new(ci)).min.x + 0.5)
+        .collect()
+}
+
+#[derive(Default)]
+struct Guides {
+    prev: Option<Vec<f32>>,
+    gap: Vec<(Pos2, f32)>,
+}
+
+impl Guides {
+    fn unit(
+        &mut self,
+        at: Pos2,
+        h: f32,
+        xs: Option<Vec<f32>>,
+        mut paint: impl FnMut(Pos2, f32, &[f32]),
+    ) {
+        let Some(xs) = xs else {
+            if self.prev.is_some() {
+                self.gap.push((at, h));
+            }
+            return;
+        };
+        let n = self.prev.as_ref().map_or(0, |p| p.len().min(xs.len()));
+        for (at, h) in self.gap.drain(..) {
+            paint(at, h, &xs[..n]);
+        }
+        paint(at, h, &xs);
+        self.prev = Some(xs);
     }
 }
 

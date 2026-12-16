@@ -221,19 +221,19 @@ impl MathComplete {
 
     pub fn update(
         &mut self,
-        text: &str,
+        doc: &crate::docs::Doc,
         cursor: usize,
-        version: u64,
         syntax: MathSyntax,
         manual: bool,
     ) {
+        let (text, version) = (doc.text.as_str(), doc.version);
         let edited = self.seen.is_some_and(|(v, _, _)| v != version);
-        let delta = self
-            .seen
-            .map_or(0, |(_, len, _)| text.len() as isize - len as isize);
         let moved = self.seen.is_some_and(|(_, _, c)| c != cursor);
+        if let Some((v, ..)) = self.seen.filter(|_| edited) {
+            self.follow(doc, v);
+        }
         self.seen = Some((version, text.len(), cursor));
-        self.track(cursor, if edited { delta } else { 0 });
+        self.track(cursor);
         if !edited && !manual {
             if moved {
                 self.close();
@@ -263,22 +263,34 @@ impl MathComplete {
         self.ctx = Some(ctx);
     }
 
-    fn track(&mut self, cursor: usize, delta: isize) {
+    fn follow(&mut self, doc: &crate::docs::Doc, since: u64) {
+        use super::transaction::{Assoc, map_pos};
         let Some(s) = &mut self.session else {
             return;
         };
-        let here = s.stops[s.cur];
-        if delta != 0 {
-            let next = s.stops.get(s.cur + 1).map(|&n| n as isize + delta);
-            let inside = cursor >= here && next.is_none_or(|n| cursor as isize <= n);
-            if !inside {
-                self.session = None;
-                return;
+        let Some(changes) = doc.changes_since(since) else {
+            self.session = None;
+            return;
+        };
+        for edits in changes {
+            for (k, p) in s.stops.iter_mut().enumerate() {
+                let assoc = if k <= s.cur {
+                    Assoc::Before
+                } else {
+                    Assoc::After
+                };
+                *p = map_pos(edits.iter().cloned(), *p, assoc);
             }
-            for p in &mut s.stops[s.cur + 1..] {
-                *p = (*p as isize + delta).max(0) as usize;
-            }
-        } else if cursor < s.stops[0] || cursor > *s.stops.last().unwrap_or(&here) {
+        }
+    }
+
+    fn track(&mut self, cursor: usize) {
+        let out = self.session.as_ref().is_some_and(|s| {
+            let lo = s.stops.iter().min().copied().unwrap_or(0);
+            let hi = s.stops.iter().max().copied().unwrap_or(0);
+            cursor < lo || cursor > hi
+        });
+        if out {
             self.session = None;
         }
     }
@@ -327,6 +339,7 @@ impl MathComplete {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::docs::Doc;
 
     #[test]
     fn snippets_expand_to_ordered_tab_stops() {
@@ -372,20 +385,20 @@ mod tests {
     #[test]
     fn typing_a_prefix_opens_ranked_items_and_tab_walks_the_snippet() {
         let mut m = MathComplete::default();
-        let mut text = String::from("$ $");
-        m.update(&text, 1, 1, MathSyntax::Typst, false);
-        text.insert_str(1, "fra");
-        m.update(&text, 4, 2, MathSyntax::Typst, false);
+        let mut d = Doc::scratch("$ $");
+        m.update(&d, 1, MathSyntax::Typst, false);
+        d.apply_edit(1..1, "fra");
+        m.update(&d, 4, MathSyntax::Typst, false);
         assert!(m.active());
         assert_eq!(m.item(0).map(|e| e.label.as_str()), Some("frac"));
         let op = m.accept(0).expect("op");
         assert_eq!((op.range.clone(), op.insert.as_str()), (1..4, "frac(, )"));
         assert_eq!(op.select, 6..6);
-        text.replace_range(op.range.clone(), &op.insert);
-        m.applied(3, text.len(), 6);
+        d.apply_edit(op.range.clone(), &op.insert);
+        m.applied(d.version, d.text.len(), 6);
         assert!(m.in_session());
-        text.insert_str(6, "a + b");
-        m.update(&text, 11, 4, MathSyntax::Typst, false);
+        d.apply_edit(6..6, "a + b");
+        m.update(&d, 11, MathSyntax::Typst, false);
         assert!(!m.active(), "a + b offers nothing for one letter");
         assert!(m.in_session());
         assert_eq!(
@@ -393,19 +406,46 @@ mod tests {
             Some(13..13),
             "the second stop moved with the typing"
         );
-        text.insert(13, '2');
-        m.update(&text, 14, 5, MathSyntax::Typst, false);
+        d.apply_edit(13..13, "2");
+        m.update(&d, 14, MathSyntax::Typst, false);
         assert_eq!(m.tab(false), Some(15..15), "the end stop");
         assert!(!m.in_session());
-        assert_eq!(text, "$frac(a + b, 2) $");
+        assert_eq!(d.text, "$frac(a + b, 2) $");
+    }
+
+    #[cfg(feature = "typst")]
+    #[test]
+    fn edits_elsewhere_map_the_stops() {
+        let mut m = MathComplete::default();
+        let mut d = Doc::scratch("x $ $");
+        m.update(&d, 3, MathSyntax::Typst, false);
+        d.apply_edit(3..3, "fra");
+        m.update(&d, 6, MathSyntax::Typst, false);
+        let op = m.accept(0).expect("op");
+        d.apply_edit(op.range.clone(), &op.insert);
+        m.applied(d.version, d.text.len(), op.select.start);
+        assert_eq!(d.text, "x $frac(, ) $");
+        let end = d.text.len();
+        d.apply_edit(end..end, " other caret");
+        m.update(&d, 8, MathSyntax::Typst, false);
+        assert!(
+            m.in_session(),
+            "an edit after the snippet keeps the session"
+        );
+        d.apply_edit(8..8, "a");
+        m.update(&d, 9, MathSyntax::Typst, false);
+        assert_eq!(
+            m.tab(false),
+            Some(11..11),
+            "the second stop moved by the typing only"
+        );
     }
 
     #[cfg(feature = "typst")]
     #[test]
     fn latex_commands_and_escape() {
         let mut m = MathComplete::default();
-        let text = "$\\alp$";
-        m.update(text, 5, 1, MathSyntax::Auto, true);
+        m.update(&Doc::scratch("$\\alp$"), 5, MathSyntax::Auto, true);
         assert_eq!(
             m.item(0).map(|e| (e.label.as_str(), e.glyph)),
             Some(("\\alpha", Some('α')))
@@ -414,11 +454,14 @@ mod tests {
         assert_eq!((op.insert.as_str(), op.select), ("\\alpha", 7..7));
         assert!(!m.in_session(), "a plain symbol has no stops");
         let mut m = MathComplete::default();
-        m.update("$ $", 1, 1, MathSyntax::Auto, false);
-        m.update("$\\fr $", 4, 2, MathSyntax::Auto, false);
+        let mut d = Doc::scratch("$ $");
+        m.update(&d, 1, MathSyntax::Auto, false);
+        d.apply_edit(1..1, "\\fr");
+        m.update(&d, 4, MathSyntax::Auto, false);
         assert!(m.active());
         m.dismiss();
-        m.update("$\\fra $", 5, 3, MathSyntax::Auto, false);
+        d.apply_edit(4..4, "a");
+        m.update(&d, 5, MathSyntax::Auto, false);
         assert!(!m.active(), "Esc keeps it closed for this word");
     }
 
@@ -426,13 +469,16 @@ mod tests {
     #[test]
     fn leaving_the_snippet_ends_the_session() {
         let mut m = MathComplete::default();
-        m.update("$ $", 1, 1, MathSyntax::Typst, false);
-        m.update("$sqrt $", 5, 2, MathSyntax::Typst, false);
+        let mut d = Doc::scratch("$ $");
+        m.update(&d, 1, MathSyntax::Typst, false);
+        d.apply_edit(1..1, "sqrt");
+        m.update(&d, 5, MathSyntax::Typst, false);
         let i = m.items().position(|e| e.label == "sqrt").unwrap_or(0);
-        let op = m.accept(i);
-        assert!(op.is_some() && m.in_session());
-        m.applied(3, "$sqrt() $".len(), 6);
-        m.update("$sqrt() $", 0, 3, MathSyntax::Typst, false);
+        let op = m.accept(i).expect("op");
+        assert!(m.in_session());
+        d.apply_edit(op.range.clone(), &op.insert);
+        m.applied(d.version, d.text.len(), 6);
+        m.update(&d, 0, MathSyntax::Typst, false);
         assert!(!m.in_session());
     }
 
