@@ -38,6 +38,7 @@ pub struct Peer {
     pub top: Option<u32>,
     pub sel: Option<(usize, usize)>,
     pub version: u64,
+    pub host: bool,
     sticky: Option<(yrs::StickyIndex, yrs::StickyIndex)>,
 }
 
@@ -286,11 +287,12 @@ impl Session {
         self.remotes.iter_mut().find(|r| r.link == link)
     }
 
-    fn take_presence(&mut self, link: u64, p: Presence, me: u64) {
+    fn take_presence(&mut self, link: u64, mut p: Presence, me: u64) {
         if p.id == me {
             return;
         }
         if self.host {
+            p.host = false;
             if !self.claim(link, Some(p.id)) {
                 return;
             }
@@ -1203,6 +1205,7 @@ fn poll_one(
                     item: q.item,
                     top: q.top,
                     sel: q.sticky.clone(),
+                    host: q.host,
                 });
                 for q in known.chain(s.inbox.iter().cloned()) {
                     s.send_to(p, &Frame::Presence(q));
@@ -1415,6 +1418,7 @@ fn poll_one(
                         top: p.top,
                         sel: None,
                         version: u64::MAX,
+                        host: p.host,
                         sticky: p.sel,
                     };
                     match s.peers.iter_mut().find(|q| q.id == peer.id) {
@@ -1474,6 +1478,7 @@ fn poll_one(
                 item,
                 top,
                 sel: sticky,
+                host: s.host,
             }));
             s.sent = Some(Sent {
                 at: now,

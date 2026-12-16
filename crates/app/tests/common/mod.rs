@@ -164,6 +164,7 @@ pub fn settle(h: &mut Harness<'static, Slot>) {
         h.step();
         let pending = h.state().app.as_ref().is_some_and(|a| {
             a.state.tree.has_pending_loads()
+                || a.state.ui.trees.has_pending_loads()
                 || a.state.is_active_tab_loading()
                 || a.state.dialogs.is_folder_browser_loading()
                 || a.state.has_pending_trash()

@@ -160,7 +160,6 @@ fn dot(ui: &mut egui::Ui, c: [u8; 3]) {
 
 fn me_section(ui: &mut egui::Ui, st: &mut AppState) -> bool {
     let mut changed = false;
-    ui.strong(tr("You"));
     ui.horizontal_wrapped(|ui| {
         let l = ui.label(tr("Name shown to collaborators"));
         let r = ui
@@ -501,33 +500,73 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
     }
 }
 
-fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool {
-    let changed = me_section(ui, st);
-    ui.separator();
-    ui.strong(tr("Share"));
-    actions(ui, st, out);
-    if st.collab.picking.is_some() {
-        ui.weak(tr("Choose the folder in the system file dialog"));
-    }
-    ui.separator();
-    ui.strong(tr("Active shares"));
-    if st.collab.sessions.is_empty() {
-        ui.weak(tr(
-            "Nothing is shared. Share a note or a folder above, or paste a ticket below to join one.",
-        ));
-    }
-    draft_ui(ui, st, out);
-    let ids: Vec<u64> = st.collab.sessions.iter().map(|s| s.id).collect();
-    for id in ids {
-        if let Some(s) = st.collab.sessions.iter().find(|s| s.id == id) {
-            session_ui(ui, st, s, out);
+fn section(
+    ui: &mut egui::Ui,
+    st: &mut AppState,
+    key: &str,
+    title: &str,
+    body: impl FnOnce(&mut egui::Ui, &mut AppState),
+) {
+    let open = !st.config.collab_closed.iter().any(|k| k == key);
+    let r = egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+        .id_salt(("collab_section", key))
+        .open(Some(open))
+        .show(ui, |ui| body(ui, st));
+    if r.header_response.clicked() {
+        if open {
+            st.config.collab_closed.push(key.to_string());
+        } else {
+            st.config.collab_closed.retain(|k| k != key);
         }
-        comments_ui(ui, st, id, out);
-        chat_ui(ui, st, id, out);
-        ui.separator();
+        st.touch_config();
     }
+}
+
+fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool {
+    let mut changed = false;
+    if st.collab.join_focus {
+        st.config.collab_closed.retain(|k| k != "join");
+    }
+    let seen_id = egui::Id::NULL.with("collab_sessions_seen");
+    let n = st.collab.sessions.len();
+    if n > ui.data(|d| d.get_temp::<usize>(seen_id)).unwrap_or(0) {
+        st.config.collab_closed.retain(|k| k != "shares");
+    }
+    ui.data_mut(|d| d.insert_temp(seen_id, n));
+    section(ui, st, "you", tr("You"), |ui, st| {
+        changed = me_section(ui, st);
+    });
+    section(ui, st, "share", tr("Share"), |ui, st| {
+        actions(ui, st, out);
+        if st.collab.picking.is_some() {
+            ui.weak(tr("Choose the folder in the system file dialog"));
+        }
+    });
+    section(ui, st, "shares", tr("Active shares"), |ui, st| {
+        if st.collab.sessions.is_empty() {
+            ui.weak(tr(
+                "Nothing is shared. Share a note or a folder above, or paste a ticket below to join one.",
+            ));
+        }
+        draft_ui(ui, st, out);
+        let ids: Vec<u64> = st.collab.sessions.iter().map(|s| s.id).collect();
+        for id in ids {
+            if let Some(s) = st.collab.sessions.iter().find(|s| s.id == id) {
+                session_ui(ui, st, s, out);
+            }
+            comments_ui(ui, st, id, out);
+            chat_ui(ui, st, id, out);
+            ui.separator();
+        }
+    });
+    section(ui, st, "join", tr("Join a share"), |ui, st| {
+        join_ui(ui, st, out);
+    });
+    changed
+}
+
+fn join_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     let c = &mut st.collab;
-    ui.strong(tr("Join a share"));
     ui.label(tr(
         "Join a shared note or folder: paste its ticket or its iron-sheets://join link",
     ));
@@ -572,7 +611,6 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
     if let Some(e) = &c.join_error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }
-    changed
 }
 
 pub fn session_of<'a>(st: &'a AppState, path: &Path) -> Option<&'a Session> {
@@ -584,21 +622,41 @@ pub fn session_of<'a>(st: &'a AppState, path: &Path) -> Option<&'a Session> {
 }
 
 pub fn tab_tip(st: &AppState, path: &Path) -> Option<String> {
-    let s = session_of(st, path)?;
-    let names: Vec<&str> = s.peers.iter().map(|p| p.name.as_str()).collect();
-    let role = if s.host {
-        tr("Shared live by you")
-    } else {
-        tr("Joined live")
+    session_of(st, path).map(source_tip)
+}
+
+pub fn source_tip(s: &Session) -> String {
+    let share = file_name(&s.path);
+    let mut tip = match s.peers.iter().find(|p| p.host) {
+        _ if s.host => fill(tr("Shared live by you: {share}"), &[("share", &share)]),
+        Some(h) => fill(
+            tr("Shared live by {host}: {share}"),
+            &[("host", &h.name), ("share", &share)],
+        ),
+        None => fill(tr("Joined live share: {share}"), &[("share", &share)]),
     };
-    Some(if names.is_empty() {
-        role.to_string()
-    } else {
-        fill(
-            tr("{role}, with {names}"),
-            &[("role", role), ("names", &names.join(", "))],
-        )
-    })
+    let others: Vec<&str> = s
+        .peers
+        .iter()
+        .filter(|p| !p.host)
+        .map(|p| p.name.as_str())
+        .collect();
+    if !others.is_empty() {
+        tip.push('\n');
+        tip.push_str(&fill(tr("With {names}"), &[("names", &others.join(", "))]));
+    }
+    tip
+}
+
+pub fn paint_link(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, tip: &str) {
+    crate::icons::paint(
+        ui.painter(),
+        rect,
+        crate::icons::Icon::Link,
+        ui.visuals().weak_text_color(),
+    );
+    let r = ui.interact(rect, id, egui::Sense::hover());
+    r.on_hover_text(tip);
 }
 
 pub fn peer_colors(st: &AppState, path: &Path) -> Vec<[u8; 3]> {
@@ -624,12 +682,14 @@ pub fn paint_dots(painter: &egui::Painter, right_center: egui::Pos2, colors: &[[
 pub struct Marks {
     sessions: Vec<(std::path::PathBuf, bool, bool)>,
     dots: Vec<(std::path::PathBuf, [u8; 3])>,
+    tips: Vec<String>,
 }
 
 pub fn marks(st: &AppState) -> Marks {
     let mut m = Marks::default();
     for s in &st.collab.sessions {
         m.sessions.push((s.path.clone(), s.host, s.folder));
+        m.tips.push(source_tip(s));
         for p in &s.peers {
             if let Some(it) = p.item.and_then(|i| s.items.iter().find(|it| it.id == i)) {
                 m.dots.push((it.path.clone(), p.color));
@@ -647,6 +707,11 @@ impl Marks {
             .map(|d| d.1)
             .take(4)
             .collect()
+    }
+
+    pub fn source(&self, path: &Path) -> Option<&str> {
+        let i = self.sessions.iter().position(|(p, ..)| p == path)?;
+        self.tips.get(i).map(String::as_str)
     }
 
     fn hosted(&self, path: &Path) -> bool {

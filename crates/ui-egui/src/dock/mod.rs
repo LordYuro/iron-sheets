@@ -90,7 +90,7 @@ fn asks(state: &AppState, id: TabId) -> bool {
         })
 }
 
-fn show_flag(state: &mut AppState, area: Area) {
+pub(crate) fn show_flag(state: &mut AppState, area: Area) {
     let flag = match area {
         Area::Left => &mut state.config.sidebar_visible,
         Area::Right => &mut state.config.right_sidebar_visible,
@@ -128,6 +128,10 @@ pub fn run(state: &mut AppState, op: DockOp) {
     with_dock(state, |dock, state| match op {
         DockOp::Reset => dock.reset(state),
         DockOp::ToggleRight => dock.toggle_right(state),
+        DockOp::AnotherTree => {
+            let from = dock.layout.focused_tab();
+            dock.another_tree(state, from);
+        }
         op => {
             if let Some(tab) = dock.layout.focused_tab() {
                 dock.act(state, tab, op);
@@ -373,6 +377,8 @@ impl Dock {
                 self.arrived(state, &[tab]);
             } else if op == DockOp::NewWindow {
                 self.place(state, &[tab], Place::NewWindow, 0.5, None);
+            } else if op == DockOp::AnotherTree {
+                self.another_tree(state, Some(tab));
             }
             return;
         };
@@ -398,6 +404,10 @@ impl Dock {
                         self.take_focus = Some(t);
                     }
                 }
+                None
+            }
+            DockOp::AnotherTree => {
+                self.another_tree(state, Some(tab));
                 None
             }
             DockOp::ToggleRight | DockOp::Reset => None,
@@ -490,8 +500,11 @@ impl Dock {
                     .info(tr("An empty tab stays in the main window"));
                 return false;
             }
-            for t in &mut tabs {
-                *t = crate::sidebar::trees::window_tab(state, *t);
+            for t in tabs
+                .iter_mut()
+                .filter(|t| **t == SidebarView::Files.tab_id())
+            {
+                *t = crate::sidebar::trees::copy_of(state, *t);
             }
         }
         let geom = self.window_geom(state, &tabs, at);
@@ -510,6 +523,51 @@ impl Dock {
         }
         self.arrived(state, &tabs);
         true
+    }
+
+    fn area_of_place(&self, place: Place) -> Option<Area> {
+        match place {
+            Place::Tab { group, .. } | Place::Split { group, .. } => {
+                self.layout.group(group).map(|(a, _)| a)
+            }
+            Place::Edge { area, .. } | Place::Area(area) => Some(area),
+            Place::NewWindow => None,
+        }
+    }
+
+    fn copy_out_of_sidebar(
+        &self,
+        state: &mut AppState,
+        tabs: Vec<TabId>,
+        place: Place,
+    ) -> Vec<TabId> {
+        let files = SidebarView::Files.tab_id();
+        let leaves = self.layout.area_of(files).is_some_and(Area::is_sidebar)
+            && self.area_of_place(place).is_some_and(|a| !a.is_sidebar());
+        match tabs[..] {
+            [t] if t == files && leaves => vec![crate::sidebar::trees::copy_of(state, t)],
+            _ => tabs,
+        }
+    }
+
+    fn another_tree(&mut self, state: &mut AppState, from: Option<TabId>) {
+        let files = SidebarView::Files.tab_id();
+        let from = from
+            .filter(|t| *t == files || crate::sidebar::trees::is_tree(*t))
+            .unwrap_or(files);
+        let new = crate::sidebar::trees::copy_of(state, from);
+        if new == from {
+            return;
+        }
+        let place = match self.layout.find(from) {
+            Some((_, g)) => Place::Split {
+                group: g.id,
+                side: Side::Bottom,
+            },
+            None => Place::Area(Area::Left),
+        };
+        self.layout.move_tabs(&[new], place, 0.5);
+        self.arrived(state, &[new]);
     }
 
     fn edge_bands(&mut self, ctx: &Context) {
@@ -624,6 +682,7 @@ impl Dock {
             });
             (self.drag, self.target) = (None, None);
             if let Some(place) = place {
+                let tabs = self.copy_out_of_sidebar(state, tabs, place);
                 self.place(state, &tabs, place, share, at);
             }
         } else if let Some(p) = pos {

@@ -858,7 +858,7 @@ impl App {
         if !st.commands.is_empty() || !missing.is_empty() {
             ctx.request_repaint();
         }
-        if st.tree.has_pending_loads()
+        if (st.tree.has_pending_loads() || st.ui.trees.has_pending_loads())
             && crate::anim::enabled(crate::anim::Group::Tree)
             && ctx.global_style().animation_time > 0.0
         {
@@ -950,7 +950,7 @@ impl App {
         let conds = [
             queryable || !scanning,
             !scanning,
-            !st.tree.has_pending_loads(),
+            !st.tree.has_pending_loads() && !st.ui.trees.has_pending_loads(),
             st.watcher
                 .as_ref()
                 .is_none_or(iron_sheets_core::watch::Watcher::registered),

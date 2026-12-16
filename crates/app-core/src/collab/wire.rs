@@ -5,7 +5,7 @@ use yrs::StickyIndex;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 
-pub const VERSION: u8 = 5;
+pub const VERSION: u8 = 6;
 pub const MAX_FRAME: usize = MAX_UPDATE_BYTES + 64;
 const TICKET_PREFIX: &str = "iron-sheets-share-2-";
 const OLD_TICKET_PREFIX: &str = "iron-sheets-share-1-";
@@ -37,6 +37,7 @@ pub struct Presence {
     pub item: Option<u32>,
     pub top: Option<u32>,
     pub sel: Option<(StickyIndex, StickyIndex)>,
+    pub host: bool,
 }
 
 fn hidden(c: char) -> bool {
@@ -298,6 +299,7 @@ fn encode_presence(p: &Presence) -> Vec<u8> {
     out.extend_from_slice(&p.color);
     out.extend_from_slice(&p.item.unwrap_or(NO_ITEM).to_le_bytes());
     out.extend_from_slice(&p.top.unwrap_or(NO_ITEM).to_le_bytes());
+    out.push(u8::from(p.host));
     out.push(name.len() as u8);
     out.extend_from_slice(name.as_bytes());
     if let Some((a, h)) = &p.sel {
@@ -321,6 +323,7 @@ fn decode_presence(p: &[u8]) -> Result<Presence, String> {
     let (color, p) = p.split_first_chunk::<3>().ok_or_else(bad)?;
     let (item, p) = p.split_first_chunk::<4>().ok_or_else(bad)?;
     let (top, p) = p.split_first_chunk::<4>().ok_or_else(bad)?;
+    let (&flags, p) = p.split_first().filter(|f| *f.0 <= 1).ok_or_else(bad)?;
     let (&n, rest) = p.split_first().ok_or_else(bad)?;
     let name = clean_name(&String::from_utf8_lossy(
         rest.get(..n as usize).ok_or_else(bad)?,
@@ -342,6 +345,7 @@ fn decode_presence(p: &[u8]) -> Result<Presence, String> {
         item,
         top: Some(u32::from_le_bytes(*top)).filter(|&t| t != NO_ITEM && item.is_some()),
         sel: sel.filter(|_| item.is_some()),
+        host: flags == 1,
     })
 }
 
@@ -979,6 +983,7 @@ mod tests {
             item: Some(3),
             top: Some(12),
             sel: Some((a, h)),
+            host: true,
         };
         let b = Frame::Presence(p.clone()).encode();
         let Ok(Incoming::Presence(q)) = decode(&b[4..]) else {
@@ -998,27 +1003,28 @@ mod tests {
             item: None,
             top: Some(4),
             sel: None,
+            host: false,
         })
         .encode();
         let Ok(Incoming::Presence(q)) = decode(&none[4..]) else {
             panic!("presence")
         };
         assert_eq!(
-            (q.name.chars().count(), q.item, q.top, q.sel),
-            (MAX_NAME, None, None, None),
+            (q.name.chars().count(), q.item, q.top, q.sel, q.host),
+            (MAX_NAME, None, None, None, false),
             "names are cut; no line without a note"
         );
         assert_eq!(clean_name(" \u{1b}\n "), "Guest");
         assert_eq!(clean_name("\u{202E}evE\u{200B}\u{FEFF}\u{2066}"), "evE");
         assert_eq!(clean_name("\u{200F}\u{2060}"), "Guest");
         let mut big = vec![PRESENCE];
-        big.extend([0; 19]);
+        big.extend([0; 20]);
         big.push(0);
         big.extend(vec![0; MAX_PRESENCE]);
         let mut trailing = b[4..].to_vec();
         trailing.push(0);
         let mut garbage = vec![PRESENCE];
-        garbage.extend([0; 19]);
+        garbage.extend([0; 20]);
         garbage.extend([0, 5, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 0]);
         for body in [
             &big[..],
@@ -1026,6 +1032,7 @@ mod tests {
             &garbage,
             &b[4..12],
             &[PRESENCE, 0, 0, 0, 0, 0, 0, 0, 0, 9],
+            &[[PRESENCE].as_slice(), &[0; 19], &[2, 0]].concat(),
         ] {
             assert!(decode(body).is_err(), "{body:?}");
         }

@@ -1285,11 +1285,8 @@ closes-the-copy-and-deletes-it = Schließt die Kopie und löscht sie aus dem get
 everyone-who-joined-is-disconnected = Alle, die beigetreten sind, werden getrennt
 hosting-you-share-this-note = Gastgeber: Du teilst diese Notiz
 joined-a-copy-of-someone-else = Beigetreten: eine Kopie der Notiz von jemand anderem
-joined-live = Live beigetreten
 nobody-has-joined-yet = noch niemand beigetreten
-role-with-names = { $role }, mit { $names }
 send-it-to-the-people-you = Schicke es den Personen, mit denen du bearbeiten willst
-shared-live-by-you = Von dir live geteilt
 the-others-have-not-said-who = (die anderen haben ihren Namen noch nicht genannt)
 the-ticket-is-a-password-everyone = Das Ticket ist ein Passwort: Alle, die es haben, können beitreten und diese Notiz bearbeiten, solange du sie teilst. Es enthält deine IP-Adressen. Nur „Teilen beenden“ macht es ungültig; „Erneut versuchen“ lässt es gültig.
 failed-why = Fehlgeschlagen: { $why }
@@ -1362,7 +1359,6 @@ move-to-the-right-sidebar = In die rechte Seitenleiste verschieben
 resize-the-panes = Größe der Bereiche ändern
 the-right-sidebar-is-empty-move = Die rechte Seitenleiste ist leer; verschiebe zuerst einen Tab oder eine Ansicht dorthin
 open-another-file-tree-in-a = Weiteren Dateibaum in neuem Fenster öffnen
-shared = geteilt
 the-tab-is-already-alone-in = Der Tab ist bereits allein in seinem Fenster
 nothing-to-move-the-tab-is = Nichts zu verschieben: Der Tab ist allein in seinem Bereich oder schon dort
 unsaved-changes-in-name-answer-in = Ungespeicherte Änderungen in { $name }: bitte im Hauptfenster antworten
@@ -2740,3 +2736,13 @@ remove-this-workspace-s-own-value = Den eigenen Wert dieses Arbeitsbereichs entf
 set-for-this-workspace = Für diesen Arbeitsbereich gesetzt
 this-workspace-name = Diesen Arbeitsbereich ({ $name })
 use-the-value-for-all-workspaces = Wert für alle Arbeitsbereiche verwenden
+
+## crates/app-core/src/command/mod.rs, crates/ui-egui/src/dock/, sidebar/trees.rs, collab.rs (file tree instances, live-share source)
+
+open-another-file-tree = Weiteren Dateibaum öffnen
+show-only-the-active-note-s = Im Dateibaum nur den Ordner der aktiven Notiz zeigen
+shared-live-by-you-share = Von dir live geteilt: { $share }
+shared-live-by-host-share = Live geteilt von { $host }: { $share }
+joined-live-share-share = Beigetretene Live-Freigabe: { $share }
+with-names = Mit { $names }
+title-shared-live = { $title }, live geteilt

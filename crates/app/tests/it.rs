@@ -280,6 +280,8 @@ mod to_math;
 mod trash;
 #[path = "it/tree_dnd.rs"]
 mod tree_dnd;
+#[path = "it/tree_instances.rs"]
+mod tree_instances;
 #[path = "it/tree_link.rs"]
 mod tree_link;
 #[path = "it/tree_menu.rs"]

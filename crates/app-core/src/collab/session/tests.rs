@@ -213,6 +213,14 @@ fn presence_shows_the_peers_caret_and_follows_edits() {
     h.config.collab_name = "Hostess".into();
     assert!(pump(&mut h, &mut g, 10, |_, g| remote(g)
         .is_some_and(|r| r.0 == "Hostess")));
+    assert!(
+        g.collab.sessions[0]
+            .peers
+            .iter()
+            .any(|p| p.host && p.name == "Hostess"),
+        "the guest knows who shares"
+    );
+    assert!(h.collab.sessions[0].peers.iter().all(|p| !p.host));
     put_caret(&mut h, &hp, 9);
     h.tabs
         .active_tab_mut()
@@ -242,6 +250,7 @@ fn presence_is_taken_from_the_sessions_peer_only_and_coalesced() {
             item: None,
             top: None,
             sel: None,
+            host: true,
         })
     };
     let (x, _xrx) = raw_peer(&net, &t.addr);
@@ -272,6 +281,10 @@ fn presence_is_taken_from_the_sessions_peer_only_and_coalesced() {
     h.collab.sessions[0].taken = None;
     poll(&mut h);
     assert_eq!(remote(&h).map(|r| r.0).as_deref(), Some("3"));
+    assert!(
+        h.collab.sessions[0].peers.iter().all(|p| !p.host),
+        "a guest cannot claim to be the host"
+    );
     a.send(
         0,
         &Frame::Presence(wire::Presence {
@@ -281,6 +294,7 @@ fn presence_is_taken_from_the_sessions_peer_only_and_coalesced() {
             item: None,
             top: None,
             sel: None,
+            host: false,
         }),
     );
     assert!(
@@ -318,6 +332,7 @@ fn presence_is_taken_from_the_sessions_peer_only_and_coalesced() {
             item: None,
             top: None,
             sel: None,
+            host: false,
         }),
     );
     assert!(pump(&mut h, &mut g, 5, |h, _| remote(h)
@@ -1550,6 +1565,7 @@ fn presence_of(id: u64) -> Frame {
         item: None,
         top: None,
         sel: None,
+        host: false,
     })
 }
 

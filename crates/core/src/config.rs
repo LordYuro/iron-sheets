@@ -537,6 +537,7 @@ pub struct AppConfig {
     pub collab_caret_anim: bool,
     pub collab_seed: u64,
     pub collab_on_end: String,
+    pub collab_closed: Vec<String>,
     pub collab_preview_carets: bool,
     pub collab_scrollbar_marks: bool,
     pub language: String,
@@ -794,6 +795,7 @@ impl Default for AppConfig {
             collab_caret_anim: true,
             collab_seed: 0,
             collab_on_end: String::new(),
+            collab_closed: Vec::new(),
             collab_preview_carets: true,
             collab_scrollbar_marks: false,
             language: String::new(),
@@ -1069,6 +1071,10 @@ mod tests {
             ("Ann", "", true)
         );
         assert!(c.collab_on_end.is_empty() && c.collab_preview_carets && !c.collab_scrollbar_marks);
+        assert!(
+            c.collab_closed.is_empty(),
+            "every collaboration section open"
+        );
         let (c, _) = AppConfig::from_json(
             br##"{"collab_color": "#ff8000", "collab_caret_anim": false}"##,
             "t",

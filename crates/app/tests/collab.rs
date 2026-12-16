@@ -1267,3 +1267,129 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
 }
 
 const HANA: [u8; 3] = [0xff, 0x00, 0xaa];
+
+#[test]
+fn collab_sections_fold_and_stay_folded_after_a_restart() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).commands.push(Command::Collab(Op::OpenPanel));
+    settle(&mut h);
+    assert!(h.query_by_label("Share this note").is_some());
+    h.get_by_label("Share").click();
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Share this note").is_none(),
+        "the Share section folded"
+    );
+    h.get_by_label("Join a share").focus();
+    h.step();
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Join").is_none(),
+        "folded from the keyboard"
+    );
+    h.get_by_label("Active shares").click();
+    settle(&mut h);
+    assert_eq!(st(&mut h).config.collab_closed, ["share", "join", "shares"]);
+    shot(&mut h, "collab_sections_folded");
+    h.state_mut().app().on_quit();
+    drop(h);
+
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config = iron_sheets_core::config::AppConfig::load(&fx.dirs());
+    let mut h = harness(o);
+    st(&mut h)
+        .commands
+        .push(Command::SetSidebarView(SidebarView::Collab));
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Share this note").is_none() && h.query_by_label("Join").is_none(),
+        "still folded after a restart"
+    );
+    assert!(h.query_by_label("Name shown to collaborators").is_some());
+    st(&mut h).commands.push(Command::Collab(Op::OpenPanel));
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Join").is_some(),
+        "Join shared note opens Join"
+    );
+    st(&mut h).collab.transport = Some(Arc::new(Memory::default()));
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    st(&mut h).commands.push(Command::Collab(Op::Share));
+    let end = Instant::now() + Duration::from_secs(20);
+    while conn(&mut h) != Some(Conn::Waiting) {
+        assert!(Instant::now() < end, "timed out waiting for the ticket");
+        h.step();
+    }
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Copy ticket").is_some(),
+        "a new share opens Active shares"
+    );
+    assert_eq!(st(&mut h).config.collab_closed, ["share"]);
+}
+
+#[test]
+fn a_shared_note_has_a_link_icon_naming_the_host_and_the_share() {
+    let net = Arc::new(Memory::default());
+    let (fh, fg) = (Fx::new(), Fx::new());
+    let mut h = harness(fh.opts(vec![fh.notes()]));
+    let mut g = harness(fg.opts(vec![fg.notes()]));
+    st(&mut h).collab.transport = Some(net.clone());
+    st(&mut g).collab.transport = Some(net);
+    st(&mut h).config.collab_name = "Hostess".into();
+    st(&mut g).config.collab_name = "Gus".into();
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fh.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    st(&mut h).commands.push(Command::Collab(Op::Share));
+    until(&mut h, &mut g, "the ticket", |h, _| {
+        conn(h) == Some(Conn::Waiting)
+    });
+    let ticket = st(&mut h).collab.sessions[0]
+        .ticket
+        .clone()
+        .expect("ticket");
+    st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
+    until(&mut h, &mut g, "both names", |h, g| {
+        st(g)
+            .collab
+            .sessions
+            .first()
+            .is_some_and(|s| s.peers.iter().any(|p| p.host))
+            && st(h).collab.sessions[0]
+                .peers
+                .iter()
+                .any(|p| p.name == "Gus")
+    });
+    let tip = |h: &mut H| iron_sheets::collab::source_tip(&st(h).collab.sessions[0]);
+    assert_eq!(tip(&mut g), "Shared live by Hostess: Ideas.md");
+    assert_eq!(tip(&mut h), "Shared live by you: Ideas.md\nWith Gus");
+    for x in [&mut h, &mut g] {
+        assert!(
+            x.query_by_label_contains("shared live").is_some(),
+            "the tab says so"
+        );
+        assert!(x.query_by_label_contains("· shared").is_none());
+    }
+    hide_panel(&mut g);
+    settle(&mut g);
+    let tab = g.get_by_label_contains("shared live").rect();
+    g.event(egui::Event::PointerMoved(tab.center()));
+    for _ in 0..30 {
+        g.step();
+    }
+    shot(&mut g, "collab_link_icon_guest");
+    hide_panel(&mut h);
+    settle(&mut h);
+    shot(&mut h, "collab_link_icon_host");
+}
