@@ -13,7 +13,8 @@ fn native(ctx: &egui::Context, aux_runs: Rc<Cell<usize>>) {
     egui::Context::set_immediate_viewport_renderer(move |ctx, mut vp| {
         aux_runs.set(aux_runs.get() + 1);
         let input = aux_input(vp.ids.this, ctx.input(|i| i.time));
-        let out = ctx.run_ui(input, |ui| (vp.viewport_ui_cb)(ui));
+        let mut out = ctx.run_ui(input, |ui| (vp.viewport_ui_cb)(ui));
+        out.textures_delta.clear();
         let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
     });
 }
@@ -67,7 +68,8 @@ fn frame(h: &mut H, events: Vec<Event>) -> Frame {
         .and(cb.clone())
         .map(|cb| {
             let t = Instant::now();
-            let out = ctx.run_ui(aux_input(vid, ctx.input(|i| i.time)), |ui| cb(ui));
+            let mut out = ctx.run_ui(aux_input(vid, ctx.input(|i| i.time)), |ui| cb(ui));
+            out.textures_delta.clear();
             let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
             t.elapsed()
         });
@@ -165,7 +167,8 @@ fn settings_window_cost_per_main_frame() {
                     let mut input = aux_input(vid, ctx.input(|i| i.time));
                     input.events = vec![Event::PointerMoved(egui::pos2(300.0, 100.0 + i as f32))];
                     let t = Instant::now();
-                    let out = ctx.run_ui(input, |ui| cb(ui));
+                    let mut out = ctx.run_ui(input, |ui| cb(ui));
+                    out.textures_delta.clear();
                     let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
                     t.elapsed()
                 })
