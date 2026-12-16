@@ -3,6 +3,8 @@ use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use iron_sheets::command::Command;
+use iron_sheets_core::config::ViewMode;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -275,4 +277,121 @@ fn ctrl_alt_keys_that_type_a_character_insert_it_and_run_nothing() {
         );
     }
     shot(&mut h, "alt-keys-altgr");
+}
+
+const GERMAN_ALTGR: [(Key, Key, &str); 12] = [
+    (Key::Q, Key::Q, "@"),
+    (Key::OpenCurlyBracket, Key::Num7, "{"),
+    (Key::OpenBracket, Key::Num8, "["),
+    (Key::CloseBracket, Key::Num9, "]"),
+    (Key::CloseCurlyBracket, Key::Num0, "}"),
+    (Key::Backslash, Key::Minus, "\\"),
+    (Key::CloseBracket, Key::CloseBracket, "~"),
+    (Key::Pipe, Key::IntlBackslash, "|"),
+    (Key::E, Key::E, "€"),
+    (Key::Num2, Key::Num2, "²"),
+    (Key::Num3, Key::Num3, "³"),
+    (Key::M, Key::M, "µ"),
+];
+
+fn win_key(key: Key, physical: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: Some(physical),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn windows_altgr(h: &mut H, key: Key, physical: Key, typed: &str, held: bool) {
+    let ev = &mut h.input_mut().events;
+    ev.push(Event::ModifiersChanged(
+        Modifiers::CTRL | Modifiers::COMMAND,
+    ));
+    ev.push(Event::ModifiersChanged(Modifiers::NONE));
+    ev.push(win_key(Key::AltRight, Key::AltRight, true));
+    if held {
+        h.step();
+    }
+    let ev = &mut h.input_mut().events;
+    ev.push(win_key(key, physical, true));
+    ev.push(Event::Text(typed.into()));
+    ev.push(win_key(key, physical, false));
+    if held {
+        h.step();
+    }
+    h.input_mut()
+        .events
+        .push(win_key(Key::AltRight, Key::AltRight, false));
+    settle(h);
+}
+
+fn setup_view(name: &str, keys: &[(&str, &str)], mode: ViewMode) -> (Fx, H, PathBuf) {
+    let (fx, mut h, p) = setup_keys(name, "x\n", keys);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(mode));
+    settle(&mut h);
+    h.get_by_role(Role::MultilineTextInput).click();
+    settle(&mut h);
+    (fx, h, p)
+}
+
+#[test]
+fn windows_altgr_types_german_characters_in_source_and_live() {
+    for mode in [ViewMode::Source, ViewMode::Live] {
+        for held in [false, true] {
+            let (_fx, mut h, p) = setup_view("W.md", &[("tab.new", "Ctrl+Alt+Q")], mode);
+            let tabs = h.state_mut().app().state.tabs.tabs.len();
+            let mut want = String::new();
+            for (key, physical, ch) in GERMAN_ALTGR {
+                select(&mut h, want.len()..want.len());
+                windows_altgr(&mut h, key, physical, ch, held);
+                want.push_str(ch);
+                assert_eq!(
+                    text(&mut h, &p),
+                    format!("{want}x\n"),
+                    "{mode:?}: AltGr+{physical:?} types {ch}"
+                );
+            }
+            assert_eq!(
+                h.state_mut().app().state.tabs.tabs.len(),
+                tabs,
+                "{mode:?}: the Ctrl+Alt+Q binding did not run"
+            );
+            shot(&mut h, &format!("alt-keys-windows-altgr-{mode:?}"));
+        }
+    }
+}
+
+#[test]
+fn windows_ctrl_alt_without_text_still_runs_its_shortcut() {
+    let (_fx, mut h, p) = setup_view("S.md", &[("tab.new", "Ctrl+Alt+Q")], ViewMode::Source);
+    let tabs = h.state_mut().app().state.tabs.tabs.len();
+    let m = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
+    alt_press(&mut h, m, Key::Q, None);
+    assert_eq!(text(&mut h, &p), "x\n");
+    assert_eq!(h.state_mut().app().state.tabs.tabs.len(), tabs + 1);
+    let (_fx, mut h, _p) = setup_view("S.md", &[("tab.new", "Ctrl+Alt+Q")], ViewMode::Live);
+    let tabs = h.state_mut().app().state.tabs.tabs.len();
+    h.input_mut()
+        .events
+        .push(win_key(Key::AltRight, Key::AltRight, true));
+    h.step();
+    let ev = &mut h.input_mut().events;
+    ev.push(win_key(Key::Q, Key::Q, true));
+    ev.push(win_key(Key::Q, Key::Q, false));
+    h.step();
+    h.input_mut()
+        .events
+        .push(win_key(Key::AltRight, Key::AltRight, false));
+    settle(&mut h);
+    assert_eq!(
+        h.state_mut().app().state.tabs.tabs.len(),
+        tabs + 1,
+        "AltGr+Q without text is Ctrl+Alt+Q"
+    );
 }

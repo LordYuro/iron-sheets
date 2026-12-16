@@ -202,10 +202,15 @@ fn press_mods(i: &egui::InputState, m: egui::Modifiers) -> Mods {
     mods
 }
 
-fn presses(i: &egui::InputState) -> Vec<Shortcut> {
+fn typed_at(events: &[egui::Event], n: usize) -> bool {
+    matches!(events.get(n + 1), Some(egui::Event::Text(t)) if !t.is_empty())
+}
+
+fn presses(i: &egui::InputState) -> Vec<(usize, Shortcut)> {
     i.events
         .iter()
-        .filter_map(|e| {
+        .enumerate()
+        .filter_map(|(n, e)| {
             if let egui::Event::Key {
                 key,
                 pressed: true,
@@ -213,8 +218,13 @@ fn presses(i: &egui::InputState) -> Vec<Shortcut> {
                 ..
             } = e
             {
+                let mods = if typed_at(&i.events, n) {
+                    mods_from_egui(modifiers)
+                } else {
+                    press_mods(i, *modifiers)
+                };
                 (*key != egui::Key::AltRight || modifiers.alt)
-                    .then(|| Shortcut::new(press_mods(i, *modifiers), key_from_egui(*key)))
+                    .then(|| (n, Shortcut::new(mods, key_from_egui(*key))))
             } else {
                 None
             }
@@ -239,15 +249,18 @@ pub fn dispatch_with(
         {
             return Vec::new();
         }
-        let mut hits = km.dispatch(&presses(i));
-        hits.retain(&keep);
-        for h in &hits {
-            i.consume_shortcut(&shortcut_to_egui(&h.binding));
-        }
+        let (fired, hits): (Vec<usize>, Vec<_>) = presses(i)
+            .into_iter()
+            .filter_map(|(n, p)| km.lookup(p.key, p.mods).filter(&keep).map(|h| (n, h)))
+            .unzip();
+        let mut n = 0;
+        i.events.retain(|_| {
+            n += 1;
+            !fired.contains(&(n - 1))
+        });
         if hits
             .iter()
             .any(|h| h.binding.mods.alt && !h.binding.mods.command && !h.binding.mods.ctrl)
-            || (!hits.is_empty() && altgr(i, i.modifiers))
         {
             i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
         }
@@ -256,7 +269,16 @@ pub fn dispatch_with(
 }
 
 pub fn learn_labels(events: &[egui::Event]) -> bool {
-    if events.iter().any(|e| matches!(e, egui::Event::Ime(_))) {
+    if events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Ime(_)
+                | egui::Event::Key {
+                    key: egui::Key::AltRight,
+                    ..
+                }
+        )
+    }) {
         return false;
     }
     let mut changed = false;
@@ -529,11 +551,17 @@ pub fn capture(ctx: &egui::Context) -> Captured {
     let mut pending = capture_pending(ctx);
     let out = ctx.input_mut(|i| {
         let mut cancelled = false;
-        for e in &i.events {
+        for (n, e) in i.events.iter().enumerate() {
             match e {
                 egui::Event::WindowFocused(false) => pending = None,
                 egui::Event::Key { key, modifiers, .. }
                     if *key == egui::Key::AltRight && !modifiers.alt => {}
+                egui::Event::Key {
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if typed_at(&i.events, n)
+                    && !(modifiers.alt && !modifiers.ctrl && !modifiers.command) => {}
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -764,6 +792,109 @@ mod tests {
     }
 
     #[test]
+    fn altgr_typing_teaches_no_label() {
+        let ev = [
+            press(egui::Key::AltRight, egui::Modifiers::NONE),
+            egui::Event::Key {
+                key: egui::Key::CloseBracket,
+                physical_key: Some(egui::Key::CloseBracket),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text("~".into()),
+        ];
+        assert!(!learn_labels(&ev), "AltGr++ types ~ but the key is +");
+    }
+
+    #[test]
+    fn a_press_followed_by_text_is_no_altgr_shortcut() {
+        use egui::{Key as K, Modifiers as M};
+        let ctx = egui::Context::default();
+        let mut got = Vec::new();
+        for events in [
+            vec![key(K::AltRight, true, M::NONE)],
+            vec![key(K::Q, true, M::NONE), egui::Event::Text("@".into())],
+        ] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| got = ui.input(|i| presses(i).into_iter().map(|p| p.1).collect()),
+            );
+            out.textures_delta.clear();
+        }
+        assert_eq!(got, [Shortcut::new(Mods::NONE, Key::Q)]);
+    }
+
+    #[test]
+    fn recording_skips_a_press_that_types_text() {
+        use egui::{Event::Text, Key as K, Modifiers as M};
+        assert_eq!(
+            captures(vec![
+                vec![key(K::AltRight, true, M::NONE)],
+                vec![key(K::Q, true, M::NONE), Text("@".into())],
+                vec![key(K::Q, false, M::NONE), key(K::AltRight, false, M::NONE)],
+            ]),
+            [None, None, None],
+            "AltGr+Q types @, it is no shortcut"
+        );
+        let alt_c = Shortcut::new(Mods::ALT, Key::C);
+        assert_eq!(
+            captures(vec![
+                vec![key(K::C, true, M::ALT), Text("c".into())],
+                vec![key(K::C, false, M::ALT)],
+            ]),
+            [None, Some(Some(alt_c))],
+            "Alt+C sends its letter on Linux and still records"
+        );
+    }
+
+    #[test]
+    fn a_fired_altgr_binding_removes_its_key_press() {
+        use egui::{Key as K, Modifiers as M};
+        let km = Keymap::build(&std::collections::BTreeMap::from([(
+            "tab.new".to_string(),
+            vec!["Ctrl+Alt+ArrowLeft".to_string()],
+        )]));
+        let ctx = egui::Context::default();
+        let mut left = 0;
+        let mut hits = Vec::new();
+        for events in [
+            vec![key(K::AltRight, true, M::NONE)],
+            vec![key(K::ArrowLeft, true, M::NONE)],
+        ] {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    hits = dispatch(&km, ui.ctx());
+                    left = ui.input(|i| {
+                        i.events
+                            .iter()
+                            .filter(|e| {
+                                matches!(
+                                    e,
+                                    egui::Event::Key {
+                                        key: K::ArrowLeft,
+                                        ..
+                                    }
+                                )
+                            })
+                            .count()
+                    });
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert_eq!(hits.len(), 1, "AltGr+Left is Ctrl+Alt+Left");
+        assert_eq!(left, 0, "the caret does not also move");
+    }
+
+    #[test]
     fn mods_roundtrip() {
         for b in 0u8..16 {
             let m = Mods::from_bits(b);
@@ -830,7 +961,7 @@ mod tests {
                 events: vec![key(K::AltRight, true, M::NONE), key(K::Q, true, M::NONE)],
                 ..Default::default()
             },
-            |ui| got = ui.input(presses),
+            |ui| got = ui.input(|i| presses(i).into_iter().map(|p| p.1).collect()),
         );
         out.textures_delta.clear();
         assert_eq!(
@@ -843,7 +974,7 @@ mod tests {
                 events: vec![key(K::Q, true, M::ALT)],
                 ..Default::default()
             },
-            |ui| got = ui.input(presses),
+            |ui| got = ui.input(|i| presses(i).into_iter().map(|p| p.1).collect()),
         );
         out.textures_delta.clear();
         assert!(!got[0].mods.ctrl, "plain Alt stays Alt");
