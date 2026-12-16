@@ -902,11 +902,19 @@ fn typing_in_math(view: ViewMode, complete: bool) -> (String, String) {
     (med(typed), med(after))
 }
 
-fn typing_after_unclosed_math(lines: usize, syntax: MathSyntax) -> (String, String) {
+fn typing_in_display_math(
+    lines: usize,
+    syntax: MathSyntax,
+    view: ViewMode,
+    closed: bool,
+) -> (String, String, f64, f64) {
     let fx = Fx::new();
     let mut text = String::from("# Open block\n\n$$\n");
     for i in 0..lines {
         text.push_str(&format!("x_{i} + sin alpha + frac(a, {i})\n"));
+    }
+    if closed {
+        text.push_str("$$\n\nAfter the block.\n");
     }
     let p = fx.notes().join("open.md");
     std::fs::write(&p, &text).expect("write");
@@ -928,14 +936,18 @@ fn typing_after_unclosed_math(lines: usize, syntax: MathSyntax) -> (String, Stri
         .app()
         .state
         .commands
-        .push(Command::SetViewMode(ViewMode::Source));
+        .push(Command::SetViewMode(view));
     for _ in 0..60 {
         frame(&mut h, vec![]);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let mid = text[text.len() / 2..]
-        .find('\n')
-        .map_or(text.len() / 2, |i| text.len() / 2 + i);
+    let mid = if closed {
+        text.find("x_3 +").map_or(0, |i| i - 1)
+    } else {
+        text[text.len() / 2..]
+            .find('\n')
+            .map_or(text.len() / 2, |i| text.len() / 2 + i)
+    };
     h.state_mut()
         .app()
         .state
@@ -948,25 +960,65 @@ fn typing_after_unclosed_math(lines: usize, syntax: MathSyntax) -> (String, Stri
         std::thread::sleep(Duration::from_millis(5));
     }
     let (mut typed, mut after) = (Vec::new(), Vec::new());
+    let (mut settled, mut peak) = (0.0, 0.0f64);
     for i in 0..40 {
         let c = ["a", "l", "p", " "][i % 4];
         typed.push(frame(&mut h, vec![Event::Text(c.into())]));
         after.push(frame(&mut h, vec![]));
         std::thread::sleep(Duration::from_millis(20));
+        peak = peak.max(rss_mb());
+        if i == 10 {
+            settled = rss_mb();
+        }
     }
-    (med(typed), med(after))
+    (med(typed), med(after), settled, peak)
+}
+
+fn rss_mb() -> f64 {
+    let s = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    let pages = s
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse::<f64>().ok());
+    pages.unwrap_or(0.0) * 4096.0 / 1_048_576.0
 }
 
 #[test]
 fn math_typing_after_an_unclosed_display_block() {
     for lines in [2_000, 100_000] {
         for syntax in [MathSyntax::Auto, MathSyntax::Typst] {
-            let (key, next) = typing_after_unclosed_math(lines, syntax);
+            let (key, next, ..) = typing_in_display_math(lines, syntax, ViewMode::Source, false);
             eprintln!(
                 "[unclosed $$, {lines} lines below, minimap on, {syntax:?}] key frame {key}; next frame {next}"
             );
         }
     }
+}
+
+#[test]
+fn math_typing_in_the_head_of_a_long_closed_display_block() {
+    for lines in [3_000, 20_000] {
+        for syntax in [MathSyntax::Auto, MathSyntax::Typst] {
+            let (key, next, ..) = typing_in_display_math(lines, syntax, ViewMode::Source, true);
+            eprintln!(
+                "[closed $$ of {lines} lines, typing in its first 8 KiB, minimap on, {syntax:?}] key frame {key}; next frame {next}"
+            );
+        }
+    }
+}
+
+#[test]
+fn math_typing_after_an_unclosed_display_block_in_split_view() {
+    let lines = 20_000;
+    let (key, next, settled, peak) =
+        typing_in_display_math(lines, MathSyntax::Auto, ViewMode::Split, false);
+    eprintln!(
+        "[unclosed $$, {lines} lines below, Split] key frame {key}; next frame {next}; rss after 10 keys {settled:.0} MB, peak {peak:.0} MB"
+    );
+    assert!(
+        peak - settled < 100.0,
+        "memory keeps growing while typing: {settled:.0} MB after 10 keys, {peak:.0} MB peak"
+    );
 }
 
 #[test]

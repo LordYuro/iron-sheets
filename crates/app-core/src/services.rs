@@ -28,6 +28,28 @@ pub struct MathGlyph {
     pub range: std::ops::Range<usize>,
 }
 
+pub const MATH_SOURCE_LIMIT: usize = 8 * 1024;
+
+pub fn math_too_long(source: &str) -> Option<MathResult> {
+    (source.len() > MATH_SOURCE_LIMIT).then(|| {
+        let kb = |n: usize| n.div_ceil(1024).to_string();
+        MathResult::Error(
+            crate::i18n::fill(
+                crate::i18n::tr("Formula too long to render ({size} KB, limit {limit} KB)"),
+                &[
+                    ("size", &kb(source.len())),
+                    ("limit", &kb(MATH_SOURCE_LIMIT)),
+                ],
+            )
+            .into(),
+        )
+    })
+}
+
+pub fn math_looks_like_latex(source: &str) -> bool {
+    iron_sheets_md::looks_like_latex(&source[..source.floor_char_boundary(MATH_SOURCE_LIMIT)])
+}
+
 pub trait MathRenderer: Send + Sync {
     fn math(
         &self,
@@ -55,6 +77,9 @@ pub trait MathRenderer: Send + Sync {
         pixels_per_pt: f32,
         copies: &dyn Fn(&str) -> Vec<u64>,
     ) -> Held {
+        if let Some(r) = math_too_long(source) {
+            return Held::plain(r);
+        }
         let r = self.math(source, display, font_size_pt, color, pixels_per_pt);
         match self.hold() {
             Some(h) => {
@@ -386,6 +411,9 @@ impl MathRenderer for TypstMath {
         color: [u8; 4],
         pixels_per_pt: f32,
     ) -> MathResult {
+        if let Some(r) = math_too_long(source) {
+            return r;
+        }
         let syntax = *self.syntax.lock();
         let latex = match syntax {
             MathSyntax::Auto => iron_sheets_md::looks_like_latex(source),
@@ -407,6 +435,28 @@ impl MathRenderer for TypstMath {
 
 #[cfg(all(test, feature = "typst"))]
 mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn a_formula_over_the_size_limit_is_refused_without_a_render() {
+        let engine = iron_sheets_typst::Engine::new(iron_sheets_typst::EngineConfig {
+            system_fonts: false,
+            notify: Arc::new(|| {}),
+        });
+        let math = TypstMath::new(Arc::new(engine));
+        let long = "x + 1\n".repeat(MATH_SOURCE_LIMIT / 6 + 1);
+        let held = math.math_in_slot(1, &long, true, 12.0, [0; 4], 1.0, &|_| vec![]);
+        match held.result {
+            MathResult::Error(e) => assert!(e.contains("too long"), "{e}"),
+            r => panic!("expected the too-long state, got {r:?}"),
+        }
+        assert!(!held.pending);
+        assert!(matches!(
+            math.math("x + 1", true, 12.0, [0; 4], 1.0),
+            MathResult::Pending
+        ));
+    }
+
     #[test]
     fn a_latex_command_is_never_retried_as_typst() {
         assert!(!super::may_fall_back(r"\foo + 1", true));

@@ -174,20 +174,46 @@ struct Sync<'r> {
 }
 
 impl Sync<'_> {
-    fn old_region_at(&self, old_pos: usize) -> Option<&Region> {
+    fn old_region_idx(&self, old_pos: usize) -> Option<usize> {
         let i = self.old.partition_point(|r| r.b < old_pos);
-        self.old.get(i).filter(|r| r.a <= old_pos)
+        self.old.get(i).filter(|r| r.a <= old_pos).map(|_| i)
     }
 
-    fn find(&self, b: &[u8], from: usize, upto: usize) -> Option<usize> {
+    fn old_region_at(&self, old_pos: usize) -> Option<&Region> {
+        self.old_region_idx(old_pos).map(|i| &self.old[i])
+    }
+
+    fn first_line(&self, b: &[u8]) -> usize {
         let old_end = (self.new_end as isize - self.delta) as usize;
         let starts_line = |t: &[u8], at: usize| at == 0 || t.get(at - 1) == Some(&b'\n');
-        let mut l = if starts_line(b, self.new_end) && starts_line(self.old_text, old_end) {
+        if starts_line(b, self.new_end) && starts_line(self.old_text, old_end) {
             self.new_end
         } else {
             line_bounds(b, self.new_end.min(b.len())).1
-        };
-        l = l.max(from);
+        }
+    }
+
+    fn rejoin(&self, b: &[u8], pos: usize, open: (usize, State, bool)) -> Option<(usize, Region)> {
+        if pos < self.first_line(b) || pos >= b.len() {
+            return None;
+        }
+        let i = self.old_region_idx((pos as isize - self.delta) as usize)?;
+        let r = self.old[i];
+        (r.st == open.1 && r.tbl == open.2).then(|| {
+            (
+                i,
+                Region {
+                    a: open.0,
+                    b: (r.b as isize + self.delta) as usize,
+                    st: open.1,
+                    tbl: open.2,
+                },
+            )
+        })
+    }
+
+    fn find(&self, b: &[u8], from: usize, upto: usize) -> Option<usize> {
+        let mut l = self.first_line(b).max(from);
         while l <= upto && l < b.len() {
             let old_pos = (l as isize - self.delta) as usize;
             if let Some(r) = self.old_region_at(old_pos) {
@@ -209,17 +235,33 @@ struct Scanned {
     regions: Vec<Region>,
     stop: usize,
     synced: bool,
+    seam: Option<usize>,
 }
 
-fn scan(h: &mut Hl, from: usize, init: LineState, sync: Option<&Sync>, window: usize) -> Scanned {
+fn scan(
+    h: &mut Hl,
+    from: usize,
+    init: LineState,
+    mut open: Option<(usize, State, bool)>,
+    sync: Option<&Sync>,
+    window: usize,
+) -> Scanned {
     let b = h.b;
     let n = b.len();
     let mut regions = Vec::new();
     let mut cand = Candidates::new(b, window);
     let (mut pos, mut st) = (from, init);
-    let mut open: Option<(usize, State, bool)> = None;
     let mut last_ls = from;
     while pos < n {
+        if let Some((i, r)) = open.zip(sync).and_then(|(o, sy)| sy.rejoin(b, pos, o)) {
+            regions.push(r);
+            return Scanned {
+                regions,
+                stop: pos,
+                synced: true,
+                seam: Some(i),
+            };
+        }
         if st.state == State::Normal {
             let cs = cand.line_from(pos);
             if let Some(l) = sync.and_then(|sy| sy.find(b, pos, cs.unwrap_or(n))) {
@@ -227,6 +269,7 @@ fn scan(h: &mut Hl, from: usize, init: LineState, sync: Option<&Sync>, window: u
                     regions,
                     stop: line_bounds(b, l).1,
                     synced: true,
+                    seam: None,
                 };
             }
             let Some(cs) = cs else { break };
@@ -268,6 +311,7 @@ fn scan(h: &mut Hl, from: usize, init: LineState, sync: Option<&Sync>, window: u
         regions,
         stop: n,
         synced: false,
+        seam: None,
     }
 }
 
@@ -276,10 +320,14 @@ impl WindowHighlighter {
         Self::default()
     }
 
-    pub fn in_math_block(&self, ls: usize) -> bool {
-        self.regions
-            .get(self.regions.partition_point(|r| r.b < ls))
-            .is_some_and(|r| r.a <= ls && r.st == State::Math)
+    pub fn math_block(&self, text: &str, ls: usize) -> Option<Range<usize>> {
+        let b = text.as_bytes();
+        let i = self.regions.partition_point(|r| r.b < ls);
+        let r = self.regions.get(i).filter(|r| r.st == State::Math)?;
+        if r.a > ls && line_bounds(b, ls).1 != r.a {
+            return None;
+        }
+        Some(prev_line_start(b, r.a)..line_bounds(b, r.b.min(b.len())).1)
     }
 
     pub fn region_count(&self) -> usize {
@@ -300,7 +348,7 @@ impl WindowHighlighter {
             line_end: 0,
         };
         let from = self.fm_end.unwrap_or(0);
-        self.regions = scan(&mut h, from, LINE_START, None, usize::MAX).regions;
+        self.regions = scan(&mut h, from, LINE_START, None, None, usize::MAX).regions;
         self.built = true;
     }
 
@@ -410,7 +458,14 @@ impl WindowHighlighter {
             0
         };
         let mut k = self.regions.partition_point(|r| r.b < anchor);
-        while let Some(r) = self.regions.get(k).filter(|r| r.a <= anchor) {
+        let seed = self
+            .regions
+            .get(k)
+            .filter(|r| r.a <= anchor && anchor >= fm_end)
+            .copied();
+        while let Some(r) = self.regions.get(k).filter(|r| r.a <= anchor)
+            && seed.is_none()
+        {
             anchor = prev_line_start(nb, r.a);
             k = self.regions.partition_point(|r| r.b < anchor);
         }
@@ -428,18 +483,32 @@ impl WindowHighlighter {
             list: 0,
             line_end: 0,
         };
-        let init = state_in(&self.regions[..k], &mut h, fm_end, anchor);
+        let init = match seed {
+            Some(r) => LineState {
+                state: r.st,
+                in_table: r.tbl,
+                ..LINE_START
+            },
+            None => state_in(&self.regions[..k], &mut h, fm_end, anchor),
+        };
         let sync = Sync {
             new_end,
             delta,
             old: &self.regions,
             old_text: old.as_bytes(),
         };
-        let sc = scan(&mut h, anchor, init, Some(&sync), window);
+        let open = seed.map(|r| (r.a, r.st, r.tbl));
+        let sc = scan(&mut h, anchor, init, open, Some(&sync), window);
         let added = sc.regions.len();
         if sc.synced {
             let old_stop = (sc.stop as isize - delta) as usize;
-            let t = self.regions.partition_point(|r| r.a < old_stop).max(k);
+            let t = sc
+                .seam
+                .map_or_else(
+                    || self.regions.partition_point(|r| r.a < old_stop),
+                    |j| j + 1,
+                )
+                .max(k);
             self.regions.splice(k..t, sc.regions);
             if delta != 0 {
                 for r in &mut self.regions[k + added..] {
@@ -452,9 +521,13 @@ impl WindowHighlighter {
             self.regions.extend(sc.regions);
         }
         self.len = n;
+        let inside_seed = sc.seam.is_some() && seed.is_some() && added == 1;
         let mut stop = sc.stop;
+        if sc.seam.is_some() && !inside_seed {
+            stop = line_bounds(nb, self.regions[k + added - 1].b).1;
+        }
         for _ in 0..LIST_LOOKBACK {
-            if stop >= n || list_anchor(&self.regions, &h, stop) {
+            if stop >= n || inside_seed || list_anchor(&self.regions, &h, stop) {
                 break;
             }
             stop = line_bounds(nb, stop).1;

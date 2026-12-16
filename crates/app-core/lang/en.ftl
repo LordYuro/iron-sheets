@@ -744,6 +744,10 @@ is-a-folder = is a folder
 cannot-restart-error = Cannot restart: { $error }
 cannot-restart-the-program-file-is = Cannot restart: the program file is gone
 
+## crates/app-core/src/services.rs
+
+formula-too-long-to-render-size = Formula too long to render ({ $size } KB, limit { $limit } KB)
+
 ## crates/app-core/src/setting_cmds.rs
 
 browser-tab = Browser tab
