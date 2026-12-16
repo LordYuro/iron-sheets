@@ -231,6 +231,9 @@ the-ticket-s-address-is-damaged = die Adresse im Ticket ist beschädigt
 
 ## crates/app-core/src/collab/session.rs
 
+name-undid-your-change-in-note = { $name } hat deine Änderung in { $note } rückgängig gemacht: { $what }
+take-back = Zurücknehmen
+
 cannot-create-a-file-in-path = in { $path } kann keine Datei erstellt werden: { $error }
 cannot-create-path-error-2 = { $path } kann nicht erstellt werden: { $error }
 cannot-delete-path-error-2 = { $path } kann nicht gelöscht werden: { $error }
@@ -2444,6 +2447,14 @@ stopped-following-could-not-open-file = Folgen beendet: { $file } ließ sich nic
 the-password-needs-at-least-n = das Passwort braucht mindestens { $n } Zeichen
 ## crates/app-core/src/change_history.rs
 
+in-a-shared-note-you-can = In einer geteilten Notiz kannst du nur deine eigenen Änderungen rückgängig machen und zurücknehmen, was der Host davon rückgängig gemacht hat
+later-changes-by-others-touched-the = Spätere Änderungen anderer betreffen denselben Text: Rückgängig geht nur zusammen mit ihren
+who-undid-name-s-change = { $who } hat die Änderung von { $name } rückgängig gemacht
+who-undid-changes-by-names = { $who } hat Änderungen von { $names } rückgängig gemacht
+who-undid-your-change = { $who } hat deine Änderung rückgängig gemacht
+you-undid-name-s-change = Du hast die Änderung von { $name } rückgängig gemacht
+you-undid-changes-by-names = Du hast Änderungen von { $names } rückgängig gemacht
+
 cannot-restore-name-error = { $name } kann nicht wiederhergestellt werden: { $error }
 collaborator = Mitarbeiter
 d = T.
@@ -2473,6 +2484,12 @@ stores-each-note-s-undo-steps = Speichert die Rückgängig-Schritte jeder Notiz 
 
 ## crates/ui-egui/src/sidebar/history.rs
 
+changes-by = Änderungen von
+everyone = Allen
+keeps-all-later-edits = Behält alle späteren Änderungen
+someone-else-s-step-only-the = Schritt einer anderen Person: nur der Host oder die Person selbst kann ihn rückgängig machen
+undo-name-s-last-change = Letzte Änderung von { $name } rückgängig machen
+
 cannot-read-the-file-history-error = Der Dateiverlauf kann nicht gelesen werden: { $error }
 cannot-rebuild-this-step = Dieser Schritt lässt sich nicht rekonstruieren.
 copies-the-added-lines = Kopiert die hinzugefügten Zeilen
@@ -2500,7 +2517,6 @@ restore-from-trash = Aus dem Papierkorb wiederherstellen
 restore-this-version = Diese Fassung wiederherstellen
 restored-name = { $name } wiederhergestellt
 restoring-from-the-trash = Wird aus dem Papierkorb wiederhergestellt…
-this-note-s-undo-steps-are = Die Rückgängig-Schritte dieser Notiz verwaltet die Zusammenarbeitssitzung.
 timeline = Zeitleiste
 undo-steps-of-the-open-note = Rückgängig-Schritte der offenen Notiz
 undo-this-step = Diesen Schritt rückgängig machen

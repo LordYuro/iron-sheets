@@ -141,6 +141,7 @@ Undo survives a restart: each note's undo and redo steps are stored in the cache
 
 Sidebar tab "History" (clock icon, next to the calendar; palette "Show change history"):
 - Timeline: the undo steps of the open note, newest first (when, how: typing, paste, command, ...; bytes added and removed; the start of the removed text), with "Now" between the steps that can be redone (above) and those that can be undone. Arrows move, Enter or a click shows the step as a line diff with "Undo this step", "Restore this version" (the text right after the step, as one new edit) and "Copy"; Delete undoes the selected step; on an undone step Enter redoes up to it; Esc closes the diff, then returns to the editor.
+- In a shared note every step names who made it, with a "Changes by" filter; see [History of a shared note](#sharing-notes-and-folders-live-peer-to-peer).
 - Undo this step undoes an earlier step and keeps every later edit. If a later edit touched the text that step produced (overlapping or directly next to it), nothing is applied silently: a dialog offers to undo the step together with those later edits, as one new undo step. Ctrl+Z takes it back.
 - File changes: notes created, renamed or moved, moved to the trash (by iron sheets), and files created, renamed or deleted by other programs (and notes created by plugins), newest first ([limits](issues/appcore-change-history-shortcuts.md)). Enter or a click: open, rename back, or restore from the system trash (Linux and Windows).
 
@@ -264,6 +265,16 @@ the shared note or folder) or **Leave** (guest) ends it; the host's notes on dis
 guest's copies (and the "shared" folder once it is empty). When the host stops sharing, each guest is asked whether to
 delete the copy or keep it as their own, with "Always do this" (Settings > General > "When a host stops sharing": Ask,
 Delete the copy, Keep the copy). Quitting the app while hosting does the same as Stop sharing. When the host closes one note of a shared folder, only that note stops being shared.
+
+**History of a shared note.** The History tab's timeline (see [Change history](#change-history)) shows every step of
+a shared note, yours and everyone else's, with the name of who made it; "Changes by" shows only one person's steps.
+Ctrl+Z undoes only your own edits. **Undo this step** works on your own older steps (also as a guest); the host can
+undo anyone's step, and with "Changes by" set to a person, **Undo <name>'s last change**. Nobody is asked first: the
+result is a normal edit everyone gets, everyone's timeline says "Hana undid Bob's change", and the person whose change
+it was gets a notice with **Take back**, which puts the change back (as their own new edit; also "Take back" on that
+step in their timeline). If someone else has edited the same text since, take back and a guest's undo are refused
+rather than undoing their edits too; when the host undoes them together, everyone whose change it was is told. The host keeps everyone's steps in the note's stored undo history after the share ends, like
+its own.
 
 **Chat.** Each share has a Chat section in the panel: type a message, **Enter** sends, **Shift+Enter** starts a new
 line. Everyone in the share sees it with your name, colour and the time. While the panel is not visible, its icon (and

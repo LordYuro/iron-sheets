@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub enum NetEvent {
     Listening(Vec<u8>),
-    Connected(u64),
+    Connected(u64, [u8; 32]),
     Frame(u64, Incoming),
     Presence(u64, PresenceSlot),
     Closed(u64, String),
@@ -77,7 +77,13 @@ pub trait Link: Send {
 
 pub trait Transport: Send + Sync {
     fn listen(&self, key: [u8; 32], auth: wire::Auth, events: Events) -> Box<dyn Link>;
-    fn dial(&self, addr: &[u8], hello: Option<wire::Auth>, events: Events) -> Box<dyn Link>;
+    fn dial(
+        &self,
+        addr: &[u8],
+        key: [u8; 32],
+        hello: Option<wire::Auth>,
+        events: Events,
+    ) -> Box<dyn Link>;
     fn shutdown(&self, _budget: std::time::Duration) {}
 }
 
@@ -224,7 +230,13 @@ impl Transport for Memory {
         })
     }
 
-    fn dial(&self, addr: &[u8], hello: Option<wire::Auth>, events: Events) -> Box<dyn Link> {
+    fn dial(
+        &self,
+        addr: &[u8],
+        key: [u8; 32],
+        hello: Option<wire::Auth>,
+        events: Events,
+    ) -> Box<dyn Link> {
         let peers: MemPeers = Arc::default();
         let ekm: [u8; 32] = wire::random().unwrap_or([7; 32]);
         let first = hello.map(|h| h.admit().hello(&ekm));
@@ -243,7 +255,7 @@ impl Transport for Memory {
             match gate_hello(&tries, b"memory", first, &admit, &ekm) {
                 Ok(()) => {
                     hp.lock().insert(id, to_guest);
-                    h.send(NetEvent::Connected(id));
+                    h.send(NetEvent::Connected(id, key));
                     true
                 }
                 Err(why) => {
@@ -259,7 +271,7 @@ impl Transport for Memory {
             let _ = pipe.0.send(b);
         }
         peers.lock().insert(0, pipe);
-        events.send(NetEvent::Connected(0));
+        events.send(NetEvent::Connected(0, [0; 32]));
         Box::new(MemLink { peers, addr: None })
     }
 }
@@ -463,7 +475,7 @@ async fn run_conn(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let queued: Arc<AtomicUsize> = Arc::default();
     peers.lock().insert(peer, (tx, queued.clone()));
-    events.send(NetEvent::Connected(peer));
+    events.send(NetEvent::Connected(peer, *conn.remote_id().as_bytes()));
     let c = conn.clone();
     let writer = tokio::spawn(async move {
         while let Some(b) = rx.recv().await {
@@ -591,7 +603,13 @@ impl Transport for Iroh {
         Box::new(IrohLink { peers, _stop: stop })
     }
 
-    fn dial(&self, addr: &[u8], hello: Option<wire::Auth>, events: Events) -> Box<dyn Link> {
+    fn dial(
+        &self,
+        addr: &[u8],
+        key: [u8; 32],
+        hello: Option<wire::Auth>,
+        events: Events,
+    ) -> Box<dyn Link> {
         let peers: QuicPeers = Arc::default();
         let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
         let (p, local_only) = (peers.clone(), self.local_only);
@@ -614,7 +632,7 @@ impl Transport for Iroh {
                     ),
                     None => None,
                 };
-                let ep = Iroh::endpoint(local_only, None).await?;
+                let ep = Iroh::endpoint(local_only, Some(key)).await?;
                 let conn = match tokio::time::timeout(NET_TIMEOUT, ep.connect(addr, ALPN)).await {
                     Ok(Ok(c)) => c,
                     Ok(Err(e)) => return Err(unreachable_host(&e)),
@@ -692,7 +710,7 @@ mod tests {
             tx: gtx,
             waker: Arc::new(crate::test_support::NoopWaker),
         };
-        let guest = net.dial(&[3; 32], None, guest_events);
+        let guest = net.dial(&[3; 32], [4; 32], None, guest_events);
         guest.send(
             0,
             &Frame::Hello {
@@ -728,7 +746,7 @@ mod tests {
         got.extend(rx.try_iter());
         assert_eq!(got.len(), 5);
         assert!(matches!(got[0], NetEvent::Listening(_)));
-        assert!(matches!(got[1], NetEvent::Connected(_)));
+        assert!(matches!(got[1], NetEvent::Connected(_, [4, ..])));
         assert!(matches!(got[3], NetEvent::Frame(_, Incoming::Sv(..))));
         let names: Vec<String> = got
             .iter()
@@ -766,9 +784,16 @@ mod tests {
             panic!("not listening");
         };
         let (gtx, grx) = crossbeam_channel::unbounded();
-        let _guest = net.dial(&addr, Some(auth), events(gtx));
-        assert!(matches!(next_event(&grx), NetEvent::Connected(0)));
-        assert!(matches!(next_event(&hrx), NetEvent::Connected(_)));
+        let _guest = net.dial(&addr, [9; 32], Some(auth), events(gtx));
+        assert!(matches!(next_event(&grx), NetEvent::Connected(0, _)));
+        let NetEvent::Connected(_, who) = next_event(&hrx) else {
+            panic!("not connected");
+        };
+        assert_eq!(
+            &who,
+            iroh::SecretKey::from_bytes(&[9; 32]).public().as_bytes(),
+            "the host learns the guest's authenticated key"
+        );
         drop(host);
         assert!(
             matches!(next_event(&grx), NetEvent::Frame(0, Incoming::Ended(None))),

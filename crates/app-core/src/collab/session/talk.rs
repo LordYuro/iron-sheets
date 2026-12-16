@@ -244,7 +244,7 @@ impl Session {
         }
     }
 
-    fn known(&self, id: u64) -> (String, [u8; 3]) {
+    pub(super) fn known(&self, id: u64) -> (String, [u8; 3]) {
         self.inbox
             .iter()
             .find(|p| p.id == id)
@@ -315,13 +315,14 @@ impl Session {
         {
             return false;
         }
-        let Some(r) = self.remote(link) else {
+        let Some(r) = self.remotes.iter_mut().find(|r| r.link == link) else {
             return false;
         };
-        if r.id.is_some_and(|x| x != id) {
+        if r.id.is_some_and(|x| x != id) || self.owners.get(&id).is_some_and(|w| *w != r.who) {
             return false;
         }
         r.id = Some(id);
+        self.owners.insert(id, r.who);
         true
     }
 
@@ -374,7 +375,7 @@ impl Session {
     }
 }
 
-fn allow(t: &mut (Instant, usize), now: Instant) -> bool {
+pub(super) fn allow(t: &mut (Instant, usize), now: Instant) -> bool {
     if now.saturating_duration_since(t.0) >= Duration::from_secs(1) {
         *t = (now, 0);
     }
