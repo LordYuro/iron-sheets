@@ -302,7 +302,7 @@ the dialog open: the field gets a red frame, the offending characters are marked
 (characters `< > : " | ? *`, `/` and `\` outside "Save as", names ending in a dot or space, `.`/`..`, names Windows
 reserves such as `CON` or `COM1`).
 
-AltGr counts as Ctrl+Alt for shortcuts on every platform (Windows reports it that way; on Linux the app adds it while AltGr is held), also when recording one in Settings. Characters typed with AltGr (`@`, `{`, ...) still type unless a Ctrl+Alt shortcut is bound to that key.
+AltGr counts as Ctrl+Alt for shortcuts on every platform (the app adds Ctrl+Alt while AltGr is held; a left Ctrl+Alt press counts the same), also when recording one in Settings. A character typed with AltGr or Ctrl+Alt always wins: AltGr+Q types `@` even when a Ctrl+Alt+Q shortcut is bound, and the shortcut does not run. Only a Ctrl+Alt (AltGr) press that types nothing runs its shortcut.
 
 | Keys | Action |
 |---|---|

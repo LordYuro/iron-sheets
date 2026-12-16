@@ -325,7 +325,9 @@ impl App {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         self.frames += 1;
-        if ctx.input(|i| crate::keys_egui::learn_labels(&i.events)) {
+        if ctx.input(|i| {
+            !i.keys_down.contains(&egui::Key::AltRight) && crate::keys_egui::learn_labels(&i.events)
+        }) {
             self.state.keymap.relabel();
         }
         ctx.input_mut(|i| crate::keys_egui::typing_presses(&mut i.events));
