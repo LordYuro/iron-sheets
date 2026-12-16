@@ -44,6 +44,9 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
     ) {
         return iron_sheets_app_core::command::save_one(state, &p);
     }
+    if crate::sidebar::trees::take_command(state, &cmd) {
+        return;
+    }
     let reveal = match &cmd {
         Command::SetSidebarView(v) => Some(*v),
         Command::GlobalSearch { .. } => Some(crate::state::SidebarView::Search),

@@ -70,6 +70,7 @@ pub enum DockOp {
     FocusStep { forward: bool },
     ToggleRight,
     Reset,
+    AnotherTree,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

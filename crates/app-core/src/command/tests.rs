@@ -2774,3 +2774,17 @@ fn a_palette_setting_that_does_not_show_at_once_says_why() {
         last(&st)
     );
 }
+
+#[test]
+fn show_only_folder_focuses_the_tree_on_it_and_shows_the_files_view() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a/sub/x.md", "x")]);
+    state.sidebar_view = SidebarView::Outline;
+    let dir = state.vault_path("a/sub");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::ShowOnlyFolder(dir.clone()),
+    );
+    assert_eq!(state.tree.focuses(), [dir]);
+    assert_eq!(state.sidebar_view, SidebarView::Files);
+}

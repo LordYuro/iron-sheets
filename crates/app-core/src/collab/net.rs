@@ -710,6 +710,7 @@ mod tests {
                 item: None,
                 top: None,
                 sel: None,
+                host: false,
             })
         };
         for n in 0..200 {

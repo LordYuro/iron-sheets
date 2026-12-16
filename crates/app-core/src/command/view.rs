@@ -37,6 +37,12 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.tree.set_expanded(&p, true);
             *state.reveal_request = Some(p);
         }
+        ShowOnlyFolder(p) => {
+            *state.sidebar_view = SidebarView::Files;
+            state.config.sidebar_visible = true;
+            state.touch_config();
+            state.tree.set_focus(Some(p));
+        }
         SetSidebarView(v) => {
             *state.sidebar_view = v;
             state.config.sidebar_visible = true;

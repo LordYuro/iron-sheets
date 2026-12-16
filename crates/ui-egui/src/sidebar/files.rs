@@ -15,6 +15,7 @@ pub const PAD: f32 = 4.0;
 pub const CHEVRON_W: f32 = 14.0;
 const DRAG_START: f32 = 8.0;
 const FREE_ROWS: f32 = 3.0;
+const LINK_W: f32 = 16.0;
 
 #[derive(Default)]
 pub struct FilesPanel {
@@ -258,6 +259,9 @@ struct TreeOut {
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let take_focus = std::mem::take(&mut state.focus_sidebar);
+    if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed()) {
+        state.ui.trees.recent = state.ui.files.salt;
+    }
     if state.workspace.roots.is_empty() {
         return empty_workspace(ui, state, take_focus);
     }
@@ -1161,7 +1165,11 @@ fn item_row(
     resp.widget_info(|| {
         WidgetInfo::selected(egui::Role::TreeItem, true, selected || is_active_dir, name)
     });
-    if e.is_dir || git_desc.is_some() {
+    #[cfg(feature = "collab")]
+    let shared = f.collab.source(&e.path);
+    #[cfg(not(feature = "collab"))]
+    let shared: Option<&str> = None;
+    if e.is_dir || git_desc.is_some() || shared.is_some() {
         ui.ctx().accesskit_node_builder(resp.id, |b| {
             if e.is_dir {
                 b.set_expanded(row.expanded);
@@ -1170,6 +1178,7 @@ fn item_row(
                 (e.is_dir && row.folder_note.is_some()).then_some("folder note"),
                 row.empty.then_some("empty folder"),
                 git_desc,
+                shared,
             ];
             let desc: Vec<&str> = desc.into_iter().flatten().collect();
             if !desc.is_empty() {
@@ -1300,9 +1309,10 @@ fn item_row(
         None if e.is_dir => name,
         None => shown_name(name, &f.hide_exts),
     };
+    let link_w = if shared.is_some() { LINK_W } else { 0.0 };
     paint_name(
         ui,
-        rect,
+        rect.with_max_x(rect.right() - link_w),
         x,
         (label, f.ellipsis, e.is_dir && row.folder_note.is_some()),
         f.font_gen,
@@ -1313,8 +1323,15 @@ fn item_row(
     {
         let dots = f.collab.dots(&e.path);
         if !dots.is_empty() {
-            let at = pos2(rect.right() - 20.0, rect.center().y);
+            let at = pos2(rect.right() - 20.0 - link_w, rect.center().y);
             crate::collab::paint_dots(&ui.painter().with_clip_rect(rect), at, &dots);
+        }
+        if let Some(tip) = shared {
+            let r = egui::Rect::from_center_size(
+                pos2(rect.right() - LINK_W / 2.0 - 2.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            );
+            crate::collab::paint_link(ui, r, resp.id.with("shared"), tip);
         }
     }
     row_click(ui, o, files, &resp, row, (rect, f.indent));

@@ -19,6 +19,7 @@ pub const RUNTIME_KEYS: &[&str] = &[
     "web_recent",
     "update_checked",
     "collab_seed",
+    "collab_closed",
     "excludes_rev",
     "themes_rev",
 ];

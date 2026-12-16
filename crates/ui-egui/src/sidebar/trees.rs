@@ -4,18 +4,28 @@ use crate::state::{AppState, SidebarView};
 use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_core::tree::TreeModel;
 use iron_sheets_core::workspace::TreeView;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 struct Tree {
     id: u64,
     model: TreeModel,
     panel: FilesPanel,
+    reveal: Option<PathBuf>,
+    focus: bool,
 }
 
 #[derive(Default)]
 pub struct Trees {
     live: Vec<Tree>,
     saved: Vec<TreeView>,
+    pub recent: u64,
+}
+
+impl Trees {
+    pub fn has_pending_loads(&self) -> bool {
+        self.live.iter().any(|t| t.model.has_pending_loads())
+    }
 }
 
 pub fn is_tree(id: u64) -> bool {
@@ -27,28 +37,67 @@ pub fn title(id: u64) -> String {
     fill(tr("File tree {n}"), &[("n", &n.to_string())])
 }
 
-pub fn window_tab(state: &mut AppState, id: u64) -> u64 {
-    if id != SidebarView::Files.tab_id() {
-        return id;
-    }
+pub fn copy_of(state: &mut AppState, id: u64) -> u64 {
     let t = &state.ui.trees;
+    let from = if id == SidebarView::Files.tab_id() {
+        Some(view_of(id, &state.tree))
+    } else if is_tree(id) {
+        t.live
+            .iter()
+            .find(|x| x.id == id)
+            .map(|x| view_of(id, &x.model))
+            .or_else(|| t.saved.iter().find(|x| x.id == id).cloned())
+    } else {
+        None
+    };
     let taken = |i: u64| t.live.iter().any(|x| x.id == i) || t.saved.iter().any(|x| x.id == i);
-    let Some(new) = (SidebarView::TREE_BASE..u64::MAX).find(|i| !taken(*i)) else {
+    let (Some(from), Some(new)) = (
+        from,
+        (SidebarView::TREE_BASE..u64::MAX).find(|i| !taken(*i)),
+    ) else {
         return id;
     };
-    let view = TreeView {
-        id: new,
-        expanded: state.tree.session_expanded(),
-        focus: state.tree.focuses().to_vec(),
-    };
-    state.ui.trees.saved.push(view);
+    state.ui.trees.saved.push(TreeView { id: new, ..from });
     new
+}
+
+fn view_of(id: u64, model: &TreeModel) -> TreeView {
+    TreeView {
+        id,
+        expanded: model.session_expanded(),
+        focus: model.focuses().to_vec(),
+    }
+}
+
+pub fn take_command(state: &mut AppState, cmd: &Command) -> bool {
+    let id = state.ui.trees.recent;
+    let Some(t) = state.ui.trees.live.iter_mut().find(|x| x.id == id) else {
+        return false;
+    };
+    match cmd {
+        Command::RevealInTree(p) => {
+            let shown = t.model.focuses();
+            if !shown.is_empty() && !shown.iter().any(|f| p.starts_with(f)) {
+                t.model.set_focus(None);
+            }
+            t.model.set_expanded(p, true);
+            t.reveal = Some(p.clone());
+            t.focus = true;
+        }
+        Command::ShowOnlyFolder(p) => t.model.set_focus(Some(p.clone())),
+        _ => return false,
+    }
+    state.ui.dock.layout.show(id);
+    if let Some(area) = state.ui.dock.layout.area_of(id) {
+        crate::dock::show_flag(state, area);
+    }
+    true
 }
 
 pub fn restore(state: &mut AppState, views: &[TreeView]) {
     state.ui.trees = Trees {
-        live: Vec::new(),
         saved: views.to_vec(),
+        ..Trees::default()
     };
 }
 
@@ -56,6 +105,9 @@ pub fn retain(state: &mut AppState, keep: impl Fn(u64) -> bool) {
     let t = &mut state.ui.trees;
     t.live.retain(|x| keep(x.id));
     t.saved.retain(|x| keep(x.id));
+    if !t.live.iter().any(|x| x.id == t.recent) {
+        t.recent = 0;
+    }
 }
 
 pub fn export(state: &AppState) -> Vec<TreeView> {
@@ -63,11 +115,7 @@ pub fn export(state: &AppState) -> Vec<TreeView> {
     let mut v: Vec<TreeView> = t
         .live
         .iter()
-        .map(|x| TreeView {
-            id: x.id,
-            expanded: x.model.session_expanded(),
-            focus: x.model.focuses().to_vec(),
-        })
+        .map(|x| view_of(x.id, &x.model))
         .chain(t.saved.iter().cloned())
         .collect();
     v.sort_by_key(|x| x.id);
@@ -111,7 +159,13 @@ fn open(state: &mut AppState, id: u64) -> Tree {
         model.add_focus(f);
     }
     let panel = FilesPanel::salted(id);
-    Tree { id, model, panel }
+    Tree {
+        id,
+        model,
+        panel,
+        reveal: None,
+        focus: false,
+    }
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState, id: u64) {
@@ -121,8 +175,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, id: u64) {
     };
     std::mem::swap(&mut state.tree, &mut t.model);
     std::mem::swap(&mut state.ui.files, &mut t.panel);
-    let reveal = state.reveal_request.take();
-    let focus = std::mem::take(&mut state.focus_sidebar);
+    let reveal = std::mem::replace(&mut state.reveal_request, t.reveal.take());
+    let focus = std::mem::replace(&mut state.focus_sidebar, std::mem::take(&mut t.focus));
     state.ui.files.last_active = state.active_path();
     let n0 = state.commands.len();
     crate::sidebar::files::show(ui, state);
@@ -135,7 +189,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, id: u64) {
     if state.commands.len() - n0 < n {
         state.tree.collapse_all();
     }
-    (state.reveal_request, state.focus_sidebar) = (reveal, focus);
+    t.reveal = std::mem::replace(&mut state.reveal_request, reveal);
+    state.focus_sidebar = focus;
     std::mem::swap(&mut state.tree, &mut t.model);
     std::mem::swap(&mut state.ui.files, &mut t.panel);
     state.ui.trees.live.push(t);

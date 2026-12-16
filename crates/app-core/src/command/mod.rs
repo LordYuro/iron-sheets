@@ -182,6 +182,7 @@ pub enum Command {
     CopyAsFile(PathBuf),
     RevealInFileManager(PathBuf),
     RevealInTree(PathBuf),
+    ShowOnlyFolder(PathBuf),
     OpenExternal(PathBuf),
     CopyPath(PathBuf),
     CopyAppLink {
@@ -552,6 +553,15 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         sc(CS, Key::R),
         |s| active_real(s).map(Command::RevealInTree)
+    ),
+    cmd!(
+        "file.show_only_folder",
+        crate::tr_noop!("Show only the active note's folder in the file tree"),
+        Some("File"),
+        None,
+        |s| active_real(s)
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .map(Command::ShowOnlyFolder)
     ),
     cmd!(
         "file.open_external",
@@ -962,6 +972,14 @@ static COMMANDS: &[CommandInfo] = &[
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Files))
+    )
+    .in_group(SIDEBAR),
+    cmd!(
+        "view.another_tree",
+        crate::tr_noop!("Open another file tree"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::AnotherTree))
     )
     .in_group(SIDEBAR),
     cmd!(

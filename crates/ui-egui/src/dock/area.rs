@@ -22,6 +22,7 @@ const MIN_PANE: f32 = 80.0;
 const CLUSTER_GAP: f32 = 2.0;
 const CONTROLS_GAP: f32 = 4.0;
 const COMPACT_SPARE: f32 = 200.0;
+const LINK_W: f32 = 16.0;
 
 struct Pane {
     group: Group,
@@ -90,6 +91,7 @@ struct Title {
     tab: TabId,
     name: String,
     unsaved: bool,
+    shared: bool,
     galley: Arc<Galley>,
     width: f32,
 }
@@ -114,11 +116,12 @@ fn title(ui: &Ui, state: &AppState, tab: TabId, font: &FontId) -> Title {
     let name = name_of(state, tab);
     let mut shown = std::borrow::Cow::Borrowed(name.as_str());
     let mut unsaved = false;
-    if let Some(t) = state.tabs.tabs.iter().find(|t| t.id == tab) {
-        #[cfg(feature = "collab")]
-        if crate::collab::session_of(state, &t.path).is_some() {
-            shown = format!("{shown} · {}", tr("shared")).into();
-        }
+    let note = state.tabs.tabs.iter().find(|t| t.id == tab);
+    #[cfg(feature = "collab")]
+    let shared = note.is_some_and(|t| crate::collab::session_of(state, &t.path).is_some());
+    #[cfg(not(feature = "collab"))]
+    let shared = false;
+    if let Some(t) = note {
         unsaved = !t.is_empty()
             && state
                 .docs
@@ -135,11 +138,13 @@ fn title(ui: &Ui, state: &AppState, tab: TabId, font: &FontId) -> Title {
         state.ui.theme.generation,
         font,
     );
-    let width = (TITLE_PAD + galley.size().x + CLOSE_W).ceil();
+    let link = if shared { LINK_W } else { 0.0 };
+    let width = (TITLE_PAD + galley.size().x + link + CLOSE_W).ceil();
     Title {
         tab,
         name,
         unsaved,
+        shared,
         galley,
         width,
     }
@@ -466,6 +471,11 @@ impl Dock {
             );
             let at = pos2(r.left() + TITLE_PAD, r.center().y - t.galley.size().y / 2.0);
             p.galley(at, t.galley.clone(), color);
+            if t.shared {
+                let c = pos2(at.x + t.galley.size().x + LINK_W / 2.0, r.center().y);
+                let link = Rect::from_center_size(c, vec2(12.0, 12.0));
+                crate::icons::paint(p, link, Icon::Link, ui.visuals().weak_text_color());
+            }
             let x = Rect::from_center_size(close_rect.center(), vec2(16.0, 16.0));
             if close.hovered() {
                 p.rect_filled(x, tokens::RADIUS, ui.visuals().widgets.hovered.weak_bg_fill);
@@ -493,11 +503,14 @@ impl Dock {
             }
         }
         resp.widget_info(|| {
-            let label = match view {
+            let mut label = match view {
                 Some(_) => fill(tr("{view} panel"), &[("view", &t.name)]),
                 None if t.unsaved => format!("{} (unsaved)", t.name),
                 None => t.name.clone(),
             };
+            if t.shared {
+                label = fill(tr("{title}, shared live"), &[("title", &label)]);
+            }
             WidgetInfo::selected(Role::Tab, true, is_shown, label)
         });
         close.widget_info(|| {
@@ -801,6 +814,12 @@ pub(crate) fn place_menu(
         ),
     ];
     let mut picked = None;
+    if (files || crate::sidebar::trees::is_tree(tab))
+        && ui.button(tr("Open another file tree")).clicked()
+    {
+        picked = Some(DockOp::AnotherTree);
+        ui.close();
+    }
     for (enabled, label, op, _) in items.into_iter().filter(|i| i.3) {
         if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
             picked = Some(op);
