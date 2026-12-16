@@ -3629,7 +3629,9 @@ pub(crate) fn user_input(ctx: &egui::Context) -> bool {
             || i.events.iter().any(|e| {
                 matches!(
                     e,
-                    egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Paste(_)
                 )
             })
     })

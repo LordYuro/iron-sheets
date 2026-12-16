@@ -335,6 +335,10 @@ impl App {
         self.run_commands(&ctx);
         self.update_title(&ctx);
         self.panels(ui, &ctx, root_focused);
+        #[cfg(feature = "spell")]
+        {
+            self.state.ui.editor_features.spell_fix.requested = false;
+        }
         self.tick_timers(&ctx);
         self.after_panels(&ctx);
         self.finish_frame(&ctx, t0);

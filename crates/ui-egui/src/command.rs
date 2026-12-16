@@ -97,6 +97,8 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
             }
         }
         Command::Dock(op) => crate::dock::run(state, op),
+        #[cfg(feature = "spell")]
+        Command::SpellFix => state.ui.editor_features.spell_fix.requested = true,
         #[cfg(all(feature = "excalidraw", feature = "typst"))]
         Command::ExcalidrawToMath => {
             if let Some(p) = state.tabs.active_path().map(std::path::Path::to_path_buf) {

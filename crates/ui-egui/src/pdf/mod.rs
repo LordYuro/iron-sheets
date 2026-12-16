@@ -2041,6 +2041,8 @@ fn draw_main_pages(
     if let Some(s) = extra.sync.as_deref_mut() {
         let key = (extra.doc_gen, eff_zoom.to_bits());
         if s.map_key != Some(key) {
+            let top = (s.map_key.is_some_and(|k| k.0 == key.0) && !s.scroll.map.is_empty())
+                .then(|| s.scroll.map.line_for_y(s.scroll.offset));
             s.map_key = Some(key);
             let mut pts = vec![(0.0, 0.0)];
             for &(line, page, y_pt) in &s.anchors {
@@ -2053,6 +2055,9 @@ fn draw_main_pages(
             let last = pts.last().map_or(0.0, |p| p.0);
             pts.push((s.lines.max(last + 1.0), layout.total_height));
             s.scroll.map = crate::scrollsync::ScrollMap::from_points(pts);
+            if let Some(line) = top.filter(|_| forced.is_none() && s.scroll.force.is_none()) {
+                forced = Some(s.scroll.map.y_for_line(line));
+            }
         }
     }
     let stale = extra.stale;

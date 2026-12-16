@@ -34,6 +34,8 @@ pub struct EditorFeatures {
     typst: typst_ide::TypstIde,
     pasting: paste_image::Pasting,
     menu_at: usize,
+    #[cfg(feature = "spell")]
+    pub spell_fix: ctxmenu::SpellFix,
     probe: Option<(std::path::PathBuf, u64, usize, Option<Link>, egui::Vec2)>,
 }
 
@@ -597,6 +599,8 @@ impl EditorFeatures {
             }
         }
         ctxmenu::show(ui, state, ti, out, &mut self.menu_at);
+        #[cfg(feature = "spell")]
+        ctxmenu::spell_fix(ui, state, ti, out, &mut self.spell_fix);
         let Some(doc) = state.docs.get(&path) else {
             return;
         };

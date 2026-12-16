@@ -546,9 +546,14 @@ impl Tabs {
             Some(a) if a < self.tabs.len() && self.tabs[a].is_blank() => {
                 let t = &mut self.tabs[a];
                 t.path = path.to_path_buf();
-                t.history = vec![path.to_path_buf()];
-                t.hist_state = vec![None];
-                t.hist_pos = 0;
+                if t.history.is_empty() {
+                    t.history.push(PathBuf::new());
+                }
+                t.history.truncate(t.hist_pos + 1);
+                t.hist_state.resize(t.hist_pos + 1, None);
+                t.history.push(path.to_path_buf());
+                t.hist_state.push(None);
+                t.hist_pos = t.history.len() - 1;
                 t.view = view;
                 t.reset_panes();
                 self.recall(a);
@@ -853,7 +858,10 @@ mod tests {
         assert!(t.active_is_empty() && t.active_path().is_none() && t.tabs[0].history.is_empty());
         let o = t.open(&p("a"), true, false, ViewMode::Source);
         assert_eq!((o.index, o.created, t.tabs.len()), (0, false, 1));
-        assert_eq!(t.tabs[0].history, vec![p("a")]);
+        assert_eq!(t.tabs[0].history, vec![p(""), p("a")]);
+        assert_eq!(t.go_history(true).map(|(_, _, new)| new), Some(p("")));
+        assert!(t.active_is_empty() && t.tabs[0].can_forward());
+        t.open(&p("a"), true, false, ViewMode::Source);
         t.open(&p("b"), true, true, ViewMode::Split);
         t.active = Some(0);
         assert_eq!(t.new_empty(), 1);

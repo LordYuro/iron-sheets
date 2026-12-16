@@ -286,6 +286,8 @@ pub enum Command {
     Dock(DockOp),
     #[cfg(feature = "typst")]
     ExcalidrawToMath,
+    #[cfg(feature = "spell")]
+    SpellFix,
     PromptSubmit(PromptAction, String),
     TrashConfirmed(PathBuf),
     SetConfirmTrash(bool),
@@ -715,6 +717,17 @@ static COMMANDS: &[CommandInfo] = &[
         sc(C, Key::P),
         sc(CS, Key::P),
         |_| Some(Command::CommandPalette)
+    ),
+    #[cfg(feature = "spell")]
+    cmd!(
+        "edit.spell_fix",
+        crate::tr_noop!("Fix spelling at the caret"),
+        Some("Edit"),
+        sc(C, Key::Period),
+        |s| s
+            .active_path()
+            .filter(|p| FileKind::from_path(p) == FileKind::Markdown)
+            .map(|_| Command::SpellFix)
     ),
     cmd!(
         "edit.fold_all",
@@ -1598,6 +1611,8 @@ fn execute_inner(
         c @ Command::OpenGraph => Some(c),
         #[cfg(feature = "typst")]
         c @ Command::ExcalidrawToMath => Some(c),
+        #[cfg(feature = "spell")]
+        c @ Command::SpellFix => Some(c),
         Command::SaveAs { path, after }
             if state.workspace.roots.is_empty()
                 && state.dialogs.native_ok

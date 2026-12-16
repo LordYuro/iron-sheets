@@ -504,6 +504,12 @@ pub(super) fn history(state: &mut CoreMut<'_>, back: bool) {
         return;
     };
     autosave_active(state);
+    if target.as_os_str().is_empty() {
+        if let Some((_, old, _)) = state.tabs.go_history(back) {
+            release_doc(state, &old);
+        }
+        return;
+    }
     let ready_ok = match state.docs.take_open(&target) {
         Some(Ok(_)) => true,
         Some(Err(e)) => {

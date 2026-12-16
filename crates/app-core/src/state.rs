@@ -1789,8 +1789,13 @@ mod tests {
         };
         assert_eq!(saved.session.tabs.len(), 3);
         assert!(
-            saved.session.tabs.iter().all(|t| t.history.is_empty()),
-            "a tab without navigation saves no history"
+            saved.session.tabs.iter().all(|t| t
+                .history
+                .iter()
+                .filter(|p| !p.as_os_str().is_empty())
+                .count()
+                <= 1),
+            "a tab without navigation saves no note history"
         );
         assert_eq!(
             saved.session.dock.as_ref().map(|d| &d.main),
@@ -1988,7 +1993,8 @@ mod tests {
         st.tabs.touch_recent();
         st.tabs.open(&b, false, true, ViewMode::Source);
         st.tabs.touch_recent();
-        assert_eq!(st.tabs.tabs[0].history, vec![a.clone(), b.clone()]);
+        let hist = vec![PathBuf::new(), a.clone(), b.clone()];
+        assert_eq!(st.tabs.tabs[0].history, hist);
         assert_eq!(
             st.tabs.recent,
             vec![b.clone(), a.clone()],
@@ -2000,7 +2006,7 @@ mod tests {
         let t = &st.tabs.tabs[0];
         assert_eq!(
             (t.path.clone(), t.history.clone(), t.hist_pos, t.can_back()),
-            (b.clone(), vec![a.clone(), b.clone()], 1, true)
+            (b.clone(), hist, 2, true)
         );
         assert_eq!(
             st.tabs.recent,

@@ -211,7 +211,8 @@ pub fn show(
                 .as_ref()
                 .filter(|(m, ..)| *m != iron_sheets_app_core::spell::WordMenu::Fine)
             {
-                spell_items(ui, editable, s, &mut p);
+                spell_items(ui, editable, s, &mut p, false);
+                ui.separator();
             }
             let has_sel = !sel.is_empty();
             p.cut = item(ui, editable && has_sel, tr("Cut"), "Ctrl+X".into());
@@ -378,17 +379,171 @@ fn on_right_click(
 }
 
 #[cfg(feature = "spell")]
+#[derive(Default)]
+pub struct SpellFix {
+    pub requested: bool,
+    open: Option<SpellOpen>,
+}
+
+#[cfg(feature = "spell")]
+struct SpellOpen {
+    tab: u64,
+    range: Range<usize>,
+    word: String,
+    version: u64,
+    caret: usize,
+    focused: bool,
+}
+
+#[cfg(feature = "spell")]
+fn spell_fix_target(
+    text: &str,
+    caret: usize,
+    big: Option<&iron_sheets_md::WindowHighlighter>,
+    m: &iron_sheets_app_core::spell::SpellModule,
+) -> Option<(Range<usize>, String)> {
+    use iron_sheets_app_core::spell::{WordMenu, candidates};
+    let mut ls = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let mut le = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+    for _ in 0..SPELL_FIX_LINES {
+        if let Some(skip) = crate::editor::highlight::skip_ranges_at(text, big, ls, le) {
+            let hit = candidates(&text[ls..le], &skip)
+                .into_iter()
+                .rev()
+                .map(|r| r.start + ls..r.end + ls)
+                .filter(|r| r.start <= caret)
+                .find(|r| m.word_menu(text, r.clone()) != WordMenu::Fine);
+            if let Some(r) = hit {
+                let word = text[r.clone()].replace('\u{2019}', "'");
+                return Some((r, word));
+            }
+        }
+        if ls == 0 {
+            break;
+        }
+        le = ls - 1;
+        ls = text[..le].rfind('\n').map_or(0, |i| i + 1);
+    }
+    None
+}
+
+#[cfg(feature = "spell")]
+const SPELL_FIX_LINES: usize = 50;
+
+#[cfg(feature = "spell")]
+pub fn spell_fix(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    ti: usize,
+    out: &super::EditorFrame,
+    fix: &mut SpellFix,
+) {
+    use iron_sheets_app_core::modules::SPELL;
+    use iron_sheets_app_core::spell::SpellModule;
+    if (!fix.requested && fix.open.is_none()) || state.tabs.active != Some(ti) {
+        return;
+    }
+    let Some(tab) = state.tabs.tabs.get(ti) else {
+        return;
+    };
+    let Some(doc) = state.docs.get(&tab.path) else {
+        return;
+    };
+    let Some(m) = state.modules.get::<SpellModule>(SPELL) else {
+        fix.requested = false;
+        return;
+    };
+    if std::mem::take(&mut fix.requested) {
+        let caret = crate::editor::floor_boundary(&doc.text, tab.sel.primary().head);
+        let big = state
+            .ui
+            .editor
+            .cache
+            .get(&tab.id)
+            .and_then(|e| e.big.as_ref());
+        fix.open = spell_fix_target(&doc.text, caret, big, m).map(|(range, word)| SpellOpen {
+            tab: tab.id,
+            range,
+            word,
+            version: doc.version,
+            caret,
+            focused: false,
+        });
+        if fix.open.is_none() {
+            state
+                .status
+                .info(tr("No misspelled word at or before the caret"));
+            return;
+        }
+    }
+    let Some(o) = fix.open.as_mut() else {
+        return;
+    };
+    let caret = crate::editor::floor_boundary(&doc.text, tab.sel.primary().head);
+    if o.tab != tab.id || o.version != doc.version || (!o.focused && o.caret != caret) {
+        fix.open = None;
+        return;
+    }
+    let menu = m.word_menu(&doc.text, o.range.clone());
+    let anchor = out
+        .cursor_rect
+        .unwrap_or_else(|| egui::Rect::from_min_size(out.origin, egui::Vec2::ZERO));
+    let focus_first = !o.focused
+        && matches!(&menu, iron_sheets_app_core::spell::WordMenu::Bad(l) if !l.is_empty());
+    o.focused |= focus_first;
+    let target = (menu, o.word.clone(), o.range.clone());
+    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut open = true;
+    let mut p = Picked::default();
+    egui::Popup::new(
+        egui::Id::NULL.with("spell_fix"),
+        ui.ctx().clone(),
+        anchor,
+        ui.layer_id(),
+    )
+    .kind(egui::PopupKind::Menu)
+    .layout(egui::Layout::top_down_justified(egui::Align::Min))
+    .open_bool(&mut open)
+    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+    .show(|ui| spell_items(ui, !doc.read_only, &target, &mut p, focus_first));
+    let refocus = p.op.is_some() || p.add_word.is_some() || (!open && esc);
+    if let Some(arg) = p.add_word.take() {
+        state.commands.push(Command::Module {
+            id: "spell.add",
+            path: std::path::PathBuf::new(),
+            arg,
+        });
+    }
+    if !open || p.op.is_some() {
+        fix.open = None;
+    }
+    if let Some(op) = p.op {
+        apply(state, ti, op);
+    }
+    if refocus {
+        fix.open = None;
+        ui.memory_mut(|m| m.request_focus(super::editor_id(&state.tabs.tabs[ti])));
+    }
+}
+
+#[cfg(feature = "spell")]
 fn spell_items(
     ui: &mut egui::Ui,
     editable: bool,
     (menu, word, range): &(iron_sheets_app_core::spell::WordMenu, String, Range<usize>),
     p: &mut Picked,
+    focus_first: bool,
 ) {
     use iron_sheets_app_core::spell::WordMenu;
     match menu {
         WordMenu::Bad(list) => {
-            for s in list {
-                if item(ui, editable, s, String::new()) {
+            for (i, s) in list.iter().enumerate() {
+                let r = ui.add_enabled(editable, egui::Button::new(s));
+                if i == 0 && focus_first {
+                    r.request_focus();
+                }
+                if r.clicked() {
+                    ui.close();
                     p.op = Some(EditOp {
                         range: range.clone(),
                         insert: s.clone(),
@@ -407,7 +562,6 @@ fn spell_items(
             ui.add_enabled(false, egui::Button::new(tr("Looking for suggestions...")));
         }
     }
-    ui.separator();
 }
 
 fn markdown_items(
