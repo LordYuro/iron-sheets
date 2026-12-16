@@ -189,7 +189,7 @@ pub enum Command {
         path: PathBuf,
         at_caret: bool,
     },
-    RegisterAppLinks,
+    AppLinks(crate::applink::LinkJob),
     ClearUndoHistories,
     SelectiveUndo {
         path: PathBuf,
@@ -282,6 +282,7 @@ pub enum Command {
     OpenSnippetsFolder,
     ReloadThemes,
     Quit,
+    Restart,
     OpenFileDialog,
     ExportSettings,
     ImportSettings,
@@ -739,6 +740,13 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         None,
         |_| Some(Command::Quit)
+    ),
+    cmd!(
+        "app.restart",
+        crate::tr_noop!("Restart iron sheets"),
+        Some("File"),
+        None,
+        |_| Some(Command::Restart)
     ),
     cmd!(
         "edit.find",
@@ -1639,6 +1647,7 @@ pub fn execute<U>(
     let cmd = crate::collab::session::execute(state, cmd)?;
     #[cfg(feature = "updater")]
     let cmd = crate::update::execute(state, cmd)?;
+    let cmd = crate::restart::execute(state, cmd)?;
     let cmd = crate::applink::execute(state, platform, cmd)?;
     execute_inner(&mut state.core_mut(), platform, cmd)
 }
@@ -1771,7 +1780,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         OpenWeb { .. } | Web { .. } => {}
         #[cfg(feature = "terminal")]
         NewTerminal | CloseTerminal(_) => {}
-        CopyAppLink { .. } | RegisterAppLinks => {}
+        CopyAppLink { .. } | AppLinks(_) | Restart => {}
         ClearUndoHistories => {
             state
                 .docs

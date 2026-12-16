@@ -189,19 +189,16 @@ fn check_then_install_then_restart() {
     run(&mut st, Op::Install);
     wait(&mut st, |p| matches!(p, Phase::Ready(_)));
     assert_eq!(std::fs::read(&exe).expect("read"), BIN);
+    let _serial = crate::restart::SERIAL.lock();
     run(&mut st, Op::Restart);
     assert!(matches!(st.commands.pop(), Some(Command::Quit)));
-    poll(&mut st);
-    assert_eq!(
-        *RESTART.lock().expect("lock"),
-        None,
-        "a cancelled quit drops the restart"
-    );
-    run(&mut st, Op::Restart);
     st.commands.clear();
     st.quit_ok = true;
-    poll(&mut st);
-    assert_eq!(RESTART.lock().expect("lock").take(), Some(exe));
+    crate::restart::poll(&mut st);
+    assert_eq!(
+        crate::restart::RESTART.lock().expect("lock").take(),
+        Some((exe, Vec::new()))
+    );
     run(&mut st, Op::Later);
     assert!(!st.update.visible);
 }

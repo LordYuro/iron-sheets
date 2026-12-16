@@ -96,6 +96,7 @@ pub struct Lent {
     quotes: Arc<[String]>,
     images: Arc<[String]>,
     palette_rebind: bool,
+    app_links: (bool, bool, Option<String>),
     changed: bool,
     wants_lists: bool,
     lists_fed: bool,
@@ -131,6 +132,7 @@ impl Lent {
             quotes: Arc::new([]),
             images: Arc::new([]),
             palette_rebind: false,
+            app_links: (false, false, None),
             changed: false,
             wants_lists: false,
             lists_fed: false,
@@ -263,6 +265,7 @@ fn view_sig(state: &AppState, l: &Lent) -> u64 {
         &state.tabs.active_path(),
     )
         .hash(&mut h);
+    l.app_links.hash(&mut h);
     (Arc::as_ptr(&l.quotes) as *const () as usize).hash(&mut h);
     (Arc::as_ptr(&l.images) as *const () as usize).hash(&mut h);
     if l.shows_live {
@@ -357,6 +360,14 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         l.active_path = state.tabs.active_path().map(PathBuf::from);
     }
     l.palette_rebind = state.palette.rebind.is_some();
+    l.app_links = (
+        state.link_registration.is_some(),
+        matches!(
+            state.link_state,
+            Some(Ok(iron_sheets_app_core::applink::LinkState::Here))
+        ),
+        iron_sheets_app_core::applink::status_line(state),
+    );
     if l.wants_lists {
         #[cfg(feature = "quotes")]
         {
@@ -1471,6 +1482,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
                         state.commands.push(cmd());
                     }
                 }
+                Kind::AppLinks => app_links_row(ui, state),
                 Kind::Rgb(f) => {
                     #[cfg(feature = "collab")]
                     let auto = {
@@ -2248,6 +2260,30 @@ fn path_actions(
         if ui.button(tr("Reveal in file manager")).clicked() {
             commands.push(Command::RevealInFileManager(path.to_path_buf()));
         }
+    });
+}
+
+fn app_links_row(ui: &mut egui::Ui, state: &mut Lent) {
+    use iron_sheets_app_core::applink::LinkJob;
+    let (busy, here, line) = state.app_links.clone();
+    if line.is_none() {
+        state.commands.push(Command::AppLinks(LinkJob::Check));
+    }
+    ui.vertical(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (text, job, on) in [
+                (tr("Register iron-sheets links"), LinkJob::Register, true),
+                (tr("Unregister"), LinkJob::Unregister, here),
+            ] {
+                if ui
+                    .add_enabled(!busy && on, egui::Button::new(text))
+                    .clicked()
+                {
+                    state.commands.push(Command::AppLinks(job));
+                }
+            }
+        });
+        ui.label(RichText::new(line.as_deref().unwrap_or(tr("checking…"))).small());
     });
 }
 

@@ -43,6 +43,7 @@ pub mod platform;
 #[cfg(feature = "plugins")]
 pub mod plugins;
 pub mod prefetch;
+pub mod restart;
 mod saver;
 pub mod scrollsync;
 pub mod services;

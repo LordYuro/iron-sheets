@@ -2317,6 +2317,19 @@ stopped-at-the-limit-of-max = bei der Grenze von { $max } angehalten
 cannot-open-the-iron-sheets-link = Der iron-sheets-Link lässt sich nicht öffnen: { $error }
 could-not-register-iron-sheets-links = iron-sheets-Links konnten nicht registriert werden: { $error }
 iron-sheets-links-now-open-in = iron-sheets-Links öffnen sich jetzt in diesem Programm
+could-not-unregister-iron-sheets-links = iron-sheets-Links konnten nicht abgemeldet werden: { $error }
+failed-error = Fehlgeschlagen: { $error }
+iron-sheets-links-are-no-longer = iron-sheets-Links sind nicht mehr registriert
+not-registered = Nicht registriert
+registered-for-another-program-program = Für ein anderes Programm registriert: { $program }
+registered-iron-sheets-links-open-in = Registriert: iron-sheets-Links öffnen sich in diesem Programm
+unregister = Abmelden
+registered-for-another-program-program-2 = für ein anderes Programm registriert: { $program }
+the-program-file-is-gone = die Programmdatei fehlt
+xdg-mime-not-found = xdg-mime nicht gefunden
+restart-iron-sheets = iron sheets neu starten
+cannot-restart-error = Neustart nicht möglich: { $error }
+cannot-restart-the-program-file-is = Neustart nicht möglich: die Programmdatei fehlt
 it-does-not-start-with-iron = er beginnt nicht mit iron-sheets://open?
 it-is-not-correctly-encoded = er ist nicht richtig kodiert
 it-names-no-file-path = er nennt keine Datei (path=)
@@ -2334,7 +2347,7 @@ copy-iron-sheets-link = iron-sheets-Link kopieren
 custom = Eigene
 custom-search-address = {"    "}Eigene Suchadresse
 iron-sheets-links = iron-sheets-Links
-lets-the-system-open-links-like = Lässt das System Links wie iron-sheets://open?root=Notes&path=a.md in diesem Programm öffnen. Windows: schreibt HKCU\Software\Classes\iron-sheets; Linux: schreibt ~/.local/share/applications/iron-sheets-links.desktop und ruft xdg-mime auf. Erst der Knopf schreibt etwas
+lets-the-system-open-links-like-2 = Lässt das System Links wie iron-sheets://open?root=Notes&path=a.md in diesem Programm öffnen. Windows: schreibt HKCU\Software\Classes\iron-sheets; Linux: schreibt ~/.local/share/applications/iron-sheets-links.desktop und ruft xdg-mime auf. Erst „Registrieren“ schreibt etwas; „Abmelden“ entfernt es wieder. Die Zeile darunter sagt, wo solche Links jetzt öffnen
 register-iron-sheets-links = iron-sheets-Links registrieren
 search-engine = Suchmaschine
 used-when-the-search-engine-is = Gilt, wenn die Suchmaschine „Eigene“ ist; %s steht für die Suchwörter, z. B. https://example.org/search?q=%s

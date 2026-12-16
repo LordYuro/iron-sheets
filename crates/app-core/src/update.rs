@@ -5,7 +5,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use iron_sheets_core::config::UpdateMode;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use crate::REPO;
@@ -82,7 +82,6 @@ pub struct Updater {
     pub visible: bool,
     pub startup: bool,
     manual: bool,
-    restarting: bool,
     fetch: Option<Fetch>,
     exe: Option<PathBuf>,
     tx: Sender<Msg>,
@@ -99,7 +98,6 @@ impl Default for Updater {
             visible: false,
             startup: false,
             manual: false,
-            restarting: false,
             fetch: None,
             exe: None,
             tx,
@@ -122,17 +120,6 @@ impl Updater {
     }
 }
 
-static RESTART: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-pub fn restart_if_requested() {
-    let exe = RESTART.lock().ok().and_then(|mut g| g.take());
-    if let Some(exe) = exe {
-        if let Err(e) = std::process::Command::new(&exe).spawn() {
-            eprintln!("iron-sheets: cannot start {}: {e}", exe.display());
-        }
-    }
-}
-
 pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
     let Command::Update(op) = cmd else {
         return Some(cmd);
@@ -148,11 +135,8 @@ pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
         Op::Later => st.update.visible = false,
         Op::Restart => {
             if let Phase::Ready(exe) = &st.update.phase {
-                if let Ok(mut g) = RESTART.lock() {
-                    *g = Some(exe.clone());
-                }
-                st.update.restarting = true;
-                st.commands.push(Command::Quit);
+                let exe = exe.clone();
+                crate::restart::request(st, exe, Vec::new());
             }
         }
     }
@@ -244,13 +228,6 @@ fn install<U>(st: &mut AppState<U>) {
 }
 
 pub fn poll<U>(st: &mut AppState<U>) {
-    if st.update.restarting && !st.quit_ok && st.dialogs.current.is_none() && st.commands.is_empty()
-    {
-        st.update.restarting = false;
-        if let Ok(mut g) = RESTART.lock() {
-            *g = None;
-        }
-    }
     let msgs: Vec<Msg> = st.update.rx.try_iter().collect();
     for m in msgs {
         let u = &mut st.update;

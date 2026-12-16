@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -891,11 +891,23 @@ fn ask(
     cursor: usize,
     ask: IdeAsk,
 ) -> IdeReply {
+    ask_in(h, None, id, path, text, cursor, ask)
+}
+
+fn ask_in(
+    h: &Harness,
+    root: Option<PathBuf>,
+    id: u64,
+    path: Option<PathBuf>,
+    text: &str,
+    cursor: usize,
+    ask: IdeAsk,
+) -> IdeReply {
     h.engine.ide(
         id,
         IdeRequest {
             path,
-            root: None,
+            root,
             text: text.to_string(),
             version: 7,
             cursor,
@@ -906,6 +918,83 @@ fn ask(
     assert_eq!((reply.version, reply.cursor, reply.ask), (7, cursor, ask));
     eprintln!("{ask:?} at {cursor}: {:.2} ms", reply.ms);
     reply
+}
+
+fn path_labels(h: &Harness, root: &Path, main: &Path, marked: &str) -> Vec<String> {
+    let at = marked.find('|').unwrap();
+    let text = marked.replacen('|', "", 1);
+    let reply = ask_in(
+        h,
+        Some(root.to_path_buf()),
+        5,
+        Some(main.to_path_buf()),
+        &text,
+        at,
+        IdeAsk::Complete { explicit: true },
+    );
+    let IdeAnswer::Complete { items, .. } = reply.answer else {
+        panic!("{marked}: {:?}", reply.answer)
+    };
+    let closed = text[at..].starts_with('"');
+    items
+        .into_iter()
+        .filter(|i| i.kind == "path")
+        .map(|i| {
+            assert_eq!(
+                i.insert.ends_with('"'),
+                !closed,
+                "a closing quote after the caret is kept, not doubled: {i:?}"
+            );
+            assert_eq!(
+                i.insert.trim_end_matches('"'),
+                i.label.trim_end_matches('"'),
+                "{i:?}"
+            );
+            i.label
+        })
+        .collect()
+}
+
+#[test]
+fn ide_completes_paths_by_function_relative_and_rooted() {
+    let h = harness(false);
+    let root = tmp_dir("ide-paths");
+    let sub = root.join("sub");
+    std::fs::create_dir_all(root.join("img")).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    for f in [
+        "lib.typ",
+        "img/a.png",
+        "data.json",
+        "refs.bib",
+        "sub/part.typ",
+    ] {
+        std::fs::write(root.join(f), "").unwrap();
+    }
+    let main = sub.join("main.typ");
+    let has = |labels: &[String], want: &str| labels.iter().any(|l| l == want);
+
+    let l = path_labels(&h, &root, &main, "#import \"|\"");
+    assert!(
+        has(&l, "\"../lib.typ\"") && has(&l, "\"part.typ\""),
+        "{l:?}"
+    );
+    assert!(!has(&l, "\"../img/a.png\""), "{l:?}");
+    let l = path_labels(&h, &root, &main, "#include \"|");
+    assert!(has(&l, "\"part.typ\""), "{l:?}");
+    let l = path_labels(&h, &root, &main, "#image(\"|\")");
+    assert_eq!(l, ["\"../img/a.png\""]);
+    let l = path_labels(&h, &root, &main, "#json(\"|");
+    assert_eq!(l, ["\"../data.json\""]);
+    let l = path_labels(&h, &root, &main, "#bibliography(\"|\")");
+    assert_eq!(l, ["\"../refs.bib\""]);
+    let l = path_labels(&h, &root, &main, "#image(\"/|\")");
+    assert_eq!(l, ["\"/img/a.png\""]);
+    let l = path_labels(&h, &root, &main, "#import \"/|");
+    assert!(
+        has(&l, "\"/lib.typ\"") && has(&l, "\"/sub/part.typ\""),
+        "{l:?}"
+    );
 }
 
 #[test]
