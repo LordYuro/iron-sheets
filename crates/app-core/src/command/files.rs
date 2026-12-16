@@ -310,7 +310,9 @@ pub(super) fn trash(state: &mut CoreMut<'_>, paths: Vec<PathBuf>) {
 }
 
 pub(super) fn trash_confirmed(state: &mut CoreMut<'_>, path: PathBuf) {
-    state.docs.wait_saved_under(&path);
+    if super::save::wait_for_saves(state, &path, Command::TrashConfirmed(path.clone())) {
+        return;
+    }
     for j in (0..state.tabs.tabs.len()).rev() {
         if state.tabs.tabs[j].path.starts_with(&path) {
             let p = state.tabs.tabs[j].path.clone();

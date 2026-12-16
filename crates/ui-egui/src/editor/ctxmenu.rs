@@ -189,7 +189,7 @@ pub fn show(
                 .get::<iron_sheets_app_core::spell::SpellModule>(
                     iron_sheets_app_core::modules::SPELL,
                 )
-                .map(|m| (m.word_menu(&word), word, r))
+                .map(|m| (m.word_menu(&doc.text, r.clone()), word, r))
         })
     } else {
         None

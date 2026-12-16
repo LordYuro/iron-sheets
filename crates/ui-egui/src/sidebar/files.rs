@@ -294,13 +294,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let frame = ctx.cumulative_frame_nr();
     drag_upkeep(&mut state.ui.files, &ctx, frame);
     drag_out(state, &ctx);
-    let drag_ptr = state
-        .ui
-        .files
-        .drag
-        .as_ref()
-        .filter(|d| !d.cancelled)
-        .and_then(|_| ctx.pointer_latest_pos());
+    let dragging = state.ui.files.drag.as_ref().is_some_and(|d| !d.cancelled)
+        || state.ui.files.root_drag.is_some();
+    let drag_ptr = ctx.pointer_latest_pos().filter(|_| dragging);
     let os_take = state.ui.files.takes_os_drop(&ctx);
     let (os_hover, os_dirs_only, os_drop) = ctx.input(|i| {
         let hovered: Vec<&std::path::Path> = i

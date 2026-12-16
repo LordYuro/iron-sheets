@@ -33,6 +33,8 @@ struct OpenEntry {
     parse: Option<(u64, Arc<Document>)>,
 }
 
+type Check = (PathBuf, u64, Option<SystemTime>, Arc<dyn Waker>);
+
 #[derive(Default)]
 struct Queue {
     pending_open: Option<(PathBuf, Arc<dyn Waker>)>,
@@ -42,6 +44,7 @@ struct Queue {
     in_flight_prefetch: Option<PathBuf>,
     in_flight_prefetch_invalidated: bool,
     open_paused: bool,
+    checks: Vec<Check>,
 }
 
 #[derive(Default)]
@@ -62,6 +65,7 @@ struct Cache {
     last: Option<PathBuf>,
     reads: usize,
     hits: usize,
+    stale: Vec<PathBuf>,
 }
 
 pub struct Prefetch {
@@ -236,30 +240,38 @@ impl Prefetch {
         None
     }
 
+    pub fn take_checked(&self, path: &Path, waker: &Arc<dyn Waker>) -> Option<LoadedText> {
+        let stamp = {
+            let c = self.shared.cache.lock();
+            let e = c.entries.iter().find(|e| e.path == path)?;
+            (e.size, e.mtime)
+        };
+        let l = self.take(path)?;
+        self.shared
+            .queue
+            .lock()
+            .checks
+            .push((path.to_path_buf(), stamp.0, stamp.1, waker.clone()));
+        self.shared.wake.notify_one();
+        Some(l)
+    }
+
+    pub fn take_stale(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.shared.cache.lock().stale)
+    }
+
     pub fn take(&self, path: &Path) -> Option<LoadedText> {
         self.take_with_derived(path).map(|(loaded, _)| loaded)
     }
 
     pub(crate) fn take_with_derived(&self, path: &Path) -> Option<(LoadedText, Derived)> {
-        {
-            let c = self.shared.cache.lock();
-            if !c.entries.iter().any(|e| e.path == path) {
-                return None;
-            }
-        }
-        let meta = std::fs::metadata(path).ok()?;
         let mut c = self.shared.cache.lock();
         let i = c.entries.iter().position(|e| e.path == path)?;
-        let valid = c.entries[i].size == meta.len()
-            && c.entries[i].mtime == meta.modified().ok()
-            && c.entries[i].mtime.is_some();
         let e = c.entries.remove(i);
         if c.last.as_deref() == Some(path) {
             c.last = None;
         }
-        if !valid {
-            return None;
-        }
+        e.mtime?;
         c.open_results.retain(|(p, _)| p != path);
         c.record_taken(path, e.loaded.text.len(), e.parse);
         Some((e.loaded, e.derived))
@@ -359,8 +371,9 @@ impl Prefetch {
         let t = std::time::Instant::now();
         while t.elapsed() < timeout {
             let q = self.shared.queue.lock();
-            let pending =
-                q.pending_prefetch.is_some() || (!q.open_paused && q.pending_open.is_some());
+            let pending = q.pending_prefetch.is_some()
+                || (!q.open_paused && q.pending_open.is_some())
+                || !q.checks.is_empty();
             drop(q);
             if !pending && self.idle() {
                 return;
@@ -418,6 +431,7 @@ fn trim(c: &mut Cache) {
 enum Work {
     Open(PathBuf, Arc<dyn Waker>),
     Prefetch(PathBuf),
+    Check(PathBuf, u64, Option<SystemTime>, Arc<dyn Waker>),
 }
 
 fn maybe_parse_markdown(path: &Path, text: &str, cancel: bool) -> Option<(u64, Arc<Document>)> {
@@ -486,10 +500,23 @@ fn worker(sh: Arc<Shared>) {
                     sh.busy.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     break Work::Prefetch(path);
                 }
+                if let Some((p, size, mtime, w)) = q.checks.pop() {
+                    sh.busy.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    break Work::Check(p, size, mtime, w);
+                }
                 sh.wake.wait(&mut q);
             }
         };
         match work {
+            Work::Check(path, size, mtime, waker) => {
+                let same = std::fs::metadata(&path)
+                    .is_ok_and(|m| m.len() == size && m.modified().ok() == mtime);
+                if !same {
+                    sh.cache.lock().stale.push(path);
+                    waker.wake();
+                }
+                sh.busy.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            }
             Work::Open(path, waker) => {
                 let kind = FileKind::from_path(&path);
                 let res = load_for_open(&sh, &path);
@@ -626,7 +653,27 @@ mod tests {
     }
 
     #[test]
-    fn prefetched_text_is_taken_once_and_validated_by_mtime_and_size() {
+    fn a_checked_take_reports_a_file_changed_since_it_was_read() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a.md"), t.path().join("b.md"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "two").unwrap();
+        let pf = Prefetch::default();
+        let w: Arc<dyn Waker> = Arc::new(crate::test_support::NoopWaker);
+        for p in [&a, &b] {
+            pf.request(p);
+            pf.wait_idle(std::time::Duration::from_secs(5));
+        }
+        std::fs::write(&a, "changed outside").unwrap();
+        assert_eq!(pf.take_checked(&a, &w).expect("cached").text, "one");
+        assert_eq!(pf.take_checked(&b, &w).expect("cached").text, "two");
+        pf.wait_idle(std::time::Duration::from_secs(5));
+        assert_eq!(pf.take_stale(), [a]);
+        assert!(pf.take_stale().is_empty());
+    }
+
+    #[test]
+    fn prefetched_text_is_taken_once_without_a_stat() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a.md");
         std::fs::write(&p, "# A\n\nsome text\n").unwrap();
@@ -664,7 +711,11 @@ mod tests {
         pf.request(&q);
         pf.wait_idle(std::time::Duration::from_secs(5));
         std::fs::write(&q, "changed text").unwrap();
-        assert!(pf.take(&q).is_none());
+        assert_eq!(
+            pf.take(&q).expect("no stat here").text,
+            "one",
+            "the caller verifies on the save worker"
+        );
     }
 
     #[test]

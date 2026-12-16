@@ -8,6 +8,7 @@ pub(super) fn switch_workspace(state: &mut CoreMut<'_>, name: &str, force: bool)
         if state.config.autosave {
             save_all_inner(state);
         }
+        state.docs.flush();
         if !state.docs.dirty_paths().is_empty() {
             state.dialogs.current = Some(Dialog::Unsaved {
                 message: tr("Save changes before switching workspace?").into(),
@@ -16,6 +17,8 @@ pub(super) fn switch_workspace(state: &mut CoreMut<'_>, name: &str, force: bool)
             });
             return;
         }
+    } else {
+        state.docs.drop_chains();
     }
     let ws = if name == "Default" {
         state
@@ -92,11 +95,12 @@ pub(super) fn remove_root(state: &mut CoreMut<'_>, i: usize) {
         .filter(|p| p.starts_with(&path))
         .collect();
     let name = state.workspace.root_label(i);
-    state.workspace.remove_root(i);
+    let label = state.workspace.remove_root(i);
     *state.removed_root = Some(RemovedRoot {
         workspace: state.workspace.name.clone(),
         idx: i,
         path,
+        label,
         expanded,
     });
     sync_roots(state);
@@ -132,10 +136,21 @@ pub(super) fn set_root_label(state: &mut CoreMut<'_>, root: &Path, label: &str) 
 }
 
 pub(super) fn move_root(state: &mut CoreMut<'_>, from: usize, to: usize) {
-    if state.workspace.move_root(from, to) {
-        sync_roots(state);
-        state.flush_session_async();
+    if !state.workspace.move_root(from, to) {
+        return;
     }
+    let roots = state.workspace.roots.clone();
+    let at = to.min(roots.len() - 1);
+    state.tree.set_roots(roots.clone());
+    state.indexer.reorder_roots(roots.clone());
+    state.modules.set_roots(&roots);
+    state.flush_session_async();
+    let name = state.workspace.root_label(at);
+    state.notify(
+        fill(tr("Moved {name}"), &[("name", &name)]),
+        Some((tr("Undo"), Command::MoveRoot { from: at, to: from })),
+        8,
+    );
 }
 
 pub(super) fn undo_remove_root(state: &mut CoreMut<'_>) {
@@ -149,6 +164,9 @@ pub(super) fn undo_remove_root(state: &mut CoreMut<'_>) {
     };
     match state.workspace.insert_root(r.idx, &r.path) {
         AddRoot::Added => {
+            if let Some(l) = r.label {
+                state.workspace.labels.insert(r.path.clone(), l);
+            }
             sync_roots(state);
             state
                 .tree

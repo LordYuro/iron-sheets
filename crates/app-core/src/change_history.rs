@@ -73,8 +73,11 @@ pub(crate) struct PlanReq {
     closure: bool,
 }
 
+type Stamp = Option<(u64, u64)>;
+
 enum Job {
     Plan(PlanReq, Vec<Arc<Transaction>>),
+    Fs(Vec<(PathBuf, Stamp)>, Vec<PathBuf>),
     Append(JournalEntry),
     Load(u64),
     Clear,
@@ -83,6 +86,7 @@ enum Job {
 
 enum Msg {
     Planned(PlanReq, Option<UndoPlan>),
+    Fs(Vec<FileEvent>),
     Loaded(u64, Result<Vec<JournalEntry>, String>),
     Restored(PathBuf, Result<(), String>),
 }
@@ -248,6 +252,7 @@ impl Journal {
                                 let _ = append(&dir, &e);
                                 continue;
                             }
+                            Job::Fs(removed, created) => Msg::Fs(pair_fs(removed, created)),
                             Job::Load(epoch) => Msg::Loaded(epoch, load(&dir)),
                             Job::Clear => {
                                 clear_files(&dir);
@@ -362,20 +367,77 @@ fn is_note_file(p: &Path) -> bool {
         && !matches!(FileKind::from_path(p), FileKind::Other)
 }
 
-pub fn on_fs<U>(state: &mut AppState<U>, evs: &[FsEvent]) {
-    let now = wall_ms();
-    for e in evs {
-        if let FsEvent::Removed(p) = e {
-            if is_note_file(p)
-                && state.workspace.root_of(p).is_some()
-                && !state.journal.recently(p, now)
-            {
-                state
-                    .journal
-                    .record(FileEvent::Removed(p.clone()), &state.waker);
-            }
+fn stamp(p: &Path) -> Stamp {
+    let m = std::fs::metadata(p)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    Some((iron_sheets_core::index::mtime_ms_of(&m), m.len()))
+}
+
+fn pair_fs(removed: Vec<(PathBuf, Stamp)>, created: Vec<PathBuf>) -> Vec<FileEvent> {
+    let mut created: Vec<(PathBuf, Stamp)> = created
+        .into_iter()
+        .filter_map(|p| stamp(&p).map(|s| (p, Some(s))))
+        .collect();
+    let mut out = Vec::new();
+    for (a, sa) in removed {
+        let same = |(b, sb): &(PathBuf, Stamp)| match sa {
+            Some(_) => *sb == sa,
+            None => b.file_name() == a.file_name(),
+        };
+        match created.iter().position(same) {
+            Some(i) => out.push(FileEvent::Renamed(a, created.remove(i).0)),
+            None => out.push(FileEvent::Removed(a)),
         }
     }
+    out.extend(created.into_iter().map(|(p, _)| FileEvent::Created(p)));
+    out
+}
+
+pub fn on_fs<U>(state: &mut AppState<U>, evs: &[FsEvent]) {
+    let now = wall_ms();
+    let fresh = |p: &&PathBuf| {
+        is_note_file(p) && state.workspace.root_of(p).is_some() && !state.journal.recently(p, now)
+    };
+    let removed: Vec<&PathBuf> = evs
+        .iter()
+        .filter_map(|e| match e {
+            FsEvent::Removed(p) => Some(p),
+            _ => None,
+        })
+        .filter(fresh)
+        .collect();
+    let changed: Vec<&PathBuf> = evs
+        .iter()
+        .filter_map(|e| match e {
+            FsEvent::Changed(p) => Some(p),
+            _ => None,
+        })
+        .filter(fresh)
+        .collect();
+    if removed.is_empty() && changed.is_empty() {
+        return;
+    }
+    let settled = !state.indexer.status().scanning && !state.indexer.partial();
+    let index = state.indexer.index();
+    let ix = index.try_read().filter(|_| settled);
+    let removed = removed
+        .into_iter()
+        .map(|p| {
+            let meta = ix.as_ref().and_then(|ix| ix.get(ix.by_path(p)?));
+            (p.clone(), meta.map(|m| (m.mtime_ms, m.size)))
+        })
+        .collect();
+    let created = match &ix {
+        Some(ix) => changed
+            .into_iter()
+            .filter(|p| !ix.has_file(p))
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
+    drop(ix);
+    state.journal.send(Job::Fs(removed, created), &state.waker);
 }
 
 pub(crate) fn record(state: &mut CoreMut<'_>, event: FileEvent) {
@@ -393,6 +455,14 @@ pub fn poll<U>(state: &mut AppState<U>) {
                 finish_plan(&mut state.core_mut(), req, plan);
             }
             Msg::Loaded(epoch, r) => state.journal.take_loaded(epoch, r),
+            Msg::Fs(v) => {
+                for e in v {
+                    if let FileEvent::Renamed(a, b) = &e {
+                        state.docs.move_history(a, b);
+                    }
+                    state.journal.record(e, &state.waker);
+                }
+            }
             Msg::Restored(p, r) => {
                 state.journal.restoring = state.journal.restoring.saturating_sub(1);
                 let name = p
@@ -852,6 +922,72 @@ mod tests {
         assert_eq!(
             (d.line, d.removed.len(), d.added),
             (2, 1, vec!["new".into(), "".into()])
+        );
+    }
+
+    #[test]
+    fn files_created_or_renamed_by_another_program_are_journaled_and_keep_their_history() {
+        let (d, mut state) = crate::test_support::state_with_roots(
+            &["notes"],
+            &[("a.md", "hello"), ("keep.md", "x"), ("pic.png", "png")],
+        );
+        let root = d.path().join("notes");
+        let (a, b, c, keep) = (
+            root.join("a.md"),
+            root.join("b.md"),
+            root.join("c.md"),
+            root.join("keep.md"),
+        );
+        let hist = state.docs.undo_dir().expect("undo on").to_path_buf();
+        state.docs.open(&a).expect("open");
+        state.docs.get_mut(&a).expect("doc").apply_edit(0..0, "1");
+        assert!(state.docs.save(&a).expect("save"));
+        state.docs.remove(&a);
+        state.indexer.file_changed(a.clone());
+        assert!(state.indexer.wait_idle(std::time::Duration::from_secs(10)));
+        assert!(crate::undo_store::sidecar(&hist, &a).exists());
+        std::fs::rename(&a, &b).expect("rename outside");
+        std::fs::rename(root.join("pic.png"), root.join("sub.png")).expect("rename outside");
+        std::fs::write(&c, "new").expect("create outside");
+        std::fs::write(&keep, "changed").expect("change outside");
+        on_fs(
+            &mut state,
+            &[
+                FsEvent::Removed(a.clone()),
+                FsEvent::Removed(root.join("pic.png")),
+                FsEvent::Changed(b.clone()),
+                FsEvent::Changed(root.join("sub.png")),
+                FsEvent::Changed(c.clone()),
+                FsEvent::Changed(keep),
+            ],
+        );
+        let t0 = std::time::Instant::now();
+        while state.journal.entries().is_empty() && t0.elapsed().as_secs() < 10 {
+            poll(&mut state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let ev: Vec<_> = state
+            .journal
+            .entries()
+            .iter()
+            .map(|e| e.event.clone())
+            .collect();
+        assert_eq!(
+            ev,
+            [
+                FileEvent::Renamed(a.clone(), b.clone()),
+                FileEvent::Removed(root.join("pic.png")),
+                FileEvent::Created(root.join("sub.png")),
+                FileEvent::Created(c),
+            ]
+        );
+        let t0 = std::time::Instant::now();
+        while !crate::undo_store::sidecar(&hist, &b).exists() && t0.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            crate::undo_store::sidecar(&hist, &b).exists(),
+            "history follows"
         );
     }
 

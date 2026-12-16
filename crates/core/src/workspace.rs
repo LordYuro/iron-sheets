@@ -384,10 +384,12 @@ impl Workspace {
         AddRoot::Added
     }
 
-    pub fn remove_root(&mut self, idx: usize) {
-        if idx < self.roots.len() {
-            self.roots.remove(idx);
+    pub fn remove_root(&mut self, idx: usize) -> Option<String> {
+        if idx >= self.roots.len() {
+            return None;
         }
+        let root = self.roots.remove(idx);
+        self.labels.remove(&root)
     }
 
     pub fn insert_root(&mut self, idx: usize, path: &Path) -> AddRoot {
@@ -548,6 +550,8 @@ impl WorkspaceStore {
         let bytes = std::fs::read(self.file(name)).ok()?;
         let mut ws: Workspace = serde_json::from_slice(&bytes).ok()?;
         ws.name = name.to_string();
+        let roots = &ws.roots;
+        ws.labels.retain(|r, _| roots.contains(r));
         Some(ws)
     }
 
@@ -1121,6 +1125,23 @@ mod tests {
         assert_eq!(ws, old, "the folder name itself is no label");
         ws.set_root_label(7, "x");
         assert_eq!(ws, old);
+    }
+
+    #[test]
+    fn removing_a_root_takes_its_label_and_load_prunes_stale_ones() {
+        let t = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(&AppDirs::at(t.path()));
+        let mut ws = Workspace::new("w");
+        ws.roots = ["/a", "/b"].map(PathBuf::from).to_vec();
+        ws.set_root_label(0, "First");
+        ws.set_root_label(1, "Second");
+        assert_eq!(ws.remove_root(0).as_deref(), Some("First"));
+        assert_eq!(ws.remove_root(5), None);
+        assert_eq!(ws.labels.len(), 1);
+        ws.labels.insert(PathBuf::from("/gone"), "Old".into());
+        store.save(&ws).unwrap();
+        let back = store.load("w").unwrap();
+        assert_eq!(back.labels.keys().collect::<Vec<_>>(), [Path::new("/b")]);
     }
 
     #[test]

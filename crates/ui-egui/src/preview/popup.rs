@@ -279,7 +279,7 @@ impl PagePopup {
             }
             if c.polled.is_none_or(|t| t.elapsed() >= POLL) {
                 c.polled = Some(Instant::now());
-                if let Some(l) = state.docs.prefetch.take(path) {
+                if let Some(l) = state.docs.prefetch.take_checked(path, &state.waker) {
                     let v = iron_sheets_app_core::prefetch::text_hash(&l.text);
                     c.text = Some((shown(&l.text), v));
                     return;

@@ -19,6 +19,7 @@ const SYNC_POOL_MAX: usize = 4096;
 const POOL_STACK_MAX: usize = 16;
 
 const REBUILD_EVERY: Duration = Duration::from_secs(1);
+const PAR_MIN: usize = 50_000;
 
 const FLAG_NOTE: u8 = 1;
 const FLAG_DUP: u8 = 2;
@@ -27,7 +28,7 @@ const FLAG_HAS_FILE: u8 = 4;
 struct Cand {
     label: String,
     label_folded: String,
-    rel: String,
+    rel: Arc<str>,
     flags: u8,
 }
 
@@ -122,48 +123,103 @@ fn fold_label(s: &str) -> String {
     }
 }
 
-fn snapshot(ix: &Index) -> Vec<(String, Option<String>)> {
+fn snapshot(ix: &Index) -> Vec<(Arc<str>, Option<String>)> {
     let mut out = Vec::with_capacity(ix.file_count() + ix.len());
-    out.extend(ix.notes().map(|n| (n.rel.clone(), Some(n.stem.clone()))));
-    out.extend(ix.files().map(|f| (f.rel.to_string(), None)));
+    out.extend(
+        ix.notes()
+            .map(|n| (n.rel.as_str().into(), Some(n.stem.clone()))),
+    );
+    out.extend(ix.file_rels().map(|r| (r, None)));
     out
 }
 
-fn build_cands(raw: Vec<(String, Option<String>)>) -> CandIndex {
-    struct Entry {
-        label: String,
-        rel: String,
-        key: String,
-        note: bool,
+struct Entry {
+    head: u128,
+    label: String,
+    rel: Arc<str>,
+    key: String,
+    note: bool,
+}
+
+fn head(key: &str) -> u128 {
+    let mut b = [0u8; 16];
+    let n = key.len().min(16);
+    b[..n].copy_from_slice(&key.as_bytes()[..n]);
+    u128::from_be_bytes(b)
+}
+
+fn entry((rel, stem): (Arc<str>, Option<String>)) -> Option<Entry> {
+    match stem {
+        Some(s) => Some(Entry {
+            key: fold(s.trim()),
+            head: 0,
+            label: s,
+            rel,
+            note: true,
+        }),
+        None if FileKind::from_path(Path::new(&*rel)).is_note() => None,
+        None => {
+            let label = rel.rsplit(['/', '\\']).next().unwrap_or(&rel).to_string();
+            Some(Entry {
+                key: fold(label.trim()),
+                head: 0,
+                label,
+                rel,
+                note: false,
+            })
+        }
     }
-    let mut all: Vec<Entry> = raw
-        .into_iter()
-        .filter_map(|(rel, stem)| match stem {
-            Some(s) => {
-                let key = fold(s.trim());
-                Some(Entry {
-                    label: s,
-                    rel,
-                    key,
-                    note: true,
-                })
-            }
-            None if FileKind::from_path(Path::new(&rel)).is_note() => None,
-            None => {
-                let label = rel.rsplit(['/', '\\']).next().unwrap_or(&rel).to_string();
-                let key = fold(label.trim());
-                Some(Entry {
-                    label,
-                    rel,
-                    key,
-                    note: false,
-                })
-            }
+}
+
+fn entry_cmp(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    a.head
+        .cmp(&b.head)
+        .then_with(|| a.key.cmp(&b.key))
+        .then_with(|| a.rel.cmp(&b.rel))
+}
+
+fn sorted_entries(mut raw: Vec<(Arc<str>, Option<String>)>) -> Vec<Entry> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let chunk = raw.len().div_ceil(threads).max(PAR_MIN);
+    let mut parts: Vec<Vec<(Arc<str>, Option<String>)>> = Vec::new();
+    while raw.len() > chunk {
+        parts.push(raw.split_off(raw.len() - chunk));
+    }
+    parts.push(raw);
+    let sort = |part: Vec<(Arc<str>, Option<String>)>| {
+        let mut v: Vec<Entry> = part
+            .into_iter()
+            .filter_map(entry)
+            .map(|mut e| {
+                e.head = head(&e.key);
+                e
+            })
+            .collect();
+        v.sort_unstable_by(entry_cmp);
+        v
+    };
+    let runs: Vec<Vec<Entry>> = if parts.len() == 1 {
+        parts.into_iter().map(sort).collect()
+    } else {
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = parts
+                .into_iter()
+                .map(|p| sc.spawn(move || sort(p)))
+                .collect();
+            hs.into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
         })
-        .collect();
-    all.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.rel.cmp(&b.rel)));
+    };
+    let mut all: Vec<Entry> = runs.into_iter().flatten().collect();
+    all.sort_by(entry_cmp);
+    all
+}
+
+fn cands_of(all: &mut [Entry]) -> CandIndex {
     let mut cands = Vec::with_capacity(all.len());
     let mut masks = Vec::with_capacity(all.len());
+    let bad = |s: &str| s.contains(['#', '|', '^', '[', ']']);
     let mut i = 0;
     while i < all.len() {
         let mut j = i + 1;
@@ -174,28 +230,63 @@ fn build_cands(raw: Vec<(String, Option<String>)>) -> CandIndex {
         }
         let dup = j - i > 1;
         for e in &mut all[i..j] {
+            if bad(if dup { &e.rel } else { &e.label }) {
+                continue;
+            }
             let flags = (u8::from(e.note) * FLAG_NOTE)
                 | (u8::from(dup) * FLAG_DUP)
                 | (u8::from(has_file) * FLAG_HAS_FILE);
             let label = std::mem::take(&mut e.label);
-            let rel = std::mem::take(&mut e.rel);
             let key = std::mem::take(&mut e.key);
             let ascii_exact = label.is_ascii() && label.trim().len() == label.len();
             let label_folded = if ascii_exact { key } else { fold_label(&label) };
-            let cand = Cand {
+            masks.push(char_mask(&label_folded));
+            cands.push(Cand {
                 label,
                 label_folded,
-                rel,
+                rel: std::mem::take(&mut e.rel),
                 flags,
-            };
-            if !cand.insert_target().contains(['#', '|', '^', '[', ']']) {
-                masks.push(char_mask(&cand.label_folded));
-                cands.push(cand);
-            }
+            });
         }
         i = j;
     }
     CandIndex { masks, cands }
+}
+
+fn build_cands(raw: Vec<(Arc<str>, Option<String>)>) -> CandIndex {
+    let mut all = sorted_entries(raw);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let chunk = all.len().div_ceil(threads).max(PAR_MIN);
+    let mut parts: Vec<&mut [Entry]> = Vec::new();
+    let mut rest: &mut [Entry] = &mut all;
+    while rest.len() > chunk {
+        let mut at = chunk;
+        while at < rest.len() && rest[at].key == rest[at - 1].key {
+            at += 1;
+        }
+        let (a, b) = rest.split_at_mut(at);
+        parts.push(a);
+        rest = b;
+    }
+    parts.push(rest);
+    if parts.len() == 1 {
+        return parts.pop().map(cands_of).unwrap_or_default();
+    }
+    let done: Vec<CandIndex> = std::thread::scope(|sc| {
+        let hs: Vec<_> = parts
+            .into_iter()
+            .map(|p| sc.spawn(move || cands_of(p)))
+            .collect();
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut out = CandIndex::default();
+    for d in done {
+        out.masks.extend(d.masks);
+        out.cands.extend(d.cands);
+    }
+    out
 }
 
 type Pool = (Vec<char>, Vec<u32>);
@@ -1975,13 +2066,13 @@ mod tests {
     #[test]
     #[ignore = "perf measurement"]
     fn wiki_query_time_at_50k_candidates() {
-        let raw: Vec<(String, Option<String>)> = (0..50_000)
+        let raw: Vec<(Arc<str>, Option<String>)> = (0..50_000)
             .map(|i| {
                 if i == 25_000 {
                     ("assets/Pasted image 1.png".into(), None)
                 } else {
                     (
-                        format!("notes/d{:03}/Note_{i}.md", i % 100),
+                        format!("notes/d{:03}/Note_{i}.md", i % 100).into(),
                         Some(format!("Note_{i}")),
                     )
                 }

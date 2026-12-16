@@ -30,6 +30,10 @@ impl AppDirs {
         self.cache.join("crash.log")
     }
 
+    pub fn link_handoff(&self) -> PathBuf {
+        self.cache.join("link-handoff")
+    }
+
     pub fn at(root: &Path) -> AppDirs {
         AppDirs {
             config: root.join("config"),

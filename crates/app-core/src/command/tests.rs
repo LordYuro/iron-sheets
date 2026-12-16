@@ -598,7 +598,7 @@ fn copy_into_copies_in_background_and_offers_retry_on_failure() {
 
 fn wait_saves(state: &mut crate::state::AppState, p: &Path) {
     let t0 = std::time::Instant::now();
-    while state.docs.is_saving(p) {
+    while state.docs.is_saving(p) || state.docs.checks_pending() > 0 {
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(30),
             "save worker timeout"
@@ -653,9 +653,59 @@ fn explicit_save_announces_when_done() {
 fn watcher_event_during_a_write_is_not_an_external_change() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
-    assert!(!state.docs.changed_on_disk(&p));
+    state.docs.verify(&p);
     wait_saves(&mut state, &p);
+    let d = state.docs.get(&p).unwrap();
+    assert!(!d.external_change && !d.is_dirty());
+    assert_eq!(state.docs.reloading(), 0);
     assert!(!state.docs.changed_on_disk(&p));
+}
+
+#[test]
+fn a_file_event_is_checked_on_the_worker_then_reloads_or_flags() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&p, "outside").unwrap();
+    state.docs.verify(&p);
+    assert!(!state.docs.get(&p).unwrap().external_change, "no stat here");
+    wait_saves(&mut state, &p);
+    assert!(
+        state.docs.get(&p).unwrap().external_change,
+        "dirty: flagged"
+    );
+    let (_d, mut state, p) = dirty_doc(&[("b.md", "hello")], "b.md", "X");
+    save_path(&mut state, &p, false);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&p, "outside").unwrap();
+    state.docs.verify(&p);
+    wait_saves(&mut state, &p);
+    assert_eq!(
+        state.docs.reloading(),
+        1,
+        "clean: reloads in the background"
+    );
+}
+
+#[test]
+fn trash_and_close_wait_for_a_save_in_flight_without_blocking() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(p.clone()),
+    );
+    assert!(p.exists(), "not trashed while the write is in flight");
+    assert!(matches!(&state.after_saves[..], [Command::TrashConfirmed(q)] if *q == p));
+    wait_saves(&mut state, &p);
+    assert!(matches!(&state.commands[..], [Command::TrashConfirmed(_)]));
+    let (_d, mut state, p) = dirty_doc(&[("b.md", "hello")], "b.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.remove(&p);
+    assert!(state.docs.get(&p).is_some(), "kept until the write is done");
+    wait_saves(&mut state, &p);
+    assert!(state.docs.get(&p).is_none());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
 }
 
 #[test]
@@ -681,12 +731,13 @@ fn edit_during_a_write_without_a_follow_up_request_stays_dirty() {
 }
 
 #[test]
-fn sync_save_waits_for_the_write_in_flight() {
+fn sync_save_during_a_write_is_chained_not_waited_for() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
     state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
     assert!(save_path(&mut state, &p, false));
-    assert!(!state.docs.is_saving(&p));
+    assert!(state.docs.is_saving(&p), "returns at once");
+    wait_saves(&mut state, &p);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
     assert!(!state.docs.get(&p).unwrap().is_dirty());
 }
@@ -754,7 +805,6 @@ fn undo_to_the_old_text_during_a_write_leaves_the_note_dirty() {
 fn external_write_landing_during_a_flight_is_detected_after_it() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
-    assert!(!state.docs.changed_on_disk(&p));
     let t0 = std::time::Instant::now();
     while std::fs::read_to_string(&p).unwrap() != "Xhello" {
         assert!(t0.elapsed() < std::time::Duration::from_secs(30));
@@ -769,6 +819,7 @@ fn external_write_landing_during_a_flight_is_detected_after_it() {
         .unwrap()
         .set_modified(later)
         .unwrap();
+    state.docs.verify(&p);
     state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
     wait_saves(&mut state, &p);
     assert!(state.docs.get(&p).unwrap().external_change);
@@ -780,11 +831,12 @@ fn external_write_landing_during_a_flight_is_detected_after_it() {
 }
 
 #[test]
-fn removing_a_doc_waits_for_its_write() {
+fn removing_a_doc_lets_its_write_finish_then_drops_it() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
     state.docs.remove(&p);
-    assert!(!state.docs.is_saving(&p));
+    wait_saves(&mut state, &p);
+    assert!(state.docs.get(&p).is_none());
     std::fs::remove_file(&p).unwrap();
     poll_saves(&mut state);
     assert!(!p.exists(), "no write after the delete");
@@ -2417,5 +2469,186 @@ fn move_root_reorders_tree_and_workspace_file() {
         .collect();
     assert_eq!(top, [home.clone(), work.clone()]);
     state.wait_persist_idle();
-    assert_eq!(state.store.load("test").expect("saved").roots, [home, work]);
+    assert_eq!(
+        state.store.load("test").expect("saved").roots,
+        [home.clone(), work.clone()]
+    );
+    assert!(state.indexer.wait_idle(std::time::Duration::from_secs(10)));
+    assert_eq!(
+        state.indexer.index().read().roots(),
+        [home.clone(), work.clone()]
+    );
+    let undo = state
+        .notice
+        .as_ref()
+        .and_then(|n| n.action.clone())
+        .expect("undo")
+        .1;
+    let _ = execute(&mut state, &mut TestPlatform, undo);
+    assert_eq!(state.workspace.roots, [work, home]);
+}
+
+#[test]
+fn remove_root_drops_its_label_and_undo_restores_it() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    state.workspace.set_root_label(1, "Private");
+    let _ = execute(&mut state, &mut TestPlatform, Command::RemoveRoot(1));
+    assert!(state.workspace.labels.is_empty());
+    let _ = execute(&mut state, &mut TestPlatform, Command::UndoRemoveRoot);
+    assert_eq!(state.workspace.root_label(1), "Private");
+}
+
+fn run_queued(state: &mut crate::state::AppState) {
+    for c in std::mem::take(&mut state.commands) {
+        let _ = execute(state, &mut TestPlatform, c);
+    }
+}
+
+fn saved_msgs(state: &crate::state::AppState) -> usize {
+    state
+        .status
+        .msgs
+        .iter()
+        .filter(|m| m.text == "Saved")
+        .count()
+}
+
+#[test]
+fn quitting_with_a_write_in_flight_writes_the_chained_edits() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.config.autosave = true;
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    let _ = execute(&mut state, &mut TestPlatform, Command::Quit);
+    assert!(
+        state.dialogs.current.is_none(),
+        "a note whose write is in flight is not unsaved"
+    );
+    let _ = execute(&mut state, &mut TestPlatform, Command::QuitNow);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_while_quitting_asks_before_closing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.config.autosave = true;
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    let dir = p.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _ = execute(&mut state, &mut TestPlatform, Command::Quit);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(state.dialogs.current, Some(Dialog::Unsaved { .. })),
+        "a failed write leaves the note unsaved, so quitting asks"
+    );
+}
+
+#[test]
+fn a_discarded_untitled_note_leaves_no_file_behind_its_write() {
+    let (_d, mut state) = crate::test_support::state_with(&[]);
+    let u = iron_sheets_core::untitled::path_for(&state.tabs.untitled_dir, 1);
+    state.tabs.new_untitled(u.clone(), ViewMode::Source);
+    state.docs.open(&u).unwrap().apply_edit(0..0, "secret");
+    autosave_async(&mut state, &u);
+    state.tabs.tabs.clear();
+    drop_untitled(&mut state.core_mut(), &u);
+    state.docs.flush();
+    assert!(
+        !u.exists(),
+        "the write in flight must not leave the discarded text on disk"
+    );
+}
+
+#[test]
+fn dont_save_on_quit_does_not_write_a_queued_save() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    assert!(
+        state.docs.save(&p).unwrap(),
+        "queued behind the write in flight"
+    );
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Z");
+    let _ = execute(&mut state, &mut TestPlatform, Command::QuitNow);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+}
+
+#[test]
+fn save_as_of_an_untitled_note_with_a_write_in_flight_waits_for_it() {
+    let (_d, mut state) = crate::test_support::state_with(&[]);
+    let u = iron_sheets_core::untitled::path_for(&state.tabs.untitled_dir, 1);
+    state.tabs.new_untitled(u.clone(), ViewMode::Source);
+    state.docs.open(&u).unwrap().apply_edit(0..0, "one");
+    autosave_async(&mut state, &u);
+    state.docs.get_mut(&u).unwrap().apply_edit(3..3, " two");
+    let to = state.vault_path("n.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::SaveAsTo {
+            from: u.clone(),
+            to: to.clone(),
+            after: AfterSave::Nothing,
+        },
+    );
+    assert!(!to.exists(), "not moved while the write is in flight");
+    wait_saves(&mut state, &u);
+    run_queued(&mut state);
+    wait_saves(&mut state, &to);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "one two");
+    assert!(!u.exists(), "no ghost untitled file");
+    assert!(!state.docs.get(&to).unwrap().is_dirty());
+}
+
+#[test]
+fn a_note_closed_without_saving_is_not_written_by_a_later_save_all() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    state.docs.remove(&p);
+    assert!(state.docs.dirty_paths().is_empty());
+    save_all_force(&mut state);
+    save_all_async(&mut state);
+    wait_saves(&mut state, &p);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+    assert!(state.docs.get(&p).is_none());
+}
+
+#[test]
+fn deferred_commands_run_once_no_save_is_in_flight_and_die_with_the_workspace() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.after_saves.push(Command::TrashConfirmed(p.clone()));
+    poll_saves(&mut state);
+    assert!(
+        matches!(&state.commands[..], [Command::TrashConfirmed(_)]),
+        "nothing in flight (e.g. after the save thread died): run them"
+    );
+    state.commands.clear();
+    autosave_async(&mut state, &p);
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(p.clone()),
+    );
+    assert_eq!(state.after_saves.len(), 1);
+    let ws = state.workspace.clone();
+    state.load_workspace(ws);
+    assert!(state.after_saves.is_empty() && state.pending_move.is_none());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+}
+
+#[test]
+fn a_chained_explicit_save_announces_once_its_write_is_back_and_survives_a_move() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    assert!(save_path(&mut state, &p, true));
+    assert_eq!(saved_msgs(&state), 0, "not saved yet");
+    assert!(state.docs.saving_under(p.parent().unwrap()));
+    wait_saves(&mut state, &p);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
+    assert_eq!(saved_msgs(&state), 1);
 }

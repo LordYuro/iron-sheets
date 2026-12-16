@@ -34,6 +34,36 @@ pub struct SavedGroup {
     pub edits: Vec<(u32, u32, String)>,
     pub origin: u8,
     pub at_ms: u64,
+    pub restore: Option<SavedSel>,
+    pub other: Option<SavedSel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSel {
+    pub ranges: Vec<(u32, u32)>,
+    pub primary: u32,
+}
+
+impl SavedSel {
+    fn of(s: &Selections) -> SavedSel {
+        SavedSel {
+            ranges: s
+                .ranges()
+                .iter()
+                .map(|r| (r.anchor as u32, r.head as u32))
+                .collect(),
+            primary: s.primary_index() as u32,
+        }
+    }
+
+    fn load(self) -> Selections {
+        let ranges = self
+            .ranges
+            .into_iter()
+            .map(|(a, h)| super::selection::Sel::new(a as usize, h as usize))
+            .collect();
+        Selections::new(ranges, self.primary as usize)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,8 +113,8 @@ fn origin_of(c: u8) -> Origin {
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
-    undo: Vec<(Arc<Transaction>, Origin, u64)>,
-    redo: Vec<(Arc<Transaction>, Origin, u64)>,
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
 }
 
 impl Snapshot {
@@ -93,7 +123,7 @@ impl Snapshot {
     }
 
     pub fn to_saved(&self) -> Saved {
-        let conv = |v: &[(Arc<Transaction>, Origin, u64)]| v.iter().map(save_group).collect();
+        let conv = |v: &[Entry]| v.iter().map(save_group).collect();
         Saved {
             undo: conv(&self.undo),
             redo: conv(&self.redo),
@@ -101,15 +131,18 @@ impl Snapshot {
     }
 }
 
-fn save_group((tx, origin, at): &(Arc<Transaction>, Origin, u64)) -> SavedGroup {
+fn save_group(e: &Entry) -> SavedGroup {
     SavedGroup {
-        edits: tx
+        edits: e
+            .tx
             .edits
             .iter()
             .map(|x| (x.range.start as u32, x.range.end as u32, x.insert.clone()))
             .collect(),
-        origin: origin_code(*origin),
-        at_ms: *at,
+        origin: origin_code(e.origin),
+        at_ms: e.wall,
+        restore: e.restore.as_ref().map(SavedSel::of),
+        other: e.other.as_ref().map(SavedSel::of),
     }
 }
 
@@ -129,8 +162,8 @@ fn load_group(g: SavedGroup, now: Instant) -> Entry {
     Entry {
         bytes: cost(&tx),
         tx: Arc::new(tx),
-        restore: None,
-        other: None,
+        restore: g.restore.map(SavedSel::load),
+        other: g.other.map(SavedSel::load),
         origin: origin_of(g.origin),
         at: now,
         wall: g.at_ms,
@@ -478,6 +511,7 @@ pub struct History {
     redo_bytes: usize,
     max_bytes: usize,
     max_groups: usize,
+    lost: u64,
 }
 
 impl Default for History {
@@ -495,6 +529,7 @@ impl History {
             redo_bytes: 0,
             max_bytes,
             max_groups,
+            lost: 0,
         }
     }
 
@@ -515,7 +550,9 @@ impl History {
     }
 
     pub fn clear(&mut self) {
+        let lost = self.lost + 1;
         *self = History::with_limits(self.max_bytes, self.max_groups);
+        self.lost = lost;
     }
 
     pub fn close_group(&mut self) {
@@ -624,11 +661,7 @@ impl History {
     }
 
     pub fn export(&self, l: Limits) -> Snapshot {
-        let take = |q: &VecDeque<Entry>| {
-            q.range(keep_newest(q, l)..)
-                .map(|e| (e.tx.clone(), e.origin, e.wall))
-                .collect()
-        };
+        let take = |q: &VecDeque<Entry>| q.range(keep_newest(q, l)..).cloned().collect();
         Snapshot {
             undo: take(&self.undo),
             redo: take(&self.redo),
@@ -636,18 +669,23 @@ impl History {
     }
 
     pub fn import(&mut self, saved: Saved, now: Instant) {
-        self.clear();
-        for (q, bytes, list) in [
-            (&mut self.undo, &mut self.undo_bytes, saved.undo),
-            (&mut self.redo, &mut self.redo_bytes, saved.redo),
-        ] {
-            for g in list {
-                let e = load_group(g, now);
-                *bytes += e.bytes;
-                q.push_back(e);
+        let fresh = self.undo.is_empty() && self.redo.is_empty();
+        let mut undo: VecDeque<Entry> =
+            saved.undo.into_iter().map(|g| load_group(g, now)).collect();
+        self.undo_bytes += undo.iter().map(|e| e.bytes).sum::<usize>();
+        undo.append(&mut self.undo);
+        self.undo = undo;
+        if fresh {
+            for e in saved.redo.into_iter().map(|g| load_group(g, now)) {
+                self.redo_bytes += e.bytes;
+                self.redo.push_back(e);
             }
         }
         self.trim();
+    }
+
+    pub fn lost(&self) -> u64 {
+        self.lost
     }
 
     pub fn plan_undo(&self, k: usize) -> Option<UndoPlan> {
@@ -677,6 +715,7 @@ impl History {
             while q.len() > self.max_groups || (*bytes > self.max_bytes && q.len() > 1) {
                 if let Some(e) = q.pop_front() {
                     *bytes -= e.bytes;
+                    self.lost += 1;
                 }
             }
         }

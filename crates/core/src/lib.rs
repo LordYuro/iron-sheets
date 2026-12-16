@@ -16,6 +16,7 @@ pub mod crash;
 pub mod fuzzy;
 pub mod glob;
 pub mod graph;
+pub mod handoff;
 pub mod index;
 pub mod kind;
 pub mod links;

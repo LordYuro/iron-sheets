@@ -161,7 +161,27 @@ fn register<U>(st: &mut AppState<U>) {
     st.link_registration = Some(rx);
 }
 
-pub fn poll<U>(st: &mut AppState<U>) {
+pub fn poll<U>(st: &mut AppState<U>) -> bool {
+    if st.link_server.is_none() {
+        let waker = st.waker.clone();
+        st.link_server = Some(iron_sheets_core::handoff::serve(
+            &st.dirs.link_handoff(),
+            move || waker.wake(),
+        ));
+    }
+    let links: Vec<String> = st
+        .link_server
+        .iter()
+        .flatten()
+        .flat_map(|s| s.links.try_iter())
+        .collect();
+    let raise = !links.is_empty();
+    st.commands.extend(links.into_iter().map(Command::OpenUrl));
+    poll_registration(st);
+    raise
+}
+
+fn poll_registration<U>(st: &mut AppState<U>) {
     let Some(rx) = &st.link_registration else {
         return;
     };
@@ -468,6 +488,27 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, Command::OpenPath { .. }))
         );
+    }
+
+    #[test]
+    fn a_link_handed_over_by_a_second_process_opens_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = crate::state::AppOptions::new(iron_sheets_core::paths::AppDirs::at(dir.path()));
+        let mut st = crate::state::AppState::new(
+            std::sync::Arc::new(crate::test_support::NoopWaker),
+            opts,
+            (),
+        );
+        st.commands.clear();
+        assert!(!poll(&mut st));
+        let url = "iron-sheets://open?root=Notes&path=a.md";
+        let t0 = std::time::Instant::now();
+        while !iron_sheets_core::handoff::hand_over(&st.dirs.link_handoff(), url) {
+            assert!(t0.elapsed().as_secs() < 5, "the link server never listened");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(poll(&mut st), "the window is raised");
+        assert!(matches!(&st.commands[..], [Command::OpenUrl(u)] if u == url));
     }
 
     #[test]

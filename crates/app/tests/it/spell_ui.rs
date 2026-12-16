@@ -16,6 +16,26 @@ fn st(h: &mut H) -> &mut AppState {
     &mut h.state_mut().app().state
 }
 
+fn word_menu(h: &mut H, word: &str) -> WordMenu {
+    let st = &*st(h);
+    let text = st
+        .tabs
+        .active_path()
+        .and_then(|p| st.docs.get(p))
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
+    let free = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    let m = spell(h);
+    text.match_indices(word)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            free(text[..i].chars().next_back()) && free(text[i + word.len()..].chars().next())
+        })
+        .map(|i| m.word_menu(&text, i..i + word.len()))
+        .find(|r| *r != WordMenu::Fine)
+        .unwrap_or(WordMenu::Fine)
+}
+
 fn spell(h: &mut H) -> &mut SpellModule {
     st(h)
         .modules
@@ -36,7 +56,7 @@ fn until(h: &mut H, what: &str, done: impl Fn(&mut H) -> bool) {
 }
 
 fn flagged(h: &mut H, word: &str) -> bool {
-    spell(h).word_menu(word) != WordMenu::Fine
+    word_menu(h, word) != WordMenu::Fine
 }
 
 fn checked_again(h: &mut H, what: &str) {

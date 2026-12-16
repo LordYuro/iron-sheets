@@ -34,6 +34,10 @@ pub fn save_path<U>(state: &mut AppState<U>, path: &Path, announce: bool) -> boo
 }
 
 pub(super) fn save_path_inner(state: &mut CoreMut<'_>, path: &Path, announce: bool) -> bool {
+    if state.docs.is_saving(path) {
+        state.docs.save_async(path, true, announce, state.waker);
+        return true;
+    }
     match state.docs.save(path) {
         Ok(true) => {
             after_save_parts(state.docs, state.indexer, state.modules, path);
@@ -147,7 +151,11 @@ pub fn poll_saves<U>(state: &mut AppState<U>) {
 }
 
 pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
-    for f in state.docs.poll_saves() {
+    let finished = state.docs.poll_saves();
+    if !finished.is_empty() || !state.docs.any_saving() {
+        state.commands.append(state.after_saves);
+    }
+    for f in finished {
         if let Some(e) = &f.hist_error {
             state.status.error(fill(
                 tr("Cannot store the undo history: {error}"),
@@ -156,9 +164,6 @@ pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
         }
         match f.error {
             None => {
-                if f.reloaded {
-                    fix_cursors_parts(state.docs, state.tabs, &f.path);
-                }
                 if !state
                     .docs
                     .get(&f.path)
@@ -170,9 +175,27 @@ pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
                     state.status.info(tr("Saved"));
                 }
             }
-            Some(e) => state.status.error(cannot_save(&f.path, &e)),
+            Some(e) => {
+                state.status.error(cannot_save(&f.path, &e));
+                if f.reopen {
+                    state.commands.push(Command::OpenPath {
+                        path: f.path,
+                        new_tab: true,
+                        line: None,
+                    });
+                }
+            }
         }
     }
+}
+
+pub(crate) fn wait_for_saves(state: &mut CoreMut<'_>, path: &Path, cmd: Command) -> bool {
+    if !state.docs.saving_under(path) {
+        return false;
+    }
+    state.after_saves.push(cmd);
+    state.status.info(tr("Waiting for a save to finish..."));
+    true
 }
 
 pub fn save_all<U>(state: &mut AppState<U>) {
@@ -260,6 +283,14 @@ pub(super) fn save_target(dir: &Path, value: &str) -> Result<PathBuf, String> {
 
 pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, after: AfterSave) {
     if !state.tabs.is_untitled(from) {
+        return;
+    }
+    let deferred = Command::SaveAsTo {
+        from: from.to_path_buf(),
+        to: to.to_path_buf(),
+        after,
+    };
+    if state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
         return;
     }
     if std::fs::symlink_metadata(to).is_ok() {
@@ -490,6 +521,7 @@ pub(super) fn quit(state: &mut CoreMut<'_>) {
     if state.config.autosave {
         save_all_inner(state);
     }
+    state.docs.flush();
     let keep_untitled = state.config.restore_session;
     let at_risk = if keep_untitled {
         Vec::new()
@@ -541,6 +573,8 @@ pub(super) fn quit_now(state: &mut CoreMut<'_>, platform: &mut dyn Platform) {
             do_close(state, i, true);
         }
     }
+    state.docs.drop_chains();
+    state.docs.flush();
     *state.quit_ok = true;
     platform.close_window();
 }

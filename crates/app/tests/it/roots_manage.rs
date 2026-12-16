@@ -167,6 +167,41 @@ fn dragging_a_root_above_another_reorders_and_a_folder_is_no_target() {
 }
 
 #[test]
+fn dragging_a_root_to_the_tree_edge_scrolls_the_tree() {
+    let fx = Fx::new();
+    let roots: Vec<PathBuf> = (0..40)
+        .map(|i| {
+            let p = fx.home().join(format!("root{i:02}"));
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        })
+        .collect();
+    let mut h = harness(fx.opts(roots));
+    settle(&mut h);
+    let from = row(&h, "root01").center();
+    let bottom = h
+        .query_all_by_role(Role::TreeItem)
+        .map(|n| n.rect().bottom())
+        .fold(0.0_f32, f32::max);
+    let to = egui::pos2(from.x, bottom - 4.0);
+    drag(&mut h, from, to);
+    for _ in 0..10 {
+        h.event(Event::PointerMoved(to));
+        h.step();
+    }
+    let after = h
+        .query_by_label("root01")
+        .map_or(f32::NEG_INFINITY, |n| n.rect().center().y);
+    assert!(
+        after < from.y - 20.0,
+        "the tree scrolled: {} -> {after}",
+        from.y
+    );
+    pointer(&mut h, to, PointerButton::Primary, false);
+    settle(&mut h);
+}
+
+#[test]
 fn esc_cancels_a_root_drag() {
     let (fx, mut h) = setup();
     let from = row(&h, "journal").center();

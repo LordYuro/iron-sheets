@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const MAGIC: [u8; 4] = *b"ISH1";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 pub const MAX_GROUPS: usize = 1000;
 pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_DIR_BYTES: u64 = 200 * 1024 * 1024;
@@ -32,10 +32,61 @@ struct File {
     history: Saved,
 }
 
+#[derive(Deserialize)]
+struct GroupV1 {
+    edits: Vec<(u32, u32, String)>,
+    origin: u8,
+    at_ms: u64,
+}
+
+#[derive(Deserialize)]
+struct SavedV1 {
+    undo: Vec<GroupV1>,
+    redo: Vec<GroupV1>,
+}
+
+impl From<GroupV1> for crate::editor::history::SavedGroup {
+    fn from(g: GroupV1) -> Self {
+        crate::editor::history::SavedGroup {
+            edits: g.edits,
+            origin: g.origin,
+            at_ms: g.at_ms,
+            restore: None,
+            other: None,
+        }
+    }
+}
+
+fn decode(bytes: &[u8]) -> Option<File> {
+    let (mut header, rest) = postcard::take_from_bytes::<Header>(bytes).ok()?;
+    if header.magic != MAGIC {
+        return None;
+    }
+    let history = match header.version {
+        VERSION => postcard::from_bytes::<Saved>(rest).ok()?,
+        1 => {
+            let v1 = postcard::from_bytes::<SavedV1>(rest).ok()?;
+            Saved {
+                undo: v1.undo.into_iter().map(Into::into).collect(),
+                redo: v1.redo.into_iter().map(Into::into).collect(),
+            }
+        }
+        _ => return None,
+    };
+    header.version = VERSION;
+    Some(File { header, history })
+}
+
 #[derive(Clone, Default)]
 pub struct Gate {
     epoch: Arc<std::sync::atomic::AtomicU64>,
-    lock: Arc<parking_lot::Mutex<()>>,
+    lock: Arc<parking_lot::Mutex<ClearState>>,
+}
+
+#[derive(Default)]
+struct ClearState {
+    pending: bool,
+    removed: usize,
 }
 
 impl Gate {
@@ -44,17 +95,28 @@ impl Gate {
     }
 
     pub fn bump(&self) -> u64 {
+        let mut g = self.lock.lock();
+        g.pending = true;
         self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
 
-    pub fn run_if<T>(&self, epoch: u64, f: impl FnOnce() -> T) -> Option<T> {
-        let _g = self.lock.lock();
-        (self.epoch() == epoch).then(f)
+    pub fn run_if<T>(&self, epoch: u64, dir: &Path, f: impl FnOnce() -> T) -> Option<T> {
+        let mut g = self.lock.lock();
+        if self.epoch() != epoch {
+            return None;
+        }
+        if std::mem::take(&mut g.pending) {
+            g.removed = clear(dir);
+        }
+        Some(f())
     }
 
     pub fn clear(&self, dir: &Path) -> usize {
-        let _g = self.lock.lock();
-        clear(dir)
+        let mut g = self.lock.lock();
+        if std::mem::take(&mut g.pending) {
+            g.removed = clear(dir);
+        }
+        g.removed
     }
 }
 
@@ -75,6 +137,7 @@ pub enum Outcome {
 pub(crate) struct Loaded {
     pub path: PathBuf,
     pub version: u64,
+    pub lost: u64,
     pub outcome: Outcome,
 }
 
@@ -111,8 +174,9 @@ pub(crate) fn write(
     text: &str,
     mtime: Option<SystemTime>,
 ) -> std::io::Result<()> {
+    let dir = job.file.parent().unwrap_or(Path::new(""));
     job.gate
-        .run_if(job.epoch, || write_now(job, path, text, mtime))
+        .run_if(job.epoch, dir, || write_now(job, path, text, mtime))
         .unwrap_or(Ok(()))
 }
 
@@ -148,14 +212,11 @@ fn write_now(
 }
 
 pub(crate) fn load(file: &Path, path: &Path, text: &str) -> Outcome {
-    let Ok(bytes) = std::fs::read(file) else {
-        return Outcome::Missing;
-    };
-    let Ok(f) = postcard::from_bytes::<File>(&bytes) else {
+    let Some(f) = read(file) else {
         return Outcome::Missing;
     };
     let h = &f.header;
-    if h.magic != MAGIC || h.version != VERSION || h.path != path.to_string_lossy() {
+    if h.path != path.to_string_lossy() {
         return Outcome::Missing;
     }
     if h.text_len != text.len() as u64 || sha(text) != h.sha256 {
@@ -165,7 +226,7 @@ pub(crate) fn load(file: &Path, path: &Path, text: &str) -> Outcome {
 }
 
 fn read(file: &Path) -> Option<File> {
-    postcard::from_bytes::<File>(&std::fs::read(file).ok()?).ok()
+    decode(&std::fs::read(file).ok()?)
 }
 
 pub(crate) fn move_sidecar(dir: &Path, from: &Path, to: &Path) {
@@ -188,6 +249,37 @@ pub(crate) fn move_sidecar(dir: &Path, from: &Path, to: &Path) {
         .and_then(|bytes| iron_sheets_core::textio::atomic_write(&b, &bytes));
     if written.is_ok() {
         let _ = std::fs::remove_file(a);
+    }
+}
+
+fn read_path(file: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut head)
+        .ok()?;
+    let path = match postcard::take_from_bytes::<Header>(&head) {
+        Ok((h, _)) => h.path,
+        Err(_) => read(file)?.header.path,
+    };
+    Some(PathBuf::from(path))
+}
+
+pub(crate) fn move_sidecars(dir: &Path, from: &Path, to: &Path) {
+    move_sidecar(dir, from, to);
+    if !to.is_dir() {
+        return;
+    }
+    for (file, _, _) in files(dir) {
+        if let Some(rel) = read_path(&file)
+            .as_deref()
+            .and_then(|p| p.strip_prefix(from).ok())
+            .filter(|r| !r.as_os_str().is_empty())
+        {
+            move_sidecar(dir, &from.join(rel), &to.join(rel));
+        }
     }
 }
 
@@ -233,6 +325,7 @@ enum Job {
         file: PathBuf,
         path: PathBuf,
         version: u64,
+        lost: u64,
         text: Arc<str>,
     },
     Prune(PathBuf),
@@ -274,6 +367,7 @@ impl UndoStore {
                                 file,
                                 path,
                                 version,
+                                lost,
                                 text,
                             } => {
                                 let outcome = load(&file, &path, &text);
@@ -281,6 +375,7 @@ impl UndoStore {
                                     .send(Loaded {
                                         path,
                                         version,
+                                        lost,
                                         outcome,
                                     })
                                     .is_err()
@@ -291,10 +386,10 @@ impl UndoStore {
                             }
                             Job::Prune(dir) => {
                                 let epoch = gate.epoch();
-                                gate.run_if(epoch, || prune(&dir, MAX_DIR_BYTES, MAX_AGE));
+                                gate.run_if(epoch, &dir, || prune(&dir, MAX_DIR_BYTES, MAX_AGE));
                             }
                             Job::Rename(dir, from, to, epoch) => {
-                                gate.run_if(epoch, || move_sidecar(&dir, &from, &to));
+                                gate.run_if(epoch, &dir, || move_sidecars(&dir, &from, &to));
                             }
                         }
                     }
@@ -311,12 +406,13 @@ impl UndoStore {
         }
     }
 
-    pub fn request(&mut self, path: &Path, version: u64, text: Arc<str>) {
+    pub fn request(&mut self, path: &Path, version: u64, lost: u64, text: Arc<str>) {
         self.pending += 1;
         self.send(Job::Load {
             file: sidecar(&self.dir, path),
             path: path.to_path_buf(),
             version,
+            lost,
             text,
         });
     }
@@ -366,6 +462,8 @@ mod tests {
                 edits: vec![(0, 1, String::new())],
                 origin: 0,
                 at_ms: 5,
+                restore: None,
+                other: None,
             }],
             redo: Vec::new(),
         }
@@ -438,11 +536,81 @@ mod tests {
         let old = j.gate.epoch();
         j.gate.bump();
         assert_eq!(
-            j.gate.run_if(old, || move_sidecar(d.path(), &note, &to)),
+            j.gate
+                .run_if(old, d.path(), || move_sidecar(d.path(), &note, &to)),
             None
         );
         assert!(j.file.exists() && !sidecar(d.path(), &to).exists());
         assert_eq!(j.gate.clear(d.path()), 1);
+    }
+
+    #[test]
+    fn a_renamed_folder_takes_the_sidecars_of_its_notes_along() {
+        let d = tempfile::tempdir().expect("tmp");
+        let hist = d.path().join("history");
+        let (a, b) = (d.path().join("A"), d.path().join("B"));
+        let (inner, other) = (a.join("sub").join("n.md"), d.path().join("Ab.md"));
+        for n in [&inner, &other] {
+            write(&job(sidecar(&hist, n)), n, "x", None).expect("written");
+        }
+        std::fs::create_dir_all(&b).expect("dir");
+        move_sidecars(&hist, &a, &b);
+        let moved = b.join("sub").join("n.md");
+        assert!(!sidecar(&hist, &inner).exists());
+        assert_eq!(
+            load(&sidecar(&hist, &moved), &moved, "x"),
+            Outcome::Fresh(saved())
+        );
+        assert!(
+            sidecar(&hist, &other).exists(),
+            "a sibling with the same prefix stays"
+        );
+    }
+
+    #[test]
+    fn a_write_after_a_clear_request_survives_the_background_clear() {
+        let d = tempfile::tempdir().expect("tmp");
+        let (old, note) = (d.path().join("old.md"), d.path().join("n.md"));
+        let mut j = job(sidecar(d.path(), &old));
+        write(&j, &old, "x", None).expect("written");
+        j.gate.bump();
+        j.epoch = j.gate.epoch();
+        j.file = sidecar(d.path(), &note);
+        write(&j, &note, "x", None).expect("written");
+        assert!(!sidecar(d.path(), &old).exists(), "cleared first");
+        assert_eq!(j.gate.clear(d.path()), 1);
+        assert!(j.file.exists(), "the later write is kept");
+    }
+
+    #[test]
+    fn a_sidecar_of_format_1_still_loads_without_selections() {
+        #[derive(Serialize)]
+        struct G1(Vec<(u32, u32, String)>, u8, u64);
+        #[derive(Serialize)]
+        struct F1(Header, Vec<G1>, Vec<G1>);
+        let d = tempfile::tempdir().expect("tmp");
+        let note = d.path().join("n.md");
+        let file = sidecar(d.path(), &note);
+        let header = Header {
+            magic: MAGIC,
+            version: 1,
+            path: note.to_string_lossy().into_owned(),
+            text_len: 3,
+            mtime_ns: 0,
+            sha256: sha("a\nb"),
+            saved_at_ms: 9,
+        };
+        let header = Header {
+            text_len: 3,
+            ..header
+        };
+        let g = G1(vec![(0, 1, String::new())], 0, 5);
+        std::fs::write(
+            &file,
+            postcard::to_stdvec(&F1(header, vec![g], vec![])).expect("encode"),
+        )
+        .expect("write");
+        assert_eq!(load(&file, &note, "a\nb"), Outcome::Fresh(saved()));
     }
 
     fn job_saved_at(file: &Path) -> u64 {

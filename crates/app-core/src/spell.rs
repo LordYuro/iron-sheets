@@ -810,6 +810,18 @@ fn worker(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>) {
     }
 }
 
+fn ctx_hash(text: &str, r: &Range<usize>) -> u64 {
+    use std::hash::Hasher;
+    let side = |c: Option<char>| c.filter(|c| !c.is_whitespace()).unwrap_or(' ');
+    let mut h = rustc_hash::FxHasher::default();
+    h.write_u32(side(text[..r.start].chars().next_back()) as u32);
+    for c in text[r.clone()].chars() {
+        h.write_u32(if c == '\u{2019}' { '\'' } else { c } as u32);
+    }
+    h.write_u32(side(text[r.end..].chars().next()) as u32);
+    h.finish()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WordMenu {
     Fine,
@@ -824,7 +836,7 @@ pub struct SpellModule {
     era: u64,
     cache: ParaCache,
     queued: RefCell<FxHashSet<u64>>,
-    flagged: RefCell<FxHashSet<String>>,
+    flagged: RefCell<FxHashSet<u64>>,
     suggestions: RefCell<FxHashMap<String, Option<Vec<String>>>>,
     asked: RefCell<FxHashSet<String>>,
     epoch: u64,
@@ -947,8 +959,11 @@ impl SpellModule {
         CHECKS_RUN.load(Ordering::Relaxed)
     }
 
-    pub fn word_menu(&self, word: &str) -> WordMenu {
-        if !self.flagged.borrow().contains(word) {
+    pub fn word_menu(&self, text: &str, range: Range<usize>) -> WordMenu {
+        let Some(word) = text.get(range.clone()) else {
+            return WordMenu::Fine;
+        };
+        if !self.flagged.borrow().contains(&ctx_hash(text, &range)) {
             return WordMenu::Fine;
         }
         if let Some(r) = self.suggestions.borrow().get(word) {
@@ -1232,8 +1247,8 @@ impl Module for SpellModule {
         if let Some(bad) = self.cache.get(key) {
             if !bad.is_empty() {
                 let mut flagged = self.flagged.borrow_mut();
-                for (r, w) in bad.iter().filter_map(|r| Some((r, text.get(r.clone())?))) {
-                    flagged.insert(w.replace('\u{2019}', "'"));
+                for r in bad.iter().filter(|r| text.get((*r).clone()).is_some()) {
+                    flagged.insert(ctx_hash(text, r));
                     out.push(Deco {
                         range: r.clone(),
                         style: DecoStyle::Squiggle,
@@ -1248,13 +1263,7 @@ impl Module for SpellModule {
         }
         let flagged = self.flagged.borrow();
         for r in words.iter().filter(|_| !flagged.is_empty()) {
-            let w = &text[r.clone()];
-            let known = if w.contains('\u{2019}') {
-                flagged.contains(&w.replace('\u{2019}', "'"))
-            } else {
-                flagged.contains(w)
-            };
-            if known {
+            if flagged.contains(&ctx_hash(text, r)) {
                 out.push(Deco {
                     range: r.clone(),
                     style: DecoStyle::Squiggle,
@@ -1893,13 +1902,33 @@ mod tests {
             t.elapsed()
         );
         assert_eq!(ask(&m, "hello wrld").0, ["wrld"]);
-        assert_eq!(m.word_menu("hello"), WordMenu::Fine);
-        assert_eq!(m.word_menu("wrld"), WordMenu::Pending);
-        wait(&mut m, |m| m.word_menu("wrld") != WordMenu::Pending);
-        assert!(matches!(m.word_menu("wrld"), WordMenu::Bad(_)));
+        assert_eq!(m.word_menu("hello wrld", 0..5), WordMenu::Fine);
+        assert_eq!(m.word_menu("hello wrld", 6..10), WordMenu::Pending);
+        wait(&mut m, |m| {
+            m.word_menu("hello wrld", 6..10) != WordMenu::Pending
+        });
+        assert!(matches!(m.word_menu("hello wrld", 6..10), WordMenu::Bad(_)));
         m.add_word("wrld");
         wait(&mut m, |m| !ask(m, "hello wrld").1);
         assert!(ask(&m, "hello wrld").0.is_empty());
+    }
+
+    #[test]
+    fn the_menu_and_interim_squiggles_follow_the_clicked_occurrence_not_the_bare_word() {
+        let d = folder(&[("de_X.dic", "4\nbzw.\nusw.\nund\nso\n"), ("de_X.aff", AFF)]);
+        let mut m = module(&d);
+        let (a, b) = ("so bzw und", "so bzw. und");
+        ask(&m, a);
+        ask(&m, b);
+        wait(&mut m, |m| m.in_flight() == 0);
+        assert_eq!(ask(&m, a).0, ["bzw"]);
+        assert!(ask(&m, b).0.is_empty());
+        assert_ne!(m.word_menu(a, 3..6), WordMenu::Fine);
+        assert_eq!(m.word_menu(b, 3..6), WordMenu::Fine, "bzw. is right");
+        let (edited, _) = ask(&m, "so bzw. und so");
+        assert!(edited.is_empty(), "no interim squiggle from the other bzw");
+        let (edited, _) = ask(&m, "so bzw und so");
+        assert_eq!(edited, ["bzw"], "the same occurrence keeps its squiggle");
     }
 
     #[test]
@@ -1954,8 +1983,9 @@ mod tests {
             m.flagged.get_mut().clear();
             m.flagged.get_mut().extend(
                 (0..known)
-                    .map(|i| format!("bad{i}"))
-                    .chain((known > 0).then(|| "wrld".to_string())),
+                    .map(|i| format!(" bad{i} "))
+                    .chain((known > 0).then(|| " wrld ".to_string()))
+                    .map(|w| ctx_hash(&w, &(1..w.len() - 1))),
             );
             let mut out = Vec::new();
             let t = Instant::now();

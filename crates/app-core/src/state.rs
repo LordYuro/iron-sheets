@@ -194,6 +194,7 @@ pub struct RemovedRoot {
     pub workspace: String,
     pub idx: usize,
     pub path: PathBuf,
+    pub label: Option<String>,
     pub expanded: Vec<PathBuf>,
 }
 
@@ -242,12 +243,14 @@ pub struct AppState<U = ()> {
     pub trash_tx: Sender<(PathBuf, std::io::Result<()>)>,
     pub trash_rx: Receiver<(PathBuf, std::io::Result<()>)>,
     pub link_registration: Option<Receiver<Result<(), String>>>,
+    pub link_server: Option<std::io::Result<iron_sheets_core::handoff::LinkServer>>,
     pub pending_trash: usize,
     pub copies: crate::command::CopyJobs,
     pub journal: crate::change_history::Journal,
     #[cfg(feature = "calendar")]
     pub daily: crate::calendar::DailyJobs,
     pub pending_move: Option<crate::sidebar::moves::Pending>,
+    pub after_saves: Vec<Command>,
     pub commands: Vec<Command>,
     pub status: Status,
     pub notice: Option<Notice>,
@@ -627,6 +630,7 @@ pub(crate) struct CoreMut<'a> {
     #[cfg(feature = "calendar")]
     pub(crate) daily: &'a mut crate::calendar::DailyJobs,
     pub(crate) pending_move: &'a mut Option<crate::sidebar::moves::Pending>,
+    pub(crate) after_saves: &'a mut Vec<Command>,
     pub(crate) commands: &'a mut Vec<Command>,
     pub(crate) status: &'a mut Status,
     pub(crate) notice: &'a mut Option<Notice>,
@@ -756,12 +760,14 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         trash_tx,
         trash_rx,
         link_registration: None,
+        link_server: None,
         pending_trash: 0,
         copies: Default::default(),
         journal: crate::change_history::Journal::new(dirs_cache_history),
         #[cfg(feature = "calendar")]
         daily: Default::default(),
         pending_move: None,
+        after_saves: Vec::new(),
         commands: Vec::new(),
         status: Status::default(),
         notice: None,
@@ -813,6 +819,7 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         #[cfg(feature = "updater")]
         update: Default::default(),
     };
+    st.docs.set_waker(&st.waker.clone());
     st.restore_session();
     st.tabs.ensure_one();
     if files_arg.is_empty() {
@@ -866,12 +873,14 @@ impl AppState<()> {
             trash_tx: self.trash_tx,
             trash_rx: self.trash_rx,
             link_registration: self.link_registration,
+            link_server: self.link_server,
             pending_trash: self.pending_trash,
             copies: self.copies,
             journal: self.journal,
             #[cfg(feature = "calendar")]
             daily: self.daily,
             pending_move: self.pending_move,
+            after_saves: self.after_saves,
             commands: self.commands,
             status: self.status,
             notice: self.notice,
@@ -1102,9 +1111,13 @@ impl CoreMut<'_> {
         let untitled_dir = self.tabs.untitled_dir.clone();
         let undo = self.docs.undo_dir().map(Path::to_path_buf);
         let gate = self.docs.undo_gate.clone();
+        self.docs.flush();
+        self.after_saves.clear();
+        *self.pending_move = None;
         *self.docs = DocStore::new(untitled_dir.clone());
         self.docs.undo_gate = gate;
         self.docs.set_undo_dir(undo, self.waker);
+        self.docs.set_waker(self.waker);
         *self.tabs = Tabs::new(untitled_dir);
         *self.workspace = ws;
         self.start_runtime();
@@ -1455,6 +1468,7 @@ impl<U> AppState<U> {
             #[cfg(feature = "calendar")]
             daily: &mut self.daily,
             pending_move: &mut self.pending_move,
+            after_saves: &mut self.after_saves,
             commands: &mut self.commands,
             status: &mut self.status,
             notice: &mut self.notice,

@@ -53,7 +53,7 @@ struct Slot {
 
 struct FileSlot {
     root: u16,
-    rel: String,
+    rel: Arc<str>,
     rel_lc: Arc<str>,
     note: Option<NoteId>,
 }
@@ -133,7 +133,7 @@ impl Prepared {
             fname,
             file: FileSlot {
                 root,
-                rel,
+                rel: rel.into(),
                 rel_lc,
                 note: None,
             },
@@ -355,8 +355,16 @@ impl Index {
         found
     }
 
+    pub fn has_file(&self, path: &Path) -> bool {
+        self.files.contains_key(path)
+    }
+
     pub fn by_path(&self, path: &Path) -> Option<NoteId> {
         self.files.get(path)?.note
+    }
+
+    pub fn file_rels(&self) -> impl Iterator<Item = Arc<str>> + '_ {
+        self.files.values().map(|f| f.rel.clone())
     }
 
     pub fn files(&self) -> impl Iterator<Item = FileRef<'_>> {
@@ -381,6 +389,21 @@ impl Index {
         self.files.reserve(cap);
         self.by_stem.reserve(cap);
         self.by_fname.reserve(cap);
+    }
+
+    fn reorder_roots(&mut self, roots: &[PathBuf]) -> bool {
+        let Some(map) = permutation(&self.roots, roots) else {
+            return false;
+        };
+        for s in self.slots.iter_mut().flatten() {
+            s.meta.root = map[s.meta.root as usize];
+        }
+        for f in self.files.values_mut() {
+            f.root = map[f.root as usize];
+        }
+        self.roots = roots.to_vec();
+        self.bump();
+        true
     }
 
     #[cfg(test)]
@@ -893,9 +916,19 @@ pub struct IndexStatus {
     pub failed: bool,
 }
 
+fn permutation(old: &[PathBuf], new: &[PathBuf]) -> Option<Vec<u16>> {
+    if old.len() != new.len() {
+        return None;
+    }
+    old.iter()
+        .map(|r| new.iter().position(|n| n == r).map(|i| i as u16))
+        .collect()
+}
+
 enum Cmd {
     Rescan,
     SetRoots(Vec<PathBuf>),
+    Reorder(Vec<PathBuf>),
     FileChanged(PathBuf),
     UpdateText(PathBuf, Arc<str>),
 }
@@ -1024,6 +1057,10 @@ impl Indexer {
                                 roots = r;
                                 break;
                             }
+                            Ok(Cmd::Reorder(r)) => {
+                                worker_shared.pending.fetch_sub(1, Ordering::SeqCst);
+                                roots = r;
+                            }
                             Ok(c @ (Cmd::UpdateText(..) | Cmd::FileChanged(_))) => {
                                 worker_shared.pending.fetch_sub(1, Ordering::SeqCst);
                                 held.push(c);
@@ -1097,6 +1134,10 @@ impl Indexer {
 
     pub fn set_roots(&self, roots: Vec<PathBuf>) {
         self.send(Cmd::SetRoots(roots), true);
+    }
+
+    pub fn reorder_roots(&self, roots: Vec<PathBuf>) {
+        self.send(Cmd::Reorder(roots), false);
     }
 
     pub fn rescan(&self) {
@@ -1278,7 +1319,7 @@ fn persist_disk_cache(
         });
     }
     for f in ix.files.values() {
-        if !FileKind::from_path(Path::new(&f.rel)).is_note() {
+        if !FileKind::from_path(Path::new(&*f.rel)).is_note() {
             items.push(ItemRef {
                 root: f.root,
                 rel: &f.rel,
@@ -1404,7 +1445,7 @@ struct Entry {
     note: Option<NoteData>,
 }
 
-fn mtime_ms_of(md: &std::fs::Metadata) -> u64 {
+pub fn mtime_ms_of(md: &std::fs::Metadata) -> u64 {
     md.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -1751,6 +1792,17 @@ impl Worker {
         for (i, c) in batch.into_iter().enumerate() {
             match c {
                 Cmd::SetRoots(r) => self.roots = r,
+                Cmd::Reorder(r) => {
+                    if permutation(&self.roots, &r).is_some() {
+                        self.shared.index.write().reorder_roots(&r);
+                        self.roots = r;
+                        changed = true;
+                    } else {
+                        self.roots = r;
+                        to_persist = self.full_scan(false);
+                        self.fire();
+                    }
+                }
                 Cmd::Rescan => {}
                 Cmd::FileChanged(p) => {
                     if last_full.is_none_or(|l| i > l) {
@@ -2088,7 +2140,7 @@ impl Worker {
                             ix_ref
                                 .files
                                 .get(e.item.path.as_path())
-                                .is_some_and(|f| f.root == e.item.root && f.rel == e.item.rel),
+                                .is_some_and(|f| f.root == e.item.root && *f.rel == *e.item.rel),
                         )
                     })
                     .reduce(|| (0, true), |a, b| (a.0 + b.0, a.1 && b.1))
@@ -2137,7 +2189,7 @@ impl Worker {
             let known = ix
                 .files
                 .get(item.path.as_path())
-                .filter(|f| f.root == item.root && f.rel == item.rel);
+                .filter(|f| f.root == item.root && *f.rel == *item.rel);
             if let Some(f) = known {
                 let Some(nd) = &note else {
                     return None;
@@ -2810,6 +2862,43 @@ mod tests {
 
     fn noop() -> Arc<dyn Fn() + Send + Sync> {
         Arc::new(|| {})
+    }
+
+    #[test]
+    fn indexer_reorder_roots_remaps_without_a_rescan() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        let b = t.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("x.md"), "# X\n").unwrap();
+        std::fs::write(b.join("y.md"), "# Y\n").unwrap();
+        let ix = Indexer::spawn(vec![a.clone(), b.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let g0 = ix.index().read().generation();
+        std::fs::remove_file(a.join("x.md")).unwrap();
+        ix.reorder_roots(vec![b.clone(), a.clone()]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let index = ix.index();
+        let g = index.read();
+        assert_eq!(g.roots(), [b.clone(), a.clone()]);
+        assert!(g.generation() > g0);
+        let x = g.by_path(&a.join("x.md")).expect("no rescan dropped x.md");
+        assert_eq!(g.get(x).unwrap().root, 1);
+        let y = g.by_path(&b.join("y.md")).unwrap();
+        assert_eq!(g.get(y).unwrap().root, 0);
+        assert!(
+            g.files()
+                .all(|f| f.path.starts_with(&g.roots()[f.root as usize]))
+        );
+        drop(g);
+        ix.reorder_roots(vec![a.clone()]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(index.read().roots(), std::slice::from_ref(&a));
+        assert!(
+            index.read().by_path(&a.join("x.md")).is_none(),
+            "not a reorder: full scan"
+        );
     }
 
     #[test]

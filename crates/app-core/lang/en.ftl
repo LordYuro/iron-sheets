@@ -401,6 +401,7 @@ the-folder-does-not-exist = The folder does not exist
 this-file-cannot-be-written-back = This file cannot be written back
 this-file-was-opened-read-only = This file was opened read-only (invalid UTF-8)
 untitled-notes-are-not-kept-because = Untitled notes are not kept because "Restore session" is off. Save before quitting?
+waiting-for-a-save-to-finish = Waiting for a save to finish...
 you-have-unsaved-changes-save-before = You have unsaved changes. Save before quitting?
 
 ## crates/app-core/src/command/tabs.rs
@@ -437,6 +438,7 @@ delete = Delete
 delete-workspace-2 = Delete workspace
 delete-workspace-name-your-files-are = Delete workspace "{ $name }"? Your files are not touched.
 folder-is-already-in-the-workspace = Folder is already in the workspace
+moved-name = Moved { $name }
 name-shown-in-the-workspace-the = Name shown in the workspace (the folder on disk keeps its name)
 nothing-to-undo = Nothing to undo
 path-is-no-longer-a-folder = { $path } is no longer a folder
