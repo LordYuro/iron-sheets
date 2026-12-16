@@ -116,6 +116,8 @@ pub struct Doc {
     pub(crate) collab: Option<Box<crate::collab::Binding>>,
     #[cfg(feature = "collab")]
     pub(crate) collab_ended: Option<crate::collab::CollabError>,
+    #[cfg(feature = "collab")]
+    pub(crate) was_guest: bool,
 }
 
 type Change = (u64, Box<[(Range<usize>, usize)]>);
@@ -302,11 +304,6 @@ impl Doc {
                     crate::i18n::tr("the shared text and the note differ").into(),
                 ));
             }
-            return Ok(Applied {
-                version: self.version,
-                select: None,
-                tx: None,
-            });
         }
         if matches!(tx.origin, Origin::Remote(_)) {
             return Ok(Applied {
@@ -315,16 +312,27 @@ impl Doc {
                 tx: None,
             });
         }
-        if self.history_at != from {
-            self.history.clear();
-        }
-        self.history.record(tx, inverse, before, now);
-        self.history_at = self.version;
+        self.record(from, tx, inverse, before, now);
         Ok(Applied {
             version: self.version,
             select: None,
             tx: None,
         })
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        from: u64,
+        tx: &Transaction,
+        inverse: Transaction,
+        before: Option<Selections>,
+        now: Instant,
+    ) {
+        if self.history_at != from {
+            self.history.clear();
+        }
+        self.history.record(tx, inverse, before, now);
+        self.history_at = self.version;
     }
 
     pub fn map_selections(&self, since: u64, sel: &Selections) -> Option<Selections> {
@@ -352,11 +360,24 @@ impl Doc {
     }
 
     pub fn history(&self) -> Option<&History> {
-        #[cfg(feature = "collab")]
-        if self.collab.is_some() {
-            return None;
-        }
         (self.history_at == self.version).then_some(&self.history)
+    }
+
+    #[cfg(not(feature = "collab"))]
+    pub fn peer_id(&self) -> Option<u64> {
+        None
+    }
+
+    pub fn may_undo_step(&self, k: usize) -> bool {
+        #[cfg(feature = "collab")]
+        if self.is_guest() {
+            return self.history.undo_step(k).is_some_and(|s| {
+                !matches!(s.origin, Origin::Remote(_))
+                    || self.peer_id().is_some_and(|me| s.undid.contains(&me))
+            });
+        }
+        let _ = k;
+        true
     }
 
     pub fn undo_plan(&self, k: usize) -> Option<crate::editor::history::UndoPlan> {
@@ -584,6 +605,8 @@ impl Doc {
             collab: None,
             #[cfg(feature = "collab")]
             collab_ended: None,
+            #[cfg(feature = "collab")]
+            was_guest: false,
         };
         d.mark_saved();
         d
@@ -761,7 +784,7 @@ impl DocStore {
         }
         let untitled = self.is_untitled(path);
         #[cfg(feature = "collab")]
-        let shared = doc.collab.is_some();
+        let shared = doc.was_guest;
         #[cfg(not(feature = "collab"))]
         let shared = false;
         let hist = self
@@ -1450,8 +1473,11 @@ mod tests {
                     at_ms: 0,
                     restore: Some(sel),
                     other: None,
+                    peer: 0,
+                    undid: Vec::new(),
                 }],
                 redo: Vec::new(),
+                peers: Vec::new(),
             },
             Instant::now(),
         );

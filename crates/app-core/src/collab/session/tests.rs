@@ -440,6 +440,7 @@ fn raw_peer(net: &Memory, addr: &[u8]) -> (Box<dyn Link>, crossbeam_channel::Rec
     let (tx, rx) = crossbeam_channel::unbounded();
     let link = net.dial(
         addr,
+        wire::random().expect("key"),
         None,
         Events {
             tx,
@@ -971,6 +972,7 @@ fn the_memory_transport_drops_a_peer_past_the_queue_cap_like_iroh() {
     let (gtx, grx) = crossbeam_channel::unbounded();
     let guest = net.dial(
         &[5; 32],
+        [6; 32],
         None,
         Events {
             tx: gtx,
@@ -987,11 +989,14 @@ fn the_memory_transport_drops_a_peer_past_the_queue_cap_like_iroh() {
         },
     );
     let end = Instant::now() + Duration::from_secs(5);
-    while !rx.try_iter().any(|e| matches!(e, NetEvent::Connected(1))) {
+    while !rx
+        .try_iter()
+        .any(|e| matches!(e, NetEvent::Connected(1, _)))
+    {
         assert!(Instant::now() < end, "connected");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let big = Frame::Update(0, vec![0; crate::collab::MAX_UPDATE_BYTES]);
+    let big = Frame::Update(0, 0, vec![0; crate::collab::MAX_UPDATE_BYTES]);
     for _ in 0..5 {
         host.send(1, &big);
     }
@@ -2064,5 +2069,165 @@ fn a_host_quitting_over_iroh_ends_the_share_within_the_exit_budget() {
     host_quits(
         Arc::new(Iroh::new(true).expect("runtime")),
         Arc::new(Iroh::new(true).expect("runtime")),
+    );
+}
+
+fn last_remote_step(st: &AppState, p: &std::path::Path) -> Option<(usize, u64)> {
+    let d = st.docs.get(p)?;
+    let h = d.history()?;
+    (0..h.undo_groups())
+        .rev()
+        .find_map(|k| match h.undo_step(k)?.origin {
+            crate::editor::transaction::Origin::Remote(id) => Some((k, id)),
+            _ => None,
+        })
+}
+
+#[test]
+fn the_host_undoes_a_guests_change_the_guest_is_told_and_takes_it_back() {
+    let net = Memory::default();
+    let ((_hd, mut h), (_gd, mut g), hp, ticket) = host_and_guest(Arc::new(net.clone()));
+    g.config.collab_name = "Bob".into();
+    run(&mut g, Op::Join(ticket.clone()));
+    let gp = g.collab.sessions[0].path.clone();
+    assert!(pump(&mut h, &mut g, 10, |h, g| conn(g) == Conn::Connected
+        && !h.collab.sessions[0].peers.is_empty()
+        && text(g, &gp) == text(h, &hp)));
+    type_in(&mut g, &gp, 0, "Bob says ");
+    assert!(pump(&mut h, &mut g, 10, |h, _| text(h, &hp)
+        .starts_with("Bob says ")));
+    let (k, bob) = last_remote_step(&h, &hp).expect("Bob's step");
+    assert_eq!(bob, g.collab.me, "the host knows who made the step");
+    assert_eq!(
+        h.docs.get(&hp).and_then(|d| d.history()?.peer_name(bob)),
+        Some("Bob")
+    );
+    let v = h.docs.get(&hp).expect("doc").version;
+    crate::change_history::selective_undo(&mut h.core_mut(), &hp, k, v, false);
+    let plain = "# Plan\nfirst line\n";
+    let told = |g: &AppState| {
+        g.notice
+            .as_ref()
+            .is_some_and(|n| n.text.contains("undid your change"))
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while !(text(&g, &gp) == plain && told(&g)) {
+        assert!(Instant::now() < end, "the guest is told");
+        crate::change_history::poll(&mut h);
+        poll(&mut h);
+        poll(&mut g);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(text(&h, &hp), plain);
+    let Some((label, cmd)) = g.notice.as_ref().and_then(|n| n.action.clone()) else {
+        panic!("Take back")
+    };
+    assert_eq!(label, "Take back");
+    assert!(execute(&mut g, cmd).is_none());
+    let end = Instant::now() + Duration::from_secs(10);
+    while !text(&h, &hp).starts_with("Bob says ") {
+        assert!(Instant::now() < end, "taken back for everyone");
+        crate::change_history::poll(&mut g);
+        poll(&mut h);
+        poll(&mut g);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(text(&g, &gp), text(&h, &hp));
+
+    let t = Ticket::parse(&ticket).expect("ticket");
+    let (x, _xrx) = raw_peer(&net, &t.addr);
+    x.send(0, &hello(&t));
+    x.send(0, &presence_of(7));
+    let mut forged = crate::docs::Doc::scratch("");
+    forged.share().expect("share");
+    forged.apply_edit(0..0, "evil ");
+    for update in forged.collab_take_updates() {
+        x.send(
+            0,
+            &Frame::Reverted(wire::Reverted {
+                item: 0,
+                by: h.collab.me,
+                targets: vec![g.collab.me],
+                what: "forged".into(),
+                update,
+            }),
+        );
+    }
+    assert!(!pump(&mut h, &mut g, 1, |h, g| text(h, &hp)
+        .contains("evil")
+        || text(g, &gp).contains("evil")
+        || g.notice.as_ref().is_some_and(|n| n.text.contains("forged"))));
+}
+
+#[test]
+fn notes_added_after_a_peer_arrived_still_know_its_name() {
+    let net: Arc<dyn Transport> = Arc::new(Memory::default());
+    let ((_hd, mut h), dir, ticket) = host_folder(net.clone(), &[("Project/a.md", "a\n")]);
+    h.config.collab_name = "Hana".into();
+    let (_gd, mut g) = state_with(&[]);
+    g.collab.transport = Some(net);
+    g.config.collab_name = "Bob".into();
+    run(&mut g, Op::Join(ticket));
+    let root = g.collab.sessions[0].path.clone();
+    assert!(pump(&mut h, &mut g, 10, |h, g| conn(g) == Conn::Connected
+        && !h.collab.sessions[0].peers.is_empty()
+        && !g.collab.sessions[0].peers.is_empty()));
+    let later = dir.join("later.md");
+    std::fs::write(&later, "made later\n").expect("write");
+    fs_changed(&mut h, &later);
+    fs_changed(&mut h, &later);
+    let gl = root.join("later.md");
+    assert!(pump(&mut h, &mut g, 10, |_, g| text(g, &gl) == "made later\n"));
+    type_in(&mut g, &gl, 0, "B");
+    type_in(&mut h, &later, 0, "H");
+    let (bob, hana) = (g.collab.me, h.collab.me);
+    let named = |st: &AppState, p: &std::path::Path, id: u64, who: &str| {
+        st.docs
+            .get(p)
+            .and_then(|d| d.history()?.peer_name(id).map(|n| n == who))
+            .unwrap_or(false)
+    };
+    assert!(pump(&mut h, &mut g, 10, |h, g| named(
+        h, &later, bob, "Bob"
+    ) && named(
+        g, &gl, hana, "Hana"
+    )));
+}
+
+#[test]
+fn a_left_guests_id_stays_reserved_for_that_guest() {
+    let net = Memory::default();
+    let ((_hd, mut h), (_gd, mut g), hp, ticket) = host_and_guest(Arc::new(net.clone()));
+    g.config.collab_name = "Bob".into();
+    run(&mut g, Op::Join(ticket.clone()));
+    let bob = g.collab.me;
+    let named = |h: &AppState, who: &str| {
+        h.collab.sessions[0]
+            .peers
+            .iter()
+            .any(|p| p.id == bob && p.name == who)
+    };
+    assert!(pump(&mut h, &mut g, 10, |h, _| named(h, "Bob")));
+    let id = g.collab.sessions[0].id;
+    run(&mut g, Op::Stop(id));
+    assert!(pump(&mut h, &mut g, 10, |h, _| h.collab.sessions[0]
+        .peers
+        .is_empty()));
+    let t = Ticket::parse(&ticket).expect("ticket");
+    let (x, _xrx) = raw_peer(&net, &t.addr);
+    x.send(0, &hello(&t));
+    x.send(0, &presence_of(bob));
+    assert!(
+        !pump(&mut h, &mut g, 1, |h, _| named(h, "raw")),
+        "another connection cannot take Bob's id"
+    );
+    assert_eq!(
+        h.docs.get(&hp).and_then(|d| d.history()?.peer_name(bob)),
+        Some("Bob")
+    );
+    run(&mut g, Op::Join(ticket));
+    assert!(
+        pump(&mut h, &mut g, 10, |h, _| named(h, "Bob")),
+        "Bob himself comes back under his id"
     );
 }

@@ -5,7 +5,8 @@ use crate::theme::{RowKind, focus_ring, row_text_color, selected_bg};
 use crossbeam_channel::Receiver;
 use egui::{Align2, Key, Modifiers, Sense, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::change_history::{
-    self as ch, FileEvent, LoadState, Row, StepDiff, ago, origin_label, row_at, row_count, summary,
+    self as ch, FileEvent, LoadState, Row, StepDiff, ago, author, row_at, row_count, step_label,
+    summary,
 };
 use iron_sheets_app_core::editor::history::wall_ms;
 use iron_sheets_app_core::i18n::{fill, tr};
@@ -29,6 +30,7 @@ pub struct HistoryPanel {
     view_h: f32,
     scroll_to: Option<f32>,
     diff: Option<DiffState>,
+    filter: Option<Option<u64>>,
 }
 
 fn name(p: &Path) -> String {
@@ -173,6 +175,7 @@ impl HistoryPanel {
             self.key = Some((path.clone(), false));
             self.sel = None;
             self.diff = None;
+            self.filter = None;
         }
         ui.label(
             egui::RichText::new(fill(tr("History of {name}"), &[("name", &name(&path))])).strong(),
@@ -186,9 +189,10 @@ impl HistoryPanel {
         let Some(h) = doc.history() else {
             return empty(
                 ui,
-                tr("This note's undo steps are kept by the collaboration session."),
+                tr("No undo steps yet: edits of this note show up here."),
             );
         };
+        let me = doc.peer_id();
         let (redo, undo) = (h.redo_groups(), h.undo_groups());
         if redo + undo == 0 && dropped.is_none() {
             return empty(
@@ -203,13 +207,64 @@ impl HistoryPanel {
         if state.journal.planning > 0 {
             ui.weak(tr("Working out which steps to undo…"));
         }
-        let n = row_count(redo, undo, dropped.is_some());
+        if h.peers().next().is_some() {
+            let who = |f: Option<Option<u64>>| match f {
+                None => tr("Everyone").to_string(),
+                Some(None) => tr("You").to_string(),
+                Some(Some(p)) => h.peer_name(p).unwrap_or(tr("Collaborator")).to_string(),
+            };
+            let before = self.filter;
+            egui::ComboBox::new("history_peer", tr("Changes by"))
+                .selected_text(who(self.filter))
+                .show_ui(ui, |ui| {
+                    let all = [None, Some(None)]
+                        .into_iter()
+                        .chain(h.peers().map(|(id, _)| Some(Some(id))));
+                    for f in all {
+                        ui.selectable_value(&mut self.filter, f, who(f));
+                    }
+                });
+            if self.filter != before {
+                self.sel = None;
+                self.diff = None;
+            }
+        }
+        let picked: Option<Vec<usize>> = self.filter.map(|f| {
+            (0..undo)
+                .rev()
+                .filter(|&j| h.undo_step(j).is_some_and(|s| author(s.origin) == f))
+                .collect()
+        });
+        if let (Some(Some(p)), Some(&j)) = (self.filter, picked.as_ref().and_then(|v| v.first()))
+            && doc.may_undo_step(j)
+            && ui
+                .button(fill(
+                    tr("Undo {name}'s last change"),
+                    &[("name", h.peer_name(p).unwrap_or(tr("Collaborator")))],
+                ))
+                .on_hover_text(tr("Keeps all later edits"))
+                .clicked()
+        {
+            state.commands.push(Command::SelectiveUndo {
+                path: path.clone(),
+                step: j,
+                version,
+                closure: false,
+            });
+        }
+        let n = picked
+            .as_ref()
+            .map_or(row_count(redo, undo, dropped.is_some()), |v| v.len() + 1);
         let nav = self.keys(ui, pid, n);
         let now = wall_ms();
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(10));
         let mut out = Vec::new();
-        let row_of = |i: usize| row_at(i, redo, undo, dropped);
+        let row_of = |i: usize| match &picked {
+            Some(_) if i == 0 => Some(Row::Now),
+            Some(v) => v.get(i - 1).map(|&j| Row::Undo(j)),
+            None => row_at(i, redo, undo, dropped),
+        };
         let diff_h = if self.diff.is_some() {
             ui.available_height() * 0.5
         } else {
@@ -242,7 +297,7 @@ impl HistoryPanel {
                         "{}{} · {} · +{plus} -{minus}",
                         if redo_row { tr("Undone: ") } else { "" },
                         ago(now, s.at_ms),
-                        origin_label(s.origin),
+                        step_label(h, &s, me),
                     );
                     if !sm.snippet.is_empty() {
                         let sign = if redo_row { '+' } else { '-' };
@@ -304,11 +359,28 @@ impl HistoryPanel {
                 }
             });
         }
-        self.show_diff(ui, &path, version, &mut out);
+        let action = self.diff.as_ref().and_then(|d| {
+            let s = h.undo_step(d.0.2)?;
+            Some(if !doc.may_undo_step(d.0.2) {
+                None
+            } else if me.is_some_and(|m| s.undid.contains(&m)) {
+                Some(tr("Take back"))
+            } else {
+                Some(tr("Undo this step"))
+            })
+        });
+        self.show_diff(ui, &path, version, action.flatten(), &mut out);
         state.commands.extend(out);
     }
 
-    fn show_diff(&mut self, ui: &mut egui::Ui, path: &Path, version: u64, out: &mut Vec<Command>) {
+    fn show_diff(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        version: u64,
+        undo: Option<&str>,
+        out: &mut Vec<Command>,
+    ) {
         let Some((key, rx, result)) = self.diff.as_mut() else {
             return;
         };
@@ -331,17 +403,26 @@ impl HistoryPanel {
             }
             Some(Some(d)) => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(tr("Undo this step"))
-                        .on_hover_text(tr("Keeps all later edits; Delete in the list does the same"))
-                        .clicked()
-                    {
-                        out.push(Command::SelectiveUndo {
-                            path: path.to_path_buf(),
-                            step,
-                            version,
-                            closure: false,
-                        });
+                    match undo {
+                        Some(undo)
+                            if ui
+                                .button(undo)
+                                .on_hover_text(tr(
+                                    "Keeps all later edits; Delete in the list does the same",
+                                ))
+                                .clicked() =>
+                        {
+                            out.push(Command::SelectiveUndo {
+                                path: path.to_path_buf(),
+                                step,
+                                version,
+                                closure: false,
+                            });
+                        }
+                        Some(_) => {}
+                        None => {
+                            ui.weak(tr("Someone else's step: only the host or its author can undo it"));
+                        }
                     }
                     if ui
                         .button(tr("Restore this version"))

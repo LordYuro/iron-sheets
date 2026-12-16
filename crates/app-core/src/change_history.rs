@@ -71,7 +71,11 @@ pub(crate) struct PlanReq {
     step: usize,
     version: u64,
     closure: bool,
+    target: Arc<Transaction>,
+    tries: u8,
 }
+
+const REPLANS: u8 = 20;
 
 type Stamp = Option<(u64, u64)>;
 
@@ -531,6 +535,45 @@ pub fn origin_label(o: Origin) -> &'static str {
     }
 }
 
+pub fn author(o: Origin) -> Option<u64> {
+    match o {
+        Origin::Remote(p) => Some(p),
+        _ => None,
+    }
+}
+
+pub fn step_label(
+    h: &crate::editor::history::History,
+    s: &StepView<'_>,
+    me: Option<u64>,
+) -> String {
+    let who = |id| h.peer_name(id).unwrap_or(tr("Collaborator")).to_string();
+    let names = || {
+        s.undid
+            .iter()
+            .map(|&t| who(t))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match (s.origin, s.undid) {
+        (Origin::Remote(p), []) => who(p),
+        (o, []) => origin_label(o).to_string(),
+        (Origin::Remote(p), t) if me.is_some_and(|m| t.contains(&m)) => {
+            fill(tr("{who} undid your change"), &[("who", &who(p))])
+        }
+        (Origin::Remote(p), [t]) => fill(
+            tr("{who} undid {name}'s change"),
+            &[("who", &who(p)), ("name", &who(*t))],
+        ),
+        (Origin::Remote(p), _) => fill(
+            tr("{who} undid changes by {names}"),
+            &[("who", &who(p)), ("names", &names())],
+        ),
+        (_, [t]) => fill(tr("You undid {name}'s change"), &[("name", &who(*t))]),
+        (_, _) => fill(tr("You undid changes by {names}"), &[("names", &names())]),
+    }
+}
+
 pub struct Summary {
     pub added: usize,
     pub removed: usize,
@@ -565,6 +608,22 @@ pub fn summary(s: &StepView<'_>) -> Summary {
         added,
         removed,
         snippet,
+    }
+}
+
+#[cfg(feature = "collab")]
+fn what(undo: &Transaction) -> String {
+    let sm = summary(&StepView {
+        inverse: undo,
+        origin: Origin::Undo,
+        at_ms: 0,
+        undid: &[],
+    });
+    let what = format!("+{} -{}", sm.removed, sm.added);
+    if sm.snippet.is_empty() {
+        what
+    } else {
+        format!("{what} \"{}\"", sm.snippet)
     }
 }
 
@@ -662,18 +721,51 @@ pub(crate) fn selective_undo(
             .error(tr("The note changed meanwhile: pick the step again"));
         return;
     }
-    let Some(steps) = doc
+    match doc.history().and_then(|h| h.undo_tx(step)) {
+        Some(target) => plan_step(state, path, target, closure, 0),
+        None => state.status.error(tr("This step can no longer be undone")),
+    }
+}
+
+pub(crate) fn undo_step_of(
+    state: &mut CoreMut<'_>,
+    path: &Path,
+    target: Arc<Transaction>,
+    closure: bool,
+) {
+    plan_step(state, path, target, closure, 0);
+}
+
+fn plan_step(
+    state: &mut CoreMut<'_>,
+    path: &Path,
+    target: Arc<Transaction>,
+    closure: bool,
+    tries: u8,
+) {
+    let Some(doc) = state.docs.get(path) else {
+        return;
+    };
+    let Some((step, steps)) = doc
         .history()
-        .map(super::editor::history::History::undo_steps)
+        .and_then(|h| Some((h.position_of(&target)?, h.undo_steps())))
     else {
         state.status.error(tr("This step can no longer be undone"));
         return;
     };
+    if !doc.may_undo_step(step) {
+        state.status.error(tr(
+            "In a shared note you can undo only your own changes and take back what the host undid of them",
+        ));
+        return;
+    }
     let req = PlanReq {
         path: path.to_path_buf(),
         step,
-        version,
+        version: doc.version,
         closure,
+        target,
+        tries,
     };
     state.journal.plan(req, steps, state.waker);
 }
@@ -681,12 +773,20 @@ pub(crate) fn selective_undo(
 fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
     let PlanReq {
         path,
-        step,
+        step: _,
         version,
         closure,
+        target,
+        tries,
     } = req;
     let path = path.as_path();
-    if state.docs.get(path).is_none_or(|d| d.version != version) {
+    let Some(doc) = state.docs.get(path) else {
+        return;
+    };
+    if doc.version != version {
+        if tries < REPLANS {
+            return plan_step(state, path, target, closure, tries + 1);
+        }
         state
             .status
             .error(tr("The note changed meanwhile: pick the step again"));
@@ -696,6 +796,12 @@ fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
         state.status.error(tr("This step can no longer be undone"));
         return;
     };
+    if !plan.steps.iter().all(|&k| doc.may_undo_step(k)) {
+        state.status.error(tr(
+            "Later changes by others touched the same text: undo is not possible without undoing theirs",
+        ));
+        return;
+    }
     if plan.steps.len() > 1 && !closure {
         let later = plan.steps.len() - 1;
         let msg = fill(
@@ -708,10 +814,9 @@ fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
             tr("Undo an earlier step"),
             msg,
             tr("Undo all of them"),
-            vec![Command::SelectiveUndo {
+            vec![Command::UndoStepOf {
                 path: path.to_path_buf(),
-                step,
-                version,
+                step: target,
                 closure: true,
             }],
         );
@@ -720,8 +825,22 @@ fn finish_plan(state: &mut CoreMut<'_>, req: PlanReq, plan: Option<UndoPlan>) {
     let Some(doc) = state.docs.get_mut(path) else {
         return;
     };
+    let mut undid: Vec<u64> = plan
+        .steps
+        .iter()
+        .filter_map(|&k| author(doc.history()?.undo_step(k)?.origin))
+        .collect();
+    undid.sort_unstable();
+    undid.dedup();
     match doc.apply_undo_plan(&plan) {
         Ok(Some(tx)) => {
+            if !undid.is_empty() {
+                #[cfg(feature = "collab")]
+                if let Some(what) = doc.history.last_step().map(|t| what(&t)) {
+                    doc.collab_mark_reverted(undid.clone(), what);
+                }
+                doc.history.mark_undid(undid);
+            }
             let at = tx.edits[0].range.start + tx.edits[0].insert.len();
             if let Some(i) = state.tabs.find(path) {
                 state.tabs.tabs[i].pending_cursor = Some(at..at);
@@ -789,6 +908,60 @@ pub(crate) fn redo_steps(state: &mut CoreMut<'_>, path: &Path, version: u64, cou
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn steps_name_their_author_and_whose_change_was_undone() {
+        use crate::editor::history::{History, Saved, SavedGroup};
+        use crate::editor::transaction::Origin;
+        crate::i18n::isolate_thread();
+        let g = |origin, peer, undid| SavedGroup {
+            edits: vec![(0, 0, "x".into())],
+            origin,
+            at_ms: 0,
+            restore: None,
+            other: None,
+            peer,
+            undid,
+        };
+        let mut h = History::default();
+        h.import(
+            Saved {
+                undo: vec![
+                    g(0, 0, vec![]),
+                    g(6, 2, vec![]),
+                    g(6, 9, vec![]),
+                    g(7, 0, vec![2]),
+                    g(6, 1, vec![2]),
+                    g(6, 1, vec![3]),
+                    g(6, 1, vec![2, 3]),
+                    g(6, 1, vec![2, 9]),
+                    g(7, 0, vec![2, 1]),
+                ],
+                redo: Vec::new(),
+                peers: vec![(1, "Hana".into()), (2, "Bob".into()), (3, "Cleo".into())],
+            },
+            std::time::Instant::now(),
+        );
+        let labels: Vec<String> = (0..9)
+            .map(|k| super::step_label(&h, &h.undo_step(k).expect("step"), Some(3)))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Typing",
+                "Bob",
+                "Collaborator",
+                "You undid Bob's change",
+                "Hana undid Bob's change",
+                "Hana undid your change",
+                "Hana undid your change",
+                "Hana undid changes by Bob, Collaborator",
+                "You undid changes by Bob, Hana"
+            ]
+        );
+        assert_eq!(super::author(Origin::Remote(2)), Some(2));
+        assert_eq!(super::author(Origin::Paste), None);
+    }
+
     #[test]
     fn ages_start_at_minutes() {
         crate::i18n::isolate_thread();
@@ -1014,5 +1187,109 @@ mod tests {
         );
         assert!(j.recently(Path::new("x.md"), wall_ms()));
         assert!(!j.recently(Path::new("y.md"), wall_ms()));
+    }
+
+    #[cfg(feature = "collab")]
+    const BOB: u64 = 0xb0b;
+    #[cfg(feature = "collab")]
+    const CLEO: u64 = 0xc1e0;
+
+    #[cfg(feature = "collab")]
+    fn shared_note(
+        text: &str,
+    ) -> (
+        tempfile::TempDir,
+        crate::state::AppState,
+        std::path::PathBuf,
+        [crate::docs::Doc; 2],
+    ) {
+        crate::i18n::isolate_thread();
+        let (d, mut st) = crate::test_support::state_with(&[("n.md", text)]);
+        let path = st.vault_path("n.md");
+        let host = st.docs.open(&path).expect("open");
+        host.share().expect("share");
+        let guests = [(); 2].map(|()| {
+            let mut g = crate::docs::Doc::scratch("");
+            g.join().expect("join");
+            let sv = g.collab_state_vector().expect("sv");
+            g.collab_receive(&host.collab_diff(&sv).expect("diff"))
+                .expect("sync");
+            g.collab_take_updates();
+            g
+        });
+        (d, st, path, guests)
+    }
+
+    #[cfg(feature = "collab")]
+    fn edit(
+        st: &mut crate::state::AppState,
+        path: &Path,
+        g: &mut [crate::docs::Doc; 2],
+        who: usize,
+        at: usize,
+        s: &str,
+    ) {
+        assert!(g[who].apply_edit(at..at, s));
+        let id = [BOB, CLEO][who];
+        for u in g[who].collab_take_updates() {
+            let host = st.docs.get_mut(path).expect("host");
+            host.collab_receive_from(&u, id).expect("host");
+            g[1 - who].collab_receive_from(&u, id).expect("relay");
+        }
+    }
+
+    #[cfg(feature = "collab")]
+    fn last_step(st: &crate::state::AppState, path: &Path) -> usize {
+        st.docs
+            .get(path)
+            .and_then(|d| d.history())
+            .map_or(0, |h| h.undo_groups() - 1)
+    }
+
+    #[cfg(feature = "collab")]
+    fn settle(st: &mut crate::state::AppState, path: &Path, want: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while st.docs.get(path).is_none_or(|d| d.text != want) {
+            assert!(
+                std::time::Instant::now() < end,
+                "{:?}",
+                st.status.msgs.iter().map(|m| &m.text).collect::<Vec<_>>()
+            );
+            super::poll(st);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[cfg(feature = "collab")]
+    #[test]
+    fn an_undo_still_lands_when_a_peers_edit_arrives_while_it_is_planned() {
+        let (_d, mut st, path, mut g) = shared_note("one two three");
+        edit(&mut st, &path, &mut g, 0, 3, " B");
+        let (k, v) = (
+            last_step(&st, &path),
+            st.docs.get(&path).expect("doc").version,
+        );
+        super::selective_undo(&mut st.core_mut(), &path, k, v, false);
+        edit(&mut st, &path, &mut g, 1, 15, "!");
+        settle(&mut st, &path, "one two three!");
+    }
+
+    #[cfg(feature = "collab")]
+    #[test]
+    fn an_undo_that_also_reverts_a_later_step_names_every_author() {
+        let (_d, mut st, path, mut g) = shared_note("one two");
+        edit(&mut st, &path, &mut g, 0, 3, " B");
+        edit(&mut st, &path, &mut g, 1, 4, "C");
+        assert_eq!(st.docs.get(&path).expect("doc").text, "one CB two");
+        let k = last_step(&st, &path) - 1;
+        let v = st.docs.get(&path).expect("doc").version;
+        super::selective_undo(&mut st.core_mut(), &path, k, v, true);
+        settle(&mut st, &path, "one two");
+        let doc = st.docs.get_mut(&path).expect("doc");
+        let h = doc.history().expect("history");
+        let s = h.undo_step(h.undo_groups() - 1).expect("step");
+        assert_eq!(s.undid, [BOB, CLEO]);
+        let sent = doc.collab_take_out().pop().and_then(|o| o.reverted);
+        assert_eq!(sent.map(|(t, _)| t), Some(vec![BOB, CLEO]));
     }
 }

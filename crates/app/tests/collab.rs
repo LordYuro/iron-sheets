@@ -1393,3 +1393,92 @@ fn a_shared_note_has_a_link_icon_naming_the_host_and_the_share() {
     settle(&mut h);
     shot(&mut h, "collab_link_icon_host");
 }
+
+#[test]
+fn the_host_undoes_a_guests_change_and_the_guest_takes_it_back() {
+    use iron_sheets::core::editor::transaction::Origin;
+    let net = Arc::new(Memory::default());
+    let (fh, fg) = (Fx::new(), Fx::new());
+    let mut h = harness(fh.opts(vec![fh.notes()]));
+    let mut g = harness(fg.opts(vec![fg.notes()]));
+    for (x, name) in [(&mut h, "Hana"), (&mut g, "Bob")] {
+        st(x).collab.transport = Some(net.clone());
+        st(x).config.collab_name = name.into();
+    }
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fh.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    st(&mut h).commands.push(Command::Collab(Op::Share));
+    until(&mut h, &mut g, "the ticket", |h, _| {
+        conn(h) == Some(Conn::Waiting)
+    });
+    let ticket = st(&mut h).collab.sessions[0]
+        .ticket
+        .clone()
+        .expect("ticket");
+    st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
+    until(&mut h, &mut g, "Bob in", |h, g| {
+        conn(g) == Some(Conn::Connected) && text(g, 0) == text(h, 0) && names(h) == ["Bob"]
+    });
+    let before = text(&mut h, 0);
+    type_at(&mut g, 0, "Bob was here ");
+    until(&mut h, &mut g, "Bob's edit", |h, _| {
+        text(h, 0).starts_with("Bob was here ")
+    });
+    st(&mut h).sidebar_view = SidebarView::History;
+    settle(&mut h);
+    assert!(
+        h.query_by_label_contains("· Bob ·").is_some(),
+        "the host's timeline names who made the step"
+    );
+    assert!(
+        h.query_by_label_contains("Changes by").is_some(),
+        "with a filter by person"
+    );
+    shot(&mut h, "collab_history_host_names_the_author");
+
+    let hs = st(&mut h);
+    let p = hs.collab.sessions[0].path.clone();
+    let doc = hs.docs.get(&p).expect("doc");
+    let hist = doc.history().expect("history");
+    let step = (0..hist.undo_groups())
+        .rev()
+        .find(|&k| matches!(hist.undo_step(k).map(|s| s.origin), Some(Origin::Remote(_))))
+        .expect("Bob's step");
+    let version = doc.version;
+    hs.commands.push(Command::SelectiveUndo {
+        path: p,
+        step,
+        version,
+        closure: false,
+    });
+    until(&mut h, &mut g, "undone and Bob told", |_, g| {
+        text(g, 0) == before
+            && st(g).notice.as_ref().is_some_and(|n| {
+                n.text
+                    .contains("Hana undid your change in Ideas.md: +13 -0 \"Bob was here\"")
+            })
+    });
+    assert!(
+        h.query_by_label_contains("You undid Bob's change")
+            .is_some(),
+        "the host's timeline says whose change it undid"
+    );
+    shot(&mut h, "collab_history_host_undid_bob");
+    shot(&mut g, "collab_guest_told_with_take_back");
+    g.get_by_label("Take back").click();
+    until(&mut h, &mut g, "taken back for everyone", |h, g| {
+        text(h, 0).starts_with("Bob was here ") && text(g, 0) == text(h, 0)
+    });
+    st(&mut g).sidebar_view = SidebarView::History;
+    settle(&mut g);
+    assert!(
+        g.query_by_label_contains("Hana undid your change")
+            .is_some(),
+        "the guest's timeline too"
+    );
+    shot(&mut g, "collab_history_guest_took_back");
+}

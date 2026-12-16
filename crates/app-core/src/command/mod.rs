@@ -197,6 +197,11 @@ pub enum Command {
         version: u64,
         closure: bool,
     },
+    UndoStepOf {
+        path: PathBuf,
+        step: std::sync::Arc<Transaction>,
+        closure: bool,
+    },
     RestoreText {
         path: PathBuf,
         version: u64,
@@ -1774,6 +1779,11 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             version,
             closure,
         } => crate::change_history::selective_undo(state, &path, step, version, closure),
+        UndoStepOf {
+            path,
+            step,
+            closure,
+        } => crate::change_history::undo_step_of(state, &path, step, closure),
         RestoreText {
             path,
             version,

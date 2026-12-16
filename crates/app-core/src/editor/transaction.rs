@@ -16,7 +16,7 @@ pub enum Origin {
     Replace,
     Undo,
     SelectiveUndo,
-    Remote(u32),
+    Remote(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

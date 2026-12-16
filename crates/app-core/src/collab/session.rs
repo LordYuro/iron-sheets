@@ -68,6 +68,7 @@ pub enum Op {
     Reply(u64, u64, String),
     Resolve(u64, u64),
     ShowComment(u64, u64),
+    TakeBack(PathBuf, Arc<crate::editor::transaction::Transaction>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +99,7 @@ pub struct Session {
     link: Option<Box<dyn Link>>,
     rx: Option<Receiver<NetEvent>>,
     remotes: Vec<Remote>,
+    owners: std::collections::HashMap<u64, [u8; 32]>,
     pub peers: Vec<Peer>,
     inbox: Vec<Presence>,
     taken: Option<Instant>,
@@ -113,6 +115,19 @@ pub struct Session {
     pub comments_gen: u64,
     chat_seq: u64,
     talk: (Instant, usize),
+    undone: Vec<(
+        String,
+        PathBuf,
+        Arc<crate::editor::transaction::Transaction>,
+    )>,
+}
+
+struct Pending {
+    link: u64,
+    item: u32,
+    author: u64,
+    update: yrs::Update,
+    reverted: Option<(Vec<u64>, String)>,
 }
 
 struct Remote {
@@ -120,6 +135,7 @@ struct Remote {
     answered: Vec<u32>,
     wanted: std::collections::VecDeque<(u32, Vec<u8>)>,
     id: Option<u64>,
+    who: [u8; 32],
     talk: (Instant, usize),
 }
 
@@ -165,6 +181,7 @@ pub struct Collab {
     pub pdf_keys: talk::PdfKeys,
     next_id: u64,
     added_root: Option<(String, PathBuf)>,
+    key: [u8; 32],
 }
 
 pub fn my_name(config: &iron_sheets_core::config::AppConfig) -> String {
@@ -202,7 +219,7 @@ impl Session {
         self.link = Some(if self.host {
             t.listen(self.key, auth, ev)
         } else {
-            t.dial(&self.addr, Some(auth), ev)
+            t.dial(&self.addr, self.key, Some(auth), ev)
         });
         self.rx = Some(rx);
     }
@@ -226,6 +243,7 @@ impl Session {
             link: None,
             rx: None,
             remotes: Vec::new(),
+            owners: Default::default(),
             peers: Vec::new(),
             inbox: Vec::new(),
             taken: None,
@@ -241,6 +259,7 @@ impl Session {
             comments_gen: 0,
             chat_seq: 0,
             talk: (Instant::now(), 0),
+            undone: Vec::new(),
         }
     }
 
@@ -422,8 +441,17 @@ pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
             open_panel(st);
             st.collab.focus = Some(id);
         }
+        Op::TakeBack(path, step) => take_back(st, &path, &step),
     }
     None
+}
+
+fn take_back<U>(
+    st: &mut AppState<U>,
+    path: &Path,
+    step: &Arc<crate::editor::transaction::Transaction>,
+) {
+    crate::change_history::undo_step_of(&mut st.core_mut(), path, step.clone(), false);
 }
 
 fn active_pdf<U>(st: &AppState<U>) -> bool {
@@ -817,6 +845,9 @@ fn join<U>(st: &mut AppState<U>, ticket: &str, password: Option<&str>) -> Result
         return Err(tr("this note is already joined").into());
     }
     let net = transport(&mut st.collab)?;
+    if st.collab.key == [0; 32] {
+        st.collab.key = wire::random()?;
+    }
     let dir = st.dirs.config.join("shared");
     std::fs::create_dir_all(&dir)
         .map_err(|e| failed(tr("cannot create {path}: {error}"), &dir, &e))?;
@@ -849,6 +880,7 @@ fn join<U>(st: &mut AppState<U>, ticket: &str, password: Option<&str>) -> Result
         s
     };
     (s.ticket, s.note, s.token, s.addr) = (Some(ticket.to_string()), t.note, t.token, t.addr);
+    s.key = st.collab.key;
     s.password = password.filter(|_| t.password).map(str::to_string);
     s.start(&*net, st.waker.clone());
     add(st, s);
@@ -971,6 +1003,7 @@ pub fn poll<U>(st: &mut AppState<U>) -> Option<Duration> {
         }
     }
     let mut notices: Vec<(String, u64)> = Vec::new();
+    let mut undone = Vec::new();
     let mut gone: Vec<u64> = Vec::new();
     let mut refused: Vec<(u64, String)> = Vec::new();
     let me = Me {
@@ -985,6 +1018,7 @@ pub fn poll<U>(st: &mut AppState<U>) -> Option<Duration> {
             next = Some(next.map_or(d, |n| n.min(d)));
         }
         s.joined |= s.conn == Conn::Connected;
+        undone.append(&mut s.undone);
         if std::mem::take(&mut s.refused)
             && !s.joined
             && let Conn::Failed(why) = &s.conn
@@ -1037,6 +1071,13 @@ pub fn poll<U>(st: &mut AppState<U>) -> Option<Duration> {
                 .join("; ");
             st.notify(text, Some((tr("Show"), Command::Collab(Op::OpenPanel))), 10);
         }
+    }
+    for (text, path, step) in undone {
+        st.notify(
+            text,
+            Some((tr("Take back"), Command::Collab(Op::TakeBack(path, step)))),
+            20,
+        );
     }
     for id in gone {
         match st.config.collab_on_end.as_str() {
@@ -1112,7 +1153,7 @@ fn poll_one(
     status: &mut crate::state::Status,
     me: &Me<'_>,
 ) -> Option<Duration> {
-    let mut updates: Vec<(u64, u32, yrs::Update)> = Vec::new();
+    let mut updates: Vec<Pending> = Vec::new();
     let events: Vec<NetEvent> =
         s.rx.as_ref()
             .map(|rx| rx.try_iter().collect())
@@ -1162,7 +1203,7 @@ fn poll_one(
                 );
                 s.conn = Conn::Waiting;
             }
-            NetEvent::Connected(p) if !s.host => {
+            NetEvent::Connected(p, who) if !s.host => {
                 s.forget_peer();
                 s.clear_comments(|_| false);
                 s.remotes.push(Remote {
@@ -1170,6 +1211,7 @@ fn poll_one(
                     answered: Vec::new(),
                     wanted: Default::default(),
                     id: None,
+                    who,
                     talk: (Instant::now(), 0),
                 });
                 for it in &s.items {
@@ -1178,12 +1220,13 @@ fn poll_one(
                     }
                 }
             }
-            NetEvent::Connected(p) => {
+            NetEvent::Connected(p, who) => {
                 s.remotes.push(Remote {
                     link: p,
                     answered: Vec::new(),
                     wanted: Default::default(),
                     id: None,
+                    who,
                     talk: (Instant::now(), 0),
                 });
                 s.conn = Conn::Connected;
@@ -1269,7 +1312,29 @@ fn poll_one(
                         ));
                     }
                 }
-                Incoming::Update(i, u) if s.item(i).is_some() => updates.push((p, i, u)),
+                Incoming::Update(i, from, update) if s.item(i).is_some() => {
+                    let author = if s.host {
+                        s.remote(p).and_then(|r| r.id).unwrap_or(0)
+                    } else {
+                        from
+                    };
+                    updates.push(Pending {
+                        link: p,
+                        item: i,
+                        author,
+                        update,
+                        reverted: None,
+                    });
+                }
+                Incoming::Reverted(r) if !s.host && s.item(r.item).is_some() => {
+                    updates.push(Pending {
+                        link: p,
+                        item: r.item,
+                        author: r.by,
+                        update: r.update,
+                        reverted: Some((r.targets, r.what)),
+                    });
+                }
                 Incoming::Refused(why) if !s.host => {
                     s.refused = [wire::WRONG_PASSWORD, wire::TOO_MANY].contains(&why.as_str());
                     s.fail(fill(
@@ -1317,7 +1382,8 @@ fn poll_one(
                 | Incoming::Left(_)
                 | Incoming::Ended(_)
                 | Incoming::Chat(_)
-                | Incoming::Comment(_) => {}
+                | Incoming::Comment(_)
+                | Incoming::Reverted(_) => {}
             },
             NetEvent::Frame(..) => {}
             NetEvent::Presence(p, slot) => {
@@ -1351,20 +1417,28 @@ fn poll_one(
         }
     }
     let mut edited: Vec<u32> = Vec::new();
-    while let Some(&(_, i, _)) = updates.first() {
-        let (mine, rest): (Vec<_>, Vec<_>) = updates.into_iter().partition(|u| u.1 == i);
-        updates = rest;
+    let mut updates = updates.into_iter().peekable();
+    while let Some(mut first) = updates.next() {
+        let (i, author, link) = (first.item, first.author, first.link);
+        let reverted = first.reverted.take();
+        let mut run = vec![first];
+        while reverted.is_none()
+            && let Some(n) =
+                updates.next_if(|n| n.item == i && n.author == author && n.reverted.is_none())
+        {
+            run.push(n);
+        }
         edited.push(i);
-        let relay: Vec<(u64, Vec<u8>)> = mine
+        let relay: Vec<(u64, Vec<u8>)> = run
             .iter()
-            .filter(|(p, ..)| s.host && s.remotes.iter().any(|r| r.link != *p))
-            .map(|(p, _, u)| (*p, u.encode_v1()))
+            .filter(|u| s.host && s.remotes.iter().any(|r| r.link != u.link))
+            .map(|u| (u.link, u.update.encode_v1()))
             .collect();
-        let mut mine: Vec<yrs::Update> = mine.into_iter().map(|(.., u)| u).collect();
-        let u = if mine.len() == 1 {
-            mine.remove(0)
+        let mut run: Vec<yrs::Update> = run.into_iter().map(|u| u.update).collect();
+        let u = if run.len() == 1 {
+            run.remove(0)
         } else {
-            yrs::Update::merge_updates(mine)
+            yrs::Update::merge_updates(run)
         };
         let Some(path) = s.item(i).map(|it| it.path.clone()) else {
             continue;
@@ -1372,7 +1446,29 @@ fn poll_one(
         let Some(doc) = docs.get_mut(&path) else {
             continue;
         };
-        match doc.collab_apply(u) {
+        let applied = match reverted {
+            None => doc.collab_apply(u, author),
+            Some((targets, what)) => {
+                let mine = targets.contains(&me.id);
+                doc.collab_apply_reverted(u, author, targets).map(|step| {
+                    if let Some(step) = step.filter(|_| mine)
+                        && s.remote(link)
+                            .is_some_and(|r| talk::allow(&mut r.talk, Instant::now()))
+                    {
+                        let text = fill(
+                            tr("{name} undid your change in {note}: {what}"),
+                            &[
+                                ("name", &s.known(author).0),
+                                ("note", &name(&path)),
+                                ("what", &what),
+                            ],
+                        );
+                        s.undone.push((text, path.clone(), step));
+                    }
+                })
+            }
+        };
+        match applied {
             Err(e) if !doc.is_shared() => {
                 s.fail(e.to_string());
                 return None;
@@ -1380,7 +1476,7 @@ fn poll_one(
             Err(e) => status.error(format!("{}: {e}", name(&path))),
             Ok(()) => {
                 for (from, b) in relay {
-                    s.send_except(Some(from), &Frame::Update(i, b));
+                    s.send_except(Some(from), &Frame::Update(i, author, b));
                 }
             }
         }
@@ -1391,11 +1487,26 @@ fn poll_one(
     for it in &s.items {
         let own = docs
             .get_mut(&it.path)
-            .map(super::super::docs::Doc::collab_take_updates)
+            .map(|d| {
+                d.collab_set_me(me.id);
+                for p in &s.peers {
+                    d.history.name_peer(p.id, &p.name);
+                }
+                d.collab_take_out()
+            })
             .unwrap_or_default();
         if connected {
-            for u in own {
-                s.send(Frame::Update(it.id, u));
+            for o in own {
+                s.send(match o.reverted {
+                    None => Frame::Update(it.id, me.id, o.update),
+                    Some((targets, what)) => Frame::Reverted(wire::Reverted {
+                        item: it.id,
+                        by: me.id,
+                        targets,
+                        what,
+                        update: o.update,
+                    }),
+                });
             }
         }
     }
@@ -1526,7 +1637,7 @@ fn answer(s: &mut Session, docs: &DocStore, status: &mut crate::state::Status) -
                     }
                     status.error(format!("{label}: {}", tr(why)));
                 }
-                Ok(d) => s.send_to(link, &Frame::Update(i, d)),
+                Ok(d) => s.send_to(link, &Frame::Update(i, 0, d)),
                 Err(e) => status.error(format!("{label}: {e}")),
             }
         }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const MAGIC: [u8; 4] = *b"ISH1";
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 pub const MAX_GROUPS: usize = 1000;
 pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_DIR_BYTES: u64 = 200 * 1024 * 1024;
@@ -47,12 +47,42 @@ struct SavedV1 {
 
 impl From<GroupV1> for crate::editor::history::SavedGroup {
     fn from(g: GroupV1) -> Self {
-        crate::editor::history::SavedGroup {
+        GroupV2 {
             edits: g.edits,
             origin: g.origin,
             at_ms: g.at_ms,
             restore: None,
             other: None,
+        }
+        .into()
+    }
+}
+
+#[derive(Deserialize)]
+struct GroupV2 {
+    edits: Vec<(u32, u32, String)>,
+    origin: u8,
+    at_ms: u64,
+    restore: Option<crate::editor::history::SavedSel>,
+    other: Option<crate::editor::history::SavedSel>,
+}
+
+#[derive(Deserialize)]
+struct SavedV2 {
+    undo: Vec<GroupV2>,
+    redo: Vec<GroupV2>,
+}
+
+impl From<GroupV2> for crate::editor::history::SavedGroup {
+    fn from(g: GroupV2) -> Self {
+        crate::editor::history::SavedGroup {
+            edits: g.edits,
+            origin: g.origin,
+            at_ms: g.at_ms,
+            restore: g.restore,
+            other: g.other,
+            peer: 0,
+            undid: Vec::new(),
         }
     }
 }
@@ -64,11 +94,20 @@ fn decode(bytes: &[u8]) -> Option<File> {
     }
     let history = match header.version {
         VERSION => postcard::from_bytes::<Saved>(rest).ok()?,
+        2 => {
+            let v2 = postcard::from_bytes::<SavedV2>(rest).ok()?;
+            Saved {
+                undo: v2.undo.into_iter().map(Into::into).collect(),
+                redo: v2.redo.into_iter().map(Into::into).collect(),
+                peers: Vec::new(),
+            }
+        }
         1 => {
             let v1 = postcard::from_bytes::<SavedV1>(rest).ok()?;
             Saved {
                 undo: v1.undo.into_iter().map(Into::into).collect(),
                 redo: v1.redo.into_iter().map(Into::into).collect(),
+                peers: Vec::new(),
             }
         }
         _ => return None,
@@ -464,8 +503,11 @@ mod tests {
                 at_ms: 5,
                 restore: None,
                 other: None,
+                peer: 0,
+                undid: Vec::new(),
             }],
             redo: Vec::new(),
+            peers: Vec::new(),
         }
     }
 
@@ -611,6 +653,73 @@ mod tests {
         )
         .expect("write");
         assert_eq!(load(&file, &note, "a\nb"), Outcome::Fresh(saved()));
+    }
+
+    #[test]
+    fn a_sidecar_of_format_2_still_loads_and_format_3_keeps_peers() {
+        use crate::editor::history::{SavedGroup, SavedSel};
+        #[derive(Serialize)]
+        struct G2(
+            Vec<(u32, u32, String)>,
+            u8,
+            u64,
+            Option<SavedSel>,
+            Option<SavedSel>,
+        );
+        #[derive(Serialize)]
+        struct F2(Header, Vec<G2>, Vec<G2>);
+        let d = tempfile::tempdir().expect("tmp");
+        let note = d.path().join("n.md");
+        let file = sidecar(d.path(), &note);
+        let header = |version| Header {
+            magic: MAGIC,
+            version,
+            path: note.to_string_lossy().into_owned(),
+            text_len: 3,
+            mtime_ns: 0,
+            sha256: sha("a\nb"),
+            saved_at_ms: 9,
+        };
+        let g = G2(vec![(0, 1, String::new())], 0, 5, None, None);
+        std::fs::write(
+            &file,
+            postcard::to_stdvec(&F2(header(2), vec![g], vec![])).expect("encode"),
+        )
+        .expect("write");
+        assert_eq!(load(&file, &note, "a\nb"), Outcome::Fresh(saved()));
+        let mut h = crate::editor::history::History::default();
+        let peers = Saved {
+            undo: vec![
+                SavedGroup {
+                    origin: 6,
+                    peer: 42,
+                    ..saved().undo[0].clone()
+                },
+                SavedGroup {
+                    origin: 7,
+                    undid: vec![42, 43],
+                    ..saved().undo[0].clone()
+                },
+            ],
+            redo: Vec::new(),
+            peers: vec![(42, "Bob".into())],
+        };
+        h.import(peers.clone(), std::time::Instant::now());
+        h.name_peer(7, "not in any step");
+        let j = HistJob {
+            saved: h.export(Limits {
+                groups: MAX_GROUPS,
+                bytes: MAX_FILE_BYTES,
+                since_ms: 0,
+            }),
+            ..job(file.clone())
+        };
+        write(&j, &note, "a\nb", None).expect("sidecar");
+        assert_eq!(
+            load(&file, &note, "a\nb"),
+            Outcome::Fresh(peers),
+            "steps by others, what the host undid and the names of the authors are kept"
+        );
     }
 
     fn job_saved_at(file: &Path) -> u64 {
