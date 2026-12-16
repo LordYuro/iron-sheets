@@ -63,6 +63,7 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.touch_config();
         }
         QuickOpen => state.palette.begin(PaletteMode::Files),
+        SearchAll => state.palette.begin(PaletteMode::Search),
         CommandPalette => state.palette.begin(PaletteMode::Commands),
         GlobalSearch { query } => {
             *state.sidebar_view = SidebarView::Search;

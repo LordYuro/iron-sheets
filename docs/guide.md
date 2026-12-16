@@ -64,6 +64,8 @@ The new-tab page is an entry in a tab's history: a note opened from an empty tab
 
 **Quick open finds folders.** With Settings > Files > "Search folders" (on by default) quick open lists folders too (hint "Folder"); Enter shows the folder in the file tree, expanded and focused. Words match in any order (`plan archive` finds `Archive/Plan.md`), `-` and `_` separate words like spaces, accents and Unicode normal forms are ignored (`uber` and `über` find `Über.md`, also when the name is stored decomposed as on macOS), and with several workspace folders the folder's name is part of the path (`work plan`). A note whose name equals the query comes first, then names starting with it, then names containing every word, then path matches.
 
+**Search names and contents.** Ctrl+Alt+O ("Search file names and contents", palette and Settings > Keyboard, rebindable) opens the quick-open box in a mode that also searches inside the notes: the file-name matches of quick open come first, then every matching line (file name and line number, the line with the hit marked, the folder on the right; case is ignored, up to 500 lines). The first row is selected; Up / Down move, Enter opens the note at the hit and marks it like the workspace search (Ctrl+Enter or a middle-click: new tab), Esc closes. The content search starts 150 ms after typing stops and runs in the background like Ctrl+Shift+F; the line above the list says what it does ("...", "indexing workspace...", "3 hits in 2 files, searching...", "No results for ..."). Enter pressed while the list is still empty waits for the first result. File and folder rows need every word of the query inside their path (quick open's looser letters-in-order match is left out here). On a layout where AltGr+O types a character (Polish `ó`, for example) Ctrl+Alt+O types it instead; bind another key in Settings > Keyboard.
+
 ### Split view
 (source | preview, also source-only and preview-only; switching between a writing mode and Preview keeps the source line at the top of the pane, both ways) with **synchronized scrolling** in both directions, block-accurate; both panes move in the same frame (the preview no longer trails the editor by a wheel step: [features.md](features.md#scroll-sync-in-the-same-frame)). Settings > General > "Synchronized scroll alignment" picks what stays aligned: the top of the panes (default), the caret line, or the bottom of the panes (the line at the bottom of the scrolled pane sits at the bottom of the other; at the very top and end both panes stay at their ends).
 
@@ -319,6 +321,7 @@ AltGr counts as Ctrl+Alt for shortcuts on every platform (the app adds Ctrl+Alt 
 |---|---|
 | Ctrl+O | Quick open (type `>` for commands, `#` for tags) |
 | Ctrl+P | Command palette |
+| Ctrl+Alt+O | Search file names and note contents in one list (file matches first, then each matching line) |
 | Ctrl+N | New note (the name field starts empty and shows `Untitled` faintly, used when you confirm it empty; the box next to it picks the extension: the list from Settings > Files > "New note extensions", default md, typ, txt; "Other extension" + `+` adds one to that list; the last one used is preselected; a typed known extension such as `x.typ` wins) |
 | Ctrl+S | Save |
 | Ctrl+W / Ctrl+Shift+T | Close tab / reopen closed tab |

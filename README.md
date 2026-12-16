@@ -108,6 +108,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | Ctrl+E, Alt+1..4 | Cycle view mode, pick Source / Live / Split / Preview |
 | Ctrl+F / Ctrl+H | Find / find and replace |
 | Ctrl+Shift+F | Search the workspace |
+| Ctrl+Alt+O | Search file names and note contents in one list |
 | Ctrl+click | Follow a link |
 | Ctrl+B | Toggle sidebar |
 | Ctrl+, | Settings (every shortcut can be changed there) |
