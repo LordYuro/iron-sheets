@@ -336,6 +336,8 @@ mod ux_w3_symbols;
 mod uxfix;
 #[path = "it/uxpolish.rs"]
 mod uxpolish;
+#[path = "it/viewer_window.rs"]
+mod viewer_window;
 #[path = "it/viewmenu.rs"]
 mod viewmenu;
 #[path = "it/viewmode_newtab.rs"]

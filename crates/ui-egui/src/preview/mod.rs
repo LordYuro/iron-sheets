@@ -99,7 +99,7 @@ impl ImagePreview {
                         tiles::split(ci, side)
                     });
                 let _ = tx.send(r);
-                ctx.request_repaint();
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
             });
         if let Err(e) = spawned {
             self.rx = None;

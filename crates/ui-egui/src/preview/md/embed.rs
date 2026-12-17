@@ -174,7 +174,7 @@ fn worker(rx: Receiver<Job>, tx: Sender<Reply>, ctx: Option<Context>) {
         if rx.is_empty()
             && let Some(c) = &ctx
         {
-            c.request_repaint();
+            c.request_repaint_of(egui::ViewportId::ROOT);
         }
     }
 }

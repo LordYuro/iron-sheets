@@ -214,7 +214,7 @@ impl SymbolsPanel {
             .spawn(move || {
                 let Some(math) = find_math_font(&iron_sheets_typst::EMBEDDED_FONTS) else {
                     let _ = out_tx.send(Out::Failed("no math font available".into()));
-                    ctx.request_repaint();
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
                     return;
                 };
                 let mut pairs: Vec<(u32, char)> = Vec::new();
@@ -229,7 +229,7 @@ impl SymbolsPanel {
                 }
                 let rec = Recognizer::build(&[math], pairs);
                 let _ = out_tx.send(Out::Ready);
-                ctx.request_repaint();
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
                 while let Ok(mut req) = req_rx.recv() {
                     while let Ok(newer) = req_rx.try_recv() {
                         req = newer;
@@ -242,7 +242,7 @@ impl SymbolsPanel {
                     if out_tx.send(Out::Result(req.0, ids)).is_err() {
                         return;
                     }
-                    ctx.request_repaint();
+                    ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
             });
         if spawned.is_err() {

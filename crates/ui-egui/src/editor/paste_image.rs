@@ -46,7 +46,7 @@ impl Pasting {
                 version,
                 res,
             });
-            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         });
     }
 }

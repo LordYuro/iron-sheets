@@ -4,13 +4,17 @@ use super::mermaid::{DiagramText, Label, Link};
 use super::select::{Pos, Sel, seg_range, sel_rects, slice_text, word_range};
 use crate::aux_window::AuxSpec;
 use crate::command::Command;
-use crate::viewer::{self, View};
+use crate::tiles::Tiled;
+use crate::viewer::{self, Shared, View};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, Context, FontId, Id, PointerButton, Pos2, Rect, Response, Ui, Vec2, vec2};
+use egui::{
+    Color32, Context, FontId, Id, PointerButton, Pos2, Rect, Response, TextureHandle, Ui, Vec2,
+    vec2,
+};
 use iron_sheets_app_core::i18n::tr;
-use iron_sheets_core::config::AuxWindowGeom;
 use iron_sheets_md::model::LinkTarget;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub fn label_box(ctx: &Context, l: &Label, scale: f32) -> (Pos2, TextBox) {
     let family = crate::theme::families().preview;
@@ -85,8 +89,10 @@ pub struct DiagramView {
     shapes: Vec<(Rect, usize)>,
     hot: Vec<Rect>,
     press_on_text: Option<bool>,
-    pub geom: AuxWindowGeom,
-    focus: bool,
+    tex: Option<Tiled<TextureHandle>>,
+    texts: Option<Arc<DiagramText>>,
+    shown: Vec2,
+    want_px: f32,
 }
 
 impl DiagramView {
@@ -101,9 +107,15 @@ impl DiagramView {
             shapes: Vec::new(),
             hot: Vec::new(),
             press_on_text: None,
-            geom: AuxWindowGeom::default(),
-            focus: true,
+            tex: None,
+            texts: None,
+            shown: Vec2::ZERO,
+            want_px: 0.0,
         }
+    }
+
+    pub fn tex_width(&self) -> usize {
+        self.tex.as_ref().map_or(0, |t| t.size[0])
     }
 
     pub fn text_rects(&self) -> &[Rect] {
@@ -160,22 +172,8 @@ impl DiagramView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint(
-        &mut self,
-        ui: &mut Ui,
-        r: Rect,
-        bg: &Response,
-        size: Vec2,
-        zoom_slot: usize,
-        images: &mut ImageCache,
-        cmds: &mut Vec<Command>,
-    ) {
-        let ppp = ui.ctx().pixels_per_point();
-        let base = images.tiles(&self.path);
-        match images
-            .zoom_texture(&self.path, r.width() * ppp, zoom_slot)
-            .or(base)
-        {
+    fn paint(&mut self, ui: &mut Ui, r: Rect, bg: &Response, size: Vec2, cmds: &mut Vec<Command>) {
+        match &self.tex {
             Some(t) => t.paint(ui.painter(), r),
             None => {
                 ui.painter().text(
@@ -188,7 +186,7 @@ impl DiagramView {
             }
         }
         if self.boxes.is_empty() {
-            if let Some(t) = images.texts(&self.path) {
+            if let Some(t) = self.texts.clone() {
                 self.boxes = label_boxes(ui.ctx(), &t, 1.0);
                 self.shapes = label_shapes(&t, 1.0);
             }
@@ -337,44 +335,71 @@ impl DiagramView {
         let mut view = self.view;
         let id = Id::NULL.with("md-diagram-viewer");
         let close = viewer::show_with(ctx, id, &mut view, size, 3.0, &pan, |ui, r, bg, _| {
-            self.paint(ui, r, bg, size, 0, images, cmds);
+            let px = r.width() * ui.ctx().pixels_per_point();
+            let base = images.tiles(&self.path);
+            self.tex = images.zoom_texture(&self.path, px, 0).or(base);
+            self.texts = images.texts(&self.path);
+            self.paint(ui, r, bg, size, cmds);
         });
         self.view = view;
         close
     }
 
     pub fn show_window(
-        &mut self,
+        w: &Shared<DiagramView>,
         ctx: &Context,
+        config_gen: u64,
         images: &mut ImageCache,
         cmds: &mut Vec<Command>,
     ) -> bool {
-        if !self.sync(images) {
-            return true;
-        }
         let spec = AuxSpec {
             id: "mermaid-diagram",
             title: tr("Diagram"),
             default_size: vec2(900.0, 650.0),
             min_size: vec2(320.0, 240.0),
         };
-        let (size, pan) = (self.size(images), self.pan_pred());
-        let (mut geom, mut view, focus) = (self.geom, self.view, std::mem::take(&mut self.focus));
-        let close = viewer::window(
-            ctx,
-            &spec,
-            &mut geom,
-            focus,
-            &mut view,
-            size,
-            3.0,
-            &pan,
-            |ui, r, bg| {
-                self.paint(ui, r, bg, size, 1, images, cmds);
-            },
-        );
-        (self.geom, self.view) = (geom, view);
-        close
+        let sig = {
+            let mut g = w.lock();
+            let d = &mut g.item;
+            if !d.sync(images) {
+                return true;
+            }
+            d.shown = d.size(images);
+            let base = images.tiles(&d.path);
+            d.tex = images.zoom_texture(&d.path, d.want_px, 1).or(base);
+            d.texts = images.texts(&d.path);
+            let ids: Vec<_> = d
+                .tex
+                .iter()
+                .flat_map(|t| &t.parts)
+                .map(|(_, h)| h.id())
+                .collect();
+            let texts = d.texts.as_ref().map(|t| Arc::as_ptr(t) as usize);
+            std::hash::BuildHasher::hash_one(
+                &rustc_hash::FxBuildHasher,
+                (
+                    config_gen,
+                    &d.path,
+                    ids,
+                    texts,
+                    d.shown.x.to_bits(),
+                    d.shown.y.to_bits(),
+                ),
+            )
+        };
+        viewer::show_deferred(ctx, &spec, w, sig, cmds, DiagramView::draw)
+    }
+
+    fn draw(ui: &mut Ui, d: &mut DiagramView, cmds: &mut Vec<Command>) -> bool {
+        let (size, pan) = (d.shown, d.pan_pred());
+        let mut view = d.view;
+        let mut px = d.want_px;
+        viewer::body(ui, &mut view, size, 3.0, &pan, |ui, r, bg| {
+            px = r.width() * ui.ctx().pixels_per_point();
+            d.paint(ui, r, bg, size, cmds);
+        });
+        d.view = view;
+        px != std::mem::replace(&mut d.want_px, px)
     }
 }
 

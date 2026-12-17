@@ -184,6 +184,8 @@ fn window_selection_is_on_the_text() {
         .diagram_win
         .as_ref()
         .expect("open")
+        .lock()
+        .item
         .text_rects()
         .to_vec();
     click(&mut h, rects[0].center());

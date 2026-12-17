@@ -369,32 +369,6 @@ pub fn window_ui(
     out
 }
 
-pub fn show(
-    ctx: &Context,
-    spec: &AuxSpec,
-    geom: &mut AuxWindowGeom,
-    focus: bool,
-    mut add: impl FnMut(&mut Ui),
-) -> Shown {
-    if !is_native(ctx) {
-        return show_embedded(ctx, spec, focus, add);
-    }
-    let Some((builder, placed)) = prepare(ctx, spec, geom, focus) else {
-        return Shown::default();
-    };
-    let mut out = Shown::default();
-    let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ctx.show_viewport_immediate(placed.vid, builder, |ui, class| {
-            out = window_ui(ui, class, &placed, geom, &mut add);
-        });
-    }));
-    if shown.is_err() {
-        reset(ctx, spec);
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
-    }
-    out
-}
-
 pub(crate) fn show_embedded(
     ctx: &Context,
     spec: &AuxSpec,

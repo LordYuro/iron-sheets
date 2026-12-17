@@ -5,7 +5,7 @@ pub struct EguiWaker(pub egui::Context);
 
 impl Waker for EguiWaker {
     fn wake(&self) {
-        self.0.request_repaint();
+        self.0.request_repaint_of(egui::ViewportId::ROOT);
     }
 }
 

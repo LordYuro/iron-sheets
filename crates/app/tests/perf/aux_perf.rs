@@ -61,18 +61,21 @@ fn frame(h: &mut H, events: Vec<Event>) -> Frame {
         .viewport_output
         .get(&vid)
         .and_then(|v| v.viewport_ui_cb.clone());
-    let aux = out
+    let due: Vec<_> = out
         .viewport_output
-        .get(&vid)
-        .filter(|v| v.repaint_delay == Duration::ZERO)
-        .and(cb.clone())
-        .map(|cb| {
-            let t = Instant::now();
-            let mut out = ctx.run_ui(aux_input(vid, ctx.input(|i| i.time)), |ui| cb(ui));
+        .iter()
+        .filter(|(_, v)| v.repaint_delay == Duration::ZERO)
+        .filter_map(|(id, v)| Some((*id, v.viewport_ui_cb.clone()?)))
+        .collect();
+    let aux = (!due.is_empty()).then(|| {
+        let t = Instant::now();
+        for (id, cb) in due {
+            let mut out = ctx.run_ui(aux_input(id, ctx.input(|i| i.time)), |ui| cb(ui));
             out.textures_delta.clear();
             let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
-            t.elapsed()
-        });
+        }
+        t.elapsed()
+    });
     ctx.enable_accesskit();
     Frame { main, aux, cb }
 }
@@ -87,7 +90,7 @@ fn report(mode: &str, what: &str, frames: Vec<Frame>, imm: usize) {
         format!(" (deferred pass {})", stats(deferred))
     };
     println!(
-        "settings {mode}: {what} main frame {}; settings passes per main frame {aux:.2}{aux_ms}",
+        "{mode}: {what} main frame {}; aux passes per main frame {aux:.2}{aux_ms}",
         stats(frames.into_iter().map(|f| f.main).collect()),
     );
 }
@@ -122,7 +125,7 @@ fn settings_window_cost_per_main_frame() {
         let r0 = runs.get();
         let idle: Vec<_> = (0..200).map(|_| frame(&mut h, vec![])).collect();
         let r1 = runs.get();
-        report(mode, "idle", idle, r1 - r0);
+        report(&format!("settings {mode}"), "idle", idle, r1 - r0);
         let moves: Vec<_> = (0..200)
             .map(|i| {
                 let pos = egui::pos2(300.0 + (i % 50) as f32, 300.0);
@@ -130,7 +133,7 @@ fn settings_window_cost_per_main_frame() {
             })
             .collect();
         let r2 = runs.get();
-        report(mode, "pointer-move", moves, r2 - r1);
+        report(&format!("settings {mode}"), "pointer-move", moves, r2 - r1);
         if mode == "embedded" {
             continue;
         }
@@ -155,7 +158,7 @@ fn settings_window_cost_per_main_frame() {
             len(&mut h) >= l0 + 200,
             "{mode}: the keys reached the editor"
         );
-        report(mode, "keystroke", keys, r4 - r3);
+        report(&format!("settings {mode}"), "keystroke", keys, r4 - r3);
         if mode == "native" {
             let vid = iron_sheets::aux_window::viewport_id("settings");
             let cb = frame(&mut h, vec![])
@@ -210,5 +213,163 @@ fn settings_sections_cost_and_idle_repaints() {
             "settings {s:?}: idle main frame {}; next repaint in {delay:?}",
             stats(idle)
         );
+    }
+}
+
+fn step_until(h: &mut H, what: &str, cond: impl Fn(&mut H) -> bool) {
+    for _ in wait_frames() {
+        h.step();
+        if cond(h) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("timed out: {what}");
+}
+
+fn hit(h: &mut H, label: &str) -> Option<egui::Rect> {
+    h.state_mut()
+        .app()
+        .state
+        .ui
+        .md_preview
+        .hits
+        .iter()
+        .find(|(_, l)| l == label)
+        .map(|(r, _)| *r)
+}
+
+fn click(h: &mut H, pos: egui::Pos2) {
+    h.event(Event::PointerMoved(pos));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+}
+
+fn open_viewer(h: &mut H, label: &str) {
+    step_until(h, label, |h| hit(h, label).is_some());
+    let r = hit(h, label).expect("painted");
+    h.event(Event::PointerMoved(r.center()));
+    step_until(h, "view buttons", |h| hit(h, "view-window").is_some());
+    let b = hit(h, "view-window").expect("button");
+    click(h, b.center());
+}
+
+#[test]
+fn viewer_and_tab_windows_cost_per_main_frame() {
+    use iron_sheets_app_core::layout::DockOp;
+    for kind in ["closed", "image", "diagram", "tab"] {
+        if kind == "diagram" && !cfg!(feature = "mermaid") {
+            continue;
+        }
+        let fx = Fx::new();
+        std::fs::copy(fx.journal().join("picture.png"), fx.notes().join("pic.png")).expect("copy");
+        let p = fx.notes().join("Host.md");
+        std::fs::write(
+            &p,
+            "# T\n\n![[pic.png]]\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Docs]\n```\n\nafter\n",
+        )
+        .expect("write");
+        let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+        let open = |h: &mut H, path: std::path::PathBuf, new_tab: bool| {
+            h.state_mut().app().state.commands.push(Command::OpenPath {
+                path,
+                new_tab,
+                line: None,
+            });
+            settle(h);
+        };
+        open(&mut h, p.clone(), true);
+        if kind == "tab" {
+            open(&mut h, fx.notes().join("Ideas.md"), true);
+            h.state_mut()
+                .app()
+                .state
+                .commands
+                .push(Command::Dock(DockOp::NewWindow));
+            settle(&mut h);
+            open(&mut h, p, false);
+            let st = &h.state_mut().app().state;
+            let area = |id| st.ui.dock.layout.area_of(id);
+            let ids: Vec<_> = st.tabs.tabs.iter().map(|t| t.id).collect();
+            assert!(
+                ids.iter()
+                    .any(|&t| area(t).is_some_and(iron_sheets_app_core::layout::Area::is_window))
+            );
+            assert!(
+                st.tabs
+                    .active_tab()
+                    .is_some_and(|t| area(t.id) == Some(iron_sheets_app_core::layout::Area::Main)),
+                "the note stays in the main window"
+            );
+        }
+        step_until(&mut h, "image", |h| hit(h, "image").is_some());
+        if cfg!(feature = "mermaid") {
+            step_until(&mut h, "diagram", |h| hit(h, "diagram").is_some());
+        }
+        match kind {
+            "image" => open_viewer(&mut h, "image"),
+            "diagram" => open_viewer(&mut h, "diagram"),
+            _ => {}
+        }
+        settle(&mut h);
+        let prev = &h.state_mut().app().state.ui.md_preview;
+        assert_eq!(prev.image_win.is_some(), kind == "image", "{kind}");
+        assert_eq!(prev.diagram_win.is_some(), kind == "diagram", "{kind}");
+        let runs = Rc::new(Cell::new(0));
+        native(&h.ctx, runs.clone());
+        for _ in 0..20 {
+            frame(&mut h, vec![]);
+        }
+        if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        quiet(&mut h);
+        let r0 = runs.get();
+        let idle: Vec<_> = (0..200).map(|_| frame(&mut h, vec![])).collect();
+        let r1 = runs.get();
+        report(kind, "idle", idle, r1 - r0);
+        let moves: Vec<_> = (0..200)
+            .map(|i| {
+                let pos = egui::pos2(200.0 + (i % 50) as f32, 300.0);
+                frame(&mut h, vec![Event::PointerMoved(pos)])
+            })
+            .collect();
+        let r2 = runs.get();
+        report(kind, "pointer-move", moves, r2 - r1);
+        if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        quiet(&mut h);
+        let r3 = runs.get();
+        let keys: Vec<_> = (0..200)
+            .map(|_| frame(&mut h, vec![Event::Text("a".into())]))
+            .collect();
+        let r4 = runs.get();
+        if kind != "tab" {
+            assert!(
+                r4 == r3 && keys.iter().all(|f| f.aux.is_none()),
+                "{kind}: typing in the main window runs no window pass"
+            );
+        }
+        report(kind, "keystroke", keys, r4 - r3);
+        let st = &h.state_mut().app().state;
+        let typed = st
+            .tabs
+            .active_path()
+            .and_then(|p| st.docs.get(p))
+            .map_or(0, |d| d.text.matches('a').count());
+        assert!(
+            typed >= 200,
+            "{kind}: the keys reached the editor ({typed})"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
 }

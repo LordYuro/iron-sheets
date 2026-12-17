@@ -669,7 +669,9 @@ impl App {
         egui::CentralPanel::default().show(ui, |ui| {
             crate::dock::show(ui, st);
         });
-        st.ui.md_preview.show_viewers(ctx, &mut st.commands);
+        st.ui
+            .md_preview
+            .show_viewers(ctx, st.config_gen, &mut st.commands);
         let focused = root_focused || st.ui.dock.any_window_focused();
         if !focused && st.had_focus && st.config.autosave {
             command::save_all_async(st);
