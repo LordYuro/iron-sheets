@@ -416,6 +416,7 @@ fn non_blocking_frame1_open_of_multi_mb_note_and_editor_skeleton() {
                 Slot {
                     opts: Some(o2),
                     app: None,
+                    host: None,
                 },
             );
         h.step();

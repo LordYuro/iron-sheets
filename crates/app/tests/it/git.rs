@@ -648,6 +648,7 @@ fn git_idle_zero_repaints_and_accessibility_check() {
             Slot {
                 opts: Some(opts),
                 app: None,
+                host: None,
             },
         );
     wait_git_ready(&mut h);

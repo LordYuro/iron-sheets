@@ -429,7 +429,7 @@ impl ToMath {
             .name("iron-sheets-to-math-parse".into())
             .spawn(move || {
                 let _ = tx.send((version, elements(&text)));
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             });
         match spawned {
             Ok(_) => self.parse_rx = Some(rx),
@@ -481,7 +481,7 @@ impl ToMath {
             .name("iron-sheets-to-math".into())
             .spawn(move || {
                 let _ = tx.send(recognize(&inp));
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             });
         if let Err(e) = spawned {
             self.rec_rx = None;
@@ -666,7 +666,7 @@ impl ToMath {
                     .map(|out| (path, version, out))
                     .map_err(|e| e.to_string());
                 let _ = tx.send(r);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             });
         if spawned.is_ok() {
             self.insert_rx = Some(rx);
@@ -890,7 +890,7 @@ fn dialog(ctx: &egui::Context, state: &mut AppState, tm: &mut ToMath) {
                 .name("iron-sheets-to-math".into())
                 .spawn(move || {
                     let _ = tx.send(recognize(&inp));
-                    c.request_repaint_of(egui::ViewportId::ROOT);
+                    crate::platform_egui::wake_root(&c);
                 });
         }
     }

@@ -215,7 +215,7 @@ impl ParseWorker {
                     {
                         return;
                     }
-                    job.ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    crate::platform_egui::wake_root(&job.ctx);
                 }
             })
             .ok()?;

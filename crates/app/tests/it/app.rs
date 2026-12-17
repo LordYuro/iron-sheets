@@ -155,6 +155,7 @@ fn session_restore_installs_only_the_active_file() {
             Slot {
                 opts: Some(o),
                 app: None,
+                host: None,
             },
         );
     for _ in 0..4 {

@@ -83,6 +83,7 @@ pub fn launch_size(opts: AppOptions, size: Vec2, step_dt: f32) -> H {
             Slot {
                 opts: Some(opts),
                 app: None,
+                host: None,
             },
         );
     common::settle(&mut h);
@@ -110,6 +111,7 @@ pub fn launch_a11y(opts: AppOptions) -> H {
             Slot {
                 opts: Some(opts),
                 app: None,
+                host: None,
             },
         );
     common::settle(&mut h);

@@ -222,6 +222,10 @@ pub fn note_link_at(text: &str, at: usize) -> Option<String> {
 }
 
 impl EditorFeatures {
+    pub(crate) fn find_model(&self) -> &crate::editor::find_model::FindModel {
+        &self.find.model
+    }
+
     pub(crate) fn preview_find(
         &mut self,
         ui: &mut Ui,

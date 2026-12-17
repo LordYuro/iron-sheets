@@ -14,12 +14,60 @@ pub struct Fx {
 pub struct Slot {
     pub opts: Option<AppOptions>,
     pub app: Option<App>,
+    pub host: Option<iron_sheets::app::HostCell>,
 }
 
 impl Slot {
     pub fn app(&mut self) -> &mut App {
         self.app.as_mut().expect("app created on first frame")
     }
+}
+
+pub fn host_windows(h: &mut Harness<'static, Slot>) {
+    h.ctx.set_embed_viewports(false);
+    let slot = h.state_mut();
+    slot.host = Some(iron_sheets::app::host(slot.app()));
+}
+
+pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(720.0, 520.0);
+
+pub fn window_input(vid: egui::ViewportId, time: f64, events: Vec<egui::Event>) -> egui::RawInput {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW_SIZE);
+    let info = egui::ViewportInfo {
+        inner_rect: Some(rect),
+        outer_rect: Some(rect),
+        focused: Some(true),
+        native_pixels_per_point: Some(1.0),
+        ..Default::default()
+    };
+    egui::RawInput {
+        viewport_id: vid,
+        viewports: std::iter::once((vid, info)).collect(),
+        screen_rect: Some(rect),
+        events,
+        time: Some(time),
+        focused: true,
+        ..Default::default()
+    }
+}
+
+pub fn run_deferred(
+    h: &mut Harness<'static, Slot>,
+    cb: &std::sync::Arc<egui::DeferredViewportUiCallback>,
+    input: egui::RawInput,
+) -> egui::FullOutput {
+    let ctx = h.ctx.clone();
+    let slot = h.state_mut();
+    let cell = slot.host.clone();
+    if let Some(c) = &cell {
+        *c.lock() = slot.app.take();
+    }
+    let mut out = ctx.run_ui(input, |ui| cb(ui));
+    out.textures_delta.clear();
+    if let Some(c) = &cell {
+        h.state_mut().app = c.lock().take();
+    }
+    out
 }
 
 const NOTES: &[(&str, &str)] = &[
@@ -151,6 +199,7 @@ pub fn harness_dt(opts: AppOptions, step_dt: f32) -> Harness<'static, Slot> {
             Slot {
                 opts: Some(opts),
                 app: None,
+                host: None,
             },
         );
     settle(&mut h);

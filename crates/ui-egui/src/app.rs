@@ -75,6 +75,25 @@ pub struct App {
     pending_anchor: Option<(ScrollAnchor, u8)>,
 }
 
+pub type Host = std::sync::Weak<parking_lot::Mutex<Option<App>>>;
+
+pub type HostCell = Arc<parking_lot::Mutex<Option<App>>>;
+
+pub fn host(app: &mut App) -> HostCell {
+    let cell = Arc::new(parking_lot::Mutex::new(None));
+    app.state.ui.dock.host = Some(Arc::downgrade(&cell));
+    cell
+}
+
+pub(crate) fn window_pass(host: &Host, ui: &mut egui::Ui, id: u32) {
+    let cell = host.upgrade();
+    let mut app = cell.as_ref().and_then(|c| c.try_lock());
+    match app.as_mut().and_then(|a| a.as_mut()) {
+        Some(app) => app.window_pass(ui, id),
+        None => ui.ctx().request_repaint_of(egui::ViewportId::ROOT),
+    }
+}
+
 pub(crate) const APP_ID: &str = "iron-sheets";
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icon.png");
 
@@ -339,6 +358,7 @@ impl App {
         }
         ctx.input_mut(|i| crate::keys_egui::typing_presses(&mut i.events));
         self.refresh_theme(&ctx);
+        self.state.ui.dock.wakes_polled = crate::platform_egui::wakes(&ctx);
         Self::poll_background(&mut self.state, &ctx);
         let root_focused = self.window_input(&ctx);
         Self::poll_modules(&mut self.state, &ctx);
@@ -352,6 +372,14 @@ impl App {
         self.tick_timers(&ctx);
         self.after_panels(&ctx);
         self.finish_frame(&ctx, t0);
+        crate::settings::lend(&ctx, &mut self.state);
+    }
+
+    fn window_pass(&mut self, ui: &mut egui::Ui, id: u32) {
+        let ctx = ui.ctx().clone();
+        crate::settings::reclaim(&mut self.state);
+        ctx.input_mut(|i| crate::keys_egui::typing_presses(&mut i.events));
+        crate::dock::window_pass(ui, &mut self.state, id);
         crate::settings::lend(&ctx, &mut self.state);
     }
 
@@ -583,6 +611,7 @@ impl App {
         } else {
             capture_anchor(st)
         };
+        st.ui.dock.commands_ran |= !st.commands.is_empty();
         for _ in 0..8 {
             if st.commands.is_empty() {
                 break;
@@ -1042,6 +1071,28 @@ impl eframe::App for App {
     }
 }
 
+struct Shell(HostCell);
+
+impl eframe::App for Shell {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(app) = self.0.lock().as_mut() {
+            app.ui(ui, frame);
+        }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(app) = self.0.lock().as_mut() {
+            app.raw_input_hook(ctx, raw_input);
+        }
+    }
+
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(app) = self.0.lock().as_mut() {
+            app.on_exit(gl);
+        }
+    }
+}
+
 pub struct RunArgs {
     pub opts: AppOptions,
     pub bench: bool,
@@ -1145,7 +1196,9 @@ pub fn run(args: RunArgs) -> RunResult {
             {
                 app.state.update.startup = !bench && app.screenshot.is_none();
             }
-            Ok(Box::new(app))
+            let cell = host(&mut app);
+            *cell.lock() = Some(app);
+            Ok(Box::new(Shell(cell)))
         }),
     )
 }

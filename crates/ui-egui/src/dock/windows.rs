@@ -5,10 +5,12 @@ use egui::{ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use iron_sheets_app_core::i18n::trn;
 use iron_sheets_app_core::layout::{Area, DockOp, Place, TabId, is_view};
 use iron_sheets_core::config::AuxWindowGeom;
+use std::hash::{Hash, Hasher};
 
 pub(super) const WINDOW_SIZE: egui::Vec2 = egui::vec2(720.0, 520.0);
 pub(super) const WINDOW_MIN: egui::Vec2 = egui::vec2(320.0, GEOM_HEIGHT_MIN);
 const GIVE_UP_SECS: f64 = 2.0;
+const REFRESH_FRAMES: u64 = 120;
 
 pub(super) struct Native {
     pub id: u32,
@@ -20,6 +22,9 @@ pub(super) struct Native {
     pub focused: bool,
     failed_at: Option<f64>,
     created: bool,
+    sig: u64,
+    wakes: u64,
+    painted: u64,
 }
 
 pub(super) fn geom_of(size: egui::Vec2) -> AuxWindowGeom {
@@ -51,6 +56,9 @@ impl Native {
             focused: false,
             failed_at: None,
             created: false,
+            sig: 0,
+            wakes: 0,
+            painted: 0,
         }
     }
 
@@ -108,11 +116,139 @@ impl Dock {
             let tabs = self.layout.tabs_in(area);
             if !n.created && !n.raise && !main_up && !tabs.iter().any(|t| Some(*t) == active) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            } else if let Some(host) = self.host.clone().filter(|_| !ctx.embed_viewports()) {
+                self.show_deferred(ctx, state, &mut n, host);
             } else {
                 self.show_window(ctx, state, &mut n, &tabs);
             }
             self.windows.push(n);
         }
+        self.commands_ran = false;
+    }
+
+    fn title(&self, state: &AppState, area: Area) -> String {
+        self.layout
+            .current(area)
+            .and_then(|g| self.layout.group(g)?.1.shown())
+            .map_or_else(
+                || "iron sheets".to_string(),
+                |t| format!("{} - iron sheets", name_of(state, t)),
+            )
+    }
+
+    fn window_sig(&self, state: &AppState, area: Area, vid: ViewportId) -> u64 {
+        let mut h = rustc_hash::FxHasher::default();
+        (
+            self.layout.revision(),
+            state.config_gen,
+            state.settings_gen,
+            state.ui.theme.generation,
+            state.tabs.active_tab().map(|t| t.id),
+            self.layout.focused_tab(),
+            self.drag.is_some(),
+            self.target.is_some_and(|t| t.viewport == vid),
+        )
+            .hash(&mut h);
+        let f = state.ui.editor_features.find_model();
+        (
+            f.open,
+            f.show_replace,
+            &f.query,
+            f.case,
+            f.regex,
+            f.matches().len(),
+            f.current_index(),
+        )
+            .hash(&mut h);
+        for id in self.layout.tabs_in(area) {
+            id.hash(&mut h);
+            let Some(t) = state.tabs.tabs.iter().find(|t| t.id == id) else {
+                continue;
+            };
+            (
+                &t.path,
+                std::mem::discriminant(&t.view),
+                t.pending_cursor.is_some(),
+            )
+                .hash(&mut h);
+            for p in [&t.editor_scroll, &t.preview_scroll] {
+                (p.offset.to_bits(), p.force.map(f32::to_bits)).hash(&mut h);
+            }
+            if let Some(d) = state.docs.get(&t.path) {
+                (d.version, d.is_dirty(), d.deleted, d.read_only).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    fn show_deferred(
+        &mut self,
+        ctx: &egui::Context,
+        state: &mut AppState,
+        n: &mut Native,
+        host: crate::app::Host,
+    ) {
+        let area = Area::Window(n.id);
+        let title = self.title(state, area);
+        let builder = n.builder(ctx, &title);
+        let now = ctx.input(|i| i.time);
+        if !n.created {
+            if now - *n.failed_at.get_or_insert(now) >= GIVE_UP_SECS {
+                let tabs = self.layout.tabs_in(area);
+                self.give_up(state, &tabs);
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let frame = ctx.cumulative_frame_nr();
+        let (sig, wakes) = (self.window_sig(state, area, n.vid), self.wakes_polled);
+        if sig != n.sig
+            || wakes != n.wakes
+            || !n.created
+            || self.commands_ran
+            || self.drag.is_some()
+            || frame >= n.painted + REFRESH_FRAMES
+        {
+            (n.sig, n.wakes, n.painted) = (sig, wakes, frame);
+            if !ctx.input_for(n.vid, |i| i.viewport().minimized == Some(true)) {
+                ctx.request_repaint_of(n.vid);
+            }
+        }
+        let id = n.id;
+        ctx.show_viewport_deferred(n.vid, builder, move |ui, _| {
+            crate::app::window_pass(&host, ui, id);
+        });
+    }
+
+    pub(super) fn window_pass(&mut self, ui: &mut egui::Ui, state: &mut AppState, id: u32) {
+        let ctx = ui.ctx().clone();
+        let Some(k) = self.windows.iter().position(|n| n.id == id) else {
+            return;
+        };
+        let mut n = self.windows.remove(k);
+        let area = Area::Window(id);
+        let tabs = self.layout.tabs_in(area);
+        self.frames.retain(|v| v != n.vid);
+        let created = n.created;
+        self.native_events(&ctx, state, &mut n, &tabs, created);
+        self.paint_ghost(&ctx);
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.show_area(ui, state, area);
+            self.paint_target(ui.ctx());
+        });
+        (n.created, n.failed_at) = (true, None);
+        let sig = self.window_sig(state, area, n.vid);
+        let input = ctx.input(|i| {
+            i.raw
+                .events
+                .iter()
+                .any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone))
+        });
+        if sig != n.sig || input || self.outbox() || !state.commands.is_empty() {
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        n.sig = sig;
+        self.windows.insert(k, n);
     }
 
     fn show_window(
@@ -123,15 +259,9 @@ impl Dock {
         tabs: &[TabId],
     ) {
         let area = Area::Window(n.id);
-        let title = self
-            .layout
-            .current(area)
-            .and_then(|g| self.layout.group(g)?.1.shown())
-            .map_or_else(
-                || "iron sheets".to_string(),
-                |t| format!("{} - iron sheets", name_of(state, t)),
-            );
+        let title = self.title(state, area);
         let builder = n.builder(ctx, &title);
+        self.frames.retain(|v| v != n.vid);
         let (vid, created) = (n.vid, n.created);
         let mut ran = false;
         let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

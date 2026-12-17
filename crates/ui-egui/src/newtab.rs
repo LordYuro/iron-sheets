@@ -89,7 +89,7 @@ impl<T: Default + Send + 'static> Live<T> {
                     } else {
                         let (v, e, usable) = load(&paths);
                         let _ = tx.send(Some((s, v, e, usable)));
-                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                        crate::platform_egui::wake_root(&ctx);
                     }
                 });
             if spawned.is_ok() {

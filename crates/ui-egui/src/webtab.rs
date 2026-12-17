@@ -284,7 +284,9 @@ fn page_view(
                 _ => {}
             }
         }
-        p.view = tex.clone().map(|t| Box::new(t) as Box<dyn std::any::Any>);
+        p.view = tex
+            .clone()
+            .map(|t| Box::new(t) as Box<dyn std::any::Any + Send>);
     }
     let (menu, cursor) = (p.menu.clone(), p.cursor.clone());
     if let Some(t) = p.copied.take() {

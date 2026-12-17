@@ -70,8 +70,7 @@ fn frame(h: &mut H, events: Vec<Event>) -> Frame {
     let aux = (!due.is_empty()).then(|| {
         let t = Instant::now();
         for (id, cb) in due {
-            let mut out = ctx.run_ui(aux_input(id, ctx.input(|i| i.time)), |ui| cb(ui));
-            out.textures_delta.clear();
+            let out = run_deferred(h, &cb, aux_input(id, ctx.input(|i| i.time)));
             let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
         }
         t.elapsed()
@@ -288,13 +287,16 @@ fn viewer_and_tab_windows_cost_per_main_frame() {
         };
         open(&mut h, p.clone(), true);
         if kind == "tab" {
+            host_windows(&mut h);
             open(&mut h, fx.notes().join("Ideas.md"), true);
             h.state_mut()
                 .app()
                 .state
                 .commands
                 .push(Command::Dock(DockOp::NewWindow));
-            settle(&mut h);
+            for _ in 0..10 {
+                frame(&mut h, vec![]);
+            }
             open(&mut h, p, false);
             let st = &h.state_mut().app().state;
             let area = |id| st.ui.dock.layout.area_of(id);
@@ -353,7 +355,13 @@ fn viewer_and_tab_windows_cost_per_main_frame() {
             .map(|_| frame(&mut h, vec![Event::Text("a".into())]))
             .collect();
         let r4 = runs.get();
-        if kind != "tab" {
+        if kind == "tab" {
+            let passes = keys.iter().filter(|f| f.aux.is_some()).count();
+            assert!(
+                r4 == r3 && passes < 50,
+                "tab: typing in the main window repaints the tab window only for worker results ({passes} of 200)"
+            );
+        } else {
             assert!(
                 r4 == r3 && keys.iter().all(|f| f.aux.is_none()),
                 "{kind}: typing in the main window runs no window pass"

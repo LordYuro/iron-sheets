@@ -46,7 +46,7 @@ impl Pasting {
                 version,
                 res,
             });
-            ctx.request_repaint_of(egui::ViewportId::ROOT);
+            crate::platform_egui::wake_root(&ctx);
         });
     }
 }

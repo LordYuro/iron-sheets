@@ -68,6 +68,9 @@ pub struct Dock {
     ask_in_main: Option<String>,
     geom_revision: u64,
     exported: Option<(u64, u64, u64)>,
+    pub(crate) host: Option<crate::app::Host>,
+    pub(crate) commands_ran: bool,
+    pub(crate) wakes_polled: u64,
 }
 
 fn panel_key(id: TabId) -> String {
@@ -115,6 +118,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         dock.show_windows(ui.ctx(), state);
         dock.finish(ui.ctx(), state);
     });
+}
+
+pub(crate) fn window_pass(ui: &mut egui::Ui, state: &mut AppState, id: u32) {
+    with_dock(state, |dock, state| dock.window_pass(ui, state, id));
 }
 
 pub fn show_side(ui: &mut egui::Ui, state: &mut AppState, area: Area) {
@@ -185,6 +192,15 @@ impl Dock {
         });
     }
 
+    fn outbox(&self) -> bool {
+        self.drag.is_some()
+            || self.clicked.is_some()
+            || self.take_focus.is_some()
+            || self.ask_in_main.is_some()
+            || !self.closing.is_empty()
+            || !self.asks.is_empty()
+    }
+
     pub(crate) fn dragging(&self) -> bool {
         self.drag.is_some()
     }
@@ -246,7 +262,9 @@ impl Dock {
             return;
         }
         crate::theme::clear_rows(ctx, "tabs");
-        self.frames = Frames::default();
+        let windows: Vec<ViewportId> = self.windows.iter().map(|n| n.vid).collect();
+        self.frames
+            .retain(|v| v != ViewportId::ROOT && windows.contains(&v));
         let restored = state.dock_restore.take();
         if let Some(l) = &restored {
             self.restore(l);

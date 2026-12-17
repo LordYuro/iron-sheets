@@ -50,7 +50,7 @@ pub struct Page {
     pub copied: Option<String>,
     size: Option<(u32, u32, f32)>,
     framed: bool,
-    pub view: Option<Box<dyn std::any::Any>>,
+    pub view: Option<Box<dyn std::any::Any + Send>>,
     pub started: Instant,
     stdin: Option<Sender<String>>,
     outbox: Vec<ToHelper>,

@@ -523,6 +523,7 @@ fn inline_math_sits_on_its_own_row_at_fractional_scale() {
                 Slot {
                     opts: Some(o),
                     app: None,
+                    host: None,
                 },
             );
         settle(&mut h);

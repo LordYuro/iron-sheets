@@ -43,6 +43,7 @@ fn first_frames_show_restored_tab_titles_without_reading_docs() {
             Slot {
                 opts: Some(o),
                 app: None,
+                host: None,
             },
         );
     for _ in 0..3 {
