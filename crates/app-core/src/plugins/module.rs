@@ -290,6 +290,17 @@ impl PluginHost {
         if grants != self.grants {
             self.grants = grants.clone();
             self.send(Job::Grants(grants));
+            if let Some(list) = &mut self.plugins {
+                for p in list.iter_mut() {
+                    let ok = p.failed.is_none()
+                        && p.manifest
+                            .as_ref()
+                            .is_ok_and(|m| runnable(m, self.grants.get(&m.id)));
+                    if !ok {
+                        p.settings.clear();
+                    }
+                }
+            }
             self.panels_asked = false;
             self.panes_asked.clear();
             self.panel_gen += 1;
@@ -341,6 +352,39 @@ impl PluginHost {
         self.gpu_buffers.retain(|(p, _)| keep.contains(p));
         self.gpu_passes.retain(|(p, _)| keep.contains(p));
         if self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len() != before_g {
+            self.shaders_gen += 1;
+        }
+    }
+
+    fn clear_all_visuals(&mut self) {
+        if !self.theme_overrides.is_empty() {
+            self.theme_overrides.clear();
+            self.theme_override_gen += 1;
+        }
+        if !self.editor_styles.is_empty() {
+            self.editor_styles.clear();
+            self.rebuild_editor_style();
+        }
+        if !self.fonts.is_empty() {
+            self.fonts.clear();
+            self.fonts_gen += 1;
+        }
+        if !self.textures.is_empty() {
+            self.textures.clear();
+            self.textures_gen += 1;
+        }
+        self.draw_layers.clear();
+        self.status_items.clear();
+        self.toolbar_buttons.clear();
+        self.context_menu.clear();
+        self.huds.clear();
+        if !self.gpu_shaders.is_empty()
+            || !self.gpu_buffers.is_empty()
+            || !self.gpu_passes.is_empty()
+        {
+            self.gpu_shaders.clear();
+            self.gpu_buffers.clear();
+            self.gpu_passes.clear();
             self.shaders_gen += 1;
         }
     }
@@ -1216,7 +1260,7 @@ impl PluginHost {
         self.panels_asked = false;
         self.panes_asked.clear();
         self.panel_gen += 1;
-        self.prune_visual_assets();
+        self.clear_all_visuals();
         self.recompute();
         self.invalidate();
         if new > 0 && !self.reviewed {
@@ -1247,6 +1291,7 @@ impl PluginHost {
                 let name = self.name_of(&plugin);
                 if let Some(p) = self.info_mut(&plugin) {
                     p.failed = Some(reason.clone());
+                    p.settings.clear();
                 }
                 self.clear_plugin_visuals(&plugin);
                 self.panel_gen += 1;
@@ -1636,6 +1681,15 @@ impl Module for PluginHost {
         if dead {
             self.tx = None;
             self.rx = None;
+            if let Some(list) = &mut self.plugins {
+                for p in list.iter_mut() {
+                    p.settings.clear();
+                }
+            }
+            self.clear_all_visuals();
+            self.active_tick_hz = 0;
+            self.wants_input = false;
+            self.wants_viewport = false;
             self.invalidate();
             self.notices.push((
                 tr("Plugins stopped").to_string(),

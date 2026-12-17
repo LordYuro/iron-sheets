@@ -1999,7 +1999,9 @@ fn plugins_row(
                                 commands.push(crate::command::Command::OpenExternal(p.dir.clone()));
                             }
                         });
-                        if !p.settings.is_empty() {
+                        if matches!(plugin_state, PluginState::Enabled | PluginState::Slow(_))
+                            && !p.settings.is_empty()
+                        {
                             plugin_settings_ui(ui, &id, &p.settings, commands);
                         }
                         for line in &p.log {

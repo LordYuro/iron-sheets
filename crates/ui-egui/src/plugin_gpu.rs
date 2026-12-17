@@ -275,6 +275,7 @@ fn make_rgba_tex(gl: &glow::Context, w: i32, h: i32) -> Result<glow::Texture, St
     // SAFETY: GL context is current and dimensions are positive.
     unsafe {
         let tex = gl.create_texture().map_err(|e| format!("create_texture: {e}"))?;
+        gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
@@ -861,14 +862,20 @@ impl PluginGpu {
                         }
                     }
                 }
-                if feedback_key.is_some()
+                if let Some(key) = &feedback_key
+                    && let Some(pp) = self.feedback.get(key)
                     && let Some(loc) = gl.get_uniform_location(prog, "u_prev_frame")
                 {
+                    gl.active_texture(glow::TEXTURE6);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(pp.texs[pp.front]));
                     gl.uniform_1_i32(Some(&loc), 6);
                 }
                 if screen_bound
+                    && let Some(stex) = &self.screen_tex
                     && let Some(loc) = gl.get_uniform_location(prog, "u_screen")
                 {
+                    gl.active_texture(glow::TEXTURE7);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(stex.tex));
                     gl.uniform_1_i32(Some(&loc), 7);
                 }
 

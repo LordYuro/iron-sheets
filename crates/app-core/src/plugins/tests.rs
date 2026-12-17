@@ -2901,4 +2901,70 @@ mod running {
             "{msgs:?}"
         );
     }
+
+    #[test]
+    fn reload_clears_stale_gpu_passes_and_shaders() {
+        let toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let r1 = r#"{"shaders":[{"op":"register_shader","id":"s1","frag":"out vec4 o; void main() { o = vec4(1.0); }"},{"op":"set_pass","id":"p1","target":"window_bg","z":0,"shader":"s1","blend":"alpha","enabled":true}]}"#;
+        let r2 = r#"{"shaders":[{"op":"register_shader","id":"s2","frag":"out vec4 o; void main() { o = vec4(0.5); }"},{"op":"set_pass","id":"p2","target":"window_bg","z":0,"shader":"s2","blend":"alpha","enabled":true}]}"#;
+        let wasm1 = module("", &[(0, r1)], &reply_const(0, r1));
+        let wasm2 = module("", &[(0, r2)], &reply_const(0, r2));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", toml, &wasm1);
+        let mut h = live_host(t.path(), &[("vis", PluginGrant { visual: true, ..ON })]);
+        let deadline = Instant::now() + DEADLINE;
+        while h.gpu_shader("vis", "s1").is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg).len(), 1);
+
+        // Overwrite with v2 that no longer registers s1/p1 and triggers @reload
+        put(t.path(), "vis", toml, &wasm2);
+        h.reload();
+        let deadline = Instant::now() + DEADLINE;
+        while h.gpu_shader("vis", "s2").is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(h.gpu_shader("vis", "s1").is_none(), "stale shader must be cleared on @reload");
+        let passes = h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg);
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].1.id, "p2");
+    }
+
+    #[test]
+    fn failure_clears_plugin_settings_and_disables_commands() {
+        let toml = "[events]\nstartup = true\n[[commands]]\nid = \"ok\"\ntitle = \"Ok\"\n";
+        let set_reply = r#"{"settings":[{"group":"G","label":"Ok","cmd":"ok","kind":"button","text":"Go"}]}"#;
+        let extra = "(global $calls (mut i32) (i32.const 0))";
+        let body = format!(
+            "(if (i32.eqz (global.get $calls)) (then (global.set $calls (i32.const 1)) (call $reply (i32.const 0) (i32.const {})) (return (i32.const 0)))) (i32.const 1)",
+            set_reply.len()
+        );
+        let wasm = module(extra, &[(0, set_reply)], &body);
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "f", toml, &wasm);
+        let mut h = live_host(t.path(), &[("f", ON)]);
+        let deadline = Instant::now() + DEADLINE;
+        while h.plugins().unwrap()[0].settings.is_empty() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(h.command("f", "ok", String::new(), None));
+        let deadline = Instant::now() + DEADLINE;
+        while h.plugins().unwrap()[0].failed.is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let p = &h.plugins().unwrap()[0];
+        assert!(p.settings.is_empty(), "settings must clear on Msg::Failed");
+        assert!(!h.command("f", "ok", String::new(), None));
+    }
 }
