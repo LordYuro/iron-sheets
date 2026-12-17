@@ -1,8 +1,11 @@
 use crate::aux_window::{self, AuxSpec};
 use crate::icons::Icon;
 use egui::{Area, Color32, Context, Id, LayerId, Order, Pos2, Rect, Sense, Vec2, vec2};
+use iron_sheets_app_core::command::Command;
 use iron_sheets_app_core::i18n::tr;
 use iron_sheets_core::config::AuxWindowGeom;
+use parking_lot::Mutex;
+use std::sync::Arc;
 
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 64.0;
@@ -155,28 +158,99 @@ pub fn show_with(
     close
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn window(
-    ctx: &Context,
-    spec: &AuxSpec,
-    geom: &mut AuxWindowGeom,
-    focus: bool,
+pub fn body(
+    ui: &mut egui::Ui,
     view: &mut View,
     size: Vec2,
     max_fit: f32,
     pan: &dyn Fn(Pos2) -> bool,
-    mut paint: impl FnMut(&mut egui::Ui, Rect, &egui::Response),
+    paint: impl FnOnce(&mut egui::Ui, Rect, &egui::Response),
+) {
+    let area = ui.available_rect_before_wrap();
+    let bg = ui.allocate_rect(area, Sense::click_and_drag());
+    pan_zoom(ui, &bg, view, area, pan);
+    let r = view.rect(area, size, max_fit);
+    ui.set_clip_rect(area);
+    paint(ui, r, &bg);
+    toolbar(ui, bg.id, area, 8.0, view);
+}
+
+pub struct Win<T> {
+    pub item: T,
+    cmds: Vec<Command>,
+    geom: AuxWindowGeom,
+    focus: bool,
+    placed: Option<aux_window::Placed>,
+    closed: bool,
+    sig: u64,
+}
+
+pub type Shared<T> = Arc<Mutex<Win<T>>>;
+
+pub fn shared<T>(item: T) -> Shared<T> {
+    Arc::new(Mutex::new(Win {
+        item,
+        cmds: Vec::new(),
+        geom: AuxWindowGeom::default(),
+        focus: true,
+        placed: None,
+        closed: false,
+        sig: 0,
+    }))
+}
+
+pub fn show_deferred<T: Send + 'static>(
+    ctx: &Context,
+    spec: &AuxSpec,
+    w: &Shared<T>,
+    sig: u64,
+    cmds: &mut Vec<Command>,
+    draw: fn(&mut egui::Ui, &mut T, &mut Vec<Command>) -> bool,
 ) -> bool {
-    aux_window::show(ctx, spec, geom, focus, |ui| {
-        let area = ui.available_rect_before_wrap();
-        let bg = ui.allocate_rect(area, Sense::click_and_drag());
-        pan_zoom(ui, &bg, view, area, pan);
-        let r = view.rect(area, size, max_fit);
-        ui.set_clip_rect(area);
-        paint(ui, r, &bg);
-        toolbar(ui, bg.id, area, 8.0, view);
-    })
-    .close
+    let mut g = w.lock();
+    cmds.append(&mut g.cmds);
+    let focus = std::mem::take(&mut g.focus);
+    if !aux_window::is_native(ctx) {
+        return aux_window::show_embedded(ctx, spec, focus, |ui| {
+            if draw(ui, &mut g.item, cmds) {
+                ui.ctx().request_repaint();
+            }
+        })
+        .close;
+    }
+    if std::mem::take(&mut g.closed) {
+        return true;
+    }
+    let Some((builder, p)) = aux_window::prepare(ctx, spec, &g.geom, focus) else {
+        return false;
+    };
+    let p = g.placed.map_or(p, |old| old.merge(p));
+    g.placed = Some(p);
+    if sig != g.sig || p.pending() {
+        g.sig = sig;
+        ctx.request_repaint_of(p.viewport());
+    }
+    drop(g);
+    let w = w.clone();
+    ctx.show_viewport_deferred(p.viewport(), builder, move |ui, class| {
+        let mut g = w.lock();
+        let g = &mut *g;
+        let Some(placed) = g.placed else {
+            return;
+        };
+        let mut wake = false;
+        let shown = aux_window::window_ui(ui, class, &placed, &mut g.geom, |ui| {
+            wake = draw(ui, &mut g.item, &mut g.cmds);
+        });
+        if let Some(p) = g.placed.as_mut() {
+            p.consumed();
+        }
+        g.closed |= shown.close;
+        if wake || g.closed || !g.cmds.is_empty() {
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        }
+    });
+    false
 }
 
 #[cfg(test)]

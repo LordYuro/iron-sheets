@@ -215,7 +215,7 @@ impl ParseWorker {
                     {
                         return;
                     }
-                    job.ctx.request_repaint();
+                    job.ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
             })
             .ok()?;
@@ -362,9 +362,9 @@ pub struct MarkdownPreview {
     pass: u64,
     pass_frames: [u64; 2],
     pub image_full: Option<ImageWin>,
-    pub image_win: Option<ImageWin>,
+    pub image_win: Option<crate::viewer::Shared<ImageWin>>,
     pub diagram_full: Option<diagram::DiagramView>,
-    pub diagram_win: Option<diagram::DiagramView>,
+    pub diagram_win: Option<crate::viewer::Shared<diagram::DiagramView>>,
     pub(crate) find: Option<crate::editor::features::PreviewFind>,
     find_cache: FindCache,
 }
@@ -373,8 +373,18 @@ pub struct ImageWin {
     pub path: PathBuf,
     pub note: PathBuf,
     pub view: crate::viewer::View,
-    geom: iron_sheets_core::config::AuxWindowGeom,
-    focus: bool,
+    pub tex: Option<egui::TextureHandle>,
+    size: egui::Vec2,
+}
+
+impl ImageWin {
+    fn draw(ui: &mut egui::Ui, w: &mut ImageWin, _: &mut Vec<Command>) -> bool {
+        let tex = w.tex.as_ref().map(egui::TextureHandle::id);
+        crate::viewer::body(ui, &mut w.view, w.size, 1.0, &|_| true, |ui, r, _| {
+            paint_tex(ui, tex, r);
+        });
+        false
+    }
 }
 
 fn image_size(images: &mut ImageCache, p: &Path, ppp: f32) -> egui::Vec2 {
@@ -385,18 +395,29 @@ fn image_size(images: &mut ImageCache, p: &Path, ppp: f32) -> egui::Vec2 {
 }
 
 fn paint_image(ui: &egui::Ui, images: &mut ImageCache, p: &Path, r: Rect) {
+    paint_tex(ui, feed_image(images, p).map(|t| t.id()), r);
+}
+
+fn feed_image(images: &mut ImageCache, p: &Path) -> Option<egui::TextureHandle> {
     images.hint(p, f32::INFINITY);
-    match images.texture(p) {
+    let t = images.texture(p);
+    if t.is_none() {
+        images.info(p);
+    }
+    t
+}
+
+fn paint_tex(ui: &egui::Ui, tex: Option<egui::TextureId>, r: Rect) {
+    match tex {
         Some(t) => {
             ui.painter().image(
-                t.id(),
+                t,
                 r,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 Color32::WHITE,
             );
         }
         None => {
-            images.info(p);
             ui.painter().text(
                 r.center(),
                 egui::Align2::CENTER_CENTER,
@@ -2967,9 +2988,14 @@ impl MarkdownPreview {
         if popup.is_none() {
             stale_badge(ui, &ctx, &dv, pane_rect);
         }
-        self.open_viewers(&path, out.opened.take(), out.open_diagram.take());
+        let window = popup.is_none();
+        self.open_viewers(
+            &path,
+            out.opened.take().map(|(p, w)| (p, w && window)),
+            out.open_diagram.take().map(|(d, w)| (d, w && window)),
+        );
         if popup.is_some() {
-            self.show_viewers(&ctx, &mut out.cmds);
+            self.show_viewers(&ctx, state.config_gen, &mut out.cmds);
         }
         if let Some(h) = out.toggled {
             let top = docp.blocks.iter().any(|b| {
@@ -3502,33 +3528,32 @@ impl MarkdownPreview {
         open_diagram: Option<(u64, bool)>,
     ) {
         if let Some((p, window)) = opened {
-            let w = Some(ImageWin {
+            let w = ImageWin {
                 path: p,
                 note: path.to_path_buf(),
                 view: Default::default(),
-                geom: Default::default(),
-                focus: true,
-            });
+                tex: None,
+                size: vec2(120.0, 40.0),
+            };
             if window {
-                self.image_win = w;
+                self.image_win = Some(crate::viewer::shared(w));
             } else {
-                self.image_full = w;
+                self.image_full = Some(w);
             }
         }
         if let Some((slot, window)) = open_diagram {
             let view = diagram::DiagramView::new(slot, path.to_path_buf());
             if window {
-                self.diagram_win = Some(view);
+                self.diagram_win = Some(crate::viewer::shared(view));
             } else {
                 self.diagram_full = Some(view);
             }
         }
     }
 
-    pub fn show_viewers(&mut self, ctx: &Context, cmds: &mut Vec<Command>) {
-        let open = [&self.image_full, &self.image_win]
-            .iter()
-            .any(|w| w.is_some())
+    pub fn show_viewers(&mut self, ctx: &Context, config_gen: u64, cmds: &mut Vec<Command>) {
+        let open = self.image_full.is_some()
+            || self.image_win.is_some()
             || self.diagram_full.is_some()
             || self.diagram_win.is_some();
         if open && self.pass != ctx.cumulative_pass_nr() {
@@ -3539,8 +3564,8 @@ impl MarkdownPreview {
                 self.diagram_full = None;
             }
         }
-        if let Some(d) = &mut self.diagram_win {
-            if d.show_window(ctx, &mut self.core.images, cmds) {
+        if let Some(d) = &self.diagram_win {
+            if diagram::DiagramView::show_window(d, ctx, config_gen, &mut self.core.images, cmds) {
                 self.diagram_win = None;
             }
         }
@@ -3568,26 +3593,29 @@ impl MarkdownPreview {
                 self.image_full = None;
             }
         }
-        if let Some(w) = &mut self.image_win {
+        if let Some(w) = &self.image_win {
             let spec = crate::aux_window::AuxSpec {
                 id: "image-viewer",
                 title: tr("Image"),
                 default_size: vec2(900.0, 650.0),
                 min_size: vec2(320.0, 240.0),
             };
-            let size = image_size(images, &w.path, ppp);
-            let focus = std::mem::take(&mut w.focus);
-            if crate::viewer::window(
-                ctx,
-                &spec,
-                &mut w.geom,
-                focus,
-                &mut w.view,
-                size,
-                1.0,
-                &|_| true,
-                |ui, r, _| paint_image(ui, images, &w.path, r),
-            ) {
+            let sig = {
+                let mut g = w.lock();
+                let w = &mut g.item;
+                w.size = image_size(images, &w.path, ppp);
+                w.tex = feed_image(images, &w.path);
+                std::hash::BuildHasher::hash_one(
+                    &rustc_hash::FxBuildHasher,
+                    (
+                        config_gen,
+                        w.tex.as_ref().map(egui::TextureHandle::id),
+                        w.size.x.to_bits(),
+                        w.size.y.to_bits(),
+                    ),
+                )
+            };
+            if crate::viewer::show_deferred(ctx, &spec, w, sig, cmds, ImageWin::draw) {
                 self.image_win = None;
             }
         }

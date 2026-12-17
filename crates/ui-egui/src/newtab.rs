@@ -89,7 +89,7 @@ impl<T: Default + Send + 'static> Live<T> {
                     } else {
                         let (v, e, usable) = load(&paths);
                         let _ = tx.send(Some((s, v, e, usable)));
-                        ctx.request_repaint();
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
                     }
                 });
             if spawned.is_ok() {

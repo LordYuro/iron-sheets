@@ -394,7 +394,10 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
     } else {
         if let Some(dir) = load.dir {
             let wake_ctx = ctx.clone();
-            d.request_dir_listing(dir, Arc::new(move || wake_ctx.request_repaint()));
+            d.request_dir_listing(
+                dir,
+                Arc::new(move || wake_ctx.request_repaint_of(egui::ViewportId::ROOT)),
+            );
         } else if load.cancel {
             d.cancel_dir_listing();
         }

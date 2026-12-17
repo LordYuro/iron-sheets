@@ -573,7 +573,7 @@ impl Drawing {
                 };
                 let res = rasterise_job(&job);
                 let _ = tx.send(res);
-                ctx_c.request_repaint();
+                ctx_c.request_repaint_of(egui::ViewportId::ROOT);
             });
         if let Err(e) = spawned {
             self.rx = None;
@@ -904,7 +904,7 @@ impl DrawingView {
                 };
                 let res = rasterise_job(&job).map(|r| tiles::split(r.image, side));
                 let _ = tx.send(res);
-                ctx_c.request_repaint();
+                ctx_c.request_repaint_of(egui::ViewportId::ROOT);
             });
         if spawned.is_err() {
             self.zoom_rx = None;

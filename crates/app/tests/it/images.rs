@@ -122,7 +122,7 @@ fn image_buttons_open_fullscreen_and_window_and_a_plain_click_opens_nothing() {
     let z = prev(&mut h)
         .image_win
         .as_ref()
-        .map(|v| v.view.zoom)
+        .map(|v| v.lock().item.view.zoom)
         .expect("open");
     assert!(z > 1.05, "zoomed: {z}");
     shot(&mut h, "images-window-zoomed");
@@ -132,7 +132,7 @@ fn image_buttons_open_fullscreen_and_window_and_a_plain_click_opens_nothing() {
         prev(&mut h)
             .image_win
             .as_ref()
-            .is_some_and(|v| (v.view.zoom - 1.0).abs() < 1e-4),
+            .is_some_and(|v| (v.lock().item.view.zoom - 1.0).abs() < 1e-4),
         "reset by double-click"
     );
     h.key_press(egui::Key::Escape);
