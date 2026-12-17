@@ -53,13 +53,27 @@ pub fn slice(doc: &Document, part: &Part) -> Range<usize> {
         }
         Part::Block(id) => {
             let tag = format!("^{id}");
-            let found = doc.blocks.iter().position(|b| match &b.kind {
-                BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => {
-                    i.text.trim_end().ends_with(&tag)
-                }
-                _ => false,
-            });
-            found.map_or(0..0, |i| i..i + 1)
+            let found = doc
+                .blocks
+                .iter()
+                .enumerate()
+                .position(|(k, b)| match &b.kind {
+                    BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => {
+                        i.text.trim_end().ends_with(&tag)
+                            && doc
+                                .blocks
+                                .get(k + 1)
+                                .is_none_or(|n| n.spacing != Spacing::None)
+                    }
+                    _ => false,
+                });
+            found.map_or(0..0, |i| {
+                let s = doc.blocks[..=i]
+                    .iter()
+                    .rposition(|b| b.spacing != Spacing::None)
+                    .unwrap_or(0);
+                s..i + 1
+            })
         }
     }
 }
@@ -505,6 +519,31 @@ mod tests {
         assert!(
             matches!(&d.blocks[1].kind, BlockKind::Paragraph(i) if i.text.contains("6 more lines"))
         );
+    }
+
+    #[test]
+    fn a_block_id_embeds_every_chunk_of_a_long_paragraph() {
+        let mut t = String::from("Intro\n\n");
+        for i in 0..2000 {
+            t.push_str(&format!("long line {i} of the paragraph\n"));
+        }
+        t.push_str("end ^tail\n\nAfter\n");
+        let d = iron_sheets_md::parse(&t);
+        let r = slice(&d, &Part::Block("tail".into()));
+        assert_eq!(r, 1..d.blocks.len() - 1);
+        assert!(r.len() > 10);
+    }
+
+    #[test]
+    fn a_block_id_inside_a_long_paragraph_is_not_its_end() {
+        let mut t = String::new();
+        for i in 0..2000 {
+            let id = if i == 63 { " ^mid" } else { "" };
+            t.push_str(&format!("long line {i} of the paragraph{id}\n"));
+        }
+        let d = iron_sheets_md::parse(&t);
+        assert!(d.blocks.len() > 10);
+        assert_eq!(slice(&d, &Part::Block("mid".into())), 0..0);
     }
 
     #[test]

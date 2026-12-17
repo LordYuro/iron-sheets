@@ -934,3 +934,100 @@ fn embed_lines_split_paragraphs() {
         .find(|b| matches!(b.kind, BlockKind::Embed { .. }));
     assert_eq!(embed.map(|b| b.lines.clone()), Some(1..2));
 }
+
+fn long_paragraph(lines: usize, eol: &str) -> String {
+    let mut s = String::from("# Head\n\n");
+    for i in 0..lines {
+        match i {
+            63 => s.push_str("tail **bold"),
+            64 => s.push_str("across** [li"),
+            65 => s.push_str("nk](https://x.y) é😀 $a$"),
+            _ => s.push_str(&format!("line {i} with some words é😀 to fill it up")),
+        }
+        s.push_str(eol);
+    }
+    s.push_str(eol);
+    s.push_str("After.");
+    s.push_str(eol);
+    s
+}
+
+#[test]
+fn a_long_paragraph_is_split_at_line_breaks() {
+    for eol in ["\n", "\r\n"] {
+        let text = long_paragraph(1000, eol);
+        let d = parse(&text);
+        if eol == "\n" {
+            check_doc(&text, &d);
+        }
+        let chunks: Vec<usize> = (1..d.blocks.len() - 1).collect();
+        assert!(chunks.len() > 10, "{eol:?}: {} blocks", d.blocks.len());
+        let joined = chunks
+            .iter()
+            .map(|&i| para(&d, i).text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(joined.matches('\n').count(), 999, "{eol:?}");
+        assert!(!joined.contains('\r'));
+        assert!(
+            joined.starts_with("line 0 with")
+                && joined.ends_with("line 999 with some words é😀 to fill it up")
+        );
+        for (k, &i) in chunks.iter().enumerate() {
+            let b = &d.blocks[i];
+            check_inlines(para(&d, i));
+            assert_eq!(b.lines.start, 2 + 64 * k as u32, "{eol:?} chunk {k}");
+            assert_eq!(b.spacing == Spacing::None, k > 0, "{eol:?} chunk {k}");
+            assert!(!para(&d, i).text.starts_with('\n') && !para(&d, i).text.ends_with('\n'));
+        }
+        assert_eq!(d.blocks[chunks[chunks.len() - 1]].lines.end, 1002);
+        let second = para(&d, chunks[1]);
+        assert_eq!(styles_of(para(&d, chunks[0]), Style::BOLD), ["bold"]);
+        assert_eq!(styles_of(second, Style::BOLD)[0], "across");
+        let l = second.spans.iter().find_map(|s| s.link).expect("link span");
+        assert_eq!(
+            second.links[l as usize].target,
+            LinkTarget::Url("https://x.y".into())
+        );
+        assert_eq!(second.objects.len(), 1);
+        assert_eq!(
+            &second.text[second.objects[0].at as usize..][..3],
+            "\u{FFFC}"
+        );
+    }
+}
+
+#[test]
+fn a_short_paragraph_and_a_long_one_in_a_list_item() {
+    let d = parse_checked("a\nb\nc\n");
+    assert_eq!(d.blocks.len(), 1);
+    let mut text = String::from("- [ ] task\n");
+    for i in 0..800 {
+        text.push_str(&format!("  continued line {i} of the item text\n"));
+    }
+    let d = parse_checked(&text);
+    assert!(d.blocks.len() > 3);
+    for (k, b) in d.blocks.iter().enumerate() {
+        assert_eq!(b.containers.len(), 1);
+        assert_eq!(b.containers[0].first, k == 0);
+        assert_eq!(b.containers[0].id, d.blocks[0].containers[0].id);
+    }
+}
+
+#[test]
+fn chunks_of_a_long_paragraph_start_on_their_source_line() {
+    let mut text = String::from("Start `code\nspan` here\n");
+    for i in 0..1000 {
+        text.push_str(&format!("line {i:04} with some words to fill it\n"));
+    }
+    let src: Vec<&str> = text.lines().collect();
+    let d = parse_checked(&text);
+    for (k, b) in d.blocks.iter().enumerate().skip(1) {
+        let head: String = para(&d, k).text.chars().take(9).collect();
+        assert!(
+            src[b.lines.start as usize].starts_with(&head),
+            "block {k} at line {} starts with {head:?}",
+            b.lines.start
+        );
+    }
+}
