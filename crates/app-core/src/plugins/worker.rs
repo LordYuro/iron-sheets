@@ -5,6 +5,9 @@ use super::abi::{
     SettingControl, Span, Style, TexFilter, TexWrap, TextureReg, TextureSource, ThemeOverridePatch,
     ThemeSnapshot,
 };
+use super::draw::{
+    ContextMenuItem, HudWidget, LayerPatch, StatusItem, ToolbarButton, ToolbarLocation,
+};
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
 use super::network::{
@@ -102,6 +105,19 @@ pub enum Job {
     EditorSnap(EditorSnapshot),
     Tick(TickData),
     InputEvent(Event),
+    WidgetAction {
+        plugin: String,
+        surface: String,
+        id: String,
+        value: serde_json::Value,
+    },
+    ContextMenu {
+        plugin: String,
+        item: String,
+        path: Option<PathBuf>,
+        selection: Option<Span>,
+        text: Option<String>,
+    },
     HttpDone {
         plugin: String,
         id: String,
@@ -233,6 +249,26 @@ pub enum Msg {
         tick_hz: u32,
         wants_input: bool,
         wants_viewport: bool,
+    },
+    DrawLayers {
+        plugin: String,
+        layers: Vec<LayerPatch>,
+    },
+    StatusItems {
+        plugin: String,
+        items: Vec<StatusItem>,
+    },
+    ToolbarButtons {
+        plugin: String,
+        buttons: Vec<ToolbarButton>,
+    },
+    ContextMenuItems {
+        plugin: String,
+        items: Vec<ContextMenuItem>,
+    },
+    Huds {
+        plugin: String,
+        huds: Vec<HudWidget>,
     },
     #[cfg(test)]
     Pong,
@@ -1016,6 +1052,8 @@ impl Worker {
         let mut just_loaded = false;
         let mut manifest_fonts = Vec::new();
         let mut manifest_textures = Vec::new();
+        let mut manifest_toolbar: Vec<ToolbarButton> = Vec::new();
+        let mut manifest_ctx: Vec<ContextMenuItem> = Vec::new();
         let plugin_dir_for_assets = s.m.dir.clone();
         let mut replies = Vec::new();
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -1058,6 +1096,37 @@ impl Worker {
                                 wrap: TexWrap::Clamp,
                             })
                             .collect();
+                        manifest_toolbar = s
+                            .m
+                            .toolbar
+                            .iter()
+                            .map(|tb| ToolbarButton {
+                                id: tb.id.clone(),
+                                label: tb.title.clone(),
+                                icon: tb.icon.clone(),
+                                tooltip: None,
+                                location: match tb.location.as_deref() {
+                                    Some("tab_bar") => ToolbarLocation::TabBar,
+                                    _ => ToolbarLocation::MenuBar,
+                                },
+                                active: false,
+                                cmd: tb.cmd.clone(),
+                                arg: String::new(),
+                            })
+                            .collect();
+                        manifest_ctx = s
+                            .m
+                            .context_menu
+                            .iter()
+                            .map(|cm| ContextMenuItem {
+                                id: cm.id.clone(),
+                                label: cm.title.clone(),
+                                target: cm.target.clone().unwrap_or_else(|| "editor".into()),
+                                when_selection: cm.when_selection,
+                                cmd: cm.cmd.clone(),
+                                arg: String::new(),
+                            })
+                            .collect();
                     }
                 }
                 replies.push((r?, reads()));
@@ -1087,6 +1156,18 @@ impl Worker {
             }
             if !manifest_textures.is_empty() {
                 self.register_textures(&plugin, &plugin_dir_for_assets, manifest_textures);
+            }
+            if !manifest_toolbar.is_empty() {
+                self.send(Msg::ToolbarButtons {
+                    plugin: plugin.clone(),
+                    buttons: manifest_toolbar,
+                });
+            }
+            if !manifest_ctx.is_empty() {
+                self.send(Msg::ContextMenuItems {
+                    plugin: plugin.clone(),
+                    items: manifest_ctx,
+                });
             }
         }
         let mut decos = Vec::new();
@@ -1263,6 +1344,56 @@ impl Worker {
                 s.idle_threshold_ms = ms.clamp(1_000, 3_600_000);
             }
         }
+        if !r.draw_layers.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("draw_layers", "visual"));
+            } else {
+                self.send(Msg::DrawLayers {
+                    plugin: plugin.to_string(),
+                    layers: r.draw_layers,
+                });
+            }
+        }
+        if let Some(items) = r.status_items {
+            if !perms.visual {
+                self.log(plugin, denied("status_items", "visual"));
+            } else {
+                self.send(Msg::StatusItems {
+                    plugin: plugin.to_string(),
+                    items,
+                });
+            }
+        }
+        if let Some(buttons) = r.toolbar_buttons {
+            if !perms.visual {
+                self.log(plugin, denied("toolbar_buttons", "visual"));
+            } else {
+                self.send(Msg::ToolbarButtons {
+                    plugin: plugin.to_string(),
+                    buttons,
+                });
+            }
+        }
+        if let Some(items) = r.context_menu {
+            if !perms.visual {
+                self.log(plugin, denied("context_menu", "visual"));
+            } else {
+                self.send(Msg::ContextMenuItems {
+                    plugin: plugin.to_string(),
+                    items,
+                });
+            }
+        }
+        if !r.huds.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("huds", "visual"));
+            } else {
+                self.send(Msg::Huds {
+                    plugin: plugin.to_string(),
+                    huds: r.huds,
+                });
+            }
+        }
         if !r.http_requests.is_empty() && !perms.network {
             self.log(plugin, denied("http_requests", "network"));
         } else if !r.http_requests.is_empty() {
@@ -1427,7 +1558,9 @@ impl Worker {
         let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) else {
             return;
         };
-        if pane.as_ref().is_some_and(|id| !s.m.panes.iter().any(|p| &p.id == id)) {
+        if pane.as_ref().is_some_and(|id| {
+            !s.m.panes.iter().any(|p| &p.id == id) && !s.m.views.iter().any(|v| &v.id == id)
+        }) {
             let id = pane.unwrap_or_default();
             return self.log(plugin, format!("pane {id:?} dropped: the plugin does not declare it"));
         }
@@ -1505,6 +1638,16 @@ impl Worker {
                 mark: c.mark,
             })
             .collect();
+        let (widgets, canvas) = if (!panel.widgets.is_empty() || panel.canvas.is_some()) && !perms.visual
+        {
+            self.log(
+                plugin,
+                "panel widgets/canvas denied: the plugin has no visual permission".into(),
+            );
+            (Vec::new(), None)
+        } else {
+            (panel.widgets, panel.canvas)
+        };
         self.send(Msg::Panel {
             plugin: plugin.to_string(),
             pane,
@@ -1514,6 +1657,8 @@ impl Worker {
                 seq,
                 cols: panel.cols,
                 cells,
+                widgets,
+                canvas,
             },
         });
     }
@@ -1664,7 +1809,9 @@ impl Worker {
                 active,
             } => {
                 let i = self.slots.iter().position(|s| {
-                    s.m.id == plugin && s.m.panes.iter().any(|p| p.id == pane)
+                    s.m.id == plugin
+                        && (s.m.panes.iter().any(|p| p.id == pane)
+                            || s.m.views.iter().any(|v| v.id == pane))
                 });
                 if let Some(i) = i {
                     self.call(i, &Event::PaneOpen { pane, active });
@@ -1720,6 +1867,36 @@ impl Worker {
                 }
                 _ => {}
             },
+            Job::WidgetAction {
+                plugin,
+                surface,
+                id,
+                value,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &Event::WidgetAction { surface, id, value });
+                }
+            }
+            Job::ContextMenu {
+                plugin,
+                item,
+                path,
+                selection,
+                text,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    let read = self.slots[i].m.permissions.read;
+                    self.call(
+                        i,
+                        &Event::ContextMenu {
+                            item,
+                            path: if read { path } else { None },
+                            selection: if read { selection } else { None },
+                            text: if read { text } else { None },
+                        },
+                    );
+                }
+            }
             Job::HttpDone {
                 plugin,
                 id,
