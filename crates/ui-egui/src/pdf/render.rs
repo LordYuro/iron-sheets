@@ -614,7 +614,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     });
                 }
                 shared.busy.fetch_sub(1, Ordering::AcqRel);
-                job.ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&job.ctx);
             }
             Work::Render {
                 path,
@@ -651,7 +651,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     });
                 }
                 shared.busy.fetch_sub(1, Ordering::AcqRel);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             }
             Work::ExtractText {
                 path,
@@ -683,7 +683,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     });
                 }
                 shared.busy.fetch_sub(1, Ordering::AcqRel);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             }
             Work::SearchBatch {
                 tab_id,
@@ -738,7 +738,7 @@ fn worker_loop(shared: Arc<Shared>) {
                     });
                 }
                 shared.busy.fetch_sub(1, Ordering::AcqRel);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             }
         }
     }

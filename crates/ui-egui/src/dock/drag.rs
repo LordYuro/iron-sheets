@@ -56,6 +56,14 @@ pub struct Frames {
     pub areas: Vec<AreaFrame>,
 }
 
+impl Frames {
+    pub fn retain(&mut self, keep: impl Fn(ViewportId) -> bool) {
+        self.zones.retain(|z| keep(z.viewport));
+        self.groups.retain(|g| keep(g.viewport));
+        self.areas.retain(|a| keep(a.viewport));
+    }
+}
+
 pub fn share(view: bool, area: Area) -> f32 {
     if view && !area.is_sidebar() { 0.3 } else { 0.5 }
 }

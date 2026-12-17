@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 const MAX_PIXELS: f64 = 16.0 * 1024.0 * 1024.0;
 
-pub struct PerTab<T, K = u64>(rustc_hash::FxHashMap<K, (u64, T)>);
+pub struct PerTab<T, K = u64>(rustc_hash::FxHashMap<K, (egui::ViewportId, u64, T)>);
 
 impl<T, K> Default for PerTab<T, K> {
     fn default() -> Self {
@@ -24,19 +24,27 @@ impl<T, K> Default for PerTab<T, K> {
 }
 
 impl<T: Default, K: std::hash::Hash + Eq> PerTab<T, K> {
-    pub fn take(&mut self, key: &K) -> T {
-        let latest = self.0.values().map(|e| e.0).max().unwrap_or(0);
-        self.0.retain(|_, (seen, _)| *seen + 1 >= latest);
-        self.0.remove(key).map_or_else(T::default, |e| e.1)
+    pub fn take(&mut self, ctx: &egui::Context, key: &K) -> T {
+        let here = ctx.viewport_id();
+        let pass = ctx.cumulative_pass_nr();
+        self.0.retain(|_, (vp, seen, _)| {
+            if *vp == here {
+                *seen + 1 >= pass
+            } else {
+                let now = ctx.cumulative_pass_nr_for(*vp);
+                now > 0 && *seen + 1 >= now
+            }
+        });
+        self.0.remove(key).map_or_else(T::default, |e| e.2)
     }
 
     pub fn put(&mut self, ctx: &egui::Context, key: K, v: T) {
-        let pass = ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT);
-        self.0.insert(key, (pass, v));
+        self.0
+            .insert(key, (ctx.viewport_id(), ctx.cumulative_pass_nr(), v));
     }
 
     fn values(&self) -> impl Iterator<Item = &T> {
-        self.0.values().map(|e| &e.1)
+        self.0.values().map(|e| &e.2)
     }
 }
 
@@ -99,7 +107,7 @@ impl ImagePreview {
                         tiles::split(ci, side)
                     });
                 let _ = tx.send(r);
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx);
             });
         if let Err(e) = spawned {
             self.rx = None;
@@ -197,7 +205,7 @@ pub(crate) fn show_image_file(ui: &mut egui::Ui, state: &mut AppState, path: &st
         .docs
         .get(path)
         .map_or((0, None), |d| (d.version, d.disk_mtime));
-    let mut p = state.ui.image_preview.take(&path.to_path_buf());
+    let mut p = state.ui.image_preview.take(ui.ctx(), &path.to_path_buf());
     show_image(ui, &mut p, path, version, state.config.animations);
     state.ui.image_preview.put(ui.ctx(), path.to_path_buf(), p);
 }
@@ -297,5 +305,66 @@ mod tests {
         st.poll(&ctx);
         assert!(st.rx.is_none() && st.in_flight() == 0);
         assert!(st.texture.is_some() && st.error.is_none());
+    }
+}
+
+#[cfg(test)]
+mod per_tab_tests {
+    use super::PerTab;
+
+    fn pass(ctx: &egui::Context, id: egui::ViewportId, show: bool, f: impl FnOnce(&egui::Context)) {
+        let input = egui::RawInput {
+            viewport_id: id,
+            viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
+            ..Default::default()
+        };
+        let win = egui::ViewportId::from_hash_of("win");
+        let mut f = Some(f);
+        let mut out = ctx.run_ui(input, |ui| {
+            if let Some(f) = f.take() {
+                f(ui.ctx());
+            }
+            if show {
+                ui.ctx()
+                    .show_viewport_deferred(win, egui::ViewportBuilder::default(), |_, _| {});
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_window_entry_stays_while_the_window_lives_and_goes_with_it() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let (root, win) = (
+            egui::ViewportId::ROOT,
+            egui::ViewportId::from_hash_of("win"),
+        );
+        let mut cache: PerTab<u32> = PerTab::default();
+        pass(&ctx, root, true, |c| cache.put(c, 1, 10));
+        pass(&ctx, win, false, |c| cache.put(c, 2, 20));
+        for _ in 0..5 {
+            pass(&ctx, root, true, |c| {
+                let v = cache.take(c, &1);
+                cache.put(c, 1, v);
+            });
+        }
+        pass(&ctx, win, false, |c| {
+            assert_eq!(
+                cache.take(c, &2),
+                20,
+                "kept while the main window drew alone"
+            );
+            cache.put(c, 2, 20);
+        });
+        pass(&ctx, root, false, |_| {});
+        pass(&ctx, root, false, |c| {
+            assert_eq!(
+                cache.take(c, &1),
+                0,
+                "an entry the main window skipped goes"
+            );
+            assert!(cache.0.is_empty(), "the closed window's entry goes");
+        });
     }
 }

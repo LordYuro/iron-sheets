@@ -262,6 +262,8 @@ mod startup_ux;
 mod svg;
 #[path = "it/sync_enable.rs"]
 mod sync_enable;
+#[path = "it/tab_window.rs"]
+mod tab_window;
 #[path = "it/tables_batch.rs"]
 mod tables_batch;
 #[path = "it/tabs_dock.rs"]

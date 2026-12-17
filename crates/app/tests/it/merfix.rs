@@ -37,6 +37,7 @@ fn open_ppp(src: &str, ppp: f32) -> (Fx, H) {
             Slot {
                 opts: Some(o),
                 app: None,
+                host: None,
             },
         );
     for _ in 0..6 {

@@ -5,8 +5,21 @@ pub struct EguiWaker(pub egui::Context);
 
 impl Waker for EguiWaker {
     fn wake(&self) {
-        self.0.request_repaint_of(egui::ViewportId::ROOT);
+        wake_root(&self.0);
     }
+}
+
+fn wakes_id() -> egui::Id {
+    egui::Id::NULL.with("iron_sheets_worker_wakes")
+}
+
+pub fn wake_root(ctx: &egui::Context) {
+    ctx.data_mut(|d| *d.get_temp_mut_or_default::<u64>(wakes_id()) += 1);
+    ctx.request_repaint_of(egui::ViewportId::ROOT);
+}
+
+pub fn wakes(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp::<u64>(wakes_id()).unwrap_or(0))
 }
 
 pub struct EguiPlatform<'a> {

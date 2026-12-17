@@ -300,7 +300,7 @@ impl ImageCache {
                     if r.is_err() {
                         let _ = tx.send(Msg::Failed(p, "the worker crashed".into()));
                     }
-                    ctx2.request_repaint_of(egui::ViewportId::ROOT);
+                    crate::platform_egui::wake_root(&ctx2);
                 });
             if spawned.is_err() {
                 self.running -= 1;
@@ -762,7 +762,7 @@ fn prober(rx: Receiver<PathBuf>, tx: Sender<Probe>, waker: Arc<std::sync::OnceLo
         if rx.is_empty()
             && let Some(c) = waker.get()
         {
-            c.request_repaint_of(egui::ViewportId::ROOT);
+            crate::platform_egui::wake_root(c);
         }
     }
 }
@@ -815,7 +815,7 @@ pub fn check(p: &Path) -> Result<(), String> {
 fn decode(p: &Path, want_w: Option<u32>, tx: &Sender<Msg>, ctx: &Context) {
     let fail = |e: String| {
         let _ = tx.send(Msg::Failed(p.to_path_buf(), e));
-        ctx.request_repaint_of(egui::ViewportId::ROOT);
+        crate::platform_egui::wake_root(ctx);
     };
     #[cfg(feature = "svg")]
     if iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Svg {
@@ -898,7 +898,7 @@ fn render_mermaid(key: &Path, job: &mermaid::Job, tx: &Sender<Msg>, ctx: &Contex
         Err(f) if f.transient => tx.send(Msg::Retry(k)),
         Err(f) => tx.send(Msg::Failed(k, f.msg)),
     };
-    ctx.request_repaint_of(egui::ViewportId::ROOT);
+    crate::platform_egui::wake_root(ctx);
 }
 
 #[cfg(feature = "excalidraw")]
@@ -925,7 +925,7 @@ fn render_excalidraw(key: &Path, job: &ExcalidrawEmbedJob, tx: &Sender<Msg>, ctx
         }) => tx.send(Msg::Retry(k)),
         Err(RenderError::Failed { message, .. }) => tx.send(Msg::Failed(k, message)),
     };
-    ctx.request_repaint_of(egui::ViewportId::ROOT);
+    crate::platform_egui::wake_root(ctx);
 }
 
 #[cfg(test)]

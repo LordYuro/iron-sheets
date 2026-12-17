@@ -515,8 +515,8 @@ impl ExcalidrawPreview {
         else {
             return;
         };
-        let mut d = self.drawings.take(&path);
-        let mut v = self.views.take(&tab_id);
+        let mut d = self.drawings.take(ui.ctx(), &path);
+        let mut v = self.views.take(ui.ctx(), &tab_id);
         show_drawing(ui, state, tab_index, &path, &mut d, &mut v);
         self.drawings.put(ui.ctx(), path, d);
         self.views.put(ui.ctx(), tab_id, v);
@@ -573,7 +573,7 @@ impl Drawing {
                 };
                 let res = rasterise_job(&job);
                 let _ = tx.send(res);
-                ctx_c.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx_c);
             });
         if let Err(e) = spawned {
             self.rx = None;
@@ -904,7 +904,7 @@ impl DrawingView {
                 };
                 let res = rasterise_job(&job).map(|r| tiles::split(r.image, side));
                 let _ = tx.send(res);
-                ctx_c.request_repaint_of(egui::ViewportId::ROOT);
+                crate::platform_egui::wake_root(&ctx_c);
             });
         if spawned.is_err() {
             self.zoom_rx = None;
