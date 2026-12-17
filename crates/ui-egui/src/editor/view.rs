@@ -1465,10 +1465,7 @@ struct Env<'a> {
     block_w: f32,
     plugin_center_caret_y: Option<f32>,
     #[cfg(feature = "plugins")]
-    plugin_draw: Option<(
-        &'a iron_sheets_app_core::plugins::PluginHost,
-        &'a crate::plugin_assets::PluginAssets,
-    )>,
+    plugin_ctx: Option<crate::plugin_gpu::PluginRenderCtx<'a>>,
 }
 
 impl Env<'_> {
@@ -1763,11 +1760,16 @@ pub(super) fn show_tab(
         block_w: if wrap.is_finite() { wrap } else { view_w },
         plugin_center_caret_y,
         #[cfg(feature = "plugins")]
-        plugin_draw: modules
+        plugin_ctx: modules
             .get::<iron_sheets_app_core::plugins::PluginHost>(
                 iron_sheets_app_core::modules::PLUGINS,
             )
-            .map(|h| (h, &ustate.plugin_assets)),
+            .map(|host| crate::plugin_gpu::PluginRenderCtx {
+                host,
+                assets: &ustate.plugin_assets,
+                gpu: &ustate.plugin_gpu,
+                frame: &ustate.gpu_frame,
+            }),
     };
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
@@ -3427,14 +3429,10 @@ fn paint(
     };
     let painter = ui.painter_at(clip);
     #[cfg(feature = "plugins")]
-    if let Some((host, assets)) = env.plugin_draw {
-        crate::plugin_draw::paint_layer(
-            &painter,
-            clip,
-            &iron_sheets_app_core::plugins::LayerTarget::EditorUnderlay,
-            host,
-            assets,
-        );
+    if let Some(pctx) = env.plugin_ctx {
+        let target = iron_sheets_app_core::plugins::LayerTarget::EditorUnderlay;
+        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
+        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
     }
     let memo = std::mem::take(&mut vs.sel_galleys);
     let mut sel_galleys = Vec::new();
@@ -3516,14 +3514,10 @@ fn paint(
         );
     }
     #[cfg(feature = "plugins")]
-    if let Some((host, assets)) = env.plugin_draw {
-        crate::plugin_draw::paint_layer(
-            &painter,
-            clip,
-            &iron_sheets_app_core::plugins::LayerTarget::EditorOverlay,
-            host,
-            assets,
-        );
+    if let Some(pctx) = env.plugin_ctx {
+        let target = iron_sheets_app_core::plugins::LayerTarget::EditorOverlay;
+        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
+        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
     }
     #[cfg(not(feature = "plugins"))]
     let _ = big;

@@ -2842,4 +2842,63 @@ mod running {
         assert!(h.status_items().is_empty());
         assert!(h.huds().is_empty());
     }
+
+    #[test]
+    fn gpu_shader_buffer_pass_lifecycle_and_permissions() {
+        let vis_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let buf_b64 = crate::plugins::abi::b64_encode(&[0u8; 24]);
+        let vis_reply = format!(
+            r##"{{"shaders":[{{"op":"register_shader","id":"s1","frag":"out vec4 o; void main() {{ o = vec4(1.0); }}"}},{{"op":"upload_buffer","id":"vb","kind":"vertex","data_b64":"{buf_b64}","layout":{{"stride":12,"attrs":[{{"location":0,"kind":"vec3","offset":0}}]}}}},{{"op":"set_pass","id":"p1","target":"window_bg","z":-5,"shader":"s1","blend":"additive","uniforms":{{"u_val":{{"t":"float","v":0.75}}}},"draw":{{"kind":"arrays","vertex_buf":"vb","mode":"triangles","first":0,"count":2,"instances":1}},"capture_screen":false,"feedback":true,"animated":true,"fps":45,"enabled":true}}]}}"##
+        );
+        let wasm = module("", &[(0, &vis_reply)], &reply_const(0, &vis_reply));
+        let blind_toml = "[events]\nstartup = true\n";
+        let blind_wasm = module("", &[(0, &vis_reply)], &reply_const(0, &vis_reply));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", vis_toml, &wasm);
+        put(t.path(), "blind", blind_toml, &blind_wasm);
+
+        let mut h = live_host(
+            t.path(),
+            &[
+                ("vis", PluginGrant { visual: true, ..ON }),
+                ("blind", ON),
+            ],
+        );
+        let deadline = Instant::now() + DEADLINE;
+        while h.any_animated_fps() == 0 {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.any_animated_fps(), 45);
+        assert!(h.shaders_gen() > 0);
+        assert!(h.gpu_shader("vis", "s1").is_some());
+        assert!(h.gpu_buffer("vis", "vb").is_some());
+        assert_eq!(
+            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg).len(),
+            1
+        );
+        assert!(h.gpu_shader("blind", "s1").is_none());
+
+        let rec_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let w = worker(
+            &[("rec", rec_toml, recorder())],
+            &[("rec", PluginGrant { visual: true, ..ON })],
+        );
+        w.jobs
+            .send(Job::ShaderError {
+                plugin: "rec".into(),
+                shader: "s1".into(),
+                error: "syntax error".into(),
+            })
+            .unwrap();
+        let msgs = collect(&w);
+        assert!(
+            toasts(&msgs)
+                .iter()
+                .any(|(p, t)| p == "rec" && t.contains("shader_error") && t.contains("syntax error")),
+            "{msgs:?}"
+        );
+    }
 }

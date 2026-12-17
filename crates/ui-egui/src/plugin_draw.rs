@@ -1,4 +1,5 @@
 use crate::plugin_assets::PluginAssets;
+use crate::plugin_gpu::PluginRenderCtx;
 use crate::state::AppState;
 use egui::{
     Align2, Color32, FontFamily, FontId, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -287,8 +288,7 @@ pub fn render_widgets(
     plugin: &str,
     surface: &str,
     widgets: &[UiWidget],
-    host: &PluginHost,
-    assets: &PluginAssets,
+    render: PluginRenderCtx<'_>,
     acts: &mut Vec<WidgetAct>,
 ) {
     for (idx, w) in widgets.iter().enumerate() {
@@ -502,17 +502,19 @@ pub fn render_widgets(
                 let h = height.unwrap_or(160.0).max(32.0);
                 let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
-                paint_layer(&painter, rect, &LayerTarget::Pane(layer.clone()), host, assets);
+                let target = LayerTarget::Pane(layer.clone());
+                crate::plugin_gpu::paint_layer(&painter, rect, &target, render);
+                paint_layer(&painter, rect, &target, render.host, render.assets);
                 collect_canvas_pointer(ui, id, rect, &resp, acts);
             }
             UiWidget::Separator => {
                 ui.separator();
             }
             UiWidget::Row { children } => {
-                ui.horizontal(|ui| render_widgets(ui, plugin, surface, children, host, assets, acts));
+                ui.horizontal(|ui| render_widgets(ui, plugin, surface, children, render, acts));
             }
             UiWidget::Column { children } => {
-                ui.vertical(|ui| render_widgets(ui, plugin, surface, children, host, assets, acts));
+                ui.vertical(|ui| render_widgets(ui, plugin, surface, children, render, acts));
             }
         });
     }
@@ -632,7 +634,12 @@ pub fn show_huds(ctx: &egui::Context, state: &mut AppState) {
         let Some(host) = state.modules.get::<PluginHost>(PLUGINS) else {
             return;
         };
-        let assets = &state.ui.plugin_assets;
+        let render = PluginRenderCtx {
+            host,
+            assets: &state.ui.plugin_assets,
+            gpu: &state.ui.plugin_gpu,
+            frame: &state.ui.gpu_frame,
+        };
         for (plugin, hud) in &huds {
             let (pos, pivot) = hud_pos(hud.anchor, hud.offset, screen, caret);
             let mut acts = Vec::new();
@@ -653,7 +660,7 @@ pub fn show_huds(ctx: &egui::Context, state: &mut AppState) {
                         ui.separator();
                     }
                     let surf = format!("hud:{}", hud.id);
-                    render_widgets(ui, plugin, &surf, &hud.widgets, host, assets, &mut acts);
+                    render_widgets(ui, plugin, &surf, &hud.widgets, render, &mut acts);
                 });
             });
             if !acts.is_empty() {

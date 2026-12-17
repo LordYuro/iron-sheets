@@ -828,13 +828,16 @@ fn paint_preview_overlay(ui: &egui::Ui, state: &AppState, rect: Rect) {
         .modules
         .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
     {
-        crate::plugin_draw::paint_layer(
-            &ui.painter_at(rect),
-            rect,
-            &iron_sheets_app_core::plugins::LayerTarget::PreviewOverlay,
+        let painter = ui.painter_at(rect);
+        let target = iron_sheets_app_core::plugins::LayerTarget::PreviewOverlay;
+        let ctx = crate::plugin_gpu::PluginRenderCtx {
             host,
-            &state.ui.plugin_assets,
-        );
+            assets: &state.ui.plugin_assets,
+            gpu: &state.ui.plugin_gpu,
+            frame: &state.ui.gpu_frame,
+        };
+        crate::plugin_gpu::paint_layer(&painter, rect, &target, ctx);
+        crate::plugin_draw::paint_layer(&painter, rect, &target, host, &state.ui.plugin_assets);
     }
 }
 
