@@ -1,4 +1,5 @@
 pub mod abi;
+pub mod draw;
 pub mod host;
 mod module;
 pub mod network;
@@ -10,6 +11,10 @@ pub use abi::{
     EditorSnapshot, EditorStylePatch, Event, HoveredLink, SettingControl, SettingKind, TabSnapshot,
     TexFilter, TexWrap, ThemeOverridePatch, ThemeSnapshot, VisibleCallout, VisibleCodeBlock,
     VisibleHeading,
+};
+pub use draw::{
+    ContextMenuItem, CoordSpace, DrawCmd, HudAnchor, HudWidget, LayerPatch, LayerTarget,
+    StatusItem, StatusSide, ToolbarButton, ToolbarLocation, UiWidget,
 };
 pub use host::{Failure, Host, NoHost, Plugin};
 pub(crate) use module::run;

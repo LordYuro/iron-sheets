@@ -1464,6 +1464,11 @@ struct Env<'a> {
     end_pad: f32,
     block_w: f32,
     plugin_center_caret_y: Option<f32>,
+    #[cfg(feature = "plugins")]
+    plugin_draw: Option<(
+        &'a iron_sheets_app_core::plugins::PluginHost,
+        &'a crate::plugin_assets::PluginAssets,
+    )>,
 }
 
 impl Env<'_> {
@@ -1757,6 +1762,12 @@ pub(super) fn show_tab(
         end_pad,
         block_w: if wrap.is_finite() { wrap } else { view_w },
         plugin_center_caret_y,
+        #[cfg(feature = "plugins")]
+        plugin_draw: modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            )
+            .map(|h| (h, &ustate.plugin_assets)),
     };
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
@@ -3415,6 +3426,16 @@ fn paint(
         sel.clone()
     };
     let painter = ui.painter_at(clip);
+    #[cfg(feature = "plugins")]
+    if let Some((host, assets)) = env.plugin_draw {
+        crate::plugin_draw::paint_layer(
+            &painter,
+            clip,
+            &iron_sheets_app_core::plugins::LayerTarget::EditorUnderlay,
+            host,
+            assets,
+        );
+    }
     let memo = std::mem::take(&mut vs.sel_galleys);
     let mut sel_galleys = Vec::new();
     let mut blocks = live.as_ref().map(|_| Painting {
@@ -3492,6 +3513,16 @@ fn paint(
             style,
             id,
             &mut out.plugin_cmds,
+        );
+    }
+    #[cfg(feature = "plugins")]
+    if let Some((host, assets)) = env.plugin_draw {
+        crate::plugin_draw::paint_layer(
+            &painter,
+            clip,
+            &iron_sheets_app_core::plugins::LayerTarget::EditorOverlay,
+            host,
+            assets,
         );
     }
     #[cfg(not(feature = "plugins"))]

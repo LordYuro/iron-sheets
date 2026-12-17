@@ -117,6 +117,17 @@ pub enum Event {
         focused: bool,
     },
     ViewportChanged(EditorSnapshot),
+    WidgetAction {
+        surface: String,
+        id: String,
+        value: serde_json::Value,
+    },
+    ContextMenu {
+        item: String,
+        path: Option<PathBuf>,
+        selection: Option<Span>,
+        text: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -409,6 +420,11 @@ pub struct Reply {
     pub set_selection: Option<Span>,
     pub set_tick_hz: Option<u32>,
     pub idle_threshold_ms: Option<u64>,
+    pub draw_layers: Vec<super::draw::LayerPatch>,
+    pub status_items: Option<Vec<super::draw::StatusItem>>,
+    pub toolbar_buttons: Option<Vec<super::draw::ToolbarButton>>,
+    pub context_menu: Option<Vec<super::draw::ContextMenuItem>>,
+    pub huds: Vec<super::draw::HudWidget>,
     pub invalidate_decorations: bool,
 }
 
@@ -547,7 +563,7 @@ pub enum SettingKind {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PaneReply {
     pub id: String,
     #[serde(flatten)]
@@ -634,7 +650,7 @@ pub struct Open {
     pub line: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Panel {
     pub title: String,
     #[serde(default)]
@@ -643,6 +659,10 @@ pub struct Panel {
     pub cols: usize,
     #[serde(default)]
     pub cells: Vec<Cell>,
+    #[serde(default)]
+    pub widgets: Vec<super::draw::UiWidget>,
+    #[serde(default)]
+    pub canvas: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -764,6 +784,18 @@ impl Panel {
         }
         if self.rows.iter().any(|r| r.text.chars().count() > MAX_ROW_TEXT) {
             return Err(format!("a panel row is over {MAX_ROW_TEXT} characters"));
+        }
+        if !self.widgets.is_empty() {
+            let mut count = 0usize;
+            super::draw::check_widgets(&self.widgets, 1, &mut count)?;
+        }
+        if self.canvas.is_some() && !pane {
+            return Err("panel canvas is shown only in a pane".to_string());
+        }
+        if let Some(c) = &self.canvas {
+            if c.is_empty() || c.len() > 64 {
+                return Err("panel canvas id must be 1..=64 chars".to_string());
+            }
         }
         if self.cells.is_empty() && self.cols == 0 {
             return Ok(());
@@ -1063,6 +1095,21 @@ impl Reply {
                     }
                 }
             }
+        }
+        if !self.draw_layers.is_empty() {
+            super::draw::check_draw_layers(&self.draw_layers)?;
+        }
+        if let Some(items) = &self.status_items {
+            super::draw::check_status_items(items)?;
+        }
+        if let Some(btns) = &self.toolbar_buttons {
+            super::draw::check_toolbar_buttons(btns)?;
+        }
+        if let Some(items) = &self.context_menu {
+            super::draw::check_context_menu(items)?;
+        }
+        if !self.huds.is_empty() {
+            super::draw::check_huds(&self.huds)?;
         }
         Ok(())
     }

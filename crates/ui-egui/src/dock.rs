@@ -1718,6 +1718,27 @@ impl Viewer<'_> {
         let mut right = child(ui, Rect::from_min_max(pos2(x0, bar.top()), bar.max));
         right.spacing_mut().item_spacing.x = CLUSTER_GAP;
         crate::tab_ui::view_controls(&mut right, st, i, compact, &mut out);
+        #[cfg(feature = "plugins")]
+        if let Some(host) = st
+            .modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+        {
+            for (plugin, btn) in
+                host.toolbar_buttons(iron_sheets_app_core::plugins::ToolbarLocation::TabBar)
+            {
+                let r = right.add(egui::Button::selectable(btn.active, &btn.label));
+                let r = match &btn.tooltip {
+                    Some(tip) => r.on_hover_text(tip),
+                    None => r,
+                };
+                if r.clicked() {
+                    out.push(Command::Plugin {
+                        id: format!("{plugin}/{}", btn.cmd).into(),
+                        arg: btn.arg.clone(),
+                    });
+                }
+            }
+        }
         let w = right.min_rect().width() + 2.0;
         if (w - own).abs() > 0.5 {
             ui.data_mut(|d| d.insert_temp(key, w));

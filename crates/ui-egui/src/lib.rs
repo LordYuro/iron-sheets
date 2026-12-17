@@ -33,6 +33,8 @@ pub mod platform_egui;
 #[cfg(feature = "plugins")]
 pub mod plugin_assets;
 #[cfg(feature = "plugins")]
+pub mod plugin_draw;
+#[cfg(feature = "plugins")]
 pub mod plugin_pane;
 pub mod preview;
 pub mod regex_help;

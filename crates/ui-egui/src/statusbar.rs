@@ -306,6 +306,31 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             order[..kept].iter().any(|o| o.0 == s)
         }
     };
+    #[cfg(feature = "plugins")]
+    let (plugin_left, plugin_right) = {
+        use iron_sheets_app_core::plugins::{PluginHost, StatusItem, StatusSide};
+        let mut l: Vec<(String, StatusItem)> = Vec::new();
+        let mut r: Vec<(String, StatusItem)> = Vec::new();
+        if let Some(host) = state
+            .modules
+            .get::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+        {
+            for (plugin, it) in host.status_items() {
+                match it.side {
+                    StatusSide::Left => l.push((plugin.to_string(), it.clone())),
+                    StatusSide::Right => r.push((plugin.to_string(), it.clone())),
+                }
+            }
+        }
+        (l, r)
+    };
+    #[cfg(feature = "plugins")]
+    let plugin_right_w: f32 = plugin_right
+        .iter()
+        .map(|(_, it)| text_w(ui, &it.text) + GAP)
+        .sum();
+    #[cfg(not(feature = "plugins"))]
+    let plugin_right_w = 0.0_f32;
     let right_w: f32 = [
         (Seg::Ext, right_ext.as_ref().map(|r| r.1)),
         (Seg::Badge, badge.as_ref().map(|r| r.1)),
@@ -315,7 +340,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     .iter()
     .filter(|(s, w)| shown(*s) && w.is_some())
     .map(|(_, w)| w.unwrap_or(0.0) + GAP)
-    .sum();
+    .sum::<f32>()
+        + plugin_right_w;
 
     let bar = ui.available_rect_before_wrap();
     let left_rect = Rect::from_min_max(
@@ -494,6 +520,35 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     ctx.request_repaint_after(d);
                 }
             }
+            #[cfg(feature = "plugins")]
+            for (plugin, it) in &plugin_left {
+                if need_gap {
+                    ui.add_space(GAP - ui.spacing().item_spacing.x);
+                }
+                need_gap = true;
+                let mut rt = egui::RichText::new(&it.text);
+                if let Some(col) = it
+                    .color
+                    .as_deref()
+                    .and_then(iron_sheets_app_core::plugins::abi::color_rgba)
+                {
+                    rt = rt.color(Color32::from_rgba_unmultiplied(
+                        col[0], col[1], col[2], col[3],
+                    ));
+                }
+                let mut r = item(ui, rt);
+                if let Some(tip) = &it.tooltip {
+                    r = r.on_hover_text(tip);
+                }
+                if let Some(cmd) = &it.cmd
+                    && r.clicked()
+                {
+                    out.push(Command::Plugin {
+                        id: format!("{plugin}/{cmd}").into(),
+                        arg: it.arg.clone(),
+                    });
+                }
+            }
         },
     );
     if dismiss_error {
@@ -615,6 +670,38 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             if let (true, Some((t, _))) = (shown(Seg::Pos), pos.as_ref()) {
                 let r = item(ui, t.as_str());
                 crate::tab_ui::hide_button_menu(&r, "Status bar: cursor position", &mut out);
+                #[cfg(feature = "plugins")]
+                if !plugin_right.is_empty() {
+                    ui.add_space(GAP - ui.spacing().item_spacing.x);
+                }
+            }
+            #[cfg(feature = "plugins")]
+            for (idx, (plugin, it)) in plugin_right.iter().enumerate() {
+                let mut rt = egui::RichText::new(&it.text);
+                if let Some(col) = it
+                    .color
+                    .as_deref()
+                    .and_then(iron_sheets_app_core::plugins::abi::color_rgba)
+                {
+                    rt = rt.color(Color32::from_rgba_unmultiplied(
+                        col[0], col[1], col[2], col[3],
+                    ));
+                }
+                let mut r = item(ui, rt);
+                if let Some(tip) = &it.tooltip {
+                    r = r.on_hover_text(tip);
+                }
+                if let Some(cmd) = &it.cmd
+                    && r.clicked()
+                {
+                    out.push(Command::Plugin {
+                        id: format!("{plugin}/{cmd}").into(),
+                        arg: it.arg.clone(),
+                    });
+                }
+                if idx + 1 < plugin_right.len() {
+                    ui.add_space(GAP - ui.spacing().item_spacing.x);
+                }
             }
         },
     );

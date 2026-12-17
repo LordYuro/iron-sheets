@@ -809,11 +809,33 @@ fn loading_skeleton(ui: &mut egui::Ui, state: &AppState, i: usize) {
 }
 
 fn preview_pane(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
+    #[cfg(feature = "plugins")]
+    let rect = ui.available_rect_before_wrap();
     #[cfg(feature = "kanban")]
     if crate::kanban::show(ui, state, i) {
+        #[cfg(feature = "plugins")]
+        paint_preview_overlay(ui, state, rect);
         return;
     }
     crate::preview::show(ui, state, i);
+    #[cfg(feature = "plugins")]
+    paint_preview_overlay(ui, state, rect);
+}
+
+#[cfg(feature = "plugins")]
+fn paint_preview_overlay(ui: &egui::Ui, state: &AppState, rect: Rect) {
+    if let Some(host) = state
+        .modules
+        .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+    {
+        crate::plugin_draw::paint_layer(
+            &ui.painter_at(rect),
+            rect,
+            &iron_sheets_app_core::plugins::LayerTarget::PreviewOverlay,
+            host,
+            &state.ui.plugin_assets,
+        );
+    }
 }
 
 pub const SPLIT_MIN_WIDTH: f32 = 450.0;

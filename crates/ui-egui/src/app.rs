@@ -716,6 +716,22 @@ impl App {
         };
         let chrome = egui::Frame::side_top_panel(ui.style())
             .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast));
+        #[cfg(feature = "plugins")]
+        if let Some(host) = st
+            .modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            )
+        {
+            let bg = ctx.layer_painter(egui::LayerId::background());
+            crate::plugin_draw::paint_layer(
+                &bg,
+                ctx.content_rect(),
+                &iron_sheets_app_core::plugins::LayerTarget::WindowBg,
+                host,
+                &st.ui.plugin_assets,
+            );
+        }
         if !hide_chrome {
             egui::Panel::top("menu_bar")
                 .frame(chrome)
@@ -768,6 +784,28 @@ impl App {
         if st.perf.overlay && !(st.config.professional && st.config.pro_overlay) {
             crate::perf::collect_inflight(st);
             crate::perf::show_overlay(&st.perf, ctx);
+        }
+        #[cfg(feature = "plugins")]
+        {
+            if let Some(host) = st
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+            {
+                let fg = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Foreground,
+                    egui::Id::NULL.with("plugin_window_overlay"),
+                ));
+                crate::plugin_draw::paint_layer(
+                    &fg,
+                    ctx.content_rect(),
+                    &iron_sheets_app_core::plugins::LayerTarget::WindowOverlay,
+                    host,
+                    &st.ui.plugin_assets,
+                );
+            }
+            crate::plugin_draw::show_huds(ctx, st);
         }
     }
 

@@ -2777,4 +2777,69 @@ mod running {
             "input event must not fire without input perm: {msgs:?}"
         );
     }
+
+    #[test]
+    fn draw_list_and_widget_validation() {
+        let ev = cmd();
+        let ok = r##"{"draw_layers":[{"id":"bg","target":"window_bg","z":-1,"space":"norm","cmds":[{"op":"rect","x":0.0,"y":0.0,"w":1.0,"h":1.0,"fill":"#10102080"},{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0],[0.5,1.0]],"indices":[0,1,2]}]}],"huds":[{"id":"hud1","anchor":"top_right","offset":[-8.0,8.0],"widgets":[{"kind":"row","children":[{"kind":"label","text":"FPS"},{"kind":"sparkline","values":[1.0,2.0,3.0]}]}]}]}"##;
+        let r = crate::plugins::abi::decode_reply(ok.as_bytes(), &ev).unwrap();
+        assert_eq!(r.draw_layers.len(), 1);
+        assert_eq!(r.huds.len(), 1);
+
+        let bad_mesh = r#"{"draw_layers":[{"id":"m","target":"window_bg","cmds":[{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0],[0.5,1.0]],"indices":[0,1,9]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(bad_mesh.as_bytes(), &ev).is_err());
+
+        let bad_indices = r#"{"draw_layers":[{"id":"m","target":"window_bg","cmds":[{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0]],"indices":[0,1]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(bad_indices.as_bytes(), &ev).is_err());
+
+        let deep = r#"{"huds":[{"id":"h","widgets":[{"kind":"column","children":[{"kind":"row","children":[{"kind":"column","children":[{"kind":"row","children":[{"kind":"separator"}]}]}]}]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(deep.as_bytes(), &ev).is_err());
+    }
+
+    #[test]
+    fn ui_surfaces_and_visual_permission_lifecycle() {
+        let vis_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n[[views]]\nid = \"galaxy\"\ntitle = \"Galaxy View\"\n";
+        let vis_reply = r##"{"draw_layers":[{"id":"stars","target":"window_bg","z":0,"cmds":[{"op":"circle","cx":10.0,"cy":20.0,"r":2.0,"fill":"#ffffff"}]}],"status_items":[{"id":"st","text":"Larp On","side":"right","cmd":"act"}],"toolbar_buttons":[{"id":"tb","label":"FX","location":"tab_bar","cmd":"act"}],"context_menu":[{"id":"cm","label":"Inspect","cmd":"act"}],"huds":[{"id":"h","anchor":"top_right","widgets":[{"kind":"button","id":"b","label":"Go"}]}]}"##;
+        let wasm = module("", &[(0, vis_reply)], &reply_const(0, vis_reply));
+        let blind_toml = "[events]\nstartup = true\n";
+        let blind_wasm = module("", &[(0, vis_reply)], &reply_const(0, vis_reply));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", vis_toml, &wasm);
+        put(t.path(), "blind", blind_toml, &blind_wasm);
+
+        let mut h = live_host(
+            t.path(),
+            &[
+                ("vis", PluginGrant { visual: true, ..ON }),
+                ("blind", ON),
+            ],
+        );
+        let deadline = Instant::now() + DEADLINE;
+        while h.status_items().is_empty() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settle(&mut h);
+
+        assert_eq!(
+            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg).len(),
+            1
+        );
+        assert_eq!(h.status_items().len(), 1);
+        assert_eq!(
+            h.toolbar_buttons(crate::plugins::ToolbarLocation::TabBar).len(),
+            1
+        );
+        assert_eq!(h.context_menu_items().len(), 1);
+        assert_eq!(h.huds().len(), 1);
+        assert!(h.commands().iter().any(|c| &*c.id == "vis/@view/galaxy"));
+        assert_eq!(h.pane_title("vis", "galaxy").as_deref(), Some("Galaxy View"));
+
+        h.retry("vis");
+        assert!(h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg).is_empty());
+        assert!(h.status_items().is_empty());
+        assert!(h.huds().is_empty());
+    }
 }

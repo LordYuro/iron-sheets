@@ -2,6 +2,10 @@ use super::abi::{
     Active, EditorSnapshot, EditorStylePatch, Event, MAX_TOAST, Mark, SettingControl,
     ThemeOverridePatch, ThemeSnapshot, TintScopeSpec,
 };
+use super::draw::{
+    ContextMenuItem, HudWidget, LayerPatch, LayerTarget, MAX_HUDS, MAX_LAYERS_PER_PLUGIN,
+    StatusItem, ToolbarButton, ToolbarLocation, UiWidget,
+};
 use super::worker::{
     self, AppInfoSnap, Edits, Grants, Job, LoadedPluginFont, LoadedPluginTexture, Msg, Snapshot,
     Snapshots, Spawn, TickData, cap, granted, runnable,
@@ -51,13 +55,15 @@ pub enum PluginState {
     Slow(u32),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PanelModel {
     pub title: String,
     pub rows: Vec<PanelRow>,
     pub seq: u64,
     pub cols: usize,
     pub cells: Vec<GridCell>,
+    pub widgets: Vec<UiWidget>,
+    pub canvas: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +74,7 @@ pub struct GridCell {
     pub mark: Option<Mark>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PaneState<'a> {
     Off,
     Loading,
@@ -226,6 +232,11 @@ pub struct PluginHost {
     wants_viewport: bool,
     last_editor_snap: Option<EditorSnapshot>,
     last_tick_sent: Option<std::time::Instant>,
+    draw_layers: Vec<(String, LayerPatch)>,
+    status_items: Vec<(String, StatusItem)>,
+    toolbar_buttons: Vec<(String, ToolbarButton)>,
+    context_menu: Vec<(String, ContextMenuItem)>,
+    huds: Vec<(String, HudWidget)>,
 }
 
 fn edit_tx(
@@ -310,6 +321,11 @@ impl PluginHost {
         if self.textures.len() != before_x {
             self.textures_gen += 1;
         }
+        self.draw_layers.retain(|(p, _)| keep.contains(p));
+        self.status_items.retain(|(p, _)| keep.contains(p));
+        self.toolbar_buttons.retain(|(p, _)| keep.contains(p));
+        self.context_menu.retain(|(p, _)| keep.contains(p));
+        self.huds.retain(|(p, _)| keep.contains(p));
     }
 
     fn clear_plugin_visuals(&mut self, plugin: &str) {
@@ -337,6 +353,11 @@ impl PluginHost {
         if self.textures.len() != before_x {
             self.textures_gen += 1;
         }
+        self.draw_layers.retain(|(p, _)| p != plugin);
+        self.status_items.retain(|(p, _)| p != plugin);
+        self.toolbar_buttons.retain(|(p, _)| p != plugin);
+        self.context_menu.retain(|(p, _)| p != plugin);
+        self.huds.retain(|(p, _)| p != plugin);
     }
 
     fn rebuild_editor_style(&mut self) {
@@ -466,6 +487,110 @@ impl PluginHost {
         if self.wants_input {
             self.send(Job::InputEvent(ev));
         }
+    }
+
+    pub fn draw_layers_for(&self, target: &LayerTarget) -> Vec<(&str, &LayerPatch)> {
+        let mut out: Vec<(&str, &LayerPatch)> = self
+            .draw_layers
+            .iter()
+            .filter_map(|(p, l)| {
+                LayerTarget::parse(&l.target)
+                    .ok()
+                    .filter(|t| t == target)
+                    .map(|_| (p.as_str(), l))
+            })
+            .collect();
+        out.sort_by(|(pa, la), (pb, lb)| la.z.cmp(&lb.z).then_with(|| pa.cmp(pb)).then_with(|| la.id.cmp(&lb.id)));
+        out
+    }
+
+    pub fn status_items(&self) -> Vec<(&str, &StatusItem)> {
+        let mut out: Vec<(&str, &StatusItem)> = self
+            .status_items
+            .iter()
+            .map(|(p, it)| (p.as_str(), it))
+            .collect();
+        out.sort_by(|(pa, a), (pb, b)| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn toolbar_buttons(&self, loc: ToolbarLocation) -> Vec<(&str, &ToolbarButton)> {
+        self.toolbar_buttons
+            .iter()
+            .filter(|(_, b)| b.location == loc)
+            .map(|(p, b)| (p.as_str(), b))
+            .collect()
+    }
+
+    pub fn context_menu_items(&self) -> Vec<(&str, &ContextMenuItem)> {
+        self.context_menu
+            .iter()
+            .map(|(p, c)| (p.as_str(), c))
+            .collect()
+    }
+
+    pub fn huds(&self) -> Vec<(&str, &HudWidget)> {
+        self.huds.iter().map(|(p, h)| (p.as_str(), h)).collect()
+    }
+
+    pub fn send_widget_click(&self, plugin: &str, surface: &str, id: &str) {
+        self.send_widget_action(plugin, surface, id, serde_json::Value::Null);
+    }
+
+    pub fn send_widget_bool(&self, plugin: &str, surface: &str, id: &str, value: bool) {
+        self.send_widget_action(plugin, surface, id, serde_json::Value::Bool(value));
+    }
+
+    pub fn send_widget_f32(&self, plugin: &str, surface: &str, id: &str, value: f32) {
+        if let Some(n) = serde_json::Number::from_f64(f64::from(value)) {
+            self.send_widget_action(plugin, surface, id, serde_json::Value::Number(n));
+        }
+    }
+
+    pub fn send_widget_string(&self, plugin: &str, surface: &str, id: &str, value: &str) {
+        self.send_widget_action(
+            plugin,
+            surface,
+            id,
+            serde_json::Value::String(value.to_string()),
+        );
+    }
+
+    pub fn send_widget_action(
+        &self,
+        plugin: &str,
+        surface: &str,
+        id: &str,
+        value: serde_json::Value,
+    ) {
+        self.send(Job::WidgetAction {
+            plugin: plugin.to_string(),
+            surface: surface.to_string(),
+            id: id.to_string(),
+            value,
+        });
+    }
+
+    pub fn send_context_menu(
+        &self,
+        plugin: &str,
+        item: &str,
+        path: Option<PathBuf>,
+        selection: Option<[usize; 2]>,
+        text: Option<String>,
+    ) {
+        self.send(Job::ContextMenu {
+            plugin: plugin.to_string(),
+            item: item.to_string(),
+            path,
+            selection,
+            text,
+        });
     }
 
     pub fn set_index(&mut self, ix: &Arc<RwLock<Index>>) {
@@ -609,6 +734,11 @@ impl PluginHost {
                     title: cap(&c.title, MAX_CMD_TITLE),
                     plugin: p.name(),
                 }));
+                cmds.extend(m.views.iter().map(|v| PluginCmd {
+                    id: format!("{}/@view/{}", m.id, v.id).into(),
+                    title: cap(&v.title, MAX_CMD_TITLE),
+                    plugin: p.name(),
+                }));
             }
         }
         self.commands = cmds;
@@ -685,7 +815,19 @@ impl PluginHost {
         let allowed = self.commands.iter().any(|c| *c.id == id)
             || self
                 .info(plugin)
-                .is_some_and(|(p, _)| self.runs(p) && p.settings.iter().any(|s| s.cmd == cmd));
+                .is_some_and(|(p, _)| self.runs(p) && p.settings.iter().any(|s| s.cmd == cmd))
+            || self
+                .toolbar_buttons
+                .iter()
+                .any(|(p, b)| p == plugin && b.cmd == cmd)
+            || self
+                .context_menu
+                .iter()
+                .any(|(p, c)| p == plugin && c.cmd == cmd)
+            || self
+                .status_items
+                .iter()
+                .any(|(p, s)| p == plugin && s.cmd.as_deref() == Some(cmd));
         allowed
             && self.send_counted(Job::Command {
                 plugin: plugin.to_string(),
@@ -815,8 +957,13 @@ impl PluginHost {
 
     pub fn pane_title(&self, plugin: &str, pane: &str) -> Option<String> {
         let (_, m) = self.info(plugin)?;
-        let t = m.panes.iter().find(|p| p.id == pane)?;
-        Some(cap(&t.title, MAX_CMD_TITLE))
+        let title = m
+            .panes
+            .iter()
+            .find(|p| p.id == pane)
+            .map(|p| p.title.as_str())
+            .or_else(|| m.views.iter().find(|v| v.id == pane).map(|v| v.title.as_str()))?;
+        Some(cap(title, MAX_CMD_TITLE))
     }
 
     pub fn pane(&self, plugin: &str, pane: &str) -> PaneState<'_> {
@@ -826,8 +973,9 @@ impl PluginHost {
         if self.plugins.is_none() {
             return PaneState::Loading;
         }
-        let Some((p, m)) = self.info(plugin).filter(|(_, m)| m.panes.iter().any(|x| x.id == pane))
-        else {
+        let Some((p, m)) = self.info(plugin).filter(|(_, m)| {
+            m.panes.iter().any(|x| x.id == pane) || m.views.iter().any(|v| v.id == pane)
+        }) else {
             return PaneState::Missing;
         };
         match (&p.failed, self.runs(p), p.panes.iter().find(|x| x.0 == pane)) {
@@ -1142,6 +1290,61 @@ impl PluginHost {
                 self.wants_input = wants_input;
                 self.wants_viewport = wants_viewport;
             }
+            Msg::DrawLayers { plugin, layers } => {
+                for l in layers {
+                    if l.clear {
+                        self.draw_layers.retain(|(p, x)| !(p == &plugin && x.id == l.id));
+                        if l.cmds.is_empty() {
+                            continue;
+                        }
+                    }
+                    if let Some((_, cur)) = self
+                        .draw_layers
+                        .iter_mut()
+                        .find(|(p, x)| p == &plugin && x.id == l.id)
+                    {
+                        *cur = l;
+                    } else if self.draw_layers.iter().filter(|(p, _)| p == &plugin).count()
+                        < MAX_LAYERS_PER_PLUGIN
+                    {
+                        self.draw_layers.push((plugin.clone(), l));
+                    }
+                }
+            }
+            Msg::StatusItems { plugin, items } => {
+                self.status_items.retain(|(p, _)| p != &plugin);
+                self.status_items
+                    .extend(items.into_iter().map(|it| (plugin.clone(), it)));
+            }
+            Msg::ToolbarButtons { plugin, buttons } => {
+                self.toolbar_buttons.retain(|(p, _)| p != &plugin);
+                self.toolbar_buttons
+                    .extend(buttons.into_iter().map(|b| (plugin.clone(), b)));
+            }
+            Msg::ContextMenuItems { plugin, items } => {
+                self.context_menu.retain(|(p, _)| p != &plugin);
+                self.context_menu
+                    .extend(items.into_iter().map(|c| (plugin.clone(), c)));
+            }
+            Msg::Huds { plugin, huds } => {
+                for h in huds {
+                    if h.clear {
+                        self.huds.retain(|(p, x)| !(p == &plugin && x.id == h.id));
+                        if h.widgets.is_empty() {
+                            continue;
+                        }
+                    }
+                    if let Some((_, cur)) = self
+                        .huds
+                        .iter_mut()
+                        .find(|(p, x)| p == &plugin && x.id == h.id)
+                    {
+                        *cur = h;
+                    } else if self.huds.iter().filter(|(p, _)| p == &plugin).count() < MAX_HUDS {
+                        self.huds.push((plugin.clone(), h));
+                    }
+                }
+            }
             Msg::Invalidate => self.invalidate(),
             m @ (Msg::Edit { .. }
             | Msg::Insert { .. }
@@ -1337,8 +1540,11 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
             Some((Ok(row), Ok(seq))) => host.panel_row(p, row, seq),
             _ => false,
         },
-        (_, Some((p, c))) if c.starts_with("@pane/") => {
-            let pane = &c["@pane/".len()..];
+        (_, Some((p, c))) if c.starts_with("@pane/") || c.starts_with("@view/") => {
+            let pane = c
+                .strip_prefix("@pane/")
+                .or_else(|| c.strip_prefix("@view/"))
+                .unwrap_or("");
             let ok = host.open_pane(p, pane, active);
             if ok {
                 let key = format!("{p}/{pane}");
