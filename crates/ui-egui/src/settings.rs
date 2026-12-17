@@ -2762,16 +2762,37 @@ fn plugins_row(
                                         ui.checkbox(&mut n.input, tr("input & tick events"));
                                     }
                                     if want.network || n.network {
-                                        let doms = want.network_domains.join(", ");
+                                        let shown = if n.network {
+                                            &n.network_domains
+                                        } else {
+                                            &want.network_domains
+                                        };
+                                        let doms = shown.join(", ");
                                         let label = fill(
                                             tr("network ({domains})"),
                                             &[("domains", &doms)],
                                         );
-                                        ui.checkbox(&mut n.network, label);
-                                        if n.network && n.network_domains != want.network_domains {
-                                            for d in &want.network_domains {
-                                                if !n.network_domains.contains(d) {
-                                                    n.network_domains.push(d.clone());
+                                        if ui.checkbox(&mut n.network, label).changed() {
+                                            if n.network {
+                                                n.network_domains = want.network_domains.clone();
+                                            } else {
+                                                n.network_domains.clear();
+                                            }
+                                        }
+                                        if n.network {
+                                            let extra: Vec<&str> = want
+                                                .network_domains
+                                                .iter()
+                                                .filter(|d| !n.network_domains.contains(d))
+                                                .map(String::as_str)
+                                                .collect();
+                                            if !extra.is_empty()
+                                                && ui
+                                                    .small_button(format!("+ {}", extra.join(", ")))
+                                                    .clicked()
+                                            {
+                                                for d in extra {
+                                                    n.network_domains.push(d.to_string());
                                                 }
                                             }
                                         }

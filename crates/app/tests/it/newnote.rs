@@ -425,6 +425,17 @@ fn rename_link_dialog_lists_each_change_and_can_remember_the_choice() {
     settle(&mut h);
     wait_background_idle(&mut h);
     h.get_by_label("Update links in 1 note?");
+    for _ in wait_frames() {
+        let reading = matches!(
+            &st(&mut h).dialogs.current,
+            Some(Dialog::Confirm { details, .. }) if details == "Reading the notes…"
+        );
+        if !reading {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.step();
+    }
     let details = match &st(&mut h).dialogs.current {
         Some(Dialog::Confirm { details, .. }) => details.clone(),
         _ => panic!("link dialog"),
