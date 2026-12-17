@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SKELETON_ROWS: usize = 3;
 const TREE_CACHE_MAGIC: &[u8; 8] = b"MDXTRE\0\x01";
-const TREE_CACHE_VERSION: u32 = 2;
+const TREE_CACHE_VERSION: u32 = 3;
 const MAX_TREE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CACHED_DIRS: usize = 256;
 const MAX_CACHED_ENTRIES: usize = 25_000;
@@ -218,6 +218,7 @@ fn kind_to_u8(k: FileKind) -> u8 {
         FileKind::Excalidraw => 4,
         FileKind::Pdf => 5,
         FileKind::Svg => 6,
+        FileKind::Html => 7,
     }
 }
 
@@ -230,6 +231,7 @@ fn kind_from_u8(v: u8) -> Option<FileKind> {
         4 => Some(FileKind::Excalidraw),
         5 => Some(FileKind::Pdf),
         6 => Some(FileKind::Svg),
+        7 => Some(FileKind::Html),
         _ => None,
     }
 }
@@ -2562,10 +2564,11 @@ mod tests {
             FileKind::Excalidraw,
             FileKind::Pdf,
             FileKind::Svg,
+            FileKind::Html,
         ] {
             assert_eq!(kind_from_u8(kind_to_u8(kind)), Some(kind));
         }
-        assert_eq!(kind_from_u8(7), None);
+        assert_eq!(kind_from_u8(8), None);
     }
 
     #[test]

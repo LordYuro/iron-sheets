@@ -1779,7 +1779,7 @@ pub(super) fn show_tab(
     sync_sel(tab, doc);
     let id = focus_id(tab.id, tab.nav_gen);
     let kind = match doc.kind {
-        FileKind::Svg => FileKind::Other,
+        FileKind::Svg | FileKind::Html => FileKind::Other,
         k => k,
     };
     if kind == FileKind::Markdown && !read_only {

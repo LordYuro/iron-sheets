@@ -244,6 +244,14 @@ pub enum Command {
     CollapseTree,
     HideFolder(PathBuf),
     ExcludeFolder(PathBuf),
+    LoadRemote {
+        url: String,
+        from: PathBuf,
+    },
+    TrustRemote {
+        dir: PathBuf,
+        on: bool,
+    },
     HideButton(&'static str),
     SwitchWorkspace(String),
     SwitchWorkspaceForce(String),
@@ -1943,6 +1951,8 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         CollapseTree => state.tree.collapse_all(),
         HideFolder(dir) => files::hide_folder(state, &dir, false),
         ExcludeFolder(dir) => files::hide_folder(state, &dir, true),
+        LoadRemote { url, from } => nav::load_remote(state, &url, &from),
+        TrustRemote { dir, on } => nav::trust_remote(state, &dir, on),
         HideButton(label) => crate::settings_model::hide_button(state, label),
         SwitchWorkspace(n) => switch_workspace(state, &n, false),
         SwitchWorkspaceForce(n) => switch_workspace(state, &n, true),

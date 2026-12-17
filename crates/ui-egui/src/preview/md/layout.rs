@@ -212,6 +212,14 @@ pub enum Body {
     #[cfg(feature = "pdf-view")]
     Pdf(Box<PdfBody>),
     Embed(Box<EmbedLayout>),
+    Remote(Box<RemoteBody>),
+}
+
+pub struct RemoteBody {
+    pub url: String,
+    pub label: Arc<Galley>,
+    pub size: Vec2,
+    pub after: Option<Arc<Galley>>,
 }
 
 #[cfg(feature = "pdf-view")]
@@ -1592,7 +1600,10 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         }
         BlockKind::Code { lang, text } => highlighted(env, lang, text, w, &mut pending),
         BlockKind::Typst { source } => highlighted(env, "typst", source, w, &mut pending),
-        BlockKind::Html { text } => code_body(env, text, "html", dim(st.text, st.dark), w, None),
+        BlockKind::Html { text } => match iron_sheets_md::remote_embed(text) {
+            Some(e) => remote_body(env, &e, w, &base),
+            None => code_body(env, text, "html", dim(st.text, st.dark), w, None),
+        },
         BlockKind::FrontMatter { text } => {
             code_body(env, text, "front matter", dim(st.text, st.dark), w, None)
         }
@@ -1906,6 +1917,56 @@ fn highlighted(env: &Env, lang: &str, text: &str, w: f32, pending: &mut bool) ->
     code_body(env, text, lang, env.style.text, w, runs.as_deref())
 }
 
+pub(crate) fn remote_size(e: &iron_sheets_md::RemoteEmbed, w: f32) -> Vec2 {
+    let bw = e
+        .width
+        .map_or(w, |x| (x as f32).min(w))
+        .max(120.0_f32.min(w));
+    let h = match (e.width, e.height) {
+        _ if e.tag == "audio" => 64.0,
+        (Some(ew), Some(eh)) => bw * eh as f32 / ew as f32,
+        (None, Some(eh)) => eh as f32,
+        _ => bw * 9.0 / 16.0,
+    };
+    vec2(bw, h.clamp(64.0, 1200.0))
+}
+
+fn remote_body(
+    env: &mut Env,
+    e: &iron_sheets_md::RemoteEmbed,
+    w: f32,
+    base: &TextOpts,
+) -> (Body, f32) {
+    let st = env.style;
+    let host = iron_sheets_md::url_host(&e.url);
+    let size = remote_size(e, w);
+    let label = fill(
+        tr("{kind} from {host}, not loaded"),
+        &[("kind", &e.tag), ("host", host)],
+    );
+    let o = TextOpts {
+        color: dim(st.text, st.dark),
+        width: (size.x - 16.0).max(40.0),
+        objects: false,
+        ..*base
+    };
+    let label = plain_text(env, &label, &o).galley;
+    let after = (!e.after.is_empty()).then(|| {
+        let c = dim(st.text, st.dark);
+        mono_galley(env, &e.after, st.body_size * 0.9, c, w - 2.0 * CODE_PAD)
+    });
+    let h = size.y + after.as_ref().map_or(0.0, |g| g.size().y + 8.0);
+    (
+        Body::Remote(Box::new(RemoteBody {
+            url: e.url.clone(),
+            label,
+            size,
+            after,
+        })),
+        h,
+    )
+}
+
 fn code_body(
     env: &Env,
     text: &str,
@@ -2099,6 +2160,15 @@ pub fn estimate(b: &Block, width: f32, size: f32, soft: bool) -> f32 {
         BlockKind::Paragraph(i) => text_h(i, size),
         BlockKind::Heading { level, content, .. } => {
             text_h(content, size * heading_scale(*level)) + if *level <= 2 { 8.0 } else { 0.0 }
+        }
+        BlockKind::Html { text } if let Some(e) = iron_sheets_md::remote_embed(text) => {
+            let after = e.after.lines().count() as f32;
+            remote_size(&e, w).y
+                + if after > 0.0 {
+                    after * size * 0.9 * 1.25 + 8.0
+                } else {
+                    0.0
+                }
         }
         BlockKind::Code { text, .. }
         | BlockKind::Html { text }

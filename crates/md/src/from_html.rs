@@ -837,10 +837,28 @@ pub fn html_to_markdown_with(
     (!md.trim().is_empty()).then_some(md)
 }
 
+pub fn html_file_to_markdown(html: &str) -> String {
+    let mut out = Vec::new();
+    blocks(&parse(html), &mut out);
+    out.join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     fn md(html: &str) -> String {
         super::html_to_markdown(html).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_whole_file_converts_without_rich_tags() {
+        let f = super::html_file_to_markdown;
+        assert_eq!(f("<p>Hello</p><p>World</p>"), "Hello\n\nWorld");
+        assert_eq!(f("<div>one</div><div>two</div>"), "one\n\ntwo");
+        assert_eq!(
+            f("<html><head><script>x()</script></head><body><pre>a < b\n  c</pre></body></html>"),
+            "```\na < b\n  c\n```"
+        );
+        assert_eq!(f("<p>Version: 2</p>"), "Version: 2");
     }
 
     #[test]

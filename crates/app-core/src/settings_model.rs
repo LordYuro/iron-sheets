@@ -532,6 +532,8 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Maximum embed height (rows)",
                     "Page embed width (% of pane)",
                     "Default page embed height (px, 0 = natural)",
+                    "Trust remote content",
+                    "Trusted folders",
                 ],
             ),
             (
@@ -1790,6 +1792,24 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Path(|c| &mut c.preview_font_file, PathKind::File),
+    ),
+    item(
+        S::Preview,
+        crate::tr_noop!("Trust remote content"),
+        crate::tr_noop!(
+            "Embedded pages (iframes, videos) open with one click, without a question. Set it for This workspace to trust only this workspace"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.trust_remote),
+    ),
+    item(
+        S::Preview,
+        crate::tr_noop!("Trusted folders"),
+        crate::tr_noop!(
+            "Embedded pages in notes inside these folders open without a question. Nothing remote loads before a click"
+        ),
+        false,
+        Kind::Lines(|c| &mut c.trusted_folders, Some(PathKind::Folder)),
     ),
     item(
         S::Preview,
@@ -3808,6 +3828,7 @@ fn keywords(label: &str) -> &'static str {
         | "Math syntax"
         | "Lenient inline math"
         | "Fallback math syntax for empty blocks" => "typst latex formula equation",
+        "Trust remote content" | "Trusted folders" => "iframe video youtube network privacy",
         "Embeds" | "Maximum embed depth" | "Maximum embed height (rows)" => {
             "transclusion embed note"
         }

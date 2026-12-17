@@ -125,6 +125,21 @@ files of other types the tree shows (`.rs`, `.py`, `.json`, `.toml`, `.sh`, `.js
 ### SVG files
 with the `svg` feature (default on), `.svg` files open in split view: the XML source on the left, coloured like an XML code block (with `codehl`), and the drawing on the right. The preview follows your typing after a short pause; while the source does not parse, the last good drawing stays and a red line above it names the error (hover for all of it), with Retry and View source. The toolbar has Fit (fit the pane, also scaling small drawings up), 100%, zoom out/in; Ctrl+wheel zooms at the pointer and dragging pans. The drawing is redrawn at the pane's resolution after a resize or zoom. `![](logo.svg)` and `![[logo.svg]]` in a Markdown note show the file like any other image. For safety an SVG never loads anything outside itself: linked images, files and URLs are not fetched (images embedded as `data:` URIs are drawn). Limits: [issues/uiegui-svg-limits.md](issues/uiegui-svg-limits.md). Without the feature `.svg` files are images that neither the image viewer nor the Markdown preview can draw.
 
+### HTML files
+`.html`, `.htm` and `.xhtml` files open like a note: the source (coloured as HTML with `codehl`) and a read-only
+simplified preview in Split and Preview views (no Live). The preview is the page converted to Markdown: headings,
+paragraphs, lists, tables, links, local images; scripts, styles and remote content are never run or loaded (remote
+images show as links). It follows your typing; the source stays the file. "Open in browser" opens the file in the
+system's default app. Files over 8 MB show a message instead of a preview.
+
+### Remote content in notes
+An `<iframe>`, `<video>`, `<audio>`, `<embed>` or `<object>` block with a web address shows as a box of its size with
+"iframe from <host>, not loaded" and a Load button; opening a note never contacts a server. Load asks first, then
+opens the page in a browser tab (with the `webview` feature) or your browser. To skip the question: "Trust this folder
+and open" in that question, the folder menu "Trust remote content in this folder" (and "Stop trusting remote
+content"), Settings > Preview "Trusted folders", or "Trust remote content" (set it under This workspace to trust one
+workspace). Remote images (`![](https://...)`) are links, trusted or not.
+
 ### Optional syntaxes
 code blocks are colored for the languages that ship with syntect (Rust, Bash, Python, XML and many more; ```` ```svg ```` is XML) and for Mermaid (```` ```mermaid ````, `.mmd` and `.mermaid` files: diagram keywords, directions, arrows, strings, numbers and `%%` comments; visible in the preview when Settings > Preview renders Mermaid off, and always in the editor). any other language is strictly opt-in and never bundled by default, since grammars are third-party files: you build a dump from a `.sublime-syntax`, drop it into `crates/ui-egui/assets/syntax/` (gitignored) and rebuild. how to do that: [optional-syntaxes.md](optional-syntaxes.md)
 

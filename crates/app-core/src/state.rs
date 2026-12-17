@@ -1104,7 +1104,7 @@ fn default_view_for_cfg(config: &AppConfig, path: &Path, untitled: bool) -> View
         Image | Excalidraw | Pdf => ViewMode::Preview,
         Svg => ViewMode::Split,
         Other => ViewMode::Source,
-        k @ (Markdown | Typst) => config.view_for(k, want),
+        k @ (Markdown | Typst | Html) => config.view_for(k, want),
     }
 }
 
@@ -1718,6 +1718,20 @@ mod tests {
         assert_eq!(
             default_view_for_cfg(&cfg, Path::new("a/pic.png"), false),
             ViewMode::Preview
+        );
+    }
+
+    #[test]
+    fn html_files_open_like_markdown_but_never_in_live_view() {
+        let mut cfg = AppConfig::default();
+        for v in [ViewMode::Split, ViewMode::Preview, ViewMode::Source] {
+            cfg.default_view = v;
+            assert_eq!(default_view_for_cfg(&cfg, Path::new("a/p.html"), false), v);
+        }
+        cfg.default_view = ViewMode::Live;
+        assert_ne!(
+            default_view_for_cfg(&cfg, Path::new("a/p.html"), false),
+            ViewMode::Live
         );
     }
 

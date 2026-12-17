@@ -444,6 +444,8 @@ pub struct AppConfig {
     pub links_new_tab: bool,
     pub mouse_nav_buttons: bool,
     pub web_links_in_tab: bool,
+    pub trust_remote: bool,
+    pub trusted_folders: Vec<String>,
     pub web_recent: Vec<String>,
     pub web_search: SearchEngine,
     pub web_search_url: String,
@@ -593,7 +595,46 @@ pub struct PluginGrant {
     pub network_domains: Vec<String>,
 }
 
+pub fn remote_trusted(all: bool, folders: &[String], p: &std::path::Path) -> bool {
+    all || trusted_by(folders, p).is_some()
+}
+
+pub fn trusted_by<'a>(folders: &'a [String], p: &std::path::Path) -> Option<&'a str> {
+    let p = p.to_string_lossy();
+    folders
+        .iter()
+        .find(|f| trusted_folder_matches(f, &p, cfg!(windows)))
+        .map(String::as_str)
+}
+
+pub fn trusted_folder_matches(entry: &str, path: &str, windows: bool) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim();
+        let s = s.strip_prefix(r"\\?\").unwrap_or(s);
+        if windows {
+            s.replace('\\', "/").to_lowercase()
+        } else {
+            s.to_string()
+        }
+    };
+    let (e, p) = (norm(entry), norm(path));
+    let b = e.as_bytes();
+    let absolute = if windows {
+        e.starts_with("//") || (b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":/")
+    } else {
+        e.starts_with('/')
+    };
+    let e = e.trim_end_matches('/');
+    absolute
+        && p.strip_prefix(e)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 impl AppConfig {
+    pub fn remote_trusted(&self, note: &std::path::Path) -> bool {
+        remote_trusted(self.trust_remote, &self.trusted_folders, note)
+    }
+
     pub fn view_allowed(&self, kind: crate::FileKind, m: ViewMode) -> bool {
         m != ViewMode::Live || (self.module_live && kind == crate::FileKind::Markdown)
     }
@@ -712,6 +753,8 @@ impl Default for AppConfig {
             links_new_tab: false,
             mouse_nav_buttons: true,
             web_links_in_tab: false,
+            trust_remote: false,
+            trusted_folders: Vec::new(),
             web_recent: Vec::new(),
             web_search: SearchEngine::default(),
             web_search_url: String::new(),
@@ -975,6 +1018,51 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_folder_entries_are_normalised_and_fail_safe() {
+        let m = trusted_folder_matches;
+        assert!(m("/home/a/web", "/home/a/web/n.md", false));
+        assert!(m(" /home/a/web/ ", "/home/a/web/n.md", false));
+        assert!(!m("/home/a/we", "/home/a/web/n.md", false));
+        assert!(
+            !m("web", "/home/a/web/n.md", false),
+            "relative entries match nothing"
+        );
+        assert!(!m("", "/home/a/web/n.md", false));
+        assert!(
+            !m("/HOME/a/web", "/home/a/web/n.md", false),
+            "case counts on Linux"
+        );
+        assert!(m(r"C:\Notes\Web", r"c:\notes\web\n.md", true));
+        assert!(m(r"\\?\C:\Notes", r"C:\Notes\a.md", true));
+        assert!(m(r"C:\Notes\", "C:/Notes/a.md", true));
+        assert!(!m("C:", r"C:\Notes\a.md", true), "a bare drive is ignored");
+        assert!(!m(r"Notes\Web", r"C:\Notes\Web\a.md", true));
+        assert!(m(r"\\server\share\n", r"\\SERVER\share\n\a.md", true));
+    }
+
+    #[test]
+    fn remote_content_is_trusted_only_inside_a_trusted_folder_or_with_trust_on() {
+        let base = std::env::temp_dir().join("trust");
+        let note = base.join("web").join("a.md");
+        let (c, _) = AppConfig::from_json(b"{}", "t");
+        assert!(!c.trust_remote && c.trusted_folders.is_empty());
+        assert!(!c.remote_trusted(&note));
+        let mut c = c;
+        c.trusted_folders = vec![String::new(), base.join("we").to_string_lossy().into()];
+        assert!(
+            !c.remote_trusted(&note),
+            "a prefix of a name is not a parent"
+        );
+        c.trusted_folders
+            .push(base.join("web").to_string_lossy().into_owned());
+        assert!(c.remote_trusted(&note));
+        assert!(!c.remote_trusted(&base.join("other.md")));
+        c.trusted_folders.clear();
+        c.trust_remote = true;
+        assert!(c.remote_trusted(&base.join("other.md")));
+    }
 
     #[test]
     fn choice_settings_keep_their_strings_and_unknown_values_load_as_default() {

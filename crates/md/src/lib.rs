@@ -31,11 +31,14 @@ pub mod table;
 pub mod typst_out;
 
 pub use edit::*;
-pub use from_html::{html_matches_text, html_to_markdown, html_to_markdown_with, plain_bullets};
+pub use from_html::{
+    html_file_to_markdown, html_matches_text, html_to_markdown, html_to_markdown_with,
+    plain_bullets,
+};
 pub use highlight::{
     HlSpan, IncrementalHighlighter, Tok, WindowHighlighter, diff_texts, highlight,
 };
-pub use html::{inline_html, inline_style, set_inline_html};
+pub use html::{RemoteEmbed, inline_html, inline_style, remote_embed, set_inline_html, url_host};
 pub use imgsize::ImageSize;
 pub use model::*;
 pub use parse::parse;

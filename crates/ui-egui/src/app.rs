@@ -964,7 +964,9 @@ impl App {
                     && !narrow
                     && !matches!(
                         d.kind,
-                        iron_sheets_core::FileKind::Excalidraw | iron_sheets_core::FileKind::Svg
+                        iron_sheets_core::FileKind::Excalidraw
+                            | iron_sheets_core::FileKind::Svg
+                            | iron_sheets_core::FileKind::Html
                     )
                 {
                     let on = st.config.sync_scroll && d.kind != iron_sheets_core::FileKind::Typst;

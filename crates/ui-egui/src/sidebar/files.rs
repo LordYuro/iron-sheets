@@ -231,6 +231,7 @@ struct TreeFrame {
     ellipsis: f32,
     indent: f32,
     folder_tips: bool,
+    trust: (bool, Vec<String>),
     #[cfg(feature = "git")]
     git_snap: Option<std::sync::Arc<iron_sheets_app_core::git::GitSnapshot>>,
     #[cfg(feature = "collab")]
@@ -395,6 +396,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         ellipsis: state.config.tree_ellipsis_pct.min(100) as f32 / 100.0,
         indent: state.config.tree_indent.clamp(4, 40) as f32,
         folder_tips: state.config.tree_folder_tips,
+        trust: (
+            state.config.trust_remote,
+            state.config.trusted_folders.clone(),
+        ),
         #[cfg(feature = "collab")]
         collab: crate::collab::marks(state),
         #[cfg(feature = "git")]
@@ -2153,6 +2158,52 @@ impl TreeFrame {
                 tr("Reveal in file manager"),
                 Command::RevealInFileManager(e.path.clone()),
             );
+            if e.is_dir && !self.trust.0 {
+                match iron_sheets_core::config::trusted_by(&self.trust.1, &e.path) {
+                    Some(f)
+                        if iron_sheets_core::config::trusted_folder_matches(
+                            &e.path.to_string_lossy(),
+                            f,
+                            cfg!(windows),
+                        ) =>
+                    {
+                        item(
+                            ui,
+                            tr("Stop trusting remote content"),
+                            Command::TrustRemote {
+                                dir: e.path.clone(),
+                                on: false,
+                            },
+                        );
+                    }
+                    Some(f) => {
+                        let parent = Path::new(f.trim())
+                            .file_name()
+                            .map_or_else(|| f.to_string(), |n| n.to_string_lossy().into_owned());
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(fill(
+                                tr("Trusted through {folder}"),
+                                &[("folder", &parent)],
+                            )),
+                        )
+                        .on_disabled_hover_text(f);
+                    }
+                    None => {
+                        item(
+                            ui,
+                            tr("Trust remote content in this folder"),
+                            Command::TrustRemote {
+                                dir: e.path.clone(),
+                                on: true,
+                            },
+                        )
+                        .on_hover_text(tr(
+                            "Embedded pages in notes here open with one click, without a question",
+                        ));
+                    }
+                }
+            }
             #[cfg(feature = "git")]
             if !e.is_dir
                 && self

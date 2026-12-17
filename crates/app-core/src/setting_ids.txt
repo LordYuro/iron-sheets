@@ -163,6 +163,7 @@ setting:Toolbar: new tab button
 setting:Toolbar: sidebar button
 setting:Toolbar: sync button
 setting:Toolbar: view mode buttons
+setting:Trust remote content
 setting:Typewriter mode
 setting:Typst embeds show=
 setting:Typst embeds show=source
