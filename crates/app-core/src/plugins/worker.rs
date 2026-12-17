@@ -6,8 +6,9 @@ use super::abi::{
     ThemeSnapshot,
 };
 use super::draw::{
-    ContextMenuItem, HudWidget, LayerPatch, StatusItem, ToolbarButton, ToolbarLocation,
+    ContextMenuItem, HudWidget, LayerPatch, LayerTarget, StatusItem, ToolbarButton, ToolbarLocation,
 };
+use super::gpu::{LoadedPass, MAX_BUFFER_BYTES_PER_PLUGIN, ReadyShaderOp, ShaderOp};
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
 use super::network::{
@@ -117,6 +118,11 @@ pub enum Job {
         path: Option<PathBuf>,
         selection: Option<Span>,
         text: Option<String>,
+    },
+    ShaderError {
+        plugin: String,
+        shader: String,
+        error: String,
     },
     HttpDone {
         plugin: String,
@@ -269,6 +275,10 @@ pub enum Msg {
     Huds {
         plugin: String,
         huds: Vec<HudWidget>,
+    },
+    ShaderOps {
+        plugin: String,
+        ops: Vec<ReadyShaderOp>,
     },
     #[cfg(test)]
     Pong,
@@ -1394,6 +1404,80 @@ impl Worker {
                 });
             }
         }
+        if !r.shaders.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("shaders", "visual"));
+            } else {
+                let mut ops = Vec::with_capacity(r.shaders.len());
+                for op in r.shaders {
+                    match op {
+                        ShaderOp::RegisterShader { id, vert, frag } => {
+                            ops.push(ReadyShaderOp::RegisterShader { id, vert, frag });
+                        }
+                        ShaderOp::RemoveShader { id } => ops.push(ReadyShaderOp::RemoveShader { id }),
+                        ShaderOp::UploadBuffer {
+                            id,
+                            kind,
+                            data_b64,
+                            layout,
+                        } => match abi::b64_decode(&data_b64) {
+                            Ok(data) if data.len() <= MAX_BUFFER_BYTES_PER_PLUGIN => {
+                                ops.push(ReadyShaderOp::UploadBuffer {
+                                    id,
+                                    kind,
+                                    data: Arc::new(data),
+                                    layout,
+                                });
+                            }
+                            _ => self.log(plugin, format!("buffer {id:?} dropped: invalid base64 or over 16 MB")),
+                        },
+                        ShaderOp::RemoveBuffer { id } => ops.push(ReadyShaderOp::RemoveBuffer { id }),
+                        ShaderOp::SetPass {
+                            id,
+                            target,
+                            z,
+                            shader,
+                            blend,
+                            depth_test,
+                            uniforms,
+                            textures,
+                            draw,
+                            capture_screen,
+                            feedback,
+                            animated,
+                            fps,
+                            enabled,
+                        } => {
+                            if let Ok(target) = LayerTarget::parse(&target) {
+                                ops.push(ReadyShaderOp::SetPass(LoadedPass {
+                                    id,
+                                    target,
+                                    z,
+                                    shader,
+                                    blend,
+                                    depth_test,
+                                    uniforms,
+                                    textures,
+                                    draw,
+                                    capture_screen,
+                                    feedback,
+                                    animated,
+                                    fps: fps.clamp(1, iron_sheets_core::plugins::MAX_TICK_HZ),
+                                    enabled,
+                                }));
+                            }
+                        }
+                        ShaderOp::RemovePass { id } => ops.push(ReadyShaderOp::RemovePass { id }),
+                    }
+                }
+                if !ops.is_empty() {
+                    self.send(Msg::ShaderOps {
+                        plugin: plugin.to_string(),
+                        ops,
+                    });
+                }
+            }
+        }
         if !r.http_requests.is_empty() && !perms.network {
             self.log(plugin, denied("http_requests", "network"));
         } else if !r.http_requests.is_empty() {
@@ -1895,6 +1979,15 @@ impl Worker {
                             text: if read { text } else { None },
                         },
                     );
+                }
+            }
+            Job::ShaderError {
+                plugin,
+                shader,
+                error,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &Event::ShaderError { shader, error });
                 }
             }
             Job::HttpDone {

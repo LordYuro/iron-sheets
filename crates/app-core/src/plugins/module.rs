@@ -6,6 +6,10 @@ use super::draw::{
     ContextMenuItem, HudWidget, LayerPatch, LayerTarget, MAX_HUDS, MAX_LAYERS_PER_PLUGIN,
     StatusItem, ToolbarButton, ToolbarLocation, UiWidget,
 };
+use super::gpu::{
+    LoadedBuffer, LoadedPass, LoadedShader, MAX_BUFFER_BYTES_PER_PLUGIN, MAX_BUFFERS, MAX_PASSES,
+    MAX_SHADERS, ReadyShaderOp,
+};
 use super::worker::{
     self, AppInfoSnap, Edits, Grants, Job, LoadedPluginFont, LoadedPluginTexture, Msg, Snapshot,
     Snapshots, Spawn, TickData, cap, granted, runnable,
@@ -237,6 +241,11 @@ pub struct PluginHost {
     toolbar_buttons: Vec<(String, ToolbarButton)>,
     context_menu: Vec<(String, ContextMenuItem)>,
     huds: Vec<(String, HudWidget)>,
+    gpu_shaders: Vec<(String, LoadedShader)>,
+    gpu_buffers: Vec<(String, LoadedBuffer)>,
+    gpu_passes: Vec<(String, LoadedPass)>,
+    shaders_gen: u64,
+    next_gpu_rev: u64,
 }
 
 fn edit_tx(
@@ -326,6 +335,13 @@ impl PluginHost {
         self.toolbar_buttons.retain(|(p, _)| keep.contains(p));
         self.context_menu.retain(|(p, _)| keep.contains(p));
         self.huds.retain(|(p, _)| keep.contains(p));
+        let before_g = self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len();
+        self.gpu_shaders.retain(|(p, _)| keep.contains(p));
+        self.gpu_buffers.retain(|(p, _)| keep.contains(p));
+        self.gpu_passes.retain(|(p, _)| keep.contains(p));
+        if self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len() != before_g {
+            self.shaders_gen += 1;
+        }
     }
 
     fn clear_plugin_visuals(&mut self, plugin: &str) {
@@ -358,6 +374,13 @@ impl PluginHost {
         self.toolbar_buttons.retain(|(p, _)| p != plugin);
         self.context_menu.retain(|(p, _)| p != plugin);
         self.huds.retain(|(p, _)| p != plugin);
+        let before_g = self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len();
+        self.gpu_shaders.retain(|(p, _)| p != plugin);
+        self.gpu_buffers.retain(|(p, _)| p != plugin);
+        self.gpu_passes.retain(|(p, _)| p != plugin);
+        if self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len() != before_g {
+            self.shaders_gen += 1;
+        }
     }
 
     fn rebuild_editor_style(&mut self) {
@@ -590,6 +613,69 @@ impl PluginHost {
             path,
             selection,
             text,
+        });
+    }
+
+    pub fn shaders_gen(&self) -> u64 {
+        self.shaders_gen
+    }
+
+    pub fn gpu_live_keys(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        (
+            self.gpu_shaders
+                .iter()
+                .map(|(p, s)| (p.clone(), s.id.clone()))
+                .collect(),
+            self.gpu_buffers
+                .iter()
+                .map(|(p, b)| (p.clone(), b.id.clone()))
+                .collect(),
+        )
+    }
+
+    pub fn gpu_passes_for(&self, target: &LayerTarget) -> Vec<(&str, &LoadedPass)> {
+        let mut out: Vec<(&str, &LoadedPass)> = self
+            .gpu_passes
+            .iter()
+            .filter(|(_, p)| p.enabled && &p.target == target)
+            .map(|(plugin, p)| (plugin.as_str(), p))
+            .collect();
+        out.sort_by(|(pa, a), (pb, b)| {
+            a.z.cmp(&b.z)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn gpu_shader(&self, plugin: &str, id: &str) -> Option<&LoadedShader> {
+        self.gpu_shaders
+            .iter()
+            .find(|(p, s)| p == plugin && s.id == id)
+            .map(|(_, s)| s)
+    }
+
+    pub fn gpu_buffer(&self, plugin: &str, id: &str) -> Option<&LoadedBuffer> {
+        self.gpu_buffers
+            .iter()
+            .find(|(p, b)| p == plugin && b.id == id)
+            .map(|(_, b)| b)
+    }
+
+    pub fn any_animated_fps(&self) -> u32 {
+        self.gpu_passes
+            .iter()
+            .filter(|(_, p)| p.enabled && p.animated)
+            .map(|(_, p)| p.fps.clamp(1, iron_sheets_core::plugins::MAX_TICK_HZ))
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn report_shader_error(&self, plugin: &str, shader: &str, error: &str) {
+        self.send(Job::ShaderError {
+            plugin: plugin.to_string(),
+            shader: shader.to_string(),
+            error: cap(error, MAX_REASON),
         });
     }
 
@@ -1344,6 +1430,99 @@ impl PluginHost {
                         self.huds.push((plugin.clone(), h));
                     }
                 }
+            }
+            Msg::ShaderOps { plugin, ops } => {
+                for op in ops {
+                    self.next_gpu_rev += 1;
+                    let rev = self.next_gpu_rev;
+                    match op {
+                        ReadyShaderOp::RegisterShader { id, vert, frag } => {
+                            if let Some((_, cur)) = self
+                                .gpu_shaders
+                                .iter_mut()
+                                .find(|(p, s)| p == &plugin && s.id == id)
+                            {
+                                *cur = LoadedShader { id, vert, frag, rev };
+                            } else if self.gpu_shaders.iter().filter(|(p, _)| p == &plugin).count()
+                                < MAX_SHADERS
+                            {
+                                self.gpu_shaders.push((plugin.clone(), LoadedShader { id, vert, frag, rev }));
+                            }
+                        }
+                        ReadyShaderOp::RemoveShader { id } => {
+                            self.gpu_shaders.retain(|(p, s)| !(p == &plugin && s.id == id));
+                        }
+                        ReadyShaderOp::UploadBuffer {
+                            id,
+                            kind,
+                            data,
+                            layout,
+                        } => {
+                            let existing_idx = self
+                                .gpu_buffers
+                                .iter()
+                                .position(|(p, b)| p == &plugin && b.id == id);
+                            let other_bytes: usize = self
+                                .gpu_buffers
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, (p, _))| p == &plugin && Some(*i) != existing_idx)
+                                .map(|(_, (_, b))| b.data.len())
+                                .sum();
+                            if other_bytes.saturating_add(data.len()) <= MAX_BUFFER_BYTES_PER_PLUGIN
+                            {
+                                if let Some(idx) = existing_idx {
+                                    self.gpu_buffers[idx].1 = LoadedBuffer {
+                                        id,
+                                        kind,
+                                        data,
+                                        layout,
+                                        rev,
+                                    };
+                                } else if self.gpu_buffers.iter().filter(|(p, _)| p == &plugin).count()
+                                    < MAX_BUFFERS
+                                {
+                                    self.gpu_buffers.push((
+                                        plugin.clone(),
+                                        LoadedBuffer {
+                                            id,
+                                            kind,
+                                            data,
+                                            layout,
+                                            rev,
+                                        },
+                                    ));
+                                }
+                            } else {
+                                self.log(
+                                    &plugin,
+                                    format!("buffer {id:?} dropped: total plugin buffer memory exceeds 16 MB"),
+                                );
+                            }
+                        }
+                        ReadyShaderOp::RemoveBuffer { id } => {
+                            self.gpu_buffers.retain(|(p, b)| !(p == &plugin && b.id == id));
+                        }
+                        ReadyShaderOp::SetPass(pass) => {
+                            let id = pass.id.clone();
+                            if let Some((_, cur)) = self
+                                .gpu_passes
+                                .iter_mut()
+                                .find(|(p, cur)| p == &plugin && cur.id == id)
+                            {
+                                *cur = pass;
+                            } else if self.gpu_passes.iter().filter(|(p, _)| p == &plugin).count()
+                                < MAX_PASSES
+                            {
+                                self.gpu_passes.push((plugin.clone(), pass));
+                            }
+                        }
+                        ReadyShaderOp::RemovePass { id } => {
+                            self.gpu_passes.retain(|(p, cur)| !(p == &plugin && cur.id == id));
+                        }
+                    }
+                }
+                self.shaders_gen += 1;
             }
             Msg::Invalidate => self.invalidate(),
             m @ (Msg::Edit { .. }

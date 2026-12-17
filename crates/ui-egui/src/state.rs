@@ -60,6 +60,10 @@ pub struct EguiUi {
     pub last_theme_sent_gen: u64,
     #[cfg(feature = "plugins")]
     pub plugin_rt: PluginRuntime,
+    #[cfg(feature = "plugins")]
+    pub plugin_gpu: std::sync::Arc<parking_lot::Mutex<crate::plugin_gpu::PluginGpu>>,
+    #[cfg(feature = "plugins")]
+    pub gpu_frame: crate::plugin_gpu::GpuFrameInfo,
     pub palette: Palette,
     pub md_preview: MarkdownPreview,
     pub page_popup: crate::preview::popup::PagePopup,

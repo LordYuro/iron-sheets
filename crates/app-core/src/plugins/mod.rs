@@ -1,5 +1,6 @@
 pub mod abi;
 pub mod draw;
+pub mod gpu;
 pub mod host;
 mod module;
 pub mod network;
@@ -15,6 +16,11 @@ pub use abi::{
 pub use draw::{
     ContextMenuItem, CoordSpace, DrawCmd, HudAnchor, HudWidget, LayerPatch, LayerTarget,
     StatusItem, StatusSide, ToolbarButton, ToolbarLocation, UiWidget,
+};
+pub use gpu::{
+    AttrType, BlendMode, BufferKind, BufferLayout, DEFAULT_FULLSCREEN_VERT, DrawCall,
+    LoadedBuffer, LoadedPass, LoadedShader, PrimitiveMode, ReadyShaderOp, ShaderOp, TexBinding,
+    UniformVal, VertexAttr, prepare_glsl,
 };
 pub use host::{Failure, Host, NoHost, Plugin};
 pub(crate) use module::run;

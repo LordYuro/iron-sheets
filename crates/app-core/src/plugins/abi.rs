@@ -128,6 +128,10 @@ pub enum Event {
         selection: Option<Span>,
         text: Option<String>,
     },
+    ShaderError {
+        shader: String,
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -425,6 +429,7 @@ pub struct Reply {
     pub toolbar_buttons: Option<Vec<super::draw::ToolbarButton>>,
     pub context_menu: Option<Vec<super::draw::ContextMenuItem>>,
     pub huds: Vec<super::draw::HudWidget>,
+    pub shaders: Vec<super::gpu::ShaderOp>,
     pub invalidate_decorations: bool,
 }
 
@@ -1110,6 +1115,9 @@ impl Reply {
         }
         if !self.huds.is_empty() {
             super::draw::check_huds(&self.huds)?;
+        }
+        if !self.shaders.is_empty() {
+            super::gpu::check_shader_ops(&self.shaders)?;
         }
         Ok(())
     }

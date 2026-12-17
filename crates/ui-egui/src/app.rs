@@ -316,15 +316,15 @@ impl App {
         }
         #[cfg(feature = "plugins")]
         {
-            if let Some(hz) = st
+            if let Some(fps) = st
                 .modules
                 .get::<iron_sheets_app_core::plugins::PluginHost>(
                     iron_sheets_app_core::modules::PLUGINS,
                 )
-                .map(|h| h.active_tick_hz())
-                .filter(|&hz| hz > 0)
+                .map(|h| h.active_tick_hz().max(h.any_animated_fps()))
+                .filter(|&fps| fps > 0)
             {
-                soonest(Duration::from_secs_f64(1.0 / f64::from(hz)));
+                soonest(Duration::from_secs_f64(1.0 / f64::from(fps)));
             }
         }
         if let Some(w) = wait {
@@ -614,6 +614,19 @@ impl App {
                     st.status.error(err);
                 }
                 st.ui.plugin_assets = assets;
+                let shader_errs = st.ui.plugin_gpu.lock().take_errors();
+                if !shader_errs.is_empty()
+                    && let Some(host) = st
+                        .modules
+                        .get::<iron_sheets_app_core::plugins::PluginHost>(
+                            iron_sheets_app_core::modules::PLUGINS,
+                        )
+                {
+                    for (plugin, shader, err) in shader_errs {
+                        host.report_shader_error(&plugin, &shader, &err);
+                    }
+                }
+                Self::update_gpu_frame(st, ctx);
                 iron_sheets_app_core::plugins::report(st);
             }
         }
@@ -724,13 +737,16 @@ impl App {
             )
         {
             let bg = ctx.layer_painter(egui::LayerId::background());
-            crate::plugin_draw::paint_layer(
-                &bg,
-                ctx.content_rect(),
-                &iron_sheets_app_core::plugins::LayerTarget::WindowBg,
+            let rect = ctx.content_rect();
+            let target = iron_sheets_app_core::plugins::LayerTarget::WindowBg;
+            let pctx = crate::plugin_gpu::PluginRenderCtx {
                 host,
-                &st.ui.plugin_assets,
-            );
+                assets: &st.ui.plugin_assets,
+                gpu: &st.ui.plugin_gpu,
+                frame: &st.ui.gpu_frame,
+            };
+            crate::plugin_gpu::paint_layer(&bg, rect, &target, pctx);
+            crate::plugin_draw::paint_layer(&bg, rect, &target, host, &st.ui.plugin_assets);
         }
         if !hide_chrome {
             egui::Panel::top("menu_bar")
@@ -787,6 +803,7 @@ impl App {
         }
         #[cfg(feature = "plugins")]
         {
+            crate::plugin_draw::show_huds(ctx, st);
             if let Some(host) = st
                 .modules
                 .get::<iron_sheets_app_core::plugins::PluginHost>(
@@ -797,15 +814,17 @@ impl App {
                     egui::Order::Foreground,
                     egui::Id::NULL.with("plugin_window_overlay"),
                 ));
-                crate::plugin_draw::paint_layer(
-                    &fg,
-                    ctx.content_rect(),
-                    &iron_sheets_app_core::plugins::LayerTarget::WindowOverlay,
+                let rect = ctx.content_rect();
+                let target = iron_sheets_app_core::plugins::LayerTarget::WindowOverlay;
+                let pctx = crate::plugin_gpu::PluginRenderCtx {
                     host,
-                    &st.ui.plugin_assets,
-                );
+                    assets: &st.ui.plugin_assets,
+                    gpu: &st.ui.plugin_gpu,
+                    frame: &st.ui.gpu_frame,
+                };
+                crate::plugin_gpu::paint_layer(&fg, rect, &target, pctx);
+                crate::plugin_draw::paint_layer(&fg, rect, &target, host, &st.ui.plugin_assets);
             }
-            crate::plugin_draw::show_huds(ctx, st);
         }
     }
 
@@ -946,6 +965,56 @@ impl App {
         }
         #[cfg(feature = "plugins")]
         Self::forward_plugin_viewport_and_tick(st, ctx);
+    }
+
+    #[cfg(feature = "plugins")]
+    fn update_gpu_frame(st: &mut AppState, ctx: &egui::Context) {
+        let now = Instant::now();
+        let (dt_s, pointer, pointer_down, scroll_delta) = ctx.input(|inp| {
+            (
+                inp.stable_dt,
+                inp.pointer.latest_pos().map(|p| [p.x, p.y]),
+                inp.pointer.any_down(),
+                [inp.smooth_scroll_delta.x, inp.smooth_scroll_delta.y],
+            )
+        });
+        let c4 = |c: egui::Color32| {
+            let [r, g, b, a] = c.to_array();
+            [
+                f32::from(r) / 255.0,
+                f32::from(g) / 255.0,
+                f32::from(b) / 255.0,
+                f32::from(a) / 255.0,
+            ]
+        };
+        let rgba4 = |c: iron_sheets_app_core::theme_model::Rgba| {
+            [
+                f32::from(c.0[0]) / 255.0,
+                f32::from(c.0[1]) / 255.0,
+                f32::from(c.0[2]) / 255.0,
+                f32::from(c.0[3]) / 255.0,
+            ]
+        };
+        let vis = ctx.global_style().visuals.clone();
+        let scroll_off = st.tabs.active_tab().map_or(0.0, |t| t.editor_scroll.offset);
+        st.ui.gpu_frame = crate::plugin_gpu::GpuFrameInfo {
+            time_s: now.saturating_duration_since(st.ui.plugin_rt.app_start).as_secs_f64(),
+            dt_s,
+            frame: st.ui.plugin_rt.frame_count,
+            pointer,
+            pointer_down,
+            scroll: [scroll_off, scroll_delta[1]],
+            idle_s: now.saturating_duration_since(st.ui.plugin_rt.last_activity).as_secs_f32(),
+            dark: st.ui.theme.dark,
+            caret_rect: st.ui.editor.plugin_snap.as_ref().and_then(|s| s.caret_rect),
+            theme_bg: c4(vis.extreme_bg_color),
+            theme_panel: c4(vis.panel_fill),
+            theme_text: c4(vis.text_color()),
+            theme_accent: c4(vis.selection.bg_fill),
+            theme_heading: c4(st.ui.theme.editor.heading),
+            theme_link: c4(vis.hyperlink_color),
+            theme_focus: rgba4(st.ui.theme.base_model.ui.focus_ring),
+        };
     }
 
     #[cfg(feature = "plugins")]
@@ -1356,7 +1425,13 @@ impl eframe::App for App {
         crate::os_drag::fix_input(_ctx, raw_input);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        #[cfg(feature = "plugins")]
+        if let Some(gl) = gl {
+            self.state.ui.plugin_gpu.lock().destroy(gl);
+        }
+        #[cfg(not(feature = "plugins"))]
+        let _ = gl;
         self.on_quit();
     }
 }
