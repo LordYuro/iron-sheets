@@ -308,6 +308,7 @@ pub enum Command {
     SetConfirmTrash(bool),
     SetConfirmDropFolder(bool),
     SetDropExternal(iron_sheets_core::config::DropExternal),
+    SetUpdateLinks(iron_sheets_core::config::UpdateLinks),
     NoteExt(String),
     AddNoteExt(String),
     DeleteWorkspaceConfirmed(String),
@@ -1894,6 +1895,10 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         }
         SetDropExternal(d) => {
             state.config.drop_external = d;
+            state.touch_config();
+        }
+        SetUpdateLinks(u) => {
+            state.config.update_links = u;
             state.touch_config();
         }
         SetConfirmTrash(on) => {

@@ -367,6 +367,7 @@ pub struct MarkdownPreview {
     pub diagram_win: Option<crate::viewer::Shared<diagram::DiagramView>>,
     pub(crate) find: Option<crate::editor::features::PreviewFind>,
     find_cache: FindCache,
+    find_follow: Option<(usize, u8)>,
 }
 
 pub struct ImageWin {
@@ -856,6 +857,8 @@ struct Pc<'a> {
     find: Option<&'a crate::editor::features::PreviewFind>,
     find_seen: (usize, usize),
     find_cache: &'a mut FindCache,
+    find_cur: Option<Rect>,
+    sticky: Option<Rect>,
 }
 
 fn slot_rect(galley: &Galley, s: &layout::Slot, pos: Pos2) -> Option<Rect> {
@@ -1216,6 +1219,12 @@ fn find_marks(ui: &egui::Ui, pc: &mut Pc, pos: Pos2, g: &Arc<Galley>) {
         .current
         .filter(|c| c.0 == pc.cur)
         .and_then(|c| c.1.checked_sub(first));
+    if let Some(m) = current.and_then(|c| marks.ranges.get(c)) {
+        pc.find_cur = Some(
+            g.pos_from_cursor(egui::text::CCursor::new(m.start))
+                .translate(pos.to_vec2()),
+        );
+    }
     let clip = ui.clip_rect();
     let (y0, y1) = (clip.top() - pos.y, clip.bottom() - pos.y);
     let r0 = g.rows.partition_point(|r| r.pos.y + r.size.y < y0);
@@ -1530,6 +1539,32 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
     for w in std::iter::once(&0.0).chain(t.cols.iter()) {
         x += w;
         ui.painter().vline(x, origin.y..=origin.y + total_h, stroke);
+    }
+    let (clip, head) = (ui.clip_rect(), t.rows_h[0]);
+    let top = clip.top();
+    if origin.y < top && origin.y + total_h > top + 2.0 * head && head < clip.height() / 3.0 {
+        let y = top.min(origin.y + total_h - head);
+        let bar = Rect::from_min_size(pos2(origin.x, y), vec2(t.total_w, head));
+        ui.interact(bar, id.with("sticky"), Sense::click_and_drag());
+        pc.sticky = Some(bar);
+        let seen = pc.find_seen;
+        pc.find_seen = (pc.cur, 0);
+        ui.painter().rect_filled(bar, 0.0, ui.visuals().panel_fill);
+        ui.painter().rect_filled(bar, 0.0, st.code_bg);
+        let mut x = origin.x;
+        for (c, w) in t.cols.iter().enumerate() {
+            let tb = &t.cells[c];
+            let at = pos2(x + TABLE_PAD_X + cell_dx(t, c, tb), y + TABLE_PAD_Y);
+            paint_tb(ui, pc, at, tb, id.with(("sticky", c)), c);
+            find_marks(ui, pc, at, &tb.galley);
+            ui.painter().vline(x, y..=y + head, stroke);
+            x += w;
+        }
+        ui.painter().vline(x, y..=y + head, stroke);
+        ui.painter()
+            .hline(origin.x..=origin.x + t.total_w, y + head, stroke);
+        pc.find_seen = seen;
+        pc.hits.push((bar, "table-sticky-header".into()));
     }
 }
 
@@ -2927,12 +2962,15 @@ impl MarkdownPreview {
             vlinks: vdict.as_deref(),
         };
 
-        if let Some(blk) = self
+        let find_reveal = self
             .find
             .as_mut()
             .filter(|_| own)
-            .and_then(|f| f.reveal.take())
-            .or(hit_reveal)
+            .and_then(|f| f.reveal.take());
+        if let Some(b) = find_reveal {
+            self.find_follow = Some((b, 10));
+        }
+        if let Some(blk) = find_reveal.or(hit_reveal)
             && let Some(&t) = dv.tops.get(blk)
         {
             let h = dv.heights.get(blk).copied().unwrap_or(0.0).min(vh / 2.0);
@@ -3252,6 +3290,12 @@ impl MarkdownPreview {
         let bands = std::mem::take(&mut self.comment_bands);
         let find = self.find.as_ref().filter(|_| own);
         let find_cache = &mut self.find_cache;
+        let mut follow = self
+            .find_follow
+            .take()
+            .filter(|&(_, n)| find.is_some() && n > 0)
+            .filter(|_| ui.input(|i| i.smooth_scroll_delta == egui::Vec2::ZERO))
+            .map(|(b, n)| (b, n - 1));
         let mut out = Painted::default();
         let mut alt_line: Option<u32> = None;
         let mut toggle_width = false;
@@ -3378,6 +3422,8 @@ impl MarkdownPreview {
                 find,
                 find_seen: (usize::MAX, 0),
                 find_cache,
+                find_cur: None,
+                sticky: None,
             };
             for (i, &t) in tops.iter().enumerate().take(b).skip(a) {
                 if hidden.get(i).is_some_and(|h| *h) {
@@ -3467,6 +3513,18 @@ impl MarkdownPreview {
                     }
                 }
             }
+            if follow.is_some_and(|(f, _)| (a..b).contains(&f)) {
+                follow = None;
+                let covered = |r: Rect| {
+                    pc.sticky
+                        .is_some_and(|s| r.top() < s.bottom() && !s.contains(r.center()))
+                };
+                if let Some(r) = pc.find_cur
+                    && (r.top() < clip.top() || r.bottom() > clip.bottom() || covered(r))
+                {
+                    *pc.scroll_to = Some((r.top() - origin.y - clip.height() / 3.0).max(0.0));
+                }
+            }
             painted = pc.painted;
             *toggled = pc.toggle;
             *opened = pc.view_image.take();
@@ -3519,6 +3577,7 @@ impl MarkdownPreview {
             out.cmds.push(Command::TogglePreviewFullWidth);
         }
         self.textures_painted = painted;
+        self.find_follow = follow;
         out
     }
 

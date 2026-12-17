@@ -44,7 +44,6 @@ fn language_switches_live_in_settings_and_back() {
         "Symbolleisten",
         "Einstellungen durchsuchen",
         "Alles zurücksetzen",
-        "Sprache der Oberfläche; Automatisch folgt der Systemsprache",
     ] {
         assert!(h.query_by_label(german).is_some(), "{german} shown");
     }

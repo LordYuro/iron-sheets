@@ -360,3 +360,88 @@ fn the_extension_dropdown_takes_typing_at_once() {
         "the name field has the keyboard again"
     );
 }
+
+#[test]
+fn rename_changes_the_extension_without_adding_it_to_the_note_list() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    std::fs::write(fx.notes().join("data.csv"), "a,b").expect("write");
+    let exts = st(&mut h).config.note_exts.clone();
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    h.key_press(egui::Key::F2);
+    settle(&mut h);
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
+    settle(&mut h);
+    h.event(egui::Event::Text("txt".into()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(ext_shown(&h), ".txt");
+    shot(&mut h, "r2-rename-other-extension");
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    wait_background_idle(&mut h);
+    if matches!(st(&mut h).dialogs.current, Some(Dialog::Confirm { .. })) {
+        h.get_by_role_and_label(Role::Button, "Update").click();
+        settle(&mut h);
+        wait_background_idle(&mut h);
+    }
+    assert!(fx.notes().join("Ideas.txt").exists());
+    assert_eq!(
+        st(&mut h).config.note_exts,
+        exts,
+        "the note list is unchanged"
+    );
+    st(&mut h).commands.push(Command::Rename {
+        path: fx.notes().join("data.csv"),
+    });
+    settle(&mut h);
+    assert_eq!(ext_shown(&h), ".csv", "any file offers its own extension");
+}
+
+#[test]
+fn rename_link_dialog_lists_each_change_and_can_remember_the_choice() {
+    let fx = Fx::new();
+    std::fs::write(fx.notes().join("Old.md"), "x").expect("write");
+    std::fs::write(fx.notes().join("Linker.md"), "top\nsee [[Old]] here\n").expect("write");
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h)
+        .indexer
+        .wait_idle(std::time::Duration::from_secs(10));
+    st(&mut h).commands.push(Command::Rename {
+        path: fx.notes().join("Old.md"),
+    });
+    settle(&mut h);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.event(egui::Event::Text("New".into()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    wait_background_idle(&mut h);
+    h.get_by_label("Update links in 1 note?");
+    let details = match &st(&mut h).dialogs.current {
+        Some(Dialog::Confirm { details, .. }) => details.clone(),
+        _ => panic!("link dialog"),
+    };
+    assert_eq!(
+        details,
+        "Linker.md\n  2: see [[Old]] here\n  → see [[New]] here"
+    );
+    shot(&mut h, "r2-rename-link-preview");
+    h.get_by_label("Always use this option").click();
+    settle(&mut h);
+    h.get_by_role_and_label(Role::Button, "Update").click();
+    settle(&mut h);
+    wait_background_idle(&mut h);
+    assert!(fx.notes().join("New.md").exists());
+    assert_eq!(
+        st(&mut h).config.update_links,
+        iron_sheets_core::config::UpdateLinks::Always
+    );
+}

@@ -1466,3 +1466,69 @@ fn pdf_arrow_keys_scroll_and_turn_pages_unless_typing() {
         "keys stay with the find field while typing"
     );
 }
+
+#[test]
+fn ctrl_wheel_zoom_keeps_the_point_under_the_pointer() {
+    use iron_sheets::pdf::state::{compute_page_layout, page_position};
+    let fx = Fx::new();
+    let pdf_path = fx.notes().join("Zoom.pdf");
+    let pages: Vec<(&str, (f32, f32, f32))> = (0..4).map(|_| ("Page", (0.3, 0.5, 0.8))).collect();
+    std::fs::write(&pdf_path, test_pdf_bytes(&pages, [612.0, 792.0])).expect("write pdf");
+    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: pdf_path.clone(),
+        new_tab: true,
+        line: None,
+    });
+    wait_until(&mut h, "pdf loaded", |h| {
+        let st = &h.state_mut().app().state;
+        st.ui.pdf_preview.page_count(&pdf_path) == Some(4)
+            && st.ui.pdf_preview.in_flight() == 0
+            && st.ui.pdf_preview.cached_page_textures(&pdf_path) > 0
+            && h.query_by_label("/ 4").is_some()
+    });
+    settle(&mut h);
+    h.get_by_label("100%").click();
+    settle(&mut h);
+    h.get_by_label("Next page").click();
+    settle(&mut h);
+    let pane = h
+        .ctx
+        .data(|d| d.get_temp::<(egui::Rect, u64)>(iron_sheets::app::wheel_owner_id()))
+        .expect("pdf pane")
+        .0;
+    let tab = h.state_mut().app().state.tabs.active_tab().expect("tab").id;
+    let vp = |h: &mut egui_kittest::Harness<'static, Slot>| {
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .last_viewport(tab)
+            .expect("viewport")
+    };
+    let p = pane.min + egui::vec2(pane.width() * 0.7, pane.height() * 0.6);
+    let d = p - pane.min;
+    let sizes = [[612.0f32, 792.0]; 4];
+    let v0 = vp(&mut h);
+    let before = page_position(&compute_page_layout(&sizes, 1.0).pages, v0.min.y + d.y);
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    h.event(egui::Event::Zoom(1.5));
+    settle(&mut h);
+    let v1 = vp(&mut h);
+    let after = page_position(&compute_page_layout(&sizes, 1.5).pages, v1.min.y + d.y);
+    assert!(
+        (after - before).abs() < 0.01,
+        "page position under the pointer: {before} -> {after}"
+    );
+    let cx = |v: egui::Rect, w: f32| v.min.x + d.x - w.max(pane.width()) / 2.0;
+    let w0 = compute_page_layout(&sizes, 1.0).max_width;
+    let w1 = compute_page_layout(&sizes, 1.5).max_width;
+    assert!(
+        (cx(v1, w1) - cx(v0, w0) * 1.5).abs() < 2.0,
+        "x under the pointer: {} -> {} ({v0:?} {v1:?} {pane:?} {w0} {w1} {d:?})",
+        cx(v0, w0),
+        cx(v1, w1)
+    );
+}

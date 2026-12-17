@@ -157,7 +157,7 @@ match-headings = {"    "}Überschriften erkennen
 match-words = {"    "}Wörter erkennen
 minimum-length = {"    "}Mindestlänge
 only-these-folders = {"    "}Nur diese Ordner
-text-that-matches-a-note-name = Text, der einem Notiznamen, Titel oder Alias entspricht, wird im Editor (Strg+Klick) und in der Vorschau (Klick) als Link angezeigt. In die Notiz wird nichts geschrieben und es ist kein Rückverweis; der Befehl „Virtuellen Link in echten Link umwandeln“ schreibt [[...]]
+text-that-matches-a-note-name-2 = Text, der einem Notiznamen, Titel oder Alias entspricht, wird als Link gezeigt (Strg+Klick im Editor, Klick in der Vorschau); in die Notiz wird nichts geschrieben
 virtual-links = Virtuelle Links
 virtual-links-a-name-must-be = Virtuelle Links: Namen nur als ganzes Wort, am Wortanfang oder an beliebiger Stelle im Wort erkennen
 virtual-links-also-link-a-note = Virtuelle Links: auch den eigenen Namen und die Überschriften einer Notiz in dieser Notiz verlinken
@@ -749,6 +749,11 @@ unresolved = {" "}(nicht aufgelöst)
 ## crates/app-core/src/sidebar/moves.rs
 
 a-link-was-left-unchanged-the = ein Link blieb unverändert: der neue Name enthält # | [ ] ^ oder < >
+and-n-more-notes =
+    { $n ->
+        [one] … und { $n } weitere Notiz
+       *[other] … und { $n } weitere Notizen
+    }
 cannot-move-a-folder-into-itself = Ein Ordner kann nicht in sich selbst verschoben werden
 cannot-move-error = Verschieben nicht möglich: { $error }
 could-not-edit = konnte nicht bearbeitet werden
@@ -1079,6 +1084,7 @@ mouse-buttons-4-and-5-go = Maustasten 4 und 5 gehen im Verlauf des Tabs zurück 
 mouse-wheel-scrolling-in-all-panes = Scrollen mit dem Mausrad in allen Bereichen (1 = Standard)
 name = Name
 add-this-extension-to-the-list = Diese Endung zur Liste hinzufügen
+always-use-this-option = Diese Option immer verwenden
 file-extension = Dateiendung
 other-extension = Andere Endung
 name-shown-to-collaborators = Dein Name beim gemeinsamen Bearbeiten
@@ -1087,7 +1093,7 @@ new-tab-background-images = Hintergrundbilder für neue Tabs
 new-note-extensions = Endungen für neue Notizen
 new-tab-page = Seite für neue Tabs
 new-tab-quotes = Zitate in neuen Tabs
-nn-dot-is-a-formula-too = $NN dot $ ist auch eine Formel (einfache Wörter mit einem Leerzeichen vor dem schließenden $, wie Typst-Symbolnamen); aus: solcher Text bleibt Text, so wie „$PATH are $“. Markdown selbst wertet ein $ nach einem Leerzeichen nie als Ende
+nn-dot-a-space-before-the = $NN dot $ (ein Leerzeichen vor dem schließenden $) ist auch eine Formel; aus bleibt solcher Text Text
 note-embeds-can-be-edited-in = ![[Notiz]]-Einbettungen lassen sich bis zu dieser Tiefe direkt bearbeiten; 0 zeigt sie schreibgeschützt
 notes-above-the-size-limit-highlighted = Notizen über der Größengrenze: nur um den sichtbaren Bereich hervorgehoben (Markdown). Aus: sie erscheinen als einfacher Text
 notes-with-front-matter-kanban-plugin = Notizen mit dem Front-Matter kanban-plugin erscheinen in der Vorschau als Board; aus: sie erscheinen als einfaches Markdown
@@ -1109,7 +1115,7 @@ page-preview-on-hover = Seitenvorschau beim Daraufzeigen
 panes-views = Bereiche & Ansichten
 plain-text-in-the-editor = Einfacher Text im Editor
 points = Punkte
-present-the-app-clean-light-theme = Die App schlicht präsentieren: helles Farbschema, Standardschriften und -größen, keine Spur der Schreibmarke, keine Leistungsanzeige und keine Extras in neuen Tabs (jeder Punkt lässt sich unten abwählen). Deine Einstellungen bleiben gespeichert; UI-Zoom und hoher Kontrast (Barrierefreiheit) bleiben erhalten
+light-theme-default-fonts-and-sizes = Helles Design, Standardschriften und -größen, keine Cursorspur, kein Perf-Overlay und keine Extras im neuen Tab (jedes davon lässt sich unten ausnehmen)
 preview-button = {"    "}Vorschau-Schaltfläche
 preview-font = Vorschauschrift
 preview-font-file = Schriftdatei für die Vorschau
@@ -1136,7 +1142,7 @@ quotes-file = Zitatdatei
 re-render-mermaid-diagrams = Mermaid-Diagramme neu zeichnen
 readable-line-length-in-editor = Lesbare Zeilenlänge im Editor
 recording-cancelled = Aufnahme abgebrochen
-red-underline-under-unknown-words-in = Rote Unterstreichung unter unbekannten Wörtern im Markdown-Quelltext-Editor (nicht in Code, Formeln, Links, Tags oder Front-Matter); Rechtsklick auf ein Wort zeigt Vorschläge. Nutzt die Hunspell-Wörterbücher aus den Ordnern unten; es werden keine mitgeliefert
+underlines-unknown-words-in-the-markdown = Unterstreicht unbekannte Wörter im Markdown-Quelltexteditor; Rechtsklick auf ein Wort zeigt Vorschläge. Nutzt die Hunspell-Wörterbücher in den Ordnern unten
 render-math-in-markdown = Formeln in Markdown darstellen
 render-mermaid-diagrams = Mermaid-Diagramme darstellen
 reopen-the-tabs-of-the-last = Die Tabs der letzten Sitzung wieder öffnen, wenn ein Arbeitsbereich geöffnet wird
@@ -1289,26 +1295,22 @@ close = Schließen
 
 ## crates/ui-egui/src/collab.rs
 
-connected-edits-sync-live = Verbunden: Änderungen werden live abgeglichen
+connected = Verbunden
 connecting-to-the-host = Verbindung zum Host wird hergestellt …
 copy-ticket = Ticket kopieren
 closes-the-copy-and-deletes-it = Schließt die Kopie und löscht sie aus dem geteilten Ordner
 everyone-who-joined-is-disconnected = Alle, die beigetreten sind, werden getrennt
-hosting-you-share-this-note = Gastgeber: Du teilst diese Notiz
-joined-a-copy-of-someone-else = Beigetreten: eine Kopie der Notiz von jemand anderem
-nobody-has-joined-yet = noch niemand beigetreten
+hosting-note = Teilt Notiz
+joined-note = Notiz beigetreten
 send-it-to-the-people-you = Schicke es den Personen, mit denen du bearbeiten willst
-the-others-have-not-said-who = (die anderen haben ihren Namen noch nicht genannt)
-the-ticket-is-a-password-everyone = Das Ticket ist ein Passwort: Alle, die es haben, können beitreten und diese Notiz bearbeiten, solange du sie teilst. Es enthält deine IP-Adressen. Nur „Teilen beenden“ macht es ungültig; „Erneut versuchen“ lässt es gültig.
+anyone-with-the-ticket-can-join-2 = Wer das Ticket hat, kann beitreten und bearbeiten; es enthält deine IP-Adressen. Teilen beenden macht es ungültig.
 failed-why = Fehlgeschlagen: { $why }
 join = Beitreten
 leave = Verlassen
 starting-the-network = Netzwerk wird gestartet …
 stop-sharing = Teilen beenden
-the-host-left-why-edits-made = Der Host ist gegangen ({ $why }). Jetzt gemachte Änderungen werden beim Wiederverbinden zusammengeführt.
-waiting-for-someone-to-join-with = Warten, bis jemand mit dem Ticket beitritt
-you-me = Du ({ $me })
-
+host-left-why = Host gegangen ({ $why })
+waiting-for-guests = Warte auf Gäste
 ## crates/ui-egui/src/command.rs
 
 cannot-copy-to-the-clipboard-error = Kopieren in die Zwischenablage nicht möglich: { $error }
@@ -2289,9 +2291,9 @@ choose-the-folder-in-the-system = Wähle den Ordner im Dateidialog des Systems
 closes-the-copies-and-deletes-the = Schließt die Kopien und löscht den Ordner aus dem geteilten Ordner
 file-line-line = { $file }, Zeile { $line }
 go-to = Hingehen
-hosting-you-share-this-folder = Host: du teilst diesen Ordner
+hosting-folder = Teilt Ordner
 join-a-share = Einer Freigabe beitreten
-joined-a-copy-of-someone-else-2 = Beigetreten: eine Kopie des Ordners einer anderen Person
+joined-folder = Ordner beigetreten
 live-collaboration = Live-Zusammenarbeit
 n-here =
     { $n ->
@@ -2304,8 +2306,8 @@ n-skipped =
        *[other] { $n } übersprungen
     }
 no-shared-note-open = keine geteilte Notiz offen
-notes-in-this-share = Notizen in dieser Freigabe
-nothing-is-shared-share-a-note = Nichts ist geteilt. Teile oben eine Notiz oder einen Ordner oder füge unten ein Ticket ein, um beizutreten.
+details = Details
+nothing-is-shared = Nichts geteilt
 nothing-is-shared-yet-share-a = Noch nichts geteilt: teile zuerst eine Notiz oder einen Ordner
 share = Teilen
 share-folder-2 = Ordner teilen
@@ -2352,7 +2354,7 @@ copy-iron-sheets-link = iron-sheets-Link kopieren
 custom = Eigene
 custom-search-address = {"    "}Eigene Suchadresse
 iron-sheets-links = iron-sheets-Links
-lets-the-system-open-links-like-2 = Lässt das System Links wie iron-sheets://open?root=Notes&path=a.md in diesem Programm öffnen. Windows: schreibt HKCU\Software\Classes\iron-sheets; Linux: schreibt ~/.local/share/applications/iron-sheets-links.desktop und ruft xdg-mime auf. Erst „Registrieren“ schreibt etwas; „Abmelden“ entfernt es wieder. Die Zeile darunter sagt, wo solche Links jetzt öffnen
+lets-the-system-open-iron-sheets = Lässt das System iron-sheets://-Links in diesem Programm öffnen: Registrieren richtet den Handler ein, Abmelden entfernt ihn
 register-iron-sheets-links = iron-sheets-Links registrieren
 search-engine = Suchmaschine
 used-when-the-search-engine-is = Gilt, wenn die Suchmaschine „Eigene“ ist; %s steht für die Suchwörter, z. B. https://example.org/search?q=%s
@@ -2446,18 +2448,18 @@ delete-copy = Kopie löschen
 delete-your-copy-of-the-folder = Deine Kopie des Ordners löschen oder als deine eigene behalten?
 delete-your-copy-of-the-note = Deine Kopie der Notiz löschen oder als deine eigene behalten?
 follow = Folgen
-join-a-shared-note-or-folder-2 = Einer geteilten Notiz oder einem Ordner beitreten: Ticket oder iron-sheets://join-Link einfügen
+ticket-or-iron-sheets-join-link = Ticket oder iron-sheets://join-Link
 keep-copy = Kopie behalten
 link-copied-whoever-opens-it-gets = Link kopiert: wer ihn öffnet, bekommt das Beitrittsfeld ausgefüllt
 open-the-note-name-is-on = Die Notiz öffnen, in der { $name } ist, und mit { $name } scrollen
 or-scroll-yourself-or-press-esc = Oder selbst scrollen oder Esc drücken
 password = Passwort
 password-optional = Passwort (optional)
-password-protected-guests-need-the-ticket = Passwortgeschützt: Gäste brauchen das Ticket und das Passwort
+password-protected = Passwortgeschützt
 share-this-folder-live-set-a = Diesen Ordner live teilen; wer ein Passwort will, setzt es vorher im Bereich Zusammenarbeit
 share-this-note-live-set-a = Diese Notiz live teilen; wer ein Passwort will, setzt es vorher im Bereich Zusammenarbeit
 stop-following = Nicht mehr folgen
-the-host-stopped-sharing-delete-your = Der Host hat das Teilen beendet. Deine Kopie löschen oder als deine eigene behalten.
+host-stopped-sharing = Host teilt nicht mehr
 used-by-the-next-share-guests = Gilt für die nächste Freigabe. Gäste brauchen es zusätzlich zum Ticket: auf anderem Weg als das Ticket mitteilen
 share-2 = Teilen...
 share-notes-live-join-shares-follow = Notizen live teilen, Freigaben beitreten, anderen folgen
@@ -2500,8 +2502,7 @@ undo-histories-and-the-file-change = Rückgängig-Verläufe und Liste der Datei�
 cannot-store-the-undo-history-error = Der Rückgängig-Verlauf kann nicht gespeichert werden: { $error }
 deletes-the-stored-undo-histories-the = Löscht die gespeicherten Rückgängig-Verläufe, die Rückgängig-Schritte der offenen Notizen und die Liste der Dateiänderungen
 keep-undo-history-after-closing = Rückgängig-Verlauf nach dem Schließen behalten
-stores-each-note-s-undo-steps = Speichert die Rückgängig-Schritte jeder Notiz im Cache, damit Rückgängig auch nach einem Neustart funktioniert; nur solange die Notiz nicht von einem anderen Programm geändert wurde. Aus löscht die gespeicherten Verläufe
-
+undo-still-works-after-a-restart = Rückgängig funktioniert auch nach einem Neustart, solange kein anderes Programm die Notiz geändert hat; aus löscht die gespeicherten Verläufe
 ## crates/ui-egui/src/sidebar/history.rs
 
 changes-by = Änderungen von
@@ -2591,7 +2592,6 @@ click-to-open-the-comment = Klicken öffnet den Kommentar
 comment = Kommentieren
 comment-enter-posts-shift-enter-starts = Kommentar: Enter veröffentlicht, Umschalt+Enter beginnt eine neue Zeile
 comments-n = Kommentare ({ $n })
-everyone-in-this-share-sees-the = Alle in dieser Freigabe sehen die Kommentare; sie verschwinden, wenn die Freigabe endet.
 file-line-line-quote = { $file }, Zeile { $line }: { $quote }
 highlight-by-name = Hervorhebung von { $name }
 message-enter-sends-shift-enter-starts = Nachricht: Enter sendet, Umschalt+Enter beginnt eine neue Zeile
@@ -2612,7 +2612,7 @@ n-unread-messages =
        *[other] { $n } ungelesene Nachrichten
     }
 new-comment = Neuer Kommentar
-no-messages-yet-chat-is-kept = Noch keine Nachrichten. Der Chat liegt nur im Speicher, solange diese Freigabe läuft: nichts wird gespeichert.
+no-messages-yet = Noch keine Nachrichten
 pdf-page-page = PDF-Seite { $page }
 removes-the-comment-for-everyone-its = Entfernt den Kommentar für alle (können die Person, die kommentiert hat, oder der Host)
 reply = Antworten
@@ -2620,8 +2620,6 @@ reply-enter-sends = Antwort: Enter sendet
 resolve = Erledigt
 send = Senden
 the-commented-text-is-not-here = (der kommentierte Text ist hier noch nicht angekommen)
-visible-to-everyone-in-the-share = Für alle in der Freigabe sichtbar, solange sie läuft; er verschwindet, wenn die Freigabe endet.
-
 ## crates/ui-egui/src/pdf/mod.rs (collab)
 
 everyone-in-the-share-who-has = Alle in der Freigabe, die dieses PDF haben, sehen es
@@ -2682,7 +2680,7 @@ first-day-of-the-week = {"    "}Erster Tag der Woche
 follow-the-app-language = Wie die App-Sprache
 heading-line-spacing = {"    "}Zeilenabstand von Überschriften
 hovering-a-folder-in-the-tree = Zeigt beim Überfahren eines Ordners im Dateibaum die Notizen direkt darin (die ersten 20)
-line-height-as-a-multiple-of = Zeilenhöhe als Vielfaches der Schrifthöhe, im Editor (Quelltext und Live) und in der Markdown-Vorschau; 1 = wie bisher
+line-height-as-a-multiple-of-2 = Zeilenhöhe als Vielfaches der Schrift, im Editor und in der Markdown-Vorschau
 line-spacing = Zeilenabstand
 list-line-spacing = {"    "}Zeilenabstand von Listen
 list-notes-in-folder-tooltips = Notizen im Ordner-Tooltip auflisten
@@ -2765,7 +2763,7 @@ import-export = Import & Export
 cannot-import-settings-error = Einstellungen können nicht importiert werden: { $error }
 cannot-export-settings-error = Einstellungen können nicht exportiert werden: { $error }
 no-native-file-dialog-available = Kein nativer Dateidialog verfügbar
-replaces-your-settings-with-the-ones = Ersetzt deine Einstellungen durch die aus einer exportierten Datei (oder einer config.json); ein Arbeitsbereich-Teil ersetzt die Einstellungen dieses Arbeitsbereichs. Fensterpositionen bleiben; Schlüssel, die nicht verwendet werden können, stehen in der Statusleiste
+replaces-your-settings-with-the-ones-2 = Ersetzt deine Einstellungen durch die aus einer exportierten Datei oder einer config.json; Fensterpositionen bleiben
 settings-exported-to-path = Einstellungen exportiert nach { $path }
 settings-imported = Einstellungen importiert
 settings-imported-ignored-list = Einstellungen importiert; ignoriert: { $list }
@@ -2788,3 +2786,4 @@ shared-live-by-host-share = Live geteilt von { $host }: { $share }
 joined-live-share-share = Beigetretene Live-Freigabe: { $share }
 with-names = Mit { $names }
 title-shared-live = { $title }, live geteilt
+reading-the-notes = Notizen werden gelesen…

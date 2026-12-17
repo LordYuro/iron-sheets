@@ -316,6 +316,18 @@ pub fn rewrite(text: &str, note_old: &Path, plan: &Plan) -> Rewrite {
     }
 }
 
+pub fn changed_lines(text: &str, note_old: &Path, plan: &Plan) -> Vec<(usize, String, String)> {
+    let Some(new) = rewrite(text, note_old, plan).text else {
+        return Vec::new();
+    };
+    text.lines()
+        .zip(new.lines())
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, (a, b))| (i + 1, a.trim().to_string(), b.trim().to_string()))
+        .collect()
+}
+
 pub fn rewrite_file(note_old: &Path, plan: &Plan) -> io::Result<(usize, usize)> {
     let path = plan.new_of(note_old);
     let stamp = |m: &std::fs::Metadata| (m.modified().ok(), m.len());
@@ -385,6 +397,23 @@ mod tests {
 
     fn out(files: &[(&str, &str)], from: &str, to: &str, note: &str) -> String {
         run(files, from, to, note).map_or_else(|| "UNCHANGED".into(), |r| r.0)
+    }
+
+    #[test]
+    fn changed_lines_list_each_edited_line_old_and_new() {
+        let f = [
+            ("old.md", ""),
+            ("n.md", "top\n  see [[old]] now\nmid\n[[old|x]]\n"),
+        ];
+        let plan = Plan::build(&ix(&f), &p("old.md"), &p("new.md"));
+        assert_eq!(
+            changed_lines(f[1].1, &p("n.md"), &plan),
+            [
+                (2, "see [[old]] now".into(), "see [[new]] now".into()),
+                (4, "[[old|x]]".into(), "[[new|x]]".into()),
+            ]
+        );
+        assert!(changed_lines("none", &p("n.md"), &plan).is_empty());
     }
 
     #[test]

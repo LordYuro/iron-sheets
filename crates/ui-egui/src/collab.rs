@@ -257,22 +257,10 @@ fn status(s: &Session) -> (String, bool) {
     match &s.conn {
         Conn::Connecting if s.host => (tr("Starting the network...").to_string(), false),
         Conn::Connecting => (tr("Connecting to the host...").to_string(), false),
-        Conn::Waiting => (
-            tr("Waiting for someone to join with the ticket").to_string(),
-            false,
-        ),
-        Conn::Connected => (tr("Connected: edits sync live").to_string(), false),
-        Conn::Ended => (
-            tr("The host stopped sharing. Delete your copy or keep it as your own.").to_string(),
-            false,
-        ),
-        Conn::PeerLeft(why) => (
-            fill(
-                tr("The host left ({why}). Edits made now are merged on reconnect."),
-                &[("why", why)],
-            ),
-            true,
-        ),
+        Conn::Waiting => (tr("Waiting for guests").to_string(), false),
+        Conn::Connected => (tr("Connected").to_string(), false),
+        Conn::Ended => (tr("Host stopped sharing").to_string(), false),
+        Conn::PeerLeft(why) => (fill(tr("Host left ({why})"), &[("why", why)]), true),
         Conn::Failed(why) => (fill(tr("Failed: {why}"), &[("why", why)]), true),
     }
 }
@@ -338,8 +326,7 @@ fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut V
                     ),
                     None => it.rel.clone(),
                 };
-                ui.weak(where_);
-                if ui.small_button(tr("Go to")).on_hover_text(&tip).clicked() {
+                if ui.link(where_).on_hover_text(&tip).clicked() {
                     out.extend(go);
                 }
             }
@@ -351,67 +338,35 @@ fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut V
 }
 
 fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Command>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(file_name(&s.path));
-        let kind = match (s.host, s.folder) {
-            (true, false) => tr("Hosting: you share this note"),
-            (true, true) => tr("Hosting: you share this folder"),
-            (false, false) => tr("Joined: a copy of someone else's note"),
-            (false, true) => tr("Joined: a copy of someone else's folder"),
-        };
-        ui.weak(kind);
-    });
-    ui.weak(s.path.display().to_string());
-    if s.folder {
-        let mut line = trn("{n} note", "{n} notes", s.items.len());
-        if s.skipped > 0 {
-            line.push_str(", ");
-            line.push_str(&trn("{n} skipped", "{n} skipped", s.skipped));
-        }
-        if s.truncated {
-            line.push_str(", ");
-            line.push_str(&fill(
-                tr("stopped at the limit of {max}"),
-                &[("max", &session::MAX_FOLDER_FILES.to_string())],
-            ));
-        }
-        ui.weak(line);
-    }
+    let kind = match (s.host, s.folder) {
+        (true, false) => tr("Hosting note"),
+        (true, true) => tr("Hosting folder"),
+        (false, false) => tr("Joined note"),
+        (false, true) => tr("Joined folder"),
+    };
     let (text, retry) = status(s);
-    if retry {
-        ui.colored_label(ui.visuals().warn_fg_color, text);
-    } else {
-        ui.label(text);
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(file_name(&s.path))
+            .on_hover_text(s.path.display().to_string());
+        ui.weak(kind);
+        if retry {
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+        } else {
+            ui.weak(text);
+        }
+        if s.host && s.password.is_some() {
+            ui.weak(tr("Password protected"));
+        }
+    });
     if matches!(s.conn, Conn::Connected | Conn::Waiting) {
-        let me = session::my_name(&st.config);
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            dot(ui, session::my_color(&st.config));
-            ui.label(fill(tr("You ({me})"), &[("me", &me)]));
-        });
         for p in &s.peers {
             peer_row(ui, st, s, p, out);
-        }
-        match (&s.conn, s.peers.is_empty()) {
-            (Conn::Waiting, _) => {
-                ui.weak(tr("nobody has joined yet"));
-            }
-            (Conn::Connected, true) => {
-                ui.weak(tr("(the others have not said who they are yet)"));
-            }
-            _ => {}
         }
     }
     let ticket = s
         .ticket
         .as_deref()
         .filter(|_| s.host && matches!(s.conn, Conn::Waiting | Conn::Connected));
-    if s.host && s.password.is_some() {
-        ui.weak(tr(
-            "Password protected: guests need the ticket and the password",
-        ));
-    }
     ui.horizontal_wrapped(|ui| {
         if let Some(t) = ticket {
             if ui
@@ -428,6 +383,11 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
             {
                 out.push(Command::Collab(Op::CopyLink(s.id)));
             }
+        }
+        if ticket.is_some() {
+            ui.weak(tr(
+                "Anyone with the ticket can join and edit; it holds your IP addresses. Stop sharing revokes it.",
+            ));
         }
         if retry && ui.button(tr("Retry")).clicked() {
             out.push(Command::Collab(Op::Retry(s.id)));
@@ -461,10 +421,33 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
             out.push(Command::Collab(Op::Stop(s.id)));
         }
     });
-    if s.folder {
-        egui::CollapsingHeader::new(tr("Notes in this share"))
-            .id_salt(("collab_items", s.id))
-            .show(ui, |ui| {
+    if !s.folder && ticket.is_none() {
+        return;
+    }
+    egui::CollapsingHeader::new(tr("Details"))
+        .id_salt(("collab_details", s.id))
+        .show(ui, |ui| {
+            if let Some(mut t) = ticket {
+                ui.add(
+                    egui::TextEdit::singleline(&mut t)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Monospace),
+                );
+            }
+            if s.folder {
+                let mut line = trn("{n} note", "{n} notes", s.items.len());
+                if s.skipped > 0 {
+                    line.push_str(", ");
+                    line.push_str(&trn("{n} skipped", "{n} skipped", s.skipped));
+                }
+                if s.truncated {
+                    line.push_str(", ");
+                    line.push_str(&fill(
+                        tr("stopped at the limit of {max}"),
+                        &[("max", &session::MAX_FOLDER_FILES.to_string())],
+                    ));
+                }
+                ui.weak(line);
                 for it in s.items.iter().take(200) {
                     let n = s.peers_in(it.id).count();
                     ui.horizontal_wrapped(|ui| {
@@ -486,18 +469,8 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
                 if s.items.len() > 200 {
                     ui.weak(trn("and {n} more", "and {n} more", s.items.len() - 200));
                 }
-            });
-    }
-    if let Some(mut t) = ticket {
-        ui.add(
-            egui::TextEdit::singleline(&mut t)
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace),
-        );
-        ui.weak(tr(
-            "The ticket is a password: everyone who has it can join and edit this note while you share it. It holds your IP addresses. Stop sharing is the only way to revoke it; Retry keeps it valid.",
-        ));
-    }
+            }
+        });
 }
 
 fn section(
@@ -544,9 +517,7 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
     });
     section(ui, st, "shares", tr("Active shares"), |ui, st| {
         if st.collab.sessions.is_empty() {
-            ui.weak(tr(
-                "Nothing is shared. Share a note or a folder above, or paste a ticket below to join one.",
-            ));
+            ui.weak(tr("Nothing is shared"));
         }
         draft_ui(ui, st, out);
         let ids: Vec<u64> = st.collab.sessions.iter().map(|s| s.id).collect();
@@ -567,14 +538,14 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
 
 fn join_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     let c = &mut st.collab;
-    ui.label(tr(
-        "Join a shared note or folder: paste its ticket or its iron-sheets://join link",
-    ));
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut c.join_text)
-            .hint_text("iron-sheets-share-2-...")
-            .desired_width(f32::INFINITY),
-    );
+    let l = ui.label(tr("Ticket or iron-sheets://join link"));
+    let r = ui
+        .add(
+            egui::TextEdit::singleline(&mut c.join_text)
+                .hint_text("iron-sheets-share-2-...")
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(l.id);
     if r.changed() {
         let t = wire::ticket_text(&c.join_text);
         if t != c.join_text {
@@ -838,9 +809,7 @@ fn chat_ui(ui: &mut egui::Ui, st: &mut AppState, id: u64, out: &mut Vec<Command>
         .default_open(true)
         .show(ui, |ui| {
             if s.chat.is_empty() {
-                ui.weak(tr(
-                    "No messages yet. Chat is kept in memory only, while this share runs: nothing is saved.",
-                ));
+                ui.weak(tr("No messages yet"));
             } else {
                 chat_list(ui, s);
             }
@@ -1000,9 +969,6 @@ fn comments_ui(ui: &mut egui::Ui, st: &mut AppState, id: u64, out: &mut Vec<Comm
     .id_salt(("collab_comments", id))
     .default_open(true)
     .show(ui, |ui| {
-        ui.weak(tr(
-            "Everyone in this share sees the comments; they disappear when the share ends.",
-        ));
         for c in here {
             comment_ui(ui, st, s, c, out);
         }
@@ -1129,9 +1095,6 @@ fn draft_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     if std::mem::take(&mut d.focus) {
         r.request_focus();
     }
-    ui.weak(tr(
-        "Visible to everyone in the share while it runs; it disappears when the share ends.",
-    ));
     let mut cancel = r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
     let n = text_size(ui, &d.text);
     ui.horizontal_wrapped(|ui| {

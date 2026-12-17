@@ -322,12 +322,36 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-=== Noto Sans Symbols 2 subset: ballot boxes and chess pieces (OFL-1.1)
+=== Symbol fallback font: subsets of Noto fonts (OFL-1.1)
 
-Subset of NotoSansSymbols2-Regular.ttf 2.008 to U+2610-2612,U+2654-265F (crates/ui-egui/assets/fonts/NotoSansSymbols2-Subset.ttf), made with
-fontTools: pyftsubset NotoSansSymbols2-Regular.ttf --unicodes=U+2610-2612,U+2654-265F --no-hinting --desubroutinize
+crates/ui-egui/assets/fonts/SymbolFallback-Subset.ttf, made with fontTools by scripts/symbol-fallback-font.py: subsets
+(no hinting, no layout tables) merged into one font named "Iron Sheets Symbol Fallback". Code points per source font:
+NotoSansMath-Regular.ttf 3.000: U+03D1,U+03D5,U+03D6,U+03DC,U+03DD,U+03F0,U+03F1,U+03F5,U+2057,U+2102,U+210D,U+2111,U+2115,U+2119,U+211A,U+211C,U+211D,U+2124,U+21DE,U+21DF,U+2214,U+2216,U+2221,U+2222,U+2224-2226,U+222E-2233,U+2240,U+226A,U+226B,U+228C,U+22A5-22A9,U+22AC-22AE,U+22B6,U+22B7,U+22BE,U+22C0,U+22C1,U+22C7-22CC,U+22D2,U+22D3,U+22D5-22D9,U+22EA-22EE,U+22F0,U+22F1,U+2300,U+231C-231F,U+2322,U+2323,U+237C,U+23B0,U+23B1,U+23B4,U+23B5,U+23DC-23E1,U+2423,U+2662,U+2664,U+2667,U+266D-266F,U+2680-2685,U+26A5,U+26AC,U+26B2,U+2713,U+27C0,U+27C1,U+27C7,U+27CA,U+27D0,U+27D1,U+27D5-27D9,U+27DB,U+27DD,U+27DE,U+27EC-27F1,U+27F4,U+27F8-27FF,U+2900-290B,U+2911-2918,U+2921-2926,U+2936,U+2937,U+294A-2969,U+296E,U+296F,U+2972,U+2980,U+2981,U+2983-2986,U+2989,U+298A,U+298D-2992,U+2999,U+299B-29A1,U+29A3,U+29A6,U+29B0-29B4,U+29B6-29B9,U+29BC,U+29BE-29C1,U+29C6,U+29D1-29D3,U+29D6-29DF,U+29E3-29E5,U+29EE-29F3,U+29F7,U+29F8,U+29FC-29FF,U+2A01-2A06,U+2A09,U+2A0B-2A0F,U+2A11,U+2A16-2A1A,U+2A1D,U+2A23,U+2A2D,U+2A2E,U+2A33-2A36,U+2A38-2A3B,U+2A40,U+2A41,U+2A44,U+2A45,U+2A4E,U+2A4F,U+2A53,U+2A54,U+2A68,U+2A6E,U+2A6F,U+2A74,U+2A7B-2A7E,U+2A85-2A8A,U+2AA1,U+2AA2,U+2AA6-2AAD,U+2AAF-2ACC,U+2ACF-2AD2,U+2ADE-2AE0,U+2AE2,U+2AE4,U+2AEA,U+2AEB,U+2AEE,U+2AF2-2AF8,U+2AFB-2AFD,U+2B00-2B04,U+2B20-2B22,U+2B24-2B2F,U+2B31,U+2B33-2B36,U+2B38-2B3D,U+2B45,U+2B46,U+2B49,U+2BFE,U+1D538,U+1D539,U+1D53B-1D53E,U+1D540-1D544,U+1D546,U+1D54A-1D550
+NotoSansSymbols2-Regular.ttf 2.008: U+23FB-23FE,U+2400-2421,U+2424,U+2610-2612,U+2619,U+2654-265F,U+2717,U+2718,U+2766,U+2767,U+2B58,U+2B8C-2B8F,U+2BC9,U+1F10D-1F10F,U+1F16D-1F16F,U+1F39C,U+1F39D,U+1F5F8,U+1F5F9,U+1F6C6
+NotoSansSymbols-Regular.ttf 2.003: U+2303,U+263F,U+2641,U+2643-2646,U+26A8,U+26A9,U+26E2,U+1F12F,U+1F728
+NotoMusic-Regular.ttf 2.004: U+1D129-1D133,U+1D13A-1D13F,U+1D15D-1D161,U+1D194,U+1D195
+NotoSans-Regular.ttf 2.015: U+03D0,U+2038,U+203B,U+2042,U+2043,U+204C-204F,U+2051,U+205D,U+20BA,U+20BC-20C0,U+2105,U+2117,U+2118,U+2120,U+2127,U+2129,U+214B,U+2E32,U+2E35-2E38,U+2E3A,U+2E3B,U+2E41,U+2E4B
+NotoSansHebrew-Regular.ttf 3.001: U+05D0-05D3
+NotoSansArmenian-Regular.ttf 2.008: U+058F
+NotoSansArabic-Regular.ttf 2.013: U+060B
+NotoSansNKo-Regular.ttf 2.004: U+07FE,U+07FF
+NotoSansBengali-Regular.ttf 3.011: U+09F3
+NotoSansTamil-Regular.ttf 2.004: U+0BF9
+NotoSansKhmer-Regular.ttf 2.004: U+17DB
+NotoSansWancho-Regular.ttf 2.001: U+1E2FF
 
+Copyright 2022 Google LLC. All Rights Reserved. (Noto Sans Math, https://github.com/notofonts/math)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/music)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+Copyright 2024 The Noto Project Authors (https://github.com/notofonts/hebrew)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/armenian)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/nko)
+Copyright 2025 The Noto Project Authors (https://github.com/notofonts/bengali)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/tamil)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/khmer)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/wancho)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

@@ -683,6 +683,7 @@ fn ask_close<U>(st: &mut AppState<U>, i: Option<usize>, cmd: Command) -> Option<
         on_ok: vec![Command::CloseTerminal(t.id)],
         alt: None,
         dont_ask: None,
+        details: String::new(),
         focus: true,
     });
     None

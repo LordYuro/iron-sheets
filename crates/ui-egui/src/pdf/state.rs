@@ -185,6 +185,23 @@ pub fn position_offset(pages: &[PageSpan], pos: f32) -> f32 {
         .map_or(0.0, |p| p.y + (pos - i as f32).clamp(0.0, 1.0) * p.h)
 }
 
+pub fn zoom_anchor(
+    sizes: &[[f32; 2]],
+    zoom: (f32, f32),
+    vp_min: egui::Vec2,
+    at: egui::Vec2,
+    pane_w: f32,
+) -> egui::Vec2 {
+    let (a, b) = (
+        compute_page_layout(sizes, zoom.0),
+        compute_page_layout(sizes, zoom.1),
+    );
+    let y = position_offset(&b.pages, page_position(&a.pages, vp_min.y + at.y)) - at.y;
+    let rel = vp_min.x + at.x - a.max_width.max(pane_w) / 2.0;
+    let x = b.max_width.max(pane_w) / 2.0 + rel * zoom.1 / zoom.0.max(1e-3) - at.x;
+    egui::vec2(x.max(0.0), y.max(0.0))
+}
+
 pub fn page_scroll_offset(pages: &[PageSpan], page_idx: usize, margin: f32) -> f32 {
     pages.get(page_idx).map_or(0.0, |p| (p.y - margin).max(0.0))
 }
