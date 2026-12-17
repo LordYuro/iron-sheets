@@ -511,7 +511,7 @@ fn preview_caret_1mb() {
         new_tab: true,
         line: None,
     });
-    st.commands.push(Command::SetViewMode(ViewMode::Preview));
+    st.commands.push(Command::SetViewMode(ViewMode::Split));
     settle(&mut h);
     for _ in crate::common::wait_frames() {
         frame(&mut h, vec![], 1100.0);
