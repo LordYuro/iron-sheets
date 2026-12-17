@@ -348,19 +348,31 @@ pub fn cell_dx(t: &TableLayout, c: usize, tb: &TextBox) -> f32 {
     }
 }
 
-pub fn container_indent(c: &Container) -> f32 {
-    match &c.kind {
-        ContainerKind::Quote | ContainerKind::Alert { .. } => 18.0,
-        ContainerKind::ListItem {
-            ordered: Some(_), ..
-        } => 28.0,
-        ContainerKind::ListItem { .. } => 24.0,
-        ContainerKind::Footnote { .. } => 28.0,
+pub fn em(size: f32) -> f32 {
+    size / 15.0
+}
+
+pub fn first_size(b: &Block, body: f32) -> f32 {
+    match &b.kind {
+        BlockKind::Heading { level, .. } => body * heading_scale(*level),
+        _ => body,
     }
 }
 
-pub fn total_indent(cs: &[Container]) -> f32 {
-    cs.iter().map(container_indent).sum()
+pub fn container_indent(c: &Container, size: f32) -> f32 {
+    em(size)
+        * match &c.kind {
+            ContainerKind::Quote | ContainerKind::Alert { .. } => 18.0,
+            ContainerKind::ListItem {
+                ordered: Some(_), ..
+            } => 28.0,
+            ContainerKind::ListItem { .. } => 24.0,
+            ContainerKind::Footnote { .. } => 28.0,
+        }
+}
+
+pub fn total_indent(cs: &[Container], size: f32) -> f32 {
+    cs.iter().map(|c| container_indent(c, size)).sum()
 }
 
 pub fn alert_color(kind: &AlertKind, dark: bool) -> Color32 {
@@ -1432,7 +1444,7 @@ fn plain_text(env: &mut Env, s: &str, o: &TextOpts) -> TextBox {
 
 pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -> BlockLayout {
     let st = env.style;
-    let indent = total_indent(&b.containers);
+    let indent = total_indent(&b.containers, st.body_size);
     let w = (width - indent).max(60.0);
     let mut pending = false;
     let mut head_h = 0.0;
@@ -2056,7 +2068,7 @@ fn table_body(
 }
 
 pub fn estimate(b: &Block, width: f32, size: f32, soft: bool) -> f32 {
-    let w = (width - total_indent(&b.containers)).max(60.0);
+    let w = (width - total_indent(&b.containers, size)).max(60.0);
     let text_h = |inl: &Inlines, sz: f32| {
         let per_line = (w / (sz * 0.5)).max(8.0);
         let soft_off = if soft {
@@ -2143,7 +2155,7 @@ fn excalidraw_body(
             size.y,
         );
     };
-    let (dark, ppp, bucket) = (env.style.dark, env.ppp, (w / 64.0).ceil() * 64.0);
+    let (dark, ppp, bucket) = (env.style.dark, env.ppp, mermaid::render_width(w));
     let key = PathBuf::from(format!(
         "excalidraw:{:x}",
         rustc_hash::FxBuildHasher.hash_one((

@@ -315,3 +315,46 @@ fn fences_in_lists_and_callouts_are_coloured_in_the_source_view() {
         assert!(a > b + 20, "{name}: on {a} colours vs off {b}");
     }
 }
+
+const MMD: &str = "%% a flow\nflowchart LR\n  A[\"Start\"] --> B{Ok?}\n  B -.-> C\n  B ==> D\nsequenceDiagram\n  Alice->>Bob: hi\n";
+const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\">\n  <!-- a dot -->\n  <circle r=\"4\"/>\n</svg>\n";
+
+#[test]
+fn svg_and_mermaid_are_coloured_in_files_and_fences() {
+    for (name, text) in [("pic.svg", SVG), ("flow.mmd", MMD)] {
+        let (_fx, mut h) = open_file(name, text, true, ViewMode::Source);
+        let (_fx2, mut p) = open_file(name, text, false, ViewMode::Source);
+        let a = colors(&shot(&mut h, &format!("codehl-file-{name}")));
+        let b = colors(&shot(&mut p, &format!("codehl-file-{name}-off")));
+        assert!(a > b + 20, "{name}: on {a} colours vs off {b}");
+    }
+    let note = format!("# Fences\n\n```mermaid\n{MMD}```\n\n```svg\n{SVG}```\n");
+    for view in [ViewMode::Preview, ViewMode::Live] {
+        let mut counts = Vec::new();
+        for on in [true, false] {
+            let fx = Fx::new();
+            let p = fx.notes().join("F.md");
+            std::fs::write(&p, &note).expect("write");
+            let mut o = fx.opts(vec![fx.notes()]);
+            o.config.module_codehl = on;
+            o.config.render_mermaid = false;
+            let mut h = harness_dt(o, 0.05);
+            let st = &mut h.state_mut().app().state;
+            st.commands.push(Command::OpenPath {
+                path: p,
+                new_tab: true,
+                line: None,
+            });
+            st.commands.push(Command::SetViewMode(view));
+            for _ in 0..40 {
+                h.step();
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            counts.push(colors(&shot(
+                &mut h,
+                &format!("codehl-fences-mmd-{view:?}-{on}"),
+            )));
+        }
+        assert!(counts[0] > counts[1] + 20, "{view:?}: on/off {counts:?}");
+    }
+}

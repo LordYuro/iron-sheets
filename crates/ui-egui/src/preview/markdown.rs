@@ -1845,15 +1845,18 @@ fn paint_containers(
     let mut lxs = Vec::with_capacity(b.containers.len());
     let mut list_depth = 0;
     let yc = top + l.head_h + l.first_line_h / 2.0;
+    let e = em(st.body_size);
+    let fs = first_size(b, st.body_size);
+    let m = em(fs);
     for (k, c) in b.containers.iter().enumerate() {
         lxs.push(lx);
-        let ind = container_indent(c);
+        let ind = container_indent(c, st.body_size);
         let up = i > 0 && doc.blocks[i - 1].containers.iter().any(|p| p.id == c.id);
         let ytop = if up { top - gap_before } else { top };
         match &c.kind {
             ContainerKind::Quote => {
                 ui.painter().rect_filled(
-                    Rect::from_min_max(pos2(lx + 3.0, ytop), pos2(lx + 6.0, bottom)),
+                    Rect::from_min_max(pos2(lx + 3.0 * e, ytop), pos2(lx + 6.0 * e, bottom)),
                     0.0,
                     st.quote_bar,
                 );
@@ -1866,31 +1869,38 @@ fn paint_containers(
                     col.gamma_multiply(0.08),
                 );
                 ui.painter().rect_filled(
-                    Rect::from_min_max(pos2(lx, ytop), pos2(lx + 3.0, bottom)),
+                    Rect::from_min_max(pos2(lx, ytop), pos2(lx + 3.0 * e, bottom)),
                     0.0,
                     col,
                 );
             }
             ContainerKind::ListItem { ordered, task } => {
                 if c.first {
-                    let mx = lx + ind - 11.0;
+                    let mx = lx + ind - 11.0 * e;
                     if let Some(t) = task {
-                        let r = Rect::from_center_size(pos2(mx - 2.0, yc), vec2(14.0, 14.0));
+                        let r = Rect::from_center_size(
+                            pos2(lx + ind - 6.0 * e - 7.0 * m, yc),
+                            vec2(14.0, 14.0) * m,
+                        );
                         let id = ui.scope_id().with(("md-task", pc.tab_id, i, k));
                         paint_task_box(ui, pc, r, id, *t);
                     } else if let Some(n) = ordered {
-                        ui.painter().text(
-                            pos2(lx + ind - 6.0, yc),
-                            Align2::RIGHT_CENTER,
-                            format!("{n}."),
-                            egui::FontId::new(st.body_size, crate::theme::families().preview),
-                            st.text,
-                        );
+                        let font = |size| egui::FontId::new(size, crate::theme::families().preview);
+                        let (label, room) = (format!("{n}."), ind - 6.0 * e);
+                        let mut g = ui
+                            .painter()
+                            .layout_no_wrap(label.clone(), font(fs), st.text);
+                        if g.size().x > room {
+                            let fit = fs * room / g.size().x;
+                            g = ui.painter().layout_no_wrap(label, font(fit), st.text);
+                        }
+                        let at = pos2(lx + ind - 6.0 * e - g.size().x, yc - g.size().y / 2.0);
+                        ui.painter().galley(at, g, st.text);
                     } else if list_depth % 2 == 0 {
-                        ui.painter().circle_filled(pos2(mx, yc), 2.5, st.text);
+                        ui.painter().circle_filled(pos2(mx, yc), 2.5 * m, st.text);
                     } else {
                         ui.painter()
-                            .circle_stroke(pos2(mx, yc), 2.5, Stroke::new(1.0, st.text));
+                            .circle_stroke(pos2(mx, yc), 2.5 * m, Stroke::new(m, st.text));
                     }
                 }
                 list_depth += 1;
@@ -1915,6 +1925,7 @@ fn paint_containers(
 fn paint_task_box(ui: &mut egui::Ui, pc: &mut Pc, r: Rect, id: Id, t: Task) {
     let st = pc.style;
     let rs = ui.interact(r, id, Sense::click());
+    let m = r.height() / 14.0;
     let fill = if t.checked {
         st.link
     } else {
@@ -1922,18 +1933,18 @@ fn paint_task_box(ui: &mut egui::Ui, pc: &mut Pc, r: Rect, id: Id, t: Task) {
     };
     ui.painter().rect(
         r,
-        3.0,
+        3.0 * m,
         fill,
-        Stroke::new(1.2, if rs.hovered() { st.link } else { st.text }),
+        Stroke::new(1.2 * m, if rs.hovered() { st.link } else { st.text }),
         egui::StrokeKind::Inside,
     );
     if t.checked {
-        let s = Stroke::new(1.8, Color32::WHITE);
+        let s = Stroke::new(1.8 * m, Color32::WHITE);
         let c0 = r.center();
         ui.painter()
-            .line_segment([c0 + vec2(-3.5, 0.0), c0 + vec2(-1.0, 3.0)], s);
+            .line_segment([c0 + vec2(-3.5, 0.0) * m, c0 + vec2(-1.0, 3.0) * m], s);
         ui.painter()
-            .line_segment([c0 + vec2(-1.0, 3.0), c0 + vec2(4.0, -3.5)], s);
+            .line_segment([c0 + vec2(-1.0, 3.0) * m, c0 + vec2(4.0, -3.5) * m], s);
     }
     pc.hits.push((r, format!("task:{}", t.offset)));
     if rs.hovered() {
@@ -2092,7 +2103,11 @@ fn paint_diagram(
     id: Id,
 ) {
     let r = Rect::from_min_size(at, d.size);
-    match pc.images.texture(&d.path) {
+    let tex = pc
+        .images
+        .texture(&d.path)
+        .or_else(|| same_shape(pc.images, d.slot, d.size));
+    match tex {
         Some(t) => {
             ui.painter().image(
                 t.id(),
@@ -2191,12 +2206,24 @@ fn diagram_edges(ui: &egui::Ui, pc: &mut Pc, d: &DiagramBody, r: Rect, first_lin
     }
 }
 
+fn same_shape(images: &mut ImageCache, slot: u64, size: egui::Vec2) -> Option<egui::TextureHandle> {
+    let p = images.slot_path(slot)?;
+    let t = images.texture(&p)?;
+    let [w, h] = t.resolution().map(|v| v as f32);
+    let ratio = (w / h.max(1.0)) / (size.x / size.y.max(1.0));
+    ((ratio - 1.0).abs() < 0.02).then_some(t)
+}
+
 #[cfg(feature = "excalidraw")]
 fn paint_excalidraw(ui: &mut egui::Ui, pc: &mut Pc, e: &ExcalidrawBody, at: Pos2, id: Id) {
     let (bx, by) = (at.x, at.y);
     let r = Rect::from_min_size(at, e.size);
     if e.size.y > 0.0 {
-        match pc.images.texture(&e.path) {
+        let tex = pc
+            .images
+            .texture(&e.path)
+            .or_else(|| same_shape(pc.images, e.slot, e.size));
+        match tex {
             Some(t) => {
                 pc.painted += 1;
                 ui.painter().image(

@@ -305,7 +305,11 @@ fn worker(rx: Receiver<Job>, inner: Weak<Mutex<Inner>>, waker: Arc<dyn Waker>, i
             a.lock().take(job.key);
             continue;
         }
-        if sets.core.is_none() && !is_bundled(&job.lang) && !is_typst(&job.lang) {
+        if sets.core.is_none()
+            && !is_bundled(&job.lang)
+            && !is_typst(&job.lang)
+            && !is_mermaid(&job.lang)
+        {
             let Some(a) = inner.upgrade() else { return };
             a.lock().loading = true;
             waker.wake();
@@ -347,6 +351,9 @@ impl Sets {
         #[cfg(feature = "typst")]
         if is_typst(lang) {
             return typ_runs(text);
+        }
+        if is_mermaid(lang) {
+            return mermaid_runs(text);
         }
         let (ss, bundled) = self.set_for(lang)?;
         let syn = find_syntax(ss, lang).or_else(|| ss.syntaxes().first().filter(|_| bundled))?;
@@ -419,6 +426,135 @@ fn typ_runs(text: &str) -> Option<Arc<[CodeRun]>> {
                 }),
             }
         }
+    }
+    (!out.is_empty()).then(|| out.into())
+}
+
+fn is_mermaid(lang: &str) -> bool {
+    matches!(lang, "mermaid" | "mmd")
+}
+
+const MERMAID_KW: &[&str] = &[
+    "graph",
+    "flowchart",
+    "sequenceDiagram",
+    "classDiagram",
+    "stateDiagram",
+    "erDiagram",
+    "gantt",
+    "pie",
+    "journey",
+    "gitGraph",
+    "mindmap",
+    "timeline",
+    "quadrantChart",
+    "requirementDiagram",
+    "xychart",
+    "sankey",
+    "block",
+    "packet",
+    "kanban",
+    "architecture",
+    "subgraph",
+    "end",
+    "direction",
+    "TB",
+    "TD",
+    "BT",
+    "RL",
+    "LR",
+    "participant",
+    "actor",
+    "loop",
+    "alt",
+    "else",
+    "opt",
+    "par",
+    "and",
+    "critical",
+    "break",
+    "rect",
+    "note",
+    "Note",
+    "over",
+    "activate",
+    "deactivate",
+    "autonumber",
+    "class",
+    "classDef",
+    "style",
+    "linkStyle",
+    "click",
+    "title",
+    "section",
+    "dateFormat",
+    "axisFormat",
+    "state",
+    "as",
+    "showData",
+    "commit",
+    "branch",
+    "checkout",
+    "merge",
+];
+
+fn mermaid_runs(text: &str) -> Option<Arc<[CodeRun]>> {
+    let mut out: Vec<CodeRun> = Vec::new();
+    let mut push = |a: usize, b: usize, class: CodeClass| {
+        out.push(CodeRun {
+            start: a as u32,
+            end: b as u32,
+            class,
+        });
+    };
+    let mut base = 0;
+    for raw in text.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw).as_bytes();
+        let (mut i, mut label) = (0, 0u32);
+        while i < line.len() {
+            let c = line[i];
+            let run =
+                |i: usize, f: fn(u8) -> bool| i + line[i..].iter().take_while(|&&b| f(b)).count();
+            let j = if line[i..].starts_with(b"%%") {
+                push(base + i, base + line.len(), CodeClass::Comment);
+                line.len()
+            } else if c == b'"' {
+                let j = line[i + 1..]
+                    .iter()
+                    .position(|&b| b == b'"')
+                    .map_or(line.len(), |p| i + p + 2);
+                push(base + i, base + j, CodeClass::Str);
+                j
+            } else if matches!(c, b'[' | b'(' | b'{') {
+                label += 1;
+                i + 1
+            } else if matches!(c, b']' | b')' | b'}') {
+                label = label.saturating_sub(1);
+                i + 1
+            } else if label > 0 {
+                i + 1
+            } else if c.is_ascii_alphabetic() || c == b'_' {
+                let j = run(i, |b| b.is_ascii_alphanumeric() || b == b'_');
+                if MERMAID_KW.contains(&std::str::from_utf8(&line[i..j]).unwrap_or("")) {
+                    push(base + i, base + j, CodeClass::Kw);
+                }
+                j
+            } else if c.is_ascii_digit() {
+                let j = run(i, |b| b.is_ascii_digit() || b == b'.');
+                push(base + i, base + j, CodeClass::Num);
+                j
+            } else if matches!(c, b'-' | b'=' | b'.' | b'<' | b'>') {
+                let j = run(i, |b| matches!(b, b'-' | b'=' | b'.' | b'<' | b'>'));
+                if j - i >= 2 && line[i..j].iter().any(|&b| b == b'-' || b == b'=') {
+                    push(base + i, base + j, CodeClass::Type);
+                }
+                j
+            } else {
+                i + 1
+            };
+            i = j;
+        }
+        base += raw.len() + 1;
     }
     (!out.is_empty()).then(|| out.into())
 }
@@ -644,6 +780,62 @@ mod tests {
         assert!(sp.contains(&(CodeClass::Comment, "// c")), "{sp:?}");
         assert!(sp.iter().all(|(_, s)| !s.contains('\n')), "{sp:?}");
         assert_eq!(runs("typ", t), runs("typst", t));
+    }
+
+    #[test]
+    fn svg_and_xml_use_the_xml_grammar() {
+        let t = "<svg width=\"10\"><!-- c --><rect/></svg>";
+        for l in ["svg", "xml"] {
+            let sp = spans(t, &runs(l, t));
+            assert!(
+                sp.iter().any(|(c, _)| *c == CodeClass::Comment),
+                "{l}: {sp:?}"
+            );
+            assert!(sp.iter().any(|(c, _)| *c == CodeClass::Str), "{l}: {sp:?}");
+            assert!(sp.contains(&(CodeClass::Type, "svg")), "{l}: {sp:?}");
+        }
+    }
+
+    #[test]
+    fn mermaid_is_tokenized() {
+        let t = "%% note\r\nflowchart LR\n  A[\"Start\"] --> B{Ok?}\n  B -.-> C2 ==> D\nsequenceDiagram\n  Alice->>Bob: hi\npie\n  \"x\" : 42\n";
+        let sp = spans(t, &runs("mermaid", t));
+        for want in [
+            (CodeClass::Comment, "%% note"),
+            (CodeClass::Kw, "flowchart"),
+            (CodeClass::Kw, "LR"),
+            (CodeClass::Str, "\"Start\""),
+            (CodeClass::Type, "-->"),
+            (CodeClass::Type, "-.->"),
+            (CodeClass::Type, "==>"),
+            (CodeClass::Type, "->>"),
+            (CodeClass::Kw, "sequenceDiagram"),
+            (CodeClass::Kw, "pie"),
+            (CodeClass::Num, "42"),
+        ] {
+            assert!(sp.contains(&want), "{want:?} in {sp:?}");
+        }
+        assert!(
+            !sp.iter()
+                .any(|(_, s)| ["A", "C2", "Alice", "hi", "2"].contains(s)),
+            "{sp:?}"
+        );
+        assert!(sp.iter().all(|(_, s)| !s.contains(['\n', '\r'])), "{sp:?}");
+        assert_eq!(runs("mmd", t), runs("mermaid", t));
+    }
+
+    #[test]
+    fn mermaid_labels_stay_plain() {
+        let t = "flowchart TD\n  A[graph end] --> B(loop \"x\") --> C{note}\n";
+        let sp = spans(t, &runs("mermaid", t));
+        assert!(sp.contains(&(CodeClass::Kw, "flowchart")), "{sp:?}");
+        assert!(sp.contains(&(CodeClass::Str, "\"x\"")), "{sp:?}");
+        for w in ["graph", "end", "loop", "note"] {
+            assert!(
+                !sp.contains(&(CodeClass::Kw, w)),
+                "{w} inside a label: {sp:?}"
+            );
+        }
     }
 
     #[test]

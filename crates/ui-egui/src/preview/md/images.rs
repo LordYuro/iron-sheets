@@ -235,11 +235,12 @@ impl ImageCache {
             }
             let bytes = img.size[0] * img.size[1] * 4;
             uploaded += bytes;
-            let tex = img.load(
-                ctx,
-                &format!("md-img:{}", p.display()),
-                TextureOptions::LINEAR,
-            );
+            let options = if decoded {
+                TextureOptions::LINEAR
+            } else {
+                TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear))
+            };
+            let tex = img.load(ctx, &format!("md-img:{}", p.display()), options);
             self.bytes += bytes;
             if dims_pts.is_some() || text.is_some() {
                 if self.sizes.len() > 4096 {

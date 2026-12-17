@@ -1,5 +1,5 @@
 use super::selection::Sel;
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Move {
@@ -21,8 +21,8 @@ pub fn step(text: &str, sel: &Sel, mv: Move, extend: bool) -> Sel {
         return Sel::new(to, to);
     }
     let head = match mv {
-        Move::Left => char_before(text, at),
-        Move::Right => char_after(text, at),
+        Move::Left => grapheme(text, at, false),
+        Move::Right => grapheme(text, at, true),
         Move::WordLeft => prev_word(text, at),
         Move::WordRight => next_word(text, at),
         Move::LineStart => line_start(text, at),
@@ -34,6 +34,16 @@ pub fn step(text: &str, sel: &Sel, mv: Move, extend: bool) -> Sel {
 }
 
 pub use iron_sheets_md::{line_end, line_start};
+
+fn grapheme(text: &str, at: usize, forward: bool) -> usize {
+    let mut c = GraphemeCursor::new(at, text.len(), true);
+    let to = if forward {
+        c.next_boundary(text, 0)
+    } else {
+        c.prev_boundary(text, 0)
+    };
+    to.ok().flatten().unwrap_or(at)
+}
 
 pub fn char_before(text: &str, at: usize) -> usize {
     text[..at].char_indices().next_back().map_or(at, |(i, _)| i)
@@ -121,15 +131,25 @@ mod tests {
     }
 
     #[test]
-    fn chars_are_code_points_and_stop_at_the_ends() {
+    fn arrows_step_over_whole_graphemes_and_stop_at_the_ends() {
         assert_eq!(mv("a字b", 1, Move::Right), 4);
         assert_eq!(mv("a字b", 4, Move::Left), 1);
         assert_eq!(mv("é", 0, Move::Right), 2, "a precomposed char");
-        assert_eq!(mv("e\u{301}x", 0, Move::Right), 1);
+        assert_eq!(mv("e\u{301}x", 0, Move::Right), 3);
+        let family = "👨\u{200d}👩\u{200d}👧x";
+        assert_eq!(mv(family, 0, Move::Right), 18, "a ZWJ sequence is one step");
+        assert_eq!(mv(family, 18, Move::Left), 0);
+        assert_eq!(mv("☺\u{fe0f}x", 0, Move::Right), 6, "a variation selector");
+        assert_eq!(mv("👍\u{1f3fd}x", 8, Move::Left), 0, "a skin tone");
         assert_eq!(
-            mv("👨\u{200d}👩", 0, Move::Right),
-            4,
-            "a ZWJ sequence is several steps"
+            mv("\u{1f1e9}\u{1f1ea}\u{1f1eb}\u{1f1f7}", 16, Move::Left),
+            8,
+            "flags pair up"
+        );
+        assert_eq!(
+            char_before("e\u{301}", 3),
+            1,
+            "Backspace still takes one code point"
         );
         assert_eq!((mv("ab", 0, Move::Left), mv("ab", 2, Move::Right)), (0, 2));
     }

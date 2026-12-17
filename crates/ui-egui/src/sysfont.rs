@@ -18,31 +18,6 @@ mod lazy {
     };
     use unicode_script::{Script, UnicodeScript};
 
-    pub fn has_colour_tables(font: &[u8], index: u32) -> bool {
-        let be32 = |at: usize| {
-            font.get(at..at + 4)
-                .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-        };
-        let base = if font.starts_with(b"ttcf") {
-            match (be32(8), be32(12 + 4 * index as usize)) {
-                (Some(n), Some(b)) if (index as usize) < n => b,
-                _ => return false,
-            }
-        } else {
-            0
-        };
-        let n = font
-            .get(base + 4..base + 6)
-            .map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
-        (0..n).any(|i| {
-            let at = base + 12 + 16 * i;
-            matches!(
-                font.get(at..at + 4),
-                Some(b"COLR" | b"CBDT" | b"sbix" | b"SVG ")
-            )
-        })
-    }
-
     pub struct Starter<P> {
         pub make: fn() -> P,
         pub started: AtomicBool,
@@ -92,10 +67,7 @@ mod lazy {
     impl<P: FontProvider> FontProvider for Ready<P> {
         fn font_for(&self, request: &FallbackRequest<'_>) -> Option<FontInsert> {
             let c = request.cluster.chars().next()?;
-            let found = self
-                .inner
-                .font_for(request)
-                .filter(|f| !has_colour_tables(f.data.bytes(), f.data.index));
+            let found = self.inner.font_for(request);
             let script = c.script();
             if found.is_none()
                 && !matches!(script, Script::Common | Script::Inherited | Script::Unknown)
@@ -179,35 +151,6 @@ mod tests {
         let (ctx, starter) = starter_ctx();
         layout(&ctx, "plain text, 123 \u{201C}");
         assert!(!starter.started.load(Relaxed));
-    }
-
-    fn sfnt(tags: &[&[u8; 4]]) -> Vec<u8> {
-        let mut f = vec![0, 1, 0, 0, 0, tags.len() as u8, 0, 0, 0, 0, 0, 0];
-        for t in tags {
-            f.extend_from_slice(*t);
-            f.extend_from_slice(&[0; 12]);
-        }
-        f
-    }
-
-    #[test]
-    fn colour_tables_tell_emoji_fonts_from_symbol_fonts() {
-        use super::lazy::has_colour_tables;
-        assert!(!has_colour_tables(&sfnt(&[b"cmap", b"glyf"]), 0));
-        for colour in [b"COLR", b"CBDT", b"sbix", b"SVG "] {
-            assert!(has_colour_tables(&sfnt(&[b"cmap", colour]), 0));
-        }
-        let (mono, emoji) = (sfnt(&[b"glyf"]), sfnt(&[b"CBDT"]));
-        let mut ttc = b"ttcf\0\x01\0\0\0\0\0\x02".to_vec();
-        ttc.extend_from_slice(&20u32.to_be_bytes());
-        ttc.extend_from_slice(&(20 + mono.len() as u32).to_be_bytes());
-        ttc.extend_from_slice(&mono);
-        ttc.extend_from_slice(&emoji);
-        assert!(!has_colour_tables(&ttc, 0));
-        assert!(has_colour_tables(&ttc, 1));
-        assert!(!has_colour_tables(&ttc, 7), "an index past the collection");
-        assert!(!has_colour_tables(b"junk", 0));
-        assert!(!has_colour_tables(&[], 0));
     }
 
     #[test]

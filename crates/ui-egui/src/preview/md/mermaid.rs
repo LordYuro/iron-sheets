@@ -78,7 +78,7 @@ pub fn scale(font_size: f32) -> f32 {
 
 pub fn job(src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job) {
     use std::hash::BuildHasher;
-    let bucket = (w / 64.0).ceil() * 64.0;
+    let bucket = render_width(w);
     let key = rustc_hash::FxBuildHasher.hash_one((
         src,
         dark,
@@ -94,6 +94,10 @@ pub fn job(src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job
         px_w: None,
     };
     (PathBuf::from(format!("mermaid:{key:x}")), job)
+}
+
+pub fn render_width(w: f32) -> f32 {
+    (w / 1024.0).ceil().max(1.0) * 1024.0
 }
 
 pub fn shown_size([iw, ih]: [u32; 2], w: f32, scale: f32) -> egui::Vec2 {
@@ -133,7 +137,14 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(
             (ja.w_pts * ja.ppp, jb.w_pts * jb.ppp),
-            (640.0 * 2.0, 640.0 * 2.0)
+            (1024.0 * 2.0, 1024.0 * 2.0)
         );
+    }
+
+    #[test]
+    fn a_column_width_change_keeps_the_render() {
+        let key = |w| super::job("graph TD", true, w, 2.0, 1.0).0;
+        assert_eq!(key(500.0), key(880.0), "sidebar toggled");
+        assert_eq!(key(140.0), key(900.0));
     }
 }
