@@ -116,7 +116,7 @@ pub enum Event {
     Focus {
         focused: bool,
     },
-    ViewportChanged(EditorSnapshot),
+    ViewportChanged(Box<EditorSnapshot>),
     WidgetAction {
         surface: String,
         id: String,
@@ -356,7 +356,7 @@ pub enum Answer {
         truncated: bool,
     },
     Theme(ThemeSnapshot),
-    EditorState(EditorSnapshot),
+    EditorState(Box<EditorSnapshot>),
     Graph {
         nodes: Vec<GraphNode>,
         edges: Vec<[usize; 2]>,
@@ -708,7 +708,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
         .collect();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return Err("base64 length must be a multiple of 4".to_string());
     }
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
@@ -722,7 +722,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
             _ => None,
         }
     };
-    for (ci, chunk) in bytes.chunks_exact(4).enumerate() {
+    for (ci, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let last = ci + 1 == bytes.len() / 4;
         let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
         if pad > 2 || (pad > 0 && !last) {
@@ -1016,13 +1016,11 @@ impl Reply {
                             ));
                         }
                     }
-                    SettingKind::Color { value } => {
-                        if color_rgba(value).is_none() {
-                            return Err(format!(
-                                "setting {:?} color {value:?} is not #rrggbb or #rrggbbaa",
-                                s.label
-                            ));
-                        }
+                    SettingKind::Color { value } if color_rgba(value).is_none() => {
+                        return Err(format!(
+                            "setting {:?} color {value:?} is not #rrggbb or #rrggbbaa",
+                            s.label
+                        ));
                     }
                     _ => {}
                 }

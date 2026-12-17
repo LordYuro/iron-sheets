@@ -216,6 +216,20 @@ impl PreviewStyle {
 
 pub const ZOOM_ANIM_MAX_BYTES: usize = 32 * 1024;
 
+type ThemeKey = (bool, u32, u32, u32, bool, u64, u64, u64, u64);
+
+#[derive(Default)]
+struct PluginRefresh<'a> {
+    theme_gen: u64,
+    fonts_gen: u64,
+    style_gen: u64,
+    fonts: &'a [(String, String, Arc<[u8]>)],
+    font_family: Option<&'a str>,
+    font_size_delta: Option<f32>,
+    line_height_scale: Option<f32>,
+    apply_overrides: Option<&'a dyn Fn(&mut ThemeModel)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub generation: u64,
@@ -229,7 +243,7 @@ pub struct Theme {
     pub zoom_instant: bool,
     zoom_to: f32,
     zoom_jump: bool,
-    key: Option<(bool, u32, u32, u32, bool, u64, u64, u64, u64)>,
+    key: Option<ThemeKey>,
     fonts: Option<FontChoice>,
     editor_family: FontFamily,
     pub font_errors: Vec<String>,
@@ -262,7 +276,7 @@ impl Default for Theme {
 
 impl Theme {
     pub fn refresh(&mut self, ctx: &egui::Context, config: &AppConfig, settings_gen: u64) {
-        self.refresh_inner(ctx, config, settings_gen, (0, 0, 0), &[], (None, None, None), None);
+        self.refresh_inner(ctx, config, settings_gen, PluginRefresh::default());
     }
 
     #[cfg(feature = "plugins")]
@@ -302,10 +316,16 @@ impl Theme {
             ctx,
             config,
             settings_gen,
-            (tg, fg, sg),
-            &fonts,
-            (ff, delta, lh),
-            Some(&apply),
+            PluginRefresh {
+                theme_gen: tg,
+                fonts_gen: fg,
+                style_gen: sg,
+                fonts: &fonts,
+                font_family: ff,
+                font_size_delta: delta,
+                line_height_scale: lh,
+                apply_overrides: Some(&apply),
+            },
         );
     }
 
@@ -314,11 +334,18 @@ impl Theme {
         ctx: &egui::Context,
         config: &AppConfig,
         settings_gen: u64,
-        (plugin_theme_gen, plugin_fonts_gen, plugin_style_gen): (u64, u64, u64),
-        plugin_fonts: &[(String, String, std::sync::Arc<[u8]>)],
-        (font_family, font_size_delta, line_height_scale): (Option<&str>, Option<f32>, Option<f32>),
-        apply_overrides: Option<&dyn Fn(&mut ThemeModel)>,
+        plugin: PluginRefresh<'_>,
     ) {
+        let PluginRefresh {
+            theme_gen: plugin_theme_gen,
+            fonts_gen: plugin_fonts_gen,
+            style_gen: plugin_style_gen,
+            fonts: plugin_fonts,
+            font_family,
+            font_size_delta,
+            line_height_scale,
+            apply_overrides,
+        } = plugin;
         let pref = match config.theme {
             ThemePref::System => egui::ThemePreference::System,
             ThemePref::Light => egui::ThemePreference::Light,

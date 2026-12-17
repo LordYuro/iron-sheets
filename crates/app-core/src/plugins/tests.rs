@@ -2660,7 +2660,7 @@ mod running {
         };
 
         let es = b_read.request(HostReq::EditorState).unwrap();
-        assert_eq!(es, Answer::EditorState(snap));
+        assert_eq!(es, Answer::EditorState(Box::new(snap)));
 
         let g = b_read.request(HostReq::WorkspaceGraph).unwrap();
         match g {

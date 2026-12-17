@@ -227,7 +227,7 @@ pub fn execute_http(
                 return Err(HostError::Unavailable);
             };
             cur_url = resolve_redirect(&cur_url, loc)?;
-            if matches!(status, 301 | 302 | 303) && matches!(cur_method, "POST" | "PUT") {
+            if matches!(status, 301..=303) && matches!(cur_method, "POST" | "PUT") {
                 cur_method = "GET";
                 send_body = None;
             }

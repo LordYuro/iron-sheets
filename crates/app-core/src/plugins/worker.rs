@@ -103,7 +103,7 @@ pub enum Job {
     Index(Arc<RwLock<Index>>),
     AppInfo(AppInfoSnap),
     ThemeChanged(ThemeSnapshot),
-    EditorSnap(EditorSnapshot),
+    EditorSnap(Box<EditorSnapshot>),
     Tick(TickData),
     InputEvent(Event),
     WidgetAction {
@@ -380,28 +380,25 @@ pub(super) struct Bridge {
 
 impl Host for Bridge {
     fn request(&mut self, req: HostReq) -> Result<Answer, HostError> {
-        match req {
-            HostReq::HttpRequest(http_req) => {
-                if !self.perms.network {
-                    return Err(HostError::Denied);
-                }
-                self.rate_limiter
-                    .lock()
-                    .try_sync(&self.id, Instant::now())?;
-                let out = execute_http(
-                    &self.id,
-                    &http_req,
-                    &self.perms.network_domains,
-                    MAX_SYNC_TIMEOUT_MS,
-                )?;
-                return Ok(Answer::HttpResponse {
-                    status: out.status,
-                    headers: out.headers,
-                    body: out.body,
-                    truncated: out.truncated,
-                });
+        if let HostReq::HttpRequest(http_req) = req {
+            if !self.perms.network {
+                return Err(HostError::Denied);
             }
-            _ => {}
+            self.rate_limiter
+                .lock()
+                .try_sync(&self.id, Instant::now())?;
+            let out = execute_http(
+                &self.id,
+                &http_req,
+                &self.perms.network_domains,
+                MAX_SYNC_TIMEOUT_MS,
+            )?;
+            return Ok(Answer::HttpResponse {
+                status: out.status,
+                headers: out.headers,
+                body: out.body,
+                truncated: out.truncated,
+            });
         }
         let mut env = self.env.lock();
         match req {
@@ -454,7 +451,7 @@ impl Host for Bridge {
             HostReq::ListNotes { under } => list_notes(&env, under.as_deref()),
             HostReq::Links { path } => links(&env, &path, false),
             HostReq::Backlinks { path } => links(&env, &path, true),
-            HostReq::EditorState => Ok(Answer::EditorState(env.editor.clone())),
+            HostReq::EditorState => Ok(Answer::EditorState(Box::new(env.editor.clone()))),
             HostReq::WorkspaceGraph => workspace_graph(&env),
             HostReq::QueryTags => query_tags(&env),
             HostReq::SearchNotes { query, limit } => search_notes(&env, &query, limit),
@@ -1938,7 +1935,7 @@ impl Worker {
                     m.events.theme_changed && (m.permissions.theme || m.permissions.visual)
                 });
             }
-            Job::EditorSnap(snap) => self.handle_editor_snap(snap),
+            Job::EditorSnap(snap) => self.handle_editor_snap(*snap),
             Job::Tick(tick) => self.handle_tick(tick),
             Job::InputEvent(ev) => match &ev {
                 Event::Key { .. } | Event::Pointer { .. } | Event::Focus { .. } => {
@@ -2054,7 +2051,7 @@ impl Worker {
 
     fn handle_editor_snap(&mut self, snap: EditorSnapshot) {
         self.env.lock().editor = snap.clone();
-        let ev = Event::ViewportChanged(snap);
+        let ev = Event::ViewportChanged(Box::new(snap));
         self.dispatch(&ev, |m| m.permissions.read && m.events.viewport);
     }
 
@@ -2214,7 +2211,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
                 return;
             }
             match j {
-                Job::EditorSnap(s) => last_snap = Some(s),
+                Job::EditorSnap(s) => last_snap = Some(*s),
                 Job::Tick(t) => last_tick = Some(t),
                 j => {
                     let counted = matches!(

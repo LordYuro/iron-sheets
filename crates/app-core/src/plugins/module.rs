@@ -42,6 +42,7 @@ pub const MAX_CACHED: usize = 20_000;
 const MAX_NAME: usize = 40;
 const MAX_CMD_TITLE: usize = 80;
 const MAX_REASON: usize = 300;
+pub type GpuLiveKeys = (Vec<(String, String)>, Vec<(String, String)>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginCmd {
@@ -478,7 +479,7 @@ impl PluginHost {
     pub fn send_editor_snap(&mut self, snap: EditorSnapshot) {
         if self.last_editor_snap.as_ref() != Some(&snap) {
             self.last_editor_snap = Some(snap.clone());
-            self.send(Job::EditorSnap(snap));
+            self.send(Job::EditorSnap(Box::new(snap)));
         }
     }
 
@@ -620,7 +621,7 @@ impl PluginHost {
         self.shaders_gen
     }
 
-    pub fn gpu_live_keys(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    pub fn gpu_live_keys(&self) -> GpuLiveKeys {
         (
             self.gpu_shaders
                 .iter()

@@ -370,18 +370,19 @@ pub fn list(dirs: &AppDirs) -> Vec<(String, String)> {
             None => out.push((id, name)),
         }
     }
-    for res in crate::plugins::discover(&crate::plugins::plugins_dir(dirs)) {
-        if let Ok(m) = res {
-            for t in m.themes {
-                let id = format!("plugin:{}/{}", m.id, t.id);
-                let name = t.name.unwrap_or_else(|| {
-                    std::fs::read_to_string(m.dir.join(&t.file))
-                        .ok()
-                        .and_then(|txt| parse(&id, &txt).ok())
-                        .map_or_else(|| format!("{} ({})", t.id, m.name), |f| f.name)
-                });
-                out.push((id, name));
-            }
+    for m in crate::plugins::discover(&crate::plugins::plugins_dir(dirs))
+        .into_iter()
+        .flatten()
+    {
+        for t in m.themes {
+            let id = format!("plugin:{}/{}", m.id, t.id);
+            let name = t.name.unwrap_or_else(|| {
+                std::fs::read_to_string(m.dir.join(&t.file))
+                    .ok()
+                    .and_then(|txt| parse(&id, &txt).ok())
+                    .map_or_else(|| format!("{} ({})", t.id, m.name), |f| f.name)
+            });
+            out.push((id, name));
         }
     }
     out
