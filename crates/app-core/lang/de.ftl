@@ -144,6 +144,7 @@ settings-plugins = Einstellungen > Plugins
 
 editor-mode = Editormodus
 insert-table = Tabelle einfügen
+make-github-compatible = GitHub-kompatibel machen
 convert-virtual-link-to-real-link = Virtuellen Link in echten Link umwandeln
 
 ## crates/app-core/src/settings_model.rs (virtual links)
@@ -276,6 +277,15 @@ copying-files-percent = Dateien werden kopiert … { $percent } %
 ## crates/app-core/src/command/edit.rs
 
 the-caret-is-not-in-a = Die Schreibmarke steht in keiner Tabelle
+
+## crates/app-core/src/command/github.rs
+
+count-formulas-could-not-be-converted = { $count } Formeln konnten nicht in LaTeX umgewandelt werden, erste: { $formula }
+made-github-compatible-count-changes-undo-2 = GitHub-kompatibel gemacht: { $count } Änderungen, Rückgängig stellt sie wieder her
+the-note-could-not-be-changed = Die Notiz konnte nicht geändert werden: { $error }
+the-index-is-busy-try-again = Der Index ist beschäftigt: versuche es gleich noch einmal
+the-note-is-already-github-compatible = Die Notiz ist schon GitHub-kompatibel
+the-note-is-read-only-2 = Die Notiz ist schreibgeschützt
 
 ## crates/app-core/src/command/files.rs
 
@@ -1474,6 +1484,8 @@ the-attachment-folder-must-be-an = Der Anhangsordner muss ein absoluter Pfad sei
 ## crates/ui-egui/src/editor/view.rs
 
 edit-refused-error = Bearbeitung abgelehnt: { $error }
+copied-count-images-from-your-disk = { $count } Bilder von deinem Datenträger kopiert
+count-pasted-images-could-not-be = { $count } eingefügte Bilder konnten nicht gespeichert werden: { $error }
 live-preview-is-off-above-size = Die Live-Vorschau ist über { $size } KB aus (die Hervorhebungsgrenze): Die Notiz wird als Quelltext gezeigt
 note-editor = Notizeditor
 paste-refused-size-mb-is-above = Einfügen abgelehnt: { $size } MB liegt über der Grenze von { $limit } MB

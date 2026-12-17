@@ -246,6 +246,7 @@ pub struct DiagramBody {
     pub size: Vec2,
     pub texts: Vec<(Vec2, TextBox)>,
     pub nodes: Vec<Option<String>>,
+    pub label_edges: Vec<Option<u32>>,
     pub shapes: Vec<(Rect, usize)>,
     pub edges: Vec<DiagramEdge>,
     pub err: Option<Arc<Galley>>,
@@ -1806,11 +1807,16 @@ fn mermaid_body(
         ImgInfo::Known(dims) => {
             let size = mermaid::shown_size(dims, w, scale);
             let (mut texts, mut shapes, mut h) = (Vec::new(), Vec::new(), size.y);
-            let (mut nodes, mut edges) = (Vec::new(), Vec::new());
+            let (mut nodes, mut edges, mut label_edges) = (Vec::new(), Vec::new(), Vec::new());
             if let Some(t) = env.images.texts(&m.path) {
                 nodes = t.labels.iter().map(|l| l.node.clone()).collect();
                 let sc = size.x / t.size[0].max(1.0);
                 let lines = diagram::edge_lines(src, t.edges.iter().map(|e| (&*e.from, &*e.to)));
+                label_edges = t
+                    .labels
+                    .iter()
+                    .map(|l| Some(lines.get(l.edge?)?.as_ref()?.0))
+                    .collect();
                 edges = t
                     .edges
                     .iter()
@@ -1861,6 +1867,7 @@ fn mermaid_body(
                     size,
                     texts,
                     nodes,
+                    label_edges,
                     shapes,
                     edges,
                     err,

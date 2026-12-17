@@ -31,7 +31,7 @@ fn lc(s: Option<&std::ffi::OsStr>) -> String {
     s.map(|s| fold(&s.to_string_lossy())).unwrap_or_default()
 }
 
-fn rel_path(from_dir: &Path, to: &Path) -> Option<String> {
+pub fn rel_path(from_dir: &Path, to: &Path) -> Option<String> {
     let (a, b): (Vec<Component>, Vec<Component>) =
         (from_dir.components().collect(), to.components().collect());
     let n = a.iter().zip(&b).take_while(|(x, y)| x == y).count();

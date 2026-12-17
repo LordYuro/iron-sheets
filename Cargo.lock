@@ -4091,6 +4091,8 @@ dependencies = [
  "resvg",
  "rfd",
  "rustc-hash 2.1.4",
+ "serde_json",
+ "serde_yaml",
  "syntect",
  "two-face",
  "unicode-script",

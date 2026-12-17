@@ -4,8 +4,9 @@ use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-const VERSION: &str = "iron-sheets-mermaid-3 mermaid-rs-renderer-0.3.1";
+const VERSION: &str = "iron-sheets-mermaid-4 mermaid-rs-renderer-0.3.1";
 const MAX_FILES: usize = 400;
+const MAX_BYTES: u64 = 200 << 20;
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -71,6 +72,7 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
             _ => None,
         };
         let node = if r.u8()? == 1 { Some(r.str()?) } else { None };
+        let edge = Some(r.u32()? as usize).filter(|&e| e != u32::MAX as usize);
         labels.push(Label {
             rect,
             text,
@@ -78,6 +80,7 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
             link,
             shape,
             node,
+            edge,
         });
     }
     let n = r.u32()? as usize;
@@ -155,6 +158,10 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
             }
             None => b.push(0),
         }
+        let edge = l
+            .edge
+            .map_or(u32::MAX, |e| e.min(u32::MAX as usize - 1) as u32);
+        b.extend_from_slice(&edge.to_le_bytes());
     }
     b.extend_from_slice(&(r.text.edges.len() as u32).to_le_bytes());
     for e in &r.text.edges {
@@ -196,16 +203,25 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
 }
 
 fn prune(dir: &Path) {
+    prune_to(dir, MAX_FILES, MAX_BYTES);
+}
+
+fn prune_to(dir: &Path, max_files: usize, max_bytes: u64) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     let mut files: Vec<_> = rd
         .flatten()
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((std::cmp::Reverse(m.modified().ok()?), m.len(), e.path()))
+        })
         .collect();
-    if files.len() > MAX_FILES {
-        files.sort();
-        for (_, p) in &files[..files.len() - MAX_FILES] {
+    files.sort();
+    let mut total = 0;
+    for (k, (_, len, p)) in files.iter().enumerate() {
+        total += len;
+        if k >= max_files || total > max_bytes {
             let _ = std::fs::remove_file(p);
         }
     }
@@ -250,6 +266,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_cache_keeps_the_newest_files_within_its_byte_budget() {
+        let dir =
+            std::env::temp_dir().join(format!("iron-sheets-mermaid-prune-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let now = std::time::SystemTime::now();
+        for (i, len) in [(0u64, 50u64), (1, 30), (2, 30), (3, 10)] {
+            let p = dir.join(format!("f{i}"));
+            let f = std::fs::File::create(&p).expect("file");
+            let _ = f.set_len(len);
+            let _ = f.set_modified(now - std::time::Duration::from_secs(100 - i));
+        }
+        prune_to(&dir, 10, 60);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .map(|r| {
+                r.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        left.sort();
+        assert_eq!(left, ["f2", "f3"]);
+        prune_to(&dir, 1, 1000);
+        assert_eq!(std::fs::read_dir(&dir).map(Iterator::count).ok(), Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_cached_diagram_comes_back_identical() {
         let dir = std::env::temp_dir().join(format!(
             "iron-sheets-mermaid-cache-test-{}",
@@ -282,6 +325,7 @@ mod tests {
                         l.link.clone(),
                         l.shape,
                         l.node.clone(),
+                        l.edge,
                     )
                 })
                 .collect::<Vec<_>>()

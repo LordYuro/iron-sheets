@@ -1104,15 +1104,10 @@ impl Live {
             }
             (_, Some(Look::Diagram(path, size, pending))) => {
                 let r = Rect::from_min_size(left, *size);
-                let tex = p.images.texture(path);
+                let tex = p.images.tiles(path);
                 match &tex {
                     Some(t) => {
-                        p.painter.image(
-                            t.id(),
-                            r,
-                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
+                        t.paint(p.painter, r);
                         p.painted += 1;
                     }
                     None => {

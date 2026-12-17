@@ -266,11 +266,16 @@ fn inline(nodes: &[Node], out: &mut String) {
                     inline(kids, &mut s);
                     s
                 };
+                if style_has(attrs, "mso-list", &["ignore"]) {
+                    continue;
+                }
                 let bold_off = style_has(attrs, "font-weight", &["normal", "400"]);
                 match name.as_str() {
                     "br" => out.push('\n'),
                     "img" => {
-                        if let Some(src) = attr(attrs, "src").filter(|s| !s.starts_with("data:")) {
+                        if let Some(src) =
+                            attr(attrs, "src").filter(|s| !s.is_empty() && !s.starts_with("data:"))
+                        {
                             let alt = attr(attrs, "alt").unwrap_or("");
                             out.push_str(&format!("![{alt}]({})", target(src)));
                         }
@@ -405,6 +410,7 @@ fn blocks(nodes: &[Node], out: &mut Vec<String>) {
         }
         para.clear();
     };
+    let mut mso: (Vec<(usize, usize)>, usize) = (Vec::new(), usize::MAX);
     for n in nodes {
         if !is_block(n) {
             inline(std::slice::from_ref(n), &mut para);
@@ -414,6 +420,12 @@ fn blocks(nodes: &[Node], out: &mut Vec<String>) {
         let Node::El { name, attrs, kids } = n else {
             continue;
         };
+        if matches!(name.as_str(), "p" | "div")
+            && let Some(level) = mso_level(attrs)
+        {
+            mso_item(level, kids, &mut mso, out);
+            continue;
+        }
         match name.as_str() {
             h if h.len() == 2 && h.starts_with('h') && h.as_bytes()[1].is_ascii_digit() => {
                 let level = (h.as_bytes()[1] - b'0') as usize;
@@ -461,6 +473,131 @@ fn blocks(nodes: &[Node], out: &mut Vec<String>) {
         }
     }
     flush(&mut para, out);
+}
+
+fn mso_level(attrs: &[(String, String)]) -> Option<usize> {
+    attr(attrs, "style")?.split(';').find_map(|d| {
+        let (k, v) = d.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("mso-list").then_some(())?;
+        v.split_whitespace()
+            .find_map(|w| w.strip_prefix("level")?.parse::<usize>().ok())
+            .map(|l| l.clamp(1, 9))
+    })
+}
+
+fn ignored(nodes: &[Node], out: &mut String) {
+    for n in nodes {
+        if let Node::El { attrs, kids, .. } = n {
+            if style_has(attrs, "mso-list", &["ignore"]) {
+                raw(kids, out);
+            } else {
+                ignored(kids, out);
+            }
+        }
+    }
+}
+
+fn mso_item(
+    level: usize,
+    kids: &[Node],
+    (stack, at): &mut (Vec<(usize, usize)>, usize),
+    out: &mut Vec<String>,
+) {
+    let cont = *at == out.len();
+    if !cont {
+        stack.clear();
+    }
+    let level = level.min(stack.len() + 1);
+    stack.truncate(level);
+    stack.resize(level, (0, 0));
+    let mut mark = String::new();
+    ignored(kids, &mut mark);
+    let mark = mark.trim();
+    let pad: usize = stack[..level - 1].iter().map(|s| s.1).sum();
+    let top = &mut stack[level - 1];
+    let ordered = mark.ends_with(['.', ')']);
+    if ordered != (top.1 > 2) {
+        top.0 = 0;
+    }
+    top.0 += 1;
+    let marker = if ordered {
+        format!("{}. ", top.0)
+    } else {
+        "- ".to_string()
+    };
+    top.1 = marker.len();
+    let mut s = String::new();
+    inline(kids, &mut s);
+    let item = format!("{}{marker}{}", " ".repeat(pad), line(&s).replace('\n', " "));
+    match out.last_mut().filter(|_| cont) {
+        Some(last) => {
+            last.push('\n');
+            last.push_str(&item);
+        }
+        None => {
+            out.push(item);
+            *at = out.len();
+        }
+    }
+}
+
+const BULLETS: [(&str, usize); 3] = [("•●·‣⁃–", 0), ("◦○", 1), ("▪■▫□", 2)];
+
+fn bullet(l: &str) -> Option<(usize, usize, &str)> {
+    let body = l.trim_start_matches([' ', '\t']);
+    let indent = l[..l.len() - body.len()]
+        .chars()
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum();
+    let mut it = body.chars();
+    let c = it.next()?;
+    let rest = it.as_str();
+    let word = match c {
+        'o' => Some(1),
+        '§' => Some(2),
+        _ => None,
+    };
+    match rest.chars().next()? {
+        '\t' => {}
+        ' ' if word.is_none() => {}
+        _ => return None,
+    }
+    let rank = word.or_else(|| BULLETS.iter().find(|b| b.0.contains(c)).map(|b| b.1))?;
+    Some((indent, rank, rest.trim_start()))
+}
+
+pub fn plain_bullets(text: &str) -> Option<String> {
+    let lines: Vec<_> = text.split('\n').map(|l| (l, bullet(l))).collect();
+    let found: Vec<_> = lines.iter().filter_map(|l| l.1).collect();
+    let loose = lines
+        .iter()
+        .any(|(l, b)| b.is_some() && l.trim_start().starts_with(['–', '·']));
+    let all = lines
+        .iter()
+        .all(|(l, b)| b.is_some() || l.trim().is_empty());
+    if found.len() < 2 || (loose && !all) {
+        return None;
+    }
+    let first = found.first()?;
+    let by_indent = found.iter().any(|b| b.0 != first.0);
+    let key = |b: &(usize, usize, &str)| if by_indent { b.0 } else { b.1 };
+    let mut keys: Vec<usize> = found.iter().map(key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut prev: Option<usize> = None;
+    let out: Vec<String> = lines
+        .iter()
+        .map(|(l, b)| match b {
+            Some(b) => {
+                let rank = keys.iter().position(|&k| k == key(b)).unwrap_or(0);
+                let level = rank.min(prev.map_or(0, |p| p + 1));
+                prev = Some(level);
+                format!("{}- {}", "  ".repeat(level), b.2)
+            }
+            None => l.to_string(),
+        })
+        .collect();
+    Some(out.join("\n"))
 }
 
 fn code_lang(attrs: &[(String, String)], kids: &[Node]) -> String {
@@ -646,6 +783,7 @@ fn rich(nodes: &[Node]) -> bool {
                     &["bold", "bolder", "600", "700", "800", "900"],
                 )
                 || style_has(attrs, "font-style", &["italic"])
+                || mso_level(attrs).is_some()
                 || rich(kids)
         }
         Node::Text(_) => false,
@@ -666,8 +804,30 @@ pub fn html_matches_text(html: &str, plain: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
 }
 
+fn map_images(nodes: &mut [Node], f: &mut dyn FnMut(&str) -> Option<String>) {
+    for n in nodes {
+        if let Node::El { name, attrs, kids } = n {
+            if name == "img"
+                && let Some(src) = attrs.iter_mut().find(|a| a.0 == "src")
+                && let Some(to) = f(&src.1)
+            {
+                src.1 = to;
+            }
+            map_images(kids, f);
+        }
+    }
+}
+
 pub fn html_to_markdown(html: &str) -> Option<String> {
-    let nodes = parse(fragment(html));
+    html_to_markdown_with(html, &mut |_| None)
+}
+
+pub fn html_to_markdown_with(
+    html: &str,
+    images: &mut dyn FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    let mut nodes = parse(fragment(html));
+    map_images(&mut nodes, images);
     if !rich(&nodes) {
         return None;
     }
@@ -823,6 +983,83 @@ mod tests {
         assert_eq!(
             md("<a href=\"https://x.org/a b(c)\">x</a> <img src=\"my pic.png\" alt=\"p\">"),
             "[x](<https://x.org/a b(c)>) ![p](<my pic.png>)"
+        );
+    }
+
+    #[test]
+    fn word_list_paragraphs_become_nested_lists() {
+        let p = |lvl: u8, mark: &str, t: &str| {
+            format!(
+                "<p class=MsoListParagraphCxSpMiddle style='margin-left:36.0pt;mso-list:l0 level{lvl} lfo1'>\
+                 <![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>{mark}\
+                 <span style='font:7.0pt \"Times New Roman\"'>&nbsp;&nbsp; </span></span></span><![endif]>{t}</p>"
+            )
+        };
+        let html = format!(
+            "<p class=MsoNormal>Intro</p>{}{}{}{}<p class=MsoNormal>After</p>",
+            p(1, "·", "One"),
+            p(2, "o", "Inner"),
+            p(1, "·", "Two"),
+            p(1, "1.", "<b>Num</b>"),
+        );
+        assert_eq!(
+            md(&html),
+            "Intro\n\n- One\n  - Inner\n- Two\n1. **Num**\n\nAfter"
+        );
+        let ol = format!("{}{}{}", p(1, "1.", "a"), p(2, "a)", "x"), p(1, "2.", "b"));
+        assert_eq!(md(&ol), "1. a\n   1. x\n2. b");
+    }
+
+    #[test]
+    fn plain_text_bullets_become_list_items() {
+        use super::plain_bullets as pb;
+        assert_eq!(
+            pb("Intro\n• one\n• two\n◦ inner\n▪ deep\n• three").as_deref(),
+            Some("Intro\n- one\n- two\n  - inner\n    - deep\n- three")
+        );
+        assert_eq!(
+            pb("·\tWord one\no\tWord inner\n§\tWord deep").as_deref(),
+            Some("- Word one\n  - Word inner\n    - Word deep")
+        );
+        assert_eq!(
+            pb("– a\n    – b\n        – c\n– d").as_deref(),
+            Some("- a\n  - b\n    - c\n- d")
+        );
+        assert_eq!(pb("▪ only\n▪ flat").as_deref(), Some("- only\n- flat"));
+        assert_eq!(pb("no bullets\n- already markdown\nso – what"), None);
+        assert_eq!(pb("•no space"), None);
+        assert_eq!(pb("• single"), None);
+        assert_eq!(pb("– Mark Twain"), None);
+        assert_eq!(pb("– so what"), None);
+        assert_eq!(pb("A fine quote.\n– Mark Twain\n– so what"), None);
+        assert_eq!(pb("– a\n\n· b").as_deref(), Some("- a\n\n- b"));
+    }
+
+    #[test]
+    fn word_numbered_headings_stay_headings() {
+        let html = "<h1 style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>1.\
+                    <span>&nbsp;</span></span><![endif]>Intro</h1><p>Body</p>";
+        assert_eq!(md(html), "# Intro\n\nBody");
+    }
+
+    #[test]
+    fn image_sources_can_be_rewritten() {
+        let html = "<p>See <img src=\"data:image/png;base64,AAAA\" alt=\"a\"> and \
+                    <img src=\"https://x.org/r.png\"> and <img src=\"file:///tmp/c.png\"></p>";
+        let out = super::html_to_markdown_with(html, &mut |src| {
+            src.starts_with("data:")
+                .then(|| "assets/Pasted image 1.png".to_string())
+        });
+        assert_eq!(
+            out.as_deref(),
+            Some(
+                "See ![a](<assets/Pasted image 1.png>) and ![](https://x.org/r.png) and ![](file:///tmp/c.png)"
+            )
+        );
+        assert_eq!(
+            md("<p>x <img src=\"data:image/png;base64,AAAA\"></p>"),
+            "x",
+            "without a mapper data images are dropped"
         );
     }
 

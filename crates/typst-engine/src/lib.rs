@@ -21,6 +21,7 @@ mod math;
 mod math_hl;
 mod shared;
 mod symbols;
+mod tolatex;
 mod worker;
 mod world;
 
@@ -50,6 +51,7 @@ pub use crate::latex::{latex_command, latex_for, latex_symbol_char, latex_to_typ
 pub use crate::math_hl::math_tokens;
 pub use crate::shared::EMBEDDED_FONTS;
 pub use crate::symbols::symbols;
+pub use crate::tolatex::typst_math_to_latex;
 
 #[doc(hidden)]
 pub mod internals {

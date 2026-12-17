@@ -83,6 +83,9 @@ mod git_settings;
 #[cfg(feature = "git")]
 #[path = "it/git_v2.rs"]
 mod git_v2;
+#[cfg(feature = "typst")]
+#[path = "it/github_compat.rs"]
+mod github_compat;
 #[cfg(feature = "graph")]
 #[path = "it/graph.rs"]
 mod graph;
@@ -152,6 +155,9 @@ mod mermaid;
 #[path = "it/mermaid_off.rs"]
 mod mermaid_off;
 #[cfg(feature = "mermaid")]
+#[path = "it/mermaid_r3.rs"]
+mod mermaid_r3;
+#[cfg(feature = "mermaid")]
 #[path = "it/mermaid_ux.rs"]
 mod mermaid_ux;
 #[path = "it/middle_click.rs"]
@@ -216,6 +222,8 @@ mod readable_width;
 mod render;
 #[path = "it/restore_prefetch.rs"]
 mod restore_prefetch;
+#[path = "it/rich_paste.rs"]
+mod rich_paste;
 #[path = "it/roots_manage.rs"]
 mod roots_manage;
 #[path = "it/roots_overlap.rs"]

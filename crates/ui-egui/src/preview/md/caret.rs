@@ -151,18 +151,21 @@ pub fn locate(
             let ls = text[..at].rfind('\n').map_or(0, |n| n + 1);
             let le = text[at..].find('\n').map_or(text.len(), |n| at + n);
             let line = &text[ls..le];
-            let labels =
-                d.texts.iter().enumerate().map(|(k, (_, tb))| {
-                    (tb.galley.text(), d.nodes.get(k).and_then(|n| n.as_deref()))
-                });
+            let labels = d.texts.iter().enumerate().map(|(k, (_, tb))| {
+                (
+                    tb.galley.text(),
+                    d.nodes.get(k).and_then(|n| n.as_deref()),
+                    d.label_edges.get(k).copied().flatten(),
+                )
+            });
             let col = at - ls;
-            let label = diagram_label(line, col, labels);
-            if label.is_none_or(|(_, s, e)| col < s || col > e) {
-                let body = text
-                    .get(src.clone())?
-                    .find('\n')
-                    .map_or(src.end, |n| src.start + n + 1);
-                let n = text.get(body.min(ls)..ls)?.matches('\n').count() as u32;
+            let body = text
+                .get(src.clone())?
+                .find('\n')
+                .map_or(src.end, |n| src.start + n + 1);
+            let n = text.get(body.min(ls)..ls)?.matches('\n').count() as u32;
+            let label = diagram_label((line, n), col, labels);
+            if label.is_none_or(|(_, s, e, _)| col < s || col > e) {
                 let dist =
                     |r: &Range<usize>| r.start.saturating_sub(col) + col.saturating_sub(r.end);
                 if let Some(edge) = d
@@ -179,14 +182,14 @@ pub fn locate(
                     ));
                 }
             }
-            let Some((k, s, e)) = label else {
+            let Some((k, s, e, off)) = label else {
                 return Some(Mark::Outline(Rect::from_min_size(pos2(bx, by), d.size)));
             };
             let (p, tb) = &d.texts[k];
-            let r = tb.galley.pos_from_cursor(CCursor::new(align(
-                &line[s..(at - ls).clamp(s, e)],
-                tb.galley.text(),
-            )));
+            let shown: String = tb.galley.text().chars().skip(off).collect();
+            let r = tb.galley.pos_from_cursor(CCursor::new(
+                off + align(&line[s..(at - ls).clamp(s, e)], &shown),
+            ));
             Some(Mark::Caret(Rect::from_min_size(
                 pos2(bx + p.x, by + p.y) + r.min.to_vec2(),
                 vec2(1.5, r.height()),
@@ -385,35 +388,49 @@ fn node_before(line: &str, at: usize) -> &str {
 }
 
 fn diagram_label<'a>(
-    line: &str,
+    (line, n): (&str, u32),
     col: usize,
-    labels: impl Iterator<Item = (&'a str, Option<&'a str>)>,
-) -> Option<(usize, usize, usize)> {
+    labels: impl Iterator<Item = (&'a str, Option<&'a str>, Option<u32>)>,
+) -> Option<(usize, usize, usize, usize)> {
     labels
         .enumerate()
-        .flat_map(|(k, (t, node))| {
-            let t = t.replace('\n', " ");
-            let t = t.trim().to_owned();
-            line.match_indices(t.as_str())
-                .filter(|_| !t.is_empty())
-                .map(|(s, m)| {
-                    (
-                        k,
-                        s,
-                        s + m.len(),
-                        node.is_some_and(|n| n != node_before(line, s)),
-                    )
+        .flat_map(|(k, (t, node, edge))| {
+            let mut parts = vec![(0, t.replace('\n', " ").trim().to_owned())];
+            if t.contains('\n') {
+                let mut off = 0;
+                for p in t.split('\n') {
+                    parts.push((
+                        off + p.chars().count() - p.trim_start().chars().count(),
+                        p.trim().to_owned(),
+                    ));
+                    off += p.chars().count() + 1;
+                }
+            }
+            parts
+                .into_iter()
+                .filter(|(_, p)| !p.is_empty())
+                .flat_map(|(off, p)| {
+                    line.match_indices(p.as_str())
+                        .map(|(s, m)| {
+                            (
+                                (k, s, s + m.len(), off),
+                                edge.is_some_and(|e| e != n),
+                                node.is_some_and(|nd| nd != node_before(line, s)),
+                            )
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
         })
-        .min_by_key(|&(_, s, e, other_node)| {
+        .min_by_key(|&((_, s, e, _), other_edge, other_node)| {
             (
+                other_edge,
                 s.saturating_sub(col) + col.saturating_sub(e),
                 std::cmp::Reverse(e - s),
                 other_node,
             )
         })
-        .map(|(k, s, e, _)| (k, s, e))
+        .map(|(m, _, _)| m)
 }
 
 #[cfg(test)]
@@ -475,20 +492,68 @@ mod tests {
 
     #[test]
     fn the_diagram_label_at_or_nearest_the_caret() {
-        let line = "    A[Alpha] --> B[Beta]";
-        let labels = || [("Beta", None), ("A", None), ("Alpha", None)].into_iter();
-        assert_eq!(super::diagram_label(line, 8, labels()), Some((2, 6, 11)));
-        assert_eq!(super::diagram_label(line, 20, labels()), Some((0, 19, 23)));
-        assert_eq!(super::diagram_label(line, 17, labels()), Some((0, 19, 23)));
-        assert_eq!(super::diagram_label("graph TD", 3, labels()), None);
+        let line = ("    A[Alpha] --> B[Beta]", 0);
+        let labels = || {
+            [
+                ("Beta", None, None),
+                ("A", None, None),
+                ("Alpha", None, None),
+            ]
+            .into_iter()
+        };
+        assert_eq!(super::diagram_label(line, 8, labels()), Some((2, 6, 11, 0)));
+        assert_eq!(
+            super::diagram_label(line, 20, labels()),
+            Some((0, 19, 23, 0))
+        );
+        assert_eq!(
+            super::diagram_label(line, 17, labels()),
+            Some((0, 19, 23, 0))
+        );
+        assert_eq!(super::diagram_label(("graph TD", 0), 3, labels()), None);
+    }
+
+    #[test]
+    fn same_text_edge_labels_are_told_apart_by_their_edge_line() {
+        let line = "  C -->|yes| D[End]";
+        let labels = || [("yes", None, Some(1)), ("yes", None, Some(3))].into_iter();
+        assert_eq!(
+            super::diagram_label((line, 3), 9, labels()),
+            Some((1, 8, 11, 0))
+        );
+        assert_eq!(
+            super::diagram_label((line, 1), 9, labels()),
+            Some((0, 8, 11, 0))
+        );
+    }
+
+    #[test]
+    fn one_line_of_a_multi_line_label_is_found() {
+        let labels = || {
+            [
+                ("Animal", Some("Animal"), None),
+                ("+int age\n+isMammal()", Some("Animal"), None),
+            ]
+            .into_iter()
+        };
+        assert_eq!(
+            super::diagram_label(("  Animal: +isMammal()", 0), 14, labels()),
+            Some((1, 10, 21, 9))
+        );
     }
 
     #[test]
     fn same_text_labels_are_told_apart_by_their_node_id() {
         let line = "    A[Go] --> my-b([Go])";
-        let labels = || [("Go", Some("A")), ("Go", Some("my-b"))].into_iter();
-        assert_eq!(super::diagram_label(line, 7, labels()), Some((0, 6, 8)));
-        assert_eq!(super::diagram_label(line, 21, labels()), Some((1, 20, 22)));
+        let labels = || [("Go", Some("A"), None), ("Go", Some("my-b"), None)].into_iter();
+        assert_eq!(
+            super::diagram_label((line, 0), 7, labels()),
+            Some((0, 6, 8, 0))
+        );
+        assert_eq!(
+            super::diagram_label((line, 0), 21, labels()),
+            Some((1, 20, 22, 0))
+        );
         assert_eq!(super::node_before(line, 20), "my-b");
         assert_eq!(super::node_before("A -->|Go| B", 6), "");
         assert_eq!(super::node_before("B[ Go ]", 3), "B");
