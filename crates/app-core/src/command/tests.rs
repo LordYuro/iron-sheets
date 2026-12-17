@@ -2805,3 +2805,93 @@ fn show_only_folder_focuses_the_tree_on_it_and_shows_the_files_view() {
     assert_eq!(state.tree.focuses(), [dir]);
     assert_eq!(state.sidebar_view, SidebarView::Files);
 }
+
+#[test]
+fn remote_content_asks_outside_trusted_folders_and_opens_at_once_inside() {
+    let (_d, mut state) = crate::test_support::state_with(&[("web/a.md", "x")]);
+    let note = state.vault_path("web/a.md");
+    let url = "https://www.youtube.com/embed/x";
+    let opens = |c: &Command| match c {
+        Command::OpenUrl(u) => u == url,
+        #[cfg(feature = "webview")]
+        Command::OpenWeb { url: u, new_tab } => u == url && *new_tab,
+        _ => false,
+    };
+    let load = |state: &mut crate::state::AppState| {
+        state.commands.clear();
+        state.dialogs.current = None;
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::LoadRemote {
+                url: url.into(),
+                from: note.clone(),
+            },
+        );
+    };
+    load(&mut state);
+    assert!(
+        state.commands.is_empty(),
+        "nothing opens before the user agrees"
+    );
+    let Some(Dialog::Confirm {
+        message,
+        on_ok,
+        alt,
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("asks first");
+    };
+    assert!(message.contains("www.youtube.com"), "{message}");
+    assert!(on_ok.iter().any(opens));
+    let trust = alt.as_ref().map(|(_, c)| c.clone()).unwrap_or_default();
+    assert!(matches!(&trust[0], Command::TrustRemote { on: true, .. }));
+    for c in trust {
+        let _ = execute(&mut state, &mut TestPlatform, c);
+    }
+    assert_eq!(
+        state.config.trusted_folders,
+        [state.vault_path("web").to_string_lossy().into_owned()]
+    );
+    load(&mut state);
+    assert!(state.dialogs.current.is_none(), "trusted: no question");
+    assert!(state.commands.iter().any(opens));
+    let dir = state.vault_path("web");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrustRemote { dir, on: false },
+    );
+    assert!(state.config.trusted_folders.is_empty());
+    let msg = |state: &crate::state::AppState| {
+        state
+            .status
+            .current()
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
+    };
+    assert!(msg(&state).contains("asks again"), "{}", msg(&state));
+    state.config.trust_remote = true;
+    for on in [true, false] {
+        let dir = state.vault_path("web");
+        let _ = execute(
+            &mut state,
+            &mut TestPlatform,
+            Command::TrustRemote { dir, on },
+        );
+    }
+    assert!(state.config.trusted_folders.is_empty());
+    assert!(msg(&state).contains("still trusted"), "{}", msg(&state));
+    state.config.trust_remote = false;
+    state.commands.clear();
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::LoadRemote {
+            url: "file:///etc/passwd".into(),
+            from: note.clone(),
+        },
+    );
+    assert!(state.commands.is_empty() && state.dialogs.current.is_none());
+}

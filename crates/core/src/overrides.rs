@@ -107,6 +107,7 @@ pub const WORKSPACE_KEYS: &[&str] = &[
     "preview_font_file",
     "math_in_markdown",
     "render_mermaid",
+    "trust_remote",
     "mermaid_render",
     "md_preview_engine",
     "typst_embed",

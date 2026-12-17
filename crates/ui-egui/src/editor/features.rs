@@ -608,7 +608,7 @@ impl EditorFeatures {
         let Some(doc) = state.docs.get(&path) else {
             return;
         };
-        if matches!(doc.kind, FileKind::Other | FileKind::Svg) {
+        if matches!(doc.kind, FileKind::Other | FileKind::Svg | FileKind::Html) {
             return;
         }
         let (cmd, shift, clicked, middle, pos) = ui.input(|i| {

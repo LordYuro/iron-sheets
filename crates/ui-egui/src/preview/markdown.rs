@@ -34,6 +34,8 @@ mod caret;
 mod diagram;
 #[path = "md/embed.rs"]
 pub(crate) mod embed;
+#[path = "md/html_file.rs"]
+mod html_file;
 #[path = "md/images.rs"]
 pub(crate) mod images;
 #[path = "md/layout.rs"]
@@ -368,6 +370,7 @@ pub struct MarkdownPreview {
     pub(crate) find: Option<crate::editor::features::PreviewFind>,
     find_cache: FindCache,
     find_follow: Option<(usize, u8)>,
+    html: FxHashMap<PathBuf, html_file::Conv>,
 }
 
 pub struct ImageWin {
@@ -1824,6 +1827,39 @@ fn paint_block(
             );
             (pc.tab_id, pc.text_ok, pc.embed) = (tid, ok, outer);
         }
+        Body::Remote(r) => {
+            let rect = Rect::from_min_size(pos2(bx, by), r.size);
+            ui.painter().rect(
+                rect,
+                4.0,
+                st.code_bg,
+                Stroke::new(1.0, st.rule),
+                egui::StrokeKind::Inside,
+            );
+            let g = r.label.size();
+            let top = rect.center().y - (g.y + 32.0) / 2.0;
+            ui.painter().galley(
+                pos2(rect.center().x - g.x / 2.0, top),
+                r.label.clone(),
+                st.text,
+            );
+            let br =
+                Rect::from_center_size(pos2(rect.center().x, top + g.y + 18.0), vec2(80.0, 24.0));
+            let load = ui
+                .put(br, egui::Button::new(tr("Load")))
+                .on_hover_text(&r.url);
+            if load.clicked() {
+                pc.cmds.push(Command::LoadRemote {
+                    url: r.url.clone(),
+                    from: pc.note().to_path_buf(),
+                });
+            }
+            pc.hits.push((rect, "remote".into()));
+            if let Some(g) = &r.after {
+                ui.painter()
+                    .galley(pos2(bx, rect.bottom() + 8.0), g.clone(), st.text);
+            }
+        }
         Body::Diagram(d) => paint_diagram(ui, pc, d, (pos2(bx, by), b.lines.start + 1), id),
         #[cfg(feature = "excalidraw")]
         Body::Excalidraw(e) => paint_excalidraw(ui, pc, e, pos2(bx, by), id),
@@ -2999,7 +3035,7 @@ impl MarkdownPreview {
             ctx.request_repaint();
         }
 
-        let text_ok = popup.is_none() && dv.parsed_version == version;
+        let text_ok = own && dv.parsed_version == version;
         let pane_rect = ui.available_rect_before_wrap();
         let mut out = self.paint_visible(
             ui,

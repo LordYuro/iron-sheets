@@ -171,6 +171,87 @@ pub(crate) fn decode_entities(s: &str) -> String {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteEmbed {
+    pub tag: String,
+    pub url: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub after: String,
+}
+
+pub fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let auth = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    auth.rsplit('@').next().unwrap_or(auth)
+}
+
+pub fn remote_embed(html: &str) -> Option<RemoteEmbed> {
+    const WRAP: [&str; 4] = ["div", "p", "center", "figure"];
+    const EMBED: [&str; 5] = ["iframe", "video", "audio", "embed", "object"];
+    let mut rest = html;
+    let tag = loop {
+        rest = rest.trim_start();
+        if let Some(r) = rest.strip_prefix("<!--") {
+            rest = r.split_once("-->").map_or("", |(_, r)| r);
+            continue;
+        }
+        let (t, n) = parse_tag(rest)?;
+        rest = &rest[n..];
+        if t.closing || !WRAP.contains(&t.name.as_str()) {
+            break t;
+        }
+    };
+    if tag.closing || !EMBED.contains(&tag.name.as_str()) {
+        return None;
+    }
+    let src = tag
+        .attr("src")
+        .or_else(|| tag.attr("data"))
+        .map(str::to_owned);
+    let src = src.or_else(|| {
+        let at = rest.to_ascii_lowercase().find("<source")?;
+        parse_tag(&rest[at..])?.0.attr("src").map(str::to_owned)
+    })?;
+    let src = src.trim();
+    let lower = src.to_ascii_lowercase();
+    let url = if lower.starts_with("http://") || lower.starts_with("https://") {
+        src.to_string()
+    } else if src.starts_with("//") {
+        format!("https:{src}")
+    } else {
+        return None;
+    };
+    let px = |k: &str| {
+        let v = tag.attr(k)?.trim();
+        let d = v.trim_end_matches("px");
+        d.parse::<u32>().ok().filter(|n| *n > 0)
+    };
+    let mut after = if tag.name == "embed" {
+        rest
+    } else {
+        let close = format!("</{}", tag.name);
+        rest.to_ascii_lowercase()
+            .find(&close)
+            .and_then(|at| rest[at..].find('>').map(|e| &rest[at + e + 1..]))
+            .unwrap_or("")
+    };
+    loop {
+        after = after.trim_start();
+        match parse_tag(after) {
+            Some((t, n)) if t.closing && WRAP.contains(&t.name.as_str()) => after = &after[n..],
+            _ => break,
+        }
+    }
+    Some(RemoteEmbed {
+        width: px("width"),
+        height: px("height"),
+        after: after.trim_end().to_string(),
+        tag: tag.name,
+        url,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -182,5 +263,53 @@ mod tests {
             "→ … — © λ λ"
         );
         assert_eq!(d("&nosuch; Q&A &"), "&nosuch; Q&A &");
+    }
+
+    #[test]
+    fn remote_embeds_are_found_with_their_size() {
+        let e = super::remote_embed(
+            "<iframe width=\"560\" height=\"315px\" src=\"https://www.youtube.com/embed/x\"></iframe>",
+        );
+        assert_eq!(
+            e,
+            Some(super::RemoteEmbed {
+                tag: "iframe".into(),
+                url: "https://www.youtube.com/embed/x".into(),
+                width: Some(560),
+                height: Some(315),
+                after: String::new(),
+            })
+        );
+        let t = super::remote_embed(
+            "<div><iframe src=\"https://x.org\"></IFRAME>\n</div>\n<p>after <b>it</b></p>\n",
+        )
+        .unwrap();
+        assert_eq!(t.after, "<p>after <b>it</b></p>");
+        let t = super::remote_embed("<embed src=\"https://x.org/a\"> tail").unwrap();
+        assert_eq!(t.after, "tail");
+        let v = super::remote_embed(
+            "<!-- c -->\n<div><video controls width=\"50%\">\n<source src=\"//cdn.x/v.mp4\"></video></div>",
+        )
+        .unwrap();
+        assert_eq!(
+            (v.tag.as_str(), v.url.as_str()),
+            ("video", "https://cdn.x/v.mp4")
+        );
+        assert_eq!((v.width, v.height, v.after.as_str()), (None, None, ""));
+        assert_eq!(super::url_host("https://a.org:8080/x?y"), "a.org:8080");
+        assert_eq!(super::url_host("https://evil.com\\@good.com/x"), "evil.com");
+        assert_eq!(
+            super::url_host("https://youtube.com@evil.org/x"),
+            "evil.org"
+        );
+        for no in [
+            "<iframe src=\"page.html\"></iframe>",
+            "<iframe src=\"javascript:alert(1)\"></iframe>",
+            "<div>text</div>",
+            "<img src=\"https://x.org/a.png\">",
+            "<p>hi <iframe src=\"https://x.org\"></iframe></p>",
+        ] {
+            assert_eq!(super::remote_embed(no), None, "{no}");
+        }
     }
 }

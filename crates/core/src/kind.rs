@@ -10,6 +10,7 @@ pub enum FileKind {
     Pdf,
     Other,
     Svg,
+    Html,
 }
 
 fn strip_excalidraw_md(name: &str) -> Option<&str> {
@@ -61,6 +62,7 @@ impl FileKind {
         match &buf[..ext.len()] {
             b"md" | b"markdown" | b"mdown" | b"mkd" => FileKind::Markdown,
             b"typ" => FileKind::Typst,
+            b"html" | b"htm" | b"xhtml" => FileKind::Html,
             #[cfg(feature = "excalidraw")]
             b"excalidraw" => FileKind::Excalidraw,
             b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"bmp" => FileKind::Image,
@@ -83,7 +85,10 @@ impl FileKind {
 }
 
 pub fn code_lang(path: &Path, first_line: &str) -> Option<String> {
-    if !matches!(FileKind::from_path(path), FileKind::Other | FileKind::Svg) {
+    if !matches!(
+        FileKind::from_path(path),
+        FileKind::Other | FileKind::Svg | FileKind::Html
+    ) {
         return None;
     }
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -118,6 +123,8 @@ mod tests {
             ("run.sh", "sh"),
             ("app.js", "js"),
             ("m.c", "c"),
+            ("page.HTML", "html"),
+            ("old.htm", "htm"),
         ] {
             assert_eq!(l(p, "").as_deref(), Some(want), "{p}");
         }
@@ -148,6 +155,8 @@ mod tests {
         #[cfg(feature = "pdf-view")]
         assert_eq!(FileKind::from_path(Path::new("b.pdf")), FileKind::Pdf);
         assert_eq!(FileKind::from_path(Path::new("md")), FileKind::Other);
+        assert_eq!(FileKind::from_path(Path::new("p.HTM")), FileKind::Html);
+        assert!(!FileKind::Html.is_note());
         assert!(FileKind::Typst.is_note());
         assert!(FileKind::Excalidraw.is_note());
         assert!(!FileKind::Image.is_note());

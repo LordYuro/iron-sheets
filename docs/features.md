@@ -1040,6 +1040,19 @@ Fenced code inside list items and quotes/callouts (B10) is coloured in the sourc
 
 Typst main file (B11): opening a `.typ` file that a workspace `.typ` file includes or imports (directly or through other files; `#include "..."`, `#import "...": ...`, paths relative to the including file or to its root with a leading `/`) previews and compiles that top file, with the open file's unsaved text in place of its file on disk (`Engine::set_document_focus`); anchors, diagnostics without a file name and preview clicks refer to the open file. The search reads the workspace's `.typ` files from the index on a background thread when the preview tab is created (`core::typst_main::find_main_in`); until it answers the preview shows its page placeholder. Tests: `typst_main::*` (core), `engine::a_focus_file_compiles_inside_its_main_with_its_own_lines`, kittest `typst_main::an_included_file_previews_its_main_with_the_unsaved_buffer`. Limits: [issues/typst-main-file-limits.md](issues/typst-main-file-limits.md).
 
+### Remote embeds and HTML files
+
+`<iframe>`, `<video>`, `<audio>`, `<embed>`, `<object>` HTML blocks with an http(s) source are a placeholder in their
+final size with a Load button; nothing is fetched when a note opens (`remote_html::remote_embeds_show_a_placeholder_and_load_nothing_until_clicked`).
+Load asks first outside trusted folders or workspaces and opens the page in a browser tab (`webview`) or the system
+browser. `.html` files open as source with a read-only preview of `html_file_to_markdown` (no scripts, styles, `<head>`),
+converted on a background thread 150 ms after the last edit. Decision: [adr/ui-remote-content.md](adr/ui-remote-content.md).
+
+Measured 2026-12-17, `--profile perf` (a throwaway test, shared machine): a 1 MB generated page (headings, paragraphs,
+links, lists, tables) converts in 61 ms to 659 KB of Markdown, which the preview's parse worker then parses in 49 ms
+(29 620 blocks); both off the UI thread. The placeholder adds one tag scan per HTML block to layout and height
+estimates (first tag only).
+
 ### Settings per workspace, stored as differences, export and import (WP6)
 
 `config.json` holds only the keys that differ from the defaults plus `excludes_rev` / `themes_rev`; a workspace file may

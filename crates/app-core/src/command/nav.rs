@@ -492,6 +492,69 @@ pub(super) fn open_url(state: &mut CoreMut<'_>, url: &str) {
     }
 }
 
+fn open_remote(url: &str) -> Command {
+    #[cfg(feature = "webview")]
+    return Command::OpenWeb {
+        url: url.to_string(),
+        new_tab: true,
+    };
+    #[cfg(not(feature = "webview"))]
+    Command::OpenUrl(url.to_string())
+}
+
+pub(super) fn load_remote(state: &mut CoreMut<'_>, url: &str, from: &Path) {
+    let l = url.trim_start().to_ascii_lowercase();
+    if !(l.starts_with("http://") || l.starts_with("https://")) {
+        state
+            .status
+            .error(tr("Only http and https content can be loaded"));
+        return;
+    }
+    let open = open_remote(url);
+    if state.config.remote_trusted(from) {
+        state.commands.push(open);
+        return;
+    }
+    let host = iron_sheets_md::url_host(url);
+    let dir = from.parent().unwrap_or(from).to_path_buf();
+    state.dialogs.confirm_alt(
+        tr("Load remote content?"),
+        fill(
+            tr("Open {url}? Nothing from {host} is loaded until you do."),
+            &[("url", url), ("host", host)],
+        ),
+        tr("Open"),
+        vec![open.clone()],
+        tr("Trust this folder and open"),
+        vec![Command::TrustRemote { dir, on: true }, open],
+    );
+}
+
+pub(super) fn trust_remote(state: &mut CoreMut<'_>, dir: &Path, on: bool) {
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let name = dir.to_string_lossy().into_owned();
+    let list = &mut state.config.trusted_folders;
+    let had = list.len();
+    if on {
+        if !iron_sheets_core::config::remote_trusted(false, list, &dir) {
+            list.push(name.clone());
+        }
+    } else {
+        list.retain(|f| !iron_sheets_core::config::trusted_folder_matches(&name, f, cfg!(windows)));
+    }
+    if list.len() != had {
+        state.touch_config();
+    }
+    let msg = if on {
+        tr("Remote content in {folder} opens without asking (Settings > Preview)")
+    } else if state.config.remote_trusted(&dir) {
+        tr("{folder} is still trusted: \"Trust remote content\" or a parent folder trusts it")
+    } else {
+        tr("Remote content in {folder} asks again before it opens")
+    };
+    state.status.info(fill(msg, &[("folder", &name)]));
+}
+
 pub(super) fn history(state: &mut CoreMut<'_>, back: bool) {
     let Some((old_pos, old_view, target)) = state.tabs.active_tab().and_then(|t| {
         let target = if back {

@@ -417,10 +417,18 @@ cannot-open-url-error = Cannot open URL: { $error }
 create = Create
 create-note = Create note
 created-path = Created { $path }
+folder-is-still-trusted-trust-remote = { $folder } is still trusted: "Trust remote content" or a parent folder trusts it
 index-busy-link-to-note-not = Index busy: link to "{ $note }" not opened, click it again
+load-remote-content = Load remote content?
 note-name-does-not-exist = Note '{ $name }' does not exist.
+only-http-and-https-content-can = Only http and https content can be loaded
 only-http-https-and-mailto-links = Only http, https and mailto links can be opened
+open-2 = Open
+open-url-nothing-from-host-is = Open { $url }? Nothing from { $host } is loaded until you do.
 path-is-a-folder = { $path } is a folder
+remote-content-in-folder-asks-again = Remote content in { $folder } asks again before it opens
+remote-content-in-folder-opens-without = Remote content in { $folder } opens without asking (Settings > Preview)
+trust-this-folder-and-open = Trust this folder and open
 
 ## crates/app-core/src/command/save.rs
 
@@ -893,6 +901,8 @@ editor-font-file = Editor font file
 editor-font-size = Editor font size
 editor-text = Editor text
 ellipsis-position = Ellipsis position (%)
+embedded-pages-iframes-videos-open-with = Embedded pages (iframes, videos) open with one click, without a question. Set it for This workspace to trust only this workspace
+embedded-pages-in-notes-inside-these = Embedded pages in notes inside these folders open without a question. Nothing remote loads before a click
 embedded-pdf-and-typst-pages-are = Embedded PDF and Typst pages are at most this wide, in both the editor and the preview
 embeds = Embeds
 embeds-hover = Embeds & hover
@@ -1255,6 +1265,8 @@ top-space-fraction-of-viewport = Top space (fraction of viewport)
 trail-length-ms = Trail length (ms)
 trail-opacity = Trail opacity
 trail-width-fraction-of-caret-height = Trail width (fraction of caret height)
+trust-remote-content = Trust remote content
+trusted-folders = Trusted folders
 typewriter-caret-height-fraction-of-viewport = Typewriter caret height (fraction of viewport)
 typewriter-mode = Typewriter mode
 typing-or-adds-the-closing-one = Typing ( [ {"{"} " ' ` or $ adds the closing one
@@ -2036,6 +2048,7 @@ document-not-loaded = Document not loaded
 full-width = Full width
 fullscreen = Fullscreen
 image = Image
+load = Load
 open-in-new-window = Open in new window
 rendered-as-name = Rendered as { $name }
 show-in-source = Show in source
@@ -2053,11 +2066,20 @@ n-more-lines-2 =
        *[other] … { $n } more lines
     }
 
+## crates/ui-egui/src/preview/md/html_file.rs
+
+no-text-in-this-page-source = No text in this page; Source view shows the file
+open-in-browser = Open in browser
+simplified-preview-no-scripts-styles-or = Simplified preview: no scripts, styles or remote content
+the-preview-could-not-be-built = The preview could not be built; Source view shows the file
+too-large-for-the-simplified-preview = Too large for the simplified preview ({ $size } MB); open it in the browser
+
 ## crates/ui-egui/src/preview/md/layout.rs
 
 embed-cycle = (embed cycle)
 excalidraw-drawing-could-not-be-rendered = Excalidraw drawing could not be rendered: { $error }
 footnote-name = Footnote { $name }
+kind-from-host-not-loaded = { $kind } from { $host }, not loaded
 target-loading = » { $target } (loading)
 
 ## crates/ui-egui/src/preview/md/mermaid.rs
@@ -2287,6 +2309,7 @@ date-created = Date created
 date-modified = Date modified
 descending = Descending
 dragging-out-of-the-window-is = Dragging out of the window is not supported here: use Copy as file in the item's menu and paste in the file manager
+embedded-pages-in-notes-here-open = Embedded pages in notes here open with one click, without a question
 empty = (empty)
 exclude-folder = Exclude folder
 hide-folder = Hide folder
@@ -2325,6 +2348,9 @@ sort = Sort
 sort-by = Sort by
 sort-order = Sort: { $order }
 stop-showing-this-folder = Stop showing this folder
+stop-trusting-remote-content = Stop trusting remote content
+trust-remote-content-in-this-folder = Trust remote content in this folder
+trusted-through-folder = Trusted through { $folder }
 
 ## crates/ui-egui/src/sidebar/git.rs
 
@@ -2411,7 +2437,6 @@ no-file-changes-recorded-yet-creating = No file changes recorded yet: creating, 
 no-undo-steps-yet-edits-of = No undo steps yet: edits of this note show up here.
 now-the-current-text = Now: the current text
 older-steps-discarded-the-file-was = Older steps discarded: the file was changed by another program ({ $when })
-open-2 = Open
 rebuilding-this-step = Rebuilding this step…
 redo-up-to-here = Redo up to here
 rename-back = Rename back

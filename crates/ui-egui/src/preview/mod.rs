@@ -196,6 +196,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
         }
         #[cfg(not(feature = "svg"))]
         FileKind::Svg => {}
+        FileKind::Html => {
+            let mut p = std::mem::take(&mut state.ui.md_preview);
+            p.show_html(ui, state, tab_index);
+            state.ui.md_preview = p;
+        }
         FileKind::Other => {}
     }
 }

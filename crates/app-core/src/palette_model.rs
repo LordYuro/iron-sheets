@@ -213,7 +213,10 @@ fn snapshot(ix: &Index, opts: &CandOpts) -> Vec<RawCand> {
         cands.extend(
             ix.files()
                 .filter(|f| {
-                    FileKind::from_path(f.path) == FileKind::Other && !hidden.matches_within(f.rel)
+                    matches!(
+                        FileKind::from_path(f.path),
+                        FileKind::Other | FileKind::Html
+                    ) && !hidden.matches_within(f.rel)
                 })
                 .map(|f| RawCand {
                     path: f.path.to_path_buf(),

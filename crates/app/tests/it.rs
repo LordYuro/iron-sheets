@@ -218,6 +218,8 @@ mod professional;
 mod r1;
 #[path = "it/readable_width.rs"]
 mod readable_width;
+#[path = "it/remote_html.rs"]
+mod remote_html;
 #[path = "it/render.rs"]
 mod render;
 #[path = "it/restore_prefetch.rs"]
