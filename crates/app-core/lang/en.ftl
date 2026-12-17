@@ -992,7 +992,7 @@ layout = Layout
 leave-the-folder-note-out-of = Leave the folder note out of its folder's rows
 left-out-of-everything-tree-quick = Left out of everything: tree, quick open, index, links and search. Globs such as node_modules, *.bak, drafts/**
 lenient-inline-math = Lenient inline math
-lets-the-system-open-links-like-2 = Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\Software\Classes\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press Register; Unregister removes it again. The line below says where such links open now
+lets-the-system-open-iron-sheets = Lets the system open iron-sheets:// links in this program: Register adds the handler, Unregister removes it
 ligatures = Ligatures
 ligatures-also-in-code-spans-and = Ligatures: also in code spans and code blocks (editor and preview; the preview needs the editor font to ligate)
 ligatures-in-code = {"    "}Ligatures in code
@@ -1000,10 +1000,11 @@ ligatures-in-preview = {"    "}Ligatures in preview
 ligatures-show-in-preview-text-as = Ligatures: show -> => <= >= != <-> <=> in preview text as arrows and operators; copying gives the typed characters
 light-2 = Light
 light-or-dark-variant-of-the = Light or dark variant of the theme, or follow the system
+light-theme-default-fonts-and-sizes = Light theme, default fonts and sizes, no caret trail, perf overlay or new-tab extras (each can be left alone below)
 lilex-ligatures = Lilex (ligatures)
 line-and-column = Line and column
 line-breaks-as-typed = Line breaks as typed
-line-height-as-a-multiple-of = Line height as a multiple of the font's own, in the editor (Source and Live) and the Markdown preview; 1 = as before
+line-height-as-a-multiple-of-2 = Line height as a multiple of the font's own, in the editor and the Markdown preview
 line-spacing = Line spacing
 link-a-note-to-itself = {"    "}Link a note to itself
 link-colour = Link colour
@@ -1061,7 +1062,7 @@ new-tab-buttons = New-tab buttons
 new-tab-page = New-tab page
 new-tab-quote = {"    "}New-tab quote
 new-tab-quotes = New-tab quotes
-nn-dot-is-a-formula-too = $NN dot $ is a formula too (plain words with a space before the closing $, as Typst symbol names are); off, such text stays text, as $PATH are $ should. Markdown itself never takes a $ after a space as a closer
+nn-dot-a-space-before-the = $NN dot $ (a space before the closing $) is a formula too; off, such text stays text
 no-caret-trail = {"    "}No caret trail
 no-colour-overrides-themes-or-snippets = {"    "}No colour overrides, themes or snippets
 no-file-dialog-is-available-on = No file dialog is available on this system: type the path
@@ -1100,7 +1101,6 @@ personal-word-list = {"    "}Personal word list
 plain-text-in-the-editor = Plain text in the editor
 plugins = Plugins
 points = Points
-present-the-app-clean-light-theme = Present the app clean: light theme, default fonts and sizes, no caret trail, perf overlay or new-tab extras (each can be left alone below). Your settings stay saved; UI zoom and high contrast (accessibility) are kept
 preview = Preview
 preview-button = {"    "}Preview button
 preview-font = Preview font
@@ -1126,12 +1126,11 @@ re-render-mermaid-diagrams = Re-render Mermaid diagrams
 readable-line-length-in-editor = Readable line length in editor
 recent-notes-in-an-empty-tab = Recent notes in an empty tab
 recording-cancelled = Recording cancelled
-red-underline-under-unknown-words-in = Red underline under unknown words in the Markdown source editor (not in code, math, links, tags or front matter); right-click a word for suggestions. Uses the Hunspell dictionaries found in the folders below; none are bundled
 render-characters-as-blocks = {"    "}Render characters as blocks
 render-math-in-markdown = Render math in Markdown
 render-mermaid-diagrams = Render Mermaid diagrams
 reopen-the-tabs-of-the-last = Reopen the tabs of the last session when a workspace opens
-replaces-your-settings-with-the-ones = Replaces your settings with the ones from an exported file (or a config.json); a workspace part replaces the settings of this workspace. Window positions stay; keys that cannot be used are listed in the status bar
+replaces-your-settings-with-the-ones-2 = Replaces your settings with the ones from an exported file or a config.json; window positions stay
 repositories-in-the-git-panel = {"    "}Repositories in the Git panel
 restore-session = Restore session
 reveal-the-opened-note-in-the = Reveal the opened note in the file tree
@@ -1196,7 +1195,6 @@ status-bar-note-count = Status bar: note count
 status-bar-save-state = Status bar: save state
 status-bar-word-and-character-count = Status bar: word and character count
 status-bar-workspace-name = Status bar: workspace name
-stores-each-note-s-undo-steps = Stores each note's undo steps next to the cache, so Undo still works after a restart; used only while the note was not changed by another program. Off deletes the stored histories
 string-colour = String colour
 strings-in-the-editor = Strings in the editor
 strong-colour = Strong colour
@@ -1219,7 +1217,7 @@ terminal = Terminal
 terminal-shell = Terminal shell
 text-file-for-the-new-tab-2 = Text file for the new-tab quotes, one per line, optional ' - author'; empty = built-in quotes
 text-size-of-the-interface-in = Text size of the interface in points; UI zoom scales everything on top
-text-that-matches-a-note-name = Text that matches a note name, title or alias is shown as a link in the editor (Ctrl+click) and in Preview (click). Nothing is written to the note and it is not a backlink; the command Convert virtual link to real link writes [[...]]
+text-that-matches-a-note-name-2 = Text that matches a note name, title or alias is shown as a link (Ctrl+click in the editor, click in Preview); nothing is written to the note
 the-arrows-left-of-the-tabs = The arrows left of the tabs; Alt+Left and Alt+Right stay
 the-editor-s-caret-is-drawn = The editor's caret is drawn in the preview too: in the text, in a table cell, next to a formula's symbol; a Mermaid diagram outlines the label on the caret's line
 the-interface-growing-or-shrinking-to = The interface growing or shrinking to a new UI zoom
@@ -1259,6 +1257,8 @@ ubuntu-sans-serif = Ubuntu (sans-serif)
 ui-font-size = UI font size
 ui-zoom = UI zoom
 unchanged = Unchanged
+underlines-unknown-words-in-the-markdown = Underlines unknown words in the Markdown source editor; right-click a word for suggestions. Uses the Hunspell dictionaries in the folders below
+undo-still-works-after-a-restart = Undo still works after a restart, as long as no other program changed the note; off deletes the stored histories
 unfocused-panes-keep-their-view-mode = Unfocused panes keep their view mode
 untitled-notes-when-the-default-view = Untitled notes when the default view is Preview
 up-and-down-choose-an-item = Up and Down choose an item when the popup is open; off, they move the caret and close the popup (Ctrl+N and Ctrl+P always navigate it)
@@ -1329,6 +1329,11 @@ unresolved = {" "}(unresolved)
 ## crates/app-core/src/sidebar/moves.rs
 
 a-link-was-left-unchanged-the = a link was left unchanged: the new name has # | [ ] ^ or < >
+and-n-more-notes =
+    { $n ->
+        [one] … and { $n } more note
+       *[other] … and { $n } more notes
+    }
 cannot-move-a-folder-into-itself = Cannot move a folder into itself
 cannot-move-error = Cannot move: { $error }
 could-not-edit = could not edit
@@ -1348,6 +1353,7 @@ n-links =
 not-moved-the-workspace-changed-meanwhile = Not moved: the workspace changed meanwhile
 opened-and-edited-meanwhile-its-file = opened and edited meanwhile; its file changed on disk
 read-only = read-only
+reading-the-notes = Reading the notes…
 update = Update
 update-links = Update links
 update-links-in-n-notes =
@@ -1516,6 +1522,7 @@ and-n-more-2 =
         [one] and { $n } more
        *[other] and { $n } more
     }
+anyone-with-the-ticket-can-join-2 = Anyone with the ticket can join and edit; it holds your IP addresses. Stop sharing revokes it.
 cancel = Cancel
 cannot-open-the-folder-dialog-error = Cannot open the folder dialog: { $error }
 changeable-in-settings-when-a-host = Changeable in Settings: When a host stops sharing
@@ -1529,13 +1536,13 @@ closes-the-copy-and-deletes-it = Closes the copy and deletes it from the shared 
 comment = Comment
 comment-enter-posts-shift-enter-starts = Comment: Enter posts, Shift+Enter starts a new line
 comments-n = Comments ({ $n })
-connected-edits-sync-live = Connected: edits sync live
+connected = Connected
 connecting-to-the-host = Connecting to the host...
 copy-link = Copy link
 delete-copy = Delete copy
 delete-your-copy-of-the-folder = Delete your copy of the folder, or keep it as your own?
 delete-your-copy-of-the-note = Delete your copy of the note, or keep it as your own?
-everyone-in-this-share-sees-the = Everyone in this share sees the comments; they disappear when the share ends.
+details = Details
 everyone-who-joined-is-disconnected = Everyone who joined is disconnected
 failed-why = Failed: { $why }
 file-line-line = { $file }, line { $line }
@@ -1544,14 +1551,15 @@ follow = Follow
 go-to = Go to
 highlight = Highlight
 highlight-by-name = Highlight by { $name }
-hosting-you-share-this-folder = Hosting: you share this folder
-hosting-you-share-this-note = Hosting: you share this note
+host-left-why = Host left ({ $why })
+host-stopped-sharing = Host stopped sharing
+hosting-folder = Hosting folder
+hosting-note = Hosting note
 join = Join
 join-a-share = Join a share
-join-a-shared-note-or-folder-2 = Join a shared note or folder: paste its ticket or its iron-sheets://join link
-joined-a-copy-of-someone-else = Joined: a copy of someone else's note
-joined-a-copy-of-someone-else-2 = Joined: a copy of someone else's folder
+joined-folder = Joined folder
 joined-live-share-share = Joined live share: { $share }
+joined-note = Joined note
 keep-copy = Keep copy
 leave = Leave
 link-copied-whoever-opens-it-gets = Link copied: whoever opens it gets the join field filled in
@@ -1583,17 +1591,15 @@ n-unread-messages =
        *[other] { $n } unread messages
     }
 new-comment = New comment
-no-messages-yet-chat-is-kept = No messages yet. Chat is kept in memory only, while this share runs: nothing is saved.
+no-messages-yet = No messages yet
 no-shared-note-open = no shared note open
-nobody-has-joined-yet = nobody has joined yet
-notes-in-this-share = Notes in this share
-nothing-is-shared-share-a-note = Nothing is shared. Share a note or a folder above, or paste a ticket below to join one.
+nothing-is-shared = Nothing is shared
 nothing-is-shared-yet-share-a = Nothing is shared yet: share a note or a folder first
 open-the-note-name-is-on = Open the note { $name } is on and scroll with them
 or-scroll-yourself-or-press-esc = Or scroll yourself, or press Esc
 password = Password
 password-optional = Password (optional)
-password-protected-guests-need-the-ticket = Password protected: guests need the ticket and the password
+password-protected = Password protected
 pdf-page-page = PDF page { $page }
 removes-the-comment-for-everyone-its = Removes the comment for everyone (its author or the host can)
 reply = Reply
@@ -1614,17 +1620,12 @@ stop-following = Stop following
 stop-sharing = Stop sharing
 stopped-at-the-limit-of-max = stopped at the limit of { $max }
 the-commented-text-is-not-here = (the commented text is not here yet)
-the-host-left-why-edits-made = The host left ({ $why }). Edits made now are merged on reconnect.
-the-host-stopped-sharing-delete-your = The host stopped sharing. Delete your copy or keep it as your own.
-the-others-have-not-said-who = (the others have not said who they are yet)
-the-ticket-is-a-password-everyone = The ticket is a password: everyone who has it can join and edit this note while you share it. It holds your IP addresses. Stop sharing is the only way to revoke it; Retry keeps it valid.
 ticket-copied-send-it-to-the = Ticket copied: send it to the people you want to edit with
+ticket-or-iron-sheets-join-link = Ticket or iron-sheets://join link
 used-by-the-next-share-guests = Used by the next share. Guests need it besides the ticket: tell it another way than the ticket
-visible-to-everyone-in-the-share = Visible to everyone in the share while it runs; it disappears when the share ends.
-waiting-for-someone-to-join-with = Waiting for someone to join with the ticket
+waiting-for-guests = Waiting for guests
 with-names = With { $names }
 you = You
-you-me = You ({ $me })
 
 ## crates/ui-egui/src/command.rs
 
@@ -1635,6 +1636,7 @@ copied-as-file = Copied as file
 
 add-folder-to-workspace-2 = Add folder to workspace
 add-this-extension-to-the-list = Add this extension to the list
+always-use-this-option = Always use this option
 browse = Browse…
 cannot-export-settings-error = Cannot export settings: { $error }
 cannot-import-settings-error = Cannot import settings: { $error }

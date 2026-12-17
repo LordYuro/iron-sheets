@@ -346,9 +346,19 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
                 on_ok,
                 alt,
                 dont_ask,
+                details,
                 focus,
                 ..
-            } => confirm(ui, message, ok_label, on_ok, alt, dont_ask, focus, out),
+            } => confirm(
+                ui,
+                (message, details),
+                ok_label,
+                on_ok,
+                alt,
+                dont_ask,
+                focus,
+                out,
+            ),
             Dialog::Unsaved {
                 message,
                 save,
@@ -576,7 +586,8 @@ fn prompt(
                     .desired_width((field_w - ext_w).clamp(60.0, 320.0)),
             );
             if let Some(x) = ext {
-                refocus = ext_picker(ui, x, error, out);
+                let add = !matches!(action, PromptAction::Rename { .. });
+                refocus = ext_picker(ui, x, error, add.then_some(&mut *out));
             }
             r
         })
@@ -655,7 +666,7 @@ fn ext_picker(
     ui: &mut egui::Ui,
     x: &mut ExtPick,
     error: &mut Option<String>,
-    out: &mut Vec<Command>,
+    mut out: Option<&mut Vec<Command>>,
 ) -> bool {
     let custom_id = egui::Id::NULL.with("iron_sheets_note_ext_custom");
     let opened_id = custom_id.with("opened");
@@ -701,7 +712,9 @@ fn ext_picker(
                                 x.list.push(e.clone());
                                 x.list.len() - 1
                             });
-                            out.push(Command::AddNoteExt(e));
+                            if let Some(out) = out.as_mut() {
+                                out.push(Command::AddNoteExt(e));
+                            }
                             x.custom.clear();
                             picked = true;
                             ui.close();
@@ -730,7 +743,7 @@ fn ext_picker(
 #[allow(clippy::too_many_arguments)]
 fn confirm(
     ui: &mut egui::Ui,
-    message: &str,
+    (message, details): (&str, &str),
     ok_label: &str,
     on_ok: &mut Vec<Command>,
     alt: &mut Option<(String, Vec<Command>)>,
@@ -740,8 +753,20 @@ fn confirm(
 ) -> bool {
     let mut close = false;
     ui.label(message);
-    if let Some((checked, ..)) = dont_ask {
-        ui.checkbox(checked, tr("Do not show again"));
+    if !details.is_empty() {
+        egui::ScrollArea::vertical()
+            .max_height(240.0)
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new(details).monospace().weak());
+            });
+    }
+    if let Some((checked, _, alt_remember)) = dont_ask {
+        let label = if alt_remember.is_empty() {
+            tr("Do not show again")
+        } else {
+            tr("Always use this option")
+        };
+        ui.checkbox(checked, label);
     }
     ui.horizontal(|ui| {
         let ok_r = ui.button(ok_label);

@@ -115,6 +115,64 @@ fn double_click_selects_a_word_and_click_clears() {
 }
 
 #[test]
+fn double_click_selects_after_ctrl_e_from_split() {
+    let fx = Fx::new();
+    let mut text = String::from("# T\n\n");
+    for i in 0..200 {
+        text.push_str(&format!("w{i} beta gamma\n\n"));
+    }
+    let (mut h, _) = open(&fx, "SplitWord.md", &text);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(ViewMode::Split));
+    settle(&mut h);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::ScrollToLine(150));
+    settle(&mut h);
+    let (_, b) = prev(&mut h).block_rects[3];
+    for ep in [
+        pos2(b.min.x - 200.0, b.center().y),
+        pos2(b.min.x + 10.0, b.center().y),
+    ] {
+        h.event(Event::PointerMoved(ep));
+        h.step();
+        for _ in 0..2 {
+            press(&mut h, ep, true, Modifiers::NONE);
+            press(&mut h, ep, false, Modifiers::NONE);
+        }
+    }
+    shot(&mut h, "r2-split-before-ctrl-e");
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::E);
+    settle(&mut h);
+    settle(&mut h);
+    assert_eq!(
+        h.state_mut().app().state.tabs.active_tab().map(|t| t.view),
+        Some(ViewMode::Preview)
+    );
+    let (i, a) = prev(&mut h).block_rects[3];
+    let p = pos2(a.min.x + 2.0, a.center().y);
+    h.event(Event::PointerMoved(p));
+    h.step();
+    for _ in 0..2 {
+        press(&mut h, p, true, Modifiers::NONE);
+        press(&mut h, p, false, Modifiers::NONE);
+    }
+    shot(&mut h, "r2-ctrl-e-double-click");
+    assert_eq!(copied(&mut h), Some(format!("w{}", i - 1)));
+    let far = pos2(a.max.x - 2.0, a.max.y + 300.0);
+    h.event(Event::PointerMoved(far));
+    h.step();
+    press(&mut h, far, true, Modifiers::NONE);
+    press(&mut h, far, false, Modifiers::NONE);
+    assert_eq!(copied(&mut h), None);
+}
+
+#[test]
 fn edit_clears_selection() {
     let fx = Fx::new();
     let (mut h, p) = open(&fx, "Edit.md", NOTE);
@@ -642,4 +700,48 @@ fn embed_text_is_selectable_with_the_host_text() {
         t.contains("second embedded para") && !t.contains("Host words"),
         "{t:?}"
     );
+}
+
+#[test]
+fn double_click_on_the_stuck_table_header_selects_nothing_below_it() {
+    let fx = Fx::new();
+    let mut t = String::from("# Long table\n\n| num | value |\n|-|-|\n");
+    for i in 0..400 {
+        t.push_str(&format!("| {i} | row{i} |\n"));
+    }
+    let (mut h, _) = open(&fx, "Table.md", &t);
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(3_000.0);
+    settle(&mut h);
+    let bar = prev(&mut h)
+        .hits
+        .iter()
+        .find(|(_, k)| k == "table-sticky-header")
+        .map(|(r, _)| *r)
+        .expect("stuck header");
+    let click = |h: &mut H, p: Pos2| {
+        h.event(Event::PointerMoved(p));
+        h.step();
+        for _ in 0..2 {
+            press(h, p, true, Modifiers::NONE);
+            press(h, p, false, Modifiers::NONE);
+        }
+        copied(h)
+    };
+    let below = pos2(bar.min.x + 14.0, bar.center().y + bar.height());
+    assert!(click(&mut h, below).is_some(), "a body word is selectable");
+    let away = pos2(bar.max.x + 100.0, bar.center().y + 4.0 * bar.height());
+    h.event(Event::PointerMoved(away));
+    h.step();
+    press(&mut h, away, true, Modifiers::NONE);
+    press(&mut h, away, false, Modifiers::NONE);
+    assert_eq!(copied(&mut h), None, "a click clears");
+    let on = pos2(bar.min.x + 14.0, bar.center().y);
+    assert_eq!(click(&mut h, on), None, "the stuck header takes the click");
 }

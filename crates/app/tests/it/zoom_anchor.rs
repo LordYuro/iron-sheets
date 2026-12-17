@@ -94,7 +94,7 @@ fn run(h: &mut H, how: &str) {
         "ctrl+=" => h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Equals),
         "ctrl+-" => h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Minus),
         _ => {
-            h.event(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
+            h.event(egui::Event::PointerMoved(egui::pos2(300.0, 70.0)));
             h.event(egui::Event::Zoom(1.5));
         }
     }

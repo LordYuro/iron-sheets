@@ -64,6 +64,7 @@ pub enum Dialog {
         on_ok: Vec<Command>,
         alt: Option<(String, Vec<Command>)>,
         dont_ask: Option<(bool, Vec<Command>, Vec<Command>)>,
+        details: String,
         focus: bool,
     },
     Unsaved {
@@ -366,6 +367,7 @@ impl Dialogs {
             on_ok,
             alt: None,
             dont_ask: None,
+            details: String::new(),
             focus: true,
         });
     }
@@ -385,6 +387,7 @@ impl Dialogs {
             on_ok,
             alt: None,
             dont_ask: Some((false, if_checked, Vec::new())),
+            details: String::new(),
             focus: true,
         });
     }
@@ -404,6 +407,7 @@ impl Dialogs {
             on_ok,
             alt: Some((alt_label.into(), alt)),
             dont_ask: Some((false, remember_ok, remember_alt)),
+            details: String::new(),
             focus: true,
         });
     }
@@ -424,6 +428,7 @@ impl Dialogs {
             on_ok,
             alt: Some((alt_label.into(), alt)),
             dont_ask: None,
+            details: String::new(),
             focus: true,
         });
     }

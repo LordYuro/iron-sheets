@@ -13,6 +13,7 @@ const SYNC_NOTES: usize = 1_000;
 pub enum Done {
     Planned(u64, Pending, Option<bool>, bool),
     Rewritten(Report),
+    Details(PathBuf, PathBuf, String),
 }
 
 pub struct Report {
@@ -28,7 +29,7 @@ pub struct Report {
 pub struct Pending {
     from: PathBuf,
     to: PathBuf,
-    plan: Plan,
+    plan: Arc<Plan>,
     incomplete: bool,
 }
 
@@ -107,7 +108,7 @@ pub(crate) fn mv_inner(
     let pending = move |plan, from, to| Pending {
         from,
         to,
-        plan,
+        plan: Arc::new(plan),
         incomplete,
     };
     if let Some(plan) = plan {
@@ -153,20 +154,25 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
                     links: Some(false),
                     dnd,
                 };
+                spawn_preview(state, &from, &to, &plan);
                 *state.pending_move = Some(Pending {
                     from,
                     to,
                     plan,
                     incomplete,
                 });
-                return state.dialogs.confirm_alt(
+                state.dialogs.confirm_choice(
                     tr("Update links"),
                     msg,
-                    tr("Update"),
-                    vec![ok],
-                    tr("Don't update"),
-                    vec![alt],
+                    (tr("Update"), vec![ok]),
+                    (tr("Don't update"), vec![alt]),
+                    (
+                        vec![Command::SetUpdateLinks(UpdateLinks::Always)],
+                        vec![Command::SetUpdateLinks(UpdateLinks::Never)],
+                    ),
                 );
+                set_details(state, tr("Reading the notes…").to_string());
+                return;
             }
         },
     };
@@ -259,7 +265,7 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
     if closed.is_empty() {
         return finish(state, done);
     }
-    let (tx, plan, waker) = (state.relink_tx.clone(), Arc::new(plan), state.waker.clone());
+    let (tx, waker) = (state.relink_tx.clone(), state.waker.clone());
     std::thread::spawn(move || {
         for old in closed {
             match relink::rewrite_file(&old, &plan) {
@@ -278,6 +284,82 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
         let _ = tx.send(Done::Rewritten(done));
         waker.wake();
     });
+}
+
+const PREVIEW_NOTES: usize = 8;
+const PREVIEW_READS: usize = 12;
+const PREVIEW_BYTES: u64 = 256 * 1024;
+
+fn clip(s: &str) -> String {
+    match s.char_indices().nth(160) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+fn set_details(state: &mut CoreMut<'_>, text: String) {
+    if let Some(crate::dialogs::Dialog::Confirm { details, .. }) = state.dialogs.current.as_mut() {
+        *details = text;
+    }
+}
+
+fn spawn_preview(state: &CoreMut<'_>, from: &Path, to: &Path, plan: &Arc<Plan>) {
+    let open: Vec<(PathBuf, Option<String>)> = plan
+        .notes
+        .iter()
+        .take(PREVIEW_READS)
+        .map(|p| (p.clone(), state.docs.get(p).map(|d| d.text.clone())))
+        .collect();
+    let roots = state.workspace.roots.clone();
+    let (tx, waker, plan) = (state.relink_tx.clone(), state.waker.clone(), plan.clone());
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    std::thread::spawn(move || {
+        let text = preview(&open, &roots, &plan);
+        let _ = tx.send(Done::Details(from, to, text));
+        waker.wake();
+    });
+}
+
+fn preview(notes: &[(PathBuf, Option<String>)], roots: &[PathBuf], plan: &Plan) -> String {
+    let mut out = String::new();
+    let mut shown = 0;
+    for (old, open) in notes {
+        if shown == PREVIEW_NOTES {
+            break;
+        }
+        let loaded;
+        let text = match open {
+            Some(t) => t.as_str(),
+            None => match iron_sheets_core::textio::load_text_bounded(old, PREVIEW_BYTES) {
+                Ok(l) => {
+                    loaded = l.text;
+                    loaded.as_str()
+                }
+                Err(_) => continue,
+            },
+        };
+        let lines = relink::changed_lines(text, old, plan);
+        if lines.is_empty() {
+            continue;
+        }
+        shown += 1;
+        let rel = roots
+            .iter()
+            .find_map(|r| old.strip_prefix(r).ok())
+            .unwrap_or(old);
+        out.push_str(&format!("{}\n", rel.display()));
+        for (n, a, b) in &lines {
+            out.push_str(&format!("  {n}: {}\n  → {}\n", clip(a), clip(b)));
+        }
+    }
+    if plan.linking > shown && shown > 0 {
+        out.push_str(&trn(
+            "… and {n} more note",
+            "… and {n} more notes",
+            plan.linking - shown,
+        ));
+    }
+    out.trim_end().to_string()
 }
 
 pub fn poll<U>(state: &mut AppState<U>) {
@@ -300,6 +382,16 @@ fn poll_inner(state: &mut CoreMut<'_>) {
             }
             Done::Planned(_, p, links, dnd) => {
                 planned(state, p, links, dnd);
+                continue;
+            }
+            Done::Details(from, to, text) => {
+                if state
+                    .pending_move
+                    .as_ref()
+                    .is_some_and(|p| p.from == from && p.to == to)
+                {
+                    set_details(state, text);
+                }
                 continue;
             }
             Done::Rewritten(r) => r,
@@ -615,5 +707,27 @@ mod tests {
         assert!(st.pending_move.is_none() && st.status.current().is_none());
         mv(&mut st, old.clone(), old, None, false);
         assert!(st.status.current().is_none());
+    }
+
+    #[test]
+    fn the_ask_dialog_reads_the_change_preview_off_the_ui_thread() {
+        let (_t, mut st) =
+            crate::test_support::state_with(&[("old.md", "x"), ("a.md", "see [[old]] here")]);
+        let (old, new) = (st.vault_path("old.md"), st.vault_path("new.md"));
+        mv(&mut st, old, new, None, false);
+        let details = |st: &AppState| match &st.dialogs.current {
+            Some(crate::dialogs::Dialog::Confirm { details, .. }) => details.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(details(&st), "Reading the notes…");
+        let t = std::time::Instant::now();
+        while details(&st) == "Reading the notes…" && t.elapsed().as_secs() < 5 {
+            poll(&mut st);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            details(&st),
+            "a.md\n  1: see [[old]] here\n  → see [[new]] here"
+        );
     }
 }

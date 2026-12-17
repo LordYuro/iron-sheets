@@ -784,7 +784,7 @@ pub static ITEMS: &[Item] = &[
         S::Appearance,
         crate::tr_noop!("Professional mode"),
         crate::tr_noop!(
-            "Present the app clean: light theme, default fonts and sizes, no caret trail, perf overlay or new-tab extras (each can be left alone below). Your settings stay saved; UI zoom and high contrast (accessibility) are kept"
+            "Light theme, default fonts and sizes, no caret trail, perf overlay or new-tab extras (each can be left alone below)"
         ),
         false,
         Kind::Bool(|c| &mut c.professional),
@@ -1025,7 +1025,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("Import settings"),
         crate::tr_noop!(
-            "Replaces your settings with the ones from an exported file (or a config.json); a workspace part replaces the settings of this workspace. Window positions stay; keys that cannot be used are listed in the status bar"
+            "Replaces your settings with the ones from an exported file or a config.json; window positions stay"
         ),
         false,
         Kind::Action(crate::tr_noop!("Import settings..."), || {
@@ -1036,7 +1036,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("iron-sheets links"),
         crate::tr_noop!(
-            "Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\\Software\\Classes\\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press Register; Unregister removes it again. The line below says where such links open now"
+            "Lets the system open iron-sheets:// links in this program: Register adds the handler, Unregister removes it"
         ),
         false,
         Kind::AppLinks,
@@ -1414,7 +1414,7 @@ pub static ITEMS: &[Item] = &[
         S::Editor,
         crate::tr_noop!("Line spacing"),
         crate::tr_noop!(
-            "Line height as a multiple of the font's own, in the editor (Source and Live) and the Markdown preview; 1 = as before"
+            "Line height as a multiple of the font's own, in the editor and the Markdown preview"
         ),
         false,
         Kind::F32(|c| &mut c.line_spacing, 0.5, 3.0),
@@ -1596,7 +1596,7 @@ pub static ITEMS: &[Item] = &[
         S::Editor,
         crate::tr_noop!("Keep undo history after closing"),
         crate::tr_noop!(
-            "Stores each note's undo steps next to the cache, so Undo still works after a restart; used only while the note was not changed by another program. Off deletes the stored histories"
+            "Undo still works after a restart, as long as no other program changed the note; off deletes the stored histories"
         ),
         false,
         Kind::Bool(|c| &mut c.keep_undo_history),
@@ -1858,7 +1858,7 @@ pub static ITEMS: &[Item] = &[
         S::Preview,
         crate::tr_noop!("Lenient inline math"),
         crate::tr_noop!(
-            "$NN dot $ is a formula too (plain words with a space before the closing $, as Typst symbol names are); off, such text stays text, as $PATH are $ should. Markdown itself never takes a $ after a space as a closer"
+            "$NN dot $ (a space before the closing $) is a formula too; off, such text stays text"
         ),
         false,
         Kind::Bool(|c| &mut c.math_lenient_inline),
@@ -2412,7 +2412,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("Spell check"),
         crate::tr_noop!(
-            "Red underline under unknown words in the Markdown source editor (not in code, math, links, tags or front matter); right-click a word for suggestions. Uses the Hunspell dictionaries found in the folders below; none are bundled"
+            "Underlines unknown words in the Markdown source editor; right-click a word for suggestions. Uses the Hunspell dictionaries in the folders below"
         ),
         false,
         Kind::Bool(|c| &mut c.module_spell),
@@ -2565,7 +2565,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("Virtual links"),
         crate::tr_noop!(
-            "Text that matches a note name, title or alias is shown as a link in the editor (Ctrl+click) and in Preview (click). Nothing is written to the note and it is not a backlink; the command Convert virtual link to real link writes [[...]]"
+            "Text that matches a note name, title or alias is shown as a link (Ctrl+click in the editor, click in Preview); nothing is written to the note"
         ),
         false,
         Kind::Bool(|c| &mut c.module_vlinks),

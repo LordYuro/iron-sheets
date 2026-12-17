@@ -328,10 +328,7 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
     ] {
         assert!(h.query_by_label(label).is_some(), "window shows {label}");
     }
-    assert!(
-        h.query_by_label_contains("Hosting: you share this note")
-            .is_some()
-    );
+    assert!(h.query_by_label_contains("Hosting note").is_some());
     shot(&mut h, "collab_window_host");
 
     hide_panel(&mut h);
@@ -454,10 +451,7 @@ fn a_shared_folder_arrives_with_its_paths_and_remote_carets_wear_their_owners_co
     });
     st(&mut g).commands.push(Command::Collab(Op::OpenPanel));
     settle(&mut g);
-    assert!(
-        g.query_by_label_contains("Joined: a copy of someone else's folder")
-            .is_some()
-    );
+    assert!(g.query_by_label_contains("Joined folder").is_some());
     assert!(
         g.query_by_label_contains("main.typ, line 3").is_some(),
         "where the host is"
@@ -899,10 +893,6 @@ fn comments_show_in_editor_live_and_preview_with_replies_and_resolve() {
     st(&mut h).commands.push(Command::Collab(Op::StartComment));
     settle(&mut h);
     assert!(st(&mut h).collab.draft.is_some());
-    assert!(
-        h.query_by_label_contains("disappears when the share ends")
-            .is_some()
-    );
     shot(&mut h, "collab_comment_draft");
     h.event(egui::Event::Text("Is this the right word?".into()));
     h.step();

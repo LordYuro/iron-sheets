@@ -16,7 +16,7 @@ use state::{
     PAGE_MARGIN, PageLayout, THUMB_LABEL_H, THUMB_STRIP_WIDTH, THUMB_WIDTH, ZOOM_DEBOUNCE_MS,
     ZoomMode, bucket_scale, compute_page_layout, compute_thumb_layout, current_page_index,
     effective_zoom, match_scroll_offset, page_position, page_scroll_offset, position_offset,
-    visible_page_range, zoom_bucket,
+    visible_page_range, zoom_anchor, zoom_bucket,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -299,6 +299,7 @@ pub struct PdfTabState {
     pub pos: Option<f32>,
     pub pending_pos: Option<f32>,
     pub pending_x: Option<f32>,
+    zoom_at: Option<egui::Vec2>,
 }
 
 impl Default for PdfTabState {
@@ -328,6 +329,7 @@ impl Default for PdfTabState {
             pos: None,
             pending_pos: None,
             pending_x: None,
+            zoom_at: None,
         }
     }
 }
@@ -1900,14 +1902,31 @@ fn draw_main_pages(
     ui.ctx().data_mut(|d| {
         d.insert_temp(crate::app::wheel_owner_id(), (pane_rect, frame_nr));
     });
-    if ui.rect_contains_pointer(pane_rect) {
-        let z = ui.input(egui::InputState::zoom_delta);
-        if (z - 1.0).abs() > 1e-3 {
-            let next = (tab_st.last_eff_zoom * z).clamp(MIN_ZOOM, MAX_ZOOM);
-            tab_st.zoom = ZoomMode::Scale(next);
-            let b = zoom_bucket(next, ppp);
-            tab_st.pending_zoom = Some((b, Instant::now()));
+    let carried = tab_st.zoom_at.take();
+    let z = ui.input(egui::InputState::zoom_delta);
+    if ui.rect_contains_pointer(pane_rect) && (z - 1.0).abs() > 1e-3 {
+        let next = (tab_st.last_eff_zoom * z).clamp(MIN_ZOOM, MAX_ZOOM);
+        if let (Some(vp), Some(p)) = (tab_st.last_viewport, ui.input(|i| i.pointer.hover_pos())) {
+            let pane_w = ui.available_width().max(64.0);
+            let from = carried.unwrap_or(vp.min.to_vec2());
+            let at = zoom_anchor(
+                page_sizes,
+                (tab_st.last_eff_zoom, next),
+                from,
+                p - pane_rect.min,
+                pane_w,
+            );
+            let old = compute_page_layout(page_sizes, tab_st.last_eff_zoom);
+            tab_st.pending_offset = Some(at.y.min((old.total_height - vp.height()).max(0.0)));
+            tab_st.pending_x = Some(at.x.min((old.max_width.max(pane_w) - vp.width()).max(0.0)));
+            tab_st.zoom_at = Some(at);
         }
+        tab_st.zoom = ZoomMode::Scale(next);
+        let b = zoom_bucket(next, ppp);
+        tab_st.pending_zoom = Some((b, Instant::now()));
+    } else if let Some(at) = carried {
+        tab_st.pending_offset = Some(at.y);
+        tab_st.pending_x = Some(at.x);
     }
 
     let pane_w = ui.available_width().max(64.0);

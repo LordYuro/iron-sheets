@@ -1741,7 +1741,16 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
         }
         changed |= scope_mark(ui, state, ui_state, it);
     });
-    if !it.help.is_empty() {
+    let typed = matches!(
+        it.kind,
+        Kind::Lines(..)
+            | Kind::WsLines(..)
+            | Kind::WsText(_)
+            | Kind::Path(..)
+            | Kind::Text(_)
+            | Kind::DailyRoot
+    );
+    if typed && !it.help.is_empty() {
         ui.label(RichText::new(tr(it.help)).small().weak());
     }
     match iron_sheets_app_core::settings_model::example(it.label, &state.config)

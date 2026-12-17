@@ -263,11 +263,21 @@ pub(super) fn rename_prompt(state: &mut CoreMut<'_>, path: PathBuf) {
         FileKind::note_stem(&path).map(std::borrow::Cow::into_owned)
     };
     let v = v.unwrap_or_default();
-    let list = note_ext_list(&state.config.note_exts);
+    let mut list = note_ext_list(&state.config.note_exts);
     let sel = (!is_dir && !FileKind::is_excalidraw_md(&path))
-        .then(|| path.extension().and_then(|e| e.to_str()))
+        .then(|| {
+            path.extension()
+                .and_then(|e| clean_ext(&e.to_string_lossy()))
+        })
         .flatten()
-        .and_then(|e| list.iter().position(|l| l.eq_ignore_ascii_case(e)));
+        .map(|e| {
+            list.iter()
+                .position(|l| l.eq_ignore_ascii_case(&e))
+                .unwrap_or_else(|| {
+                    list.push(e);
+                    list.len() - 1
+                })
+        });
     state.dialogs.prompt(
         tr("Rename"),
         tr("New name"),

@@ -513,7 +513,7 @@ pub fn install_fonts(ctx: &egui::Context, choice: &FontChoice) -> Vec<String> {
     defs.font_data.insert(
         "symbols".to_string(),
         Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/NotoSansSymbols2-Subset.ttf"
+            "../assets/fonts/SymbolFallback-Subset.ttf"
         ))),
     );
     for f in [FontFamily::Proportional, FontFamily::Monospace] {
@@ -1086,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn task_boxes_have_a_bundled_glyph_in_every_text_family() {
+    fn task_boxes_and_typst_symbols_have_a_bundled_glyph_in_every_text_family() {
         let ctx = egui::Context::default();
         let cfg = AppConfig::default();
         let mut theme = Theme::default();
@@ -1105,7 +1105,10 @@ mod tests {
             FontFamily::Name("preview-bold".into()),
         ] {
             assert!(
-                ctx.fonts_mut(|x| x.has_glyphs(&egui::FontId::new(14.0, f.clone()), "☐☑")),
+                ctx.fonts_mut(|x| x.has_glyphs(
+                    &egui::FontId::new(14.0, f.clone()),
+                    "☐☑\u{1D15F}\u{1D13D}\u{2400}\u{2718}\u{20BD}\u{2E3A}\u{5D0}\u{263F}\u{26E2}\u{1F12F}\u{1F728}\u{58F}\u{60B}\u{7FE}\u{9F3}\u{BF9}\u{17DB}\u{1E2FF}\u{2102}\u{2057}\u{3D1}"
+                )),
                 "{f:?}"
             );
         }
