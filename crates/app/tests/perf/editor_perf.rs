@@ -1009,7 +1009,7 @@ fn math_typing_in_the_head_of_a_long_closed_display_block() {
 
 #[test]
 fn math_typing_after_an_unclosed_display_block_in_split_view() {
-    let lines = 20_000;
+    let lines = 100_000;
     let (key, next, settled, peak) =
         typing_in_display_math(lines, MathSyntax::Auto, ViewMode::Split, false);
     eprintln!(

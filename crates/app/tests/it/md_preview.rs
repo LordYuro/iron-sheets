@@ -1487,3 +1487,76 @@ fn list_numbers_before_a_heading_stay_inside_the_list_column() {
         "\"10.\" starts at {left}, left of the list column {column}"
     );
 }
+
+#[test]
+fn a_huge_paragraph_is_laid_out_in_chunks_that_select_find_and_sync_across_borders() {
+    use egui_kittest::kittest::Queryable;
+    let fx = Fx::new();
+    let mut text = String::from("# Big\n\n");
+    for i in 0..3000 {
+        text.push_str(&format!("row {i:05} words\n"));
+    }
+    let p = write(&fx, "Big.md", &text);
+    let mut h = open(&fx, "Big.md", ViewMode::Preview);
+    wait_idle(&mut h);
+    let n = prev(&mut h).parsed(&p).map_or(0, |(_, d)| d.blocks.len());
+    assert!(n > 40, "the paragraph is split into chunks: {n} blocks");
+    let tops = prev(&mut h).tops_of(&p).expect("tops").to_vec();
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(tops[2] - 300.0);
+    settle(&mut h);
+    let (a, b) = (block_rects(&mut h, 1)[0], block_rects(&mut h, 2)[0]);
+    assert!((b.min.y - a.max.y).abs() < 1.0, "chunks touch: {a:?} {b:?}");
+    drag(
+        &mut h,
+        pos2(a.min.x + 1.0, a.max.y - 6.0),
+        pos2(b.min.x + 60.0, b.min.y + 6.0),
+    );
+    shot(&mut h, "preview_huge_paragraph_select");
+    let got = copies(&mut h);
+    let t = got.first().expect("copy");
+    assert!(
+        t.starts_with("row 00063 words\nrow"),
+        "selection crosses the chunk border with one line break: {t:?}"
+    );
+    h.state_mut().app().state.commands.push(Command::FindInNote);
+    settle(&mut h);
+    h.get_by_label("Find in note").type_text("row 00064");
+    for _ in 0..10 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    settle(&mut h);
+    assert!(h.query_by_label("1/1").is_some(), "one match");
+    find_hit(&mut h, "find-current");
+    h.key_press(egui::Key::Escape);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(ViewMode::Split));
+    settle(&mut h);
+    let map = h
+        .state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .preview_scroll
+        .map
+        .clone();
+    let ys: Vec<f32> = (0..48)
+        .map(|k| map.y_for_line(2.0 + 64.0 * k as f32))
+        .collect();
+    assert!(
+        ys.windows(2).all(|w| w[1] > w[0]),
+        "the preview map rises at every chunk: {ys:?}"
+    );
+}

@@ -293,7 +293,7 @@ pub fn selected_text(
     mut layout: impl FnMut(usize) -> Option<Arc<BlockLayout>>,
 ) -> String {
     let (lo, hi) = sel.ordered();
-    let mut parts: Vec<String> = Vec::new();
+    let mut out = String::new();
     for i in lo.blk..=hi.blk.min(doc.blocks.len().saturating_sub(1)) {
         let Some(b) = doc.blocks.get(i) else { break };
         let l = if i == lo.blk || i == hi.blk || matches!(b.kind, BlockKind::Embed { .. }) {
@@ -326,10 +326,17 @@ pub fn selected_text(
             s
         };
         if !t.is_empty() {
-            parts.push(t);
+            if !out.is_empty() {
+                out.push_str(if b.spacing == Spacing::None {
+                    "\n"
+                } else {
+                    "\n\n"
+                });
+            }
+            out.push_str(&t);
         }
     }
-    parts.join("\n\n")
+    out
 }
 
 pub struct Geo<'a> {

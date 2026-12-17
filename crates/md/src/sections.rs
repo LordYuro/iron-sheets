@@ -1,5 +1,5 @@
 use crate::model::*;
-use crate::parse::{Pre, assign_slugs, fix_lines, parse_full, parse_inner};
+use crate::parse::{Pre, assign_slugs, fix_lines, parse_full, parse_inner, split_long};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 
@@ -46,16 +46,18 @@ impl IncrementalParser {
         let cuts = cuts(text, &pre);
         if let Some(cuts) = &cuts
             && !self.sections.is_empty()
-            && let Some(doc) = self.cached(text, &pre, cuts)
+            && let Some(mut doc) = self.cached(text, &pre, cuts)
         {
+            split_long(&mut doc.blocks);
             return doc;
         }
         self.full += 1;
-        let (doc, plains) = parse_full(text, &pre);
+        let (mut doc, plains) = parse_full(text, &pre);
         self.sections.clear();
         if let Some(cuts) = cuts {
             self.store(text, &pre, &cuts, &doc.blocks, &plains);
         }
+        split_long(&mut doc.blocks);
         doc
     }
 

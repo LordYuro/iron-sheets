@@ -8,7 +8,9 @@ use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 
 pub fn parse(text: &str) -> Document {
-    parse_full(text, &Pre::new(text)).0
+    let mut d = parse_full(text, &Pre::new(text)).0;
+    split_long(&mut d.blocks);
+    d
 }
 
 pub(crate) struct Pre {
@@ -206,6 +208,107 @@ pub(crate) fn fix_lines(blocks: &mut [Block], line_count: u32) {
         let e = b.lines.end.max(s).min(line_count.max(s));
         b.lines = s..e;
         prev_end = e;
+    }
+}
+
+const SPLIT_BYTES: usize = 16 * 1024;
+const CHUNK_LINES: usize = 64;
+
+pub(crate) fn split_long(blocks: &mut Vec<Block>) {
+    if !blocks.iter().any(is_long) {
+        return;
+    }
+    for b in std::mem::take(blocks) {
+        if is_long(&b) {
+            chunks(b, blocks);
+        } else {
+            blocks.push(b);
+        }
+    }
+}
+
+fn is_long(b: &Block) -> bool {
+    matches!(&b.kind, BlockKind::Paragraph(i) if i.text.len() > SPLIT_BYTES
+        && memchr::memchr_iter(b'\n', i.text.as_bytes()).count() + 1 == b.lines.len())
+}
+
+fn chunks(b: Block, out: &mut Vec<Block>) {
+    let BlockKind::Paragraph(inl) = &b.kind else {
+        out.push(b);
+        return;
+    };
+    let len = inl.text.len() as u32;
+    let ends = memchr::memchr_iter(b'\n', inl.text.as_bytes())
+        .skip(CHUNK_LINES - 1)
+        .step_by(CHUNK_LINES)
+        .map(|e| e as u32)
+        .chain(std::iter::once(len));
+    let (mut start, mut si, mut oi) = (0u32, 0, 0);
+    let first = out.len();
+    for (k, end) in ends.enumerate() {
+        if start >= end {
+            break;
+        }
+        let line = (b.lines.start as usize + k * CHUNK_LINES).min(b.lines.end as usize) as u32;
+        if let Some(prev) = out.get_mut(first..).and_then(|c| c.last_mut()) {
+            prev.lines.end = line;
+        }
+        let (containers, spacing) = if k == 0 {
+            (b.containers.clone(), b.spacing)
+        } else {
+            let mut c = b.containers.clone();
+            c.iter_mut().for_each(|c| c.first = false);
+            (c, Spacing::None)
+        };
+        let kind = BlockKind::Paragraph(sub(inl, start..end, &mut si, &mut oi));
+        out.push(make_block(kind, line..b.lines.end, containers, spacing));
+        start = end + 1;
+    }
+}
+
+fn sub(inl: &Inlines, r: std::ops::Range<u32>, si: &mut usize, oi: &mut usize) -> Inlines {
+    let (mut spans, mut links, mut map) = (Vec::new(), Vec::new(), Vec::<(u16, u16)>::new());
+    while let Some(s) = inl.spans.get(*si) {
+        if s.range.start >= r.end {
+            break;
+        }
+        let (a, e) = (s.range.start.max(r.start), s.range.end.min(r.end));
+        if a < e {
+            let link = s.link.and_then(|l| {
+                if let Some(m) = map.iter().find(|m| m.0 == l) {
+                    return Some(m.1);
+                }
+                let n = links.len() as u16;
+                links.push(inl.links.get(l as usize)?.clone());
+                map.push((l, n));
+                Some(n)
+            });
+            spans.push(Span {
+                range: a - r.start..e - r.start,
+                style: s.style,
+                link,
+            });
+        }
+        if s.range.end > r.end {
+            break;
+        }
+        *si += 1;
+    }
+    let mut objects = Vec::new();
+    while let Some(o) = inl.objects.get(*oi).filter(|o| o.at < r.end) {
+        if o.at >= r.start {
+            objects.push(InlineObject {
+                at: o.at - r.start,
+                kind: o.kind.clone(),
+            });
+        }
+        *oi += 1;
+    }
+    Inlines {
+        text: inl.text[r.start as usize..r.end as usize].to_string(),
+        spans,
+        links,
+        objects,
     }
 }
 

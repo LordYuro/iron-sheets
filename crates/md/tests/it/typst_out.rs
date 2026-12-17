@@ -230,3 +230,16 @@ fn preamble_defines_helpers() {
     assert!(p.contains("#let md-callout("));
     assert!(p.contains("#let md-missing("));
 }
+
+#[test]
+fn a_long_paragraph_stays_one_typst_paragraph() {
+    let md: String = (0..1000)
+        .map(|i| format!("line {i} of one long paragraph\n"))
+        .collect();
+    let out = body(&md);
+    assert!(
+        !out.trim().contains("\n\n"),
+        "no paragraph break inside: {}",
+        &out[..out.len().min(400)]
+    );
+}

@@ -189,3 +189,18 @@ fn an_escaped_bracket_link_definition_takes_the_whole_parse() {
     check(&mut p, text, "first");
     check(&mut p, &text.replace("See", "Look"), "edit");
 }
+
+#[test]
+fn a_long_paragraph_is_split_the_same_way_by_the_section_cache() {
+    let mut text = corpus(4);
+    for i in 0..1000 {
+        text.push_str(&format!("long paragraph line {i} with words\n"));
+    }
+    text.push_str("\n# After\n\nend\n");
+    let mut p = IncrementalParser::new();
+    check(&mut p, &text, "initial");
+    let at = text.find("line 500").unwrap_or(0);
+    text.insert_str(at, "typed ");
+    check(&mut p, &text, "typing");
+    assert!(p.parse(&text).blocks.len() > 20);
+}
