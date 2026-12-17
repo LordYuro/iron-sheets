@@ -1,5 +1,7 @@
 mod common;
 
+#[path = "perf/aux_perf.rs"]
+mod aux_perf;
 #[path = "perf/bignote_perf.rs"]
 mod bignote_perf;
 #[path = "perf/dock_perf.rs"]
@@ -11,17 +13,19 @@ mod general;
 #[cfg(feature = "graph")]
 #[path = "perf/graph_perf.rs"]
 mod graph_perf;
+#[path = "perf/newtab_perf.rs"]
+mod newtab_perf;
 #[cfg(feature = "plugins")]
 #[path = "perf/plugins_perf.rs"]
 mod plugins_perf;
 #[path = "perf/preview_perf.rs"]
 mod preview_perf;
-#[cfg(all(feature = "terminal", unix))]
-#[path = "perf/terminal_perf.rs"]
-mod terminal_perf;
 #[cfg(feature = "svg")]
 #[path = "perf/svg_perf.rs"]
 mod svg_perf;
+#[cfg(all(feature = "terminal", unix))]
+#[path = "perf/terminal_perf.rs"]
+mod terminal_perf;
 #[path = "perf/uxpolish_perf.rs"]
 mod uxpolish_perf;
 #[path = "perf/vlinks_perf.rs"]

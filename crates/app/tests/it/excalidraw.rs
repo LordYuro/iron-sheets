@@ -83,7 +83,7 @@ fn lz_compress_b64(input: &str) -> String {
             w = wc;
         } else {
             if to_create.remove(&w) {
-                let first = w[0] as u32;
+                let first = u32::from(w[0]);
                 if first < 256 {
                     bw.write_bits(num_bits, 0);
                     bw.write_bits(8, first);
@@ -111,7 +111,7 @@ fn lz_compress_b64(input: &str) -> String {
     }
     if !w.is_empty() {
         if to_create.remove(&w) {
-            let first = w[0] as u32;
+            let first = u32::from(w[0]);
             if first < 256 {
                 bw.write_bits(num_bits, 0);
                 bw.write_bits(8, first);
@@ -304,7 +304,7 @@ fn two_leaves_on_one_drawing_share_the_render_and_keep_their_own_zoom() {
     }
     let first = h.state_mut().app().state.tabs.tabs[0].id;
     h.state_mut().app().state.tabs.tabs[1].path = exc;
-    h.state_mut().app().state.ui.dock.split_off(first);
+    split_off(&mut h.state_mut().app().state, first);
     settle(&mut h);
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 2);
     wait_until(&mut h, "both leaves drawn", |h| {

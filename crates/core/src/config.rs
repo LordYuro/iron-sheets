@@ -135,7 +135,13 @@ choice!(
     AttachmentMode { Subfolder = "", Same = "same", Root = "root", Folder = "folder" }
 );
 choice!(
-    SyncAlign { Top = "top", Caret = "caret" }
+    DropExternal { Ask = "", Copy = "copy", Link = "link" }
+);
+choice!(
+    TreeHoverLink { Both = "", Source = "source", Preview = "preview", Off = "off" }
+);
+choice!(
+    SyncAlign { Top = "top", Caret = "caret", Bottom = "bottom" }
 );
 choice!(
     MathFallback { Latex = "latex", Typst = "typst" }
@@ -167,6 +173,15 @@ impl SearchEngine {
         }
     }
 }
+
+pub const NEWTAB_BUTTONS: &[&str] = &[
+    "file.new_note",
+    "file.new_untitled",
+    "file.quick_open",
+    "file.random_note",
+    "edit.palette",
+    "web.new",
+];
 
 choice!(
     WeekStart { Auto = "", Monday = "monday", Sunday = "sunday" }
@@ -354,6 +369,8 @@ pub struct AppConfig {
     pub default_view: ViewMode,
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
+    pub right_sidebar_visible: bool,
+    pub right_sidebar_width: f32,
     pub sidebar_views: Vec<String>,
     pub window: Option<WindowGeom>,
     pub show_hidden_files: bool,
@@ -370,6 +387,7 @@ pub struct AppConfig {
     pub minimap: bool,
     pub minimap_width: f32,
     pub minimap_blocks: bool,
+    pub minimap_zoom: f32,
     pub end_space: f32,
     pub top_space: f32,
     pub typewriter: bool,
@@ -470,6 +488,10 @@ pub struct AppConfig {
     pub attachment_mode: AttachmentMode,
     pub attachment_subfolder: String,
     pub attachment_folder: String,
+    pub drop_external: DropExternal,
+    pub confirm_drop_folder: bool,
+    pub tree_follow_active: bool,
+    pub tree_hover_link: TreeHoverLink,
     pub ui_font_size: f32,
     pub animations: bool,
     pub anim_speed: f32,
@@ -480,6 +502,7 @@ pub struct AppConfig {
     pub anim_hover: bool,
     pub anim_zoom: bool,
     pub anim_caret: bool,
+    pub anim_search_hit: bool,
     pub caret_glide_ms: u32,
     pub caret_trail: bool,
     pub caret_trail_ms: u32,
@@ -514,6 +537,7 @@ pub struct AppConfig {
     pub collab_caret_anim: bool,
     pub collab_seed: u64,
     pub collab_on_end: String,
+    pub collab_closed: Vec<String>,
     pub collab_preview_carets: bool,
     pub collab_scrollbar_marks: bool,
     pub language: String,
@@ -550,6 +574,8 @@ pub struct AppConfig {
     pub tree_folder_tips: bool,
     pub newtab_quote: String,
     pub newtab_image_pick: String,
+    pub newtab_buttons: Vec<String>,
+    pub calendar_language: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -608,6 +634,8 @@ impl Default for AppConfig {
             default_view: ViewMode::Split,
             sidebar_visible: true,
             sidebar_width: 260.0,
+            right_sidebar_visible: true,
+            right_sidebar_width: 260.0,
             sidebar_views: Vec::new(),
             window: None,
             show_hidden_files: false,
@@ -624,6 +652,7 @@ impl Default for AppConfig {
             minimap: false,
             minimap_width: 80.0,
             minimap_blocks: true,
+            minimap_zoom: 1.0,
             end_space: 0.0,
             top_space: 0.0,
             typewriter: false,
@@ -671,7 +700,10 @@ impl Default for AppConfig {
             tree_hide_exts: vec!["md".into(), "typ".into()],
             tree_ellipsis_pct: 75,
             tree_indent: 14,
-            exclude_globs: DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect(),
+            exclude_globs: DEFAULT_EXCLUDES
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             tree_hide_globs: Vec::new(),
             quick_open_folders: true,
             excludes_rev: 1,
@@ -721,6 +753,10 @@ impl Default for AppConfig {
             attachment_mode: AttachmentMode::default(),
             attachment_subfolder: "assets".into(),
             attachment_folder: String::new(),
+            drop_external: DropExternal::default(),
+            confirm_drop_folder: true,
+            tree_follow_active: false,
+            tree_hover_link: TreeHoverLink::default(),
             ui_font_size: 13.0,
             animations: true,
             anim_speed: 1.0,
@@ -731,6 +767,7 @@ impl Default for AppConfig {
             anim_hover: true,
             anim_zoom: true,
             anim_caret: true,
+            anim_search_hit: true,
             caret_glide_ms: 45,
             caret_trail: true,
             caret_trail_ms: 110,
@@ -763,6 +800,7 @@ impl Default for AppConfig {
             collab_caret_anim: true,
             collab_seed: 0,
             collab_on_end: String::new(),
+            collab_closed: Vec::new(),
             collab_preview_carets: true,
             collab_scrollbar_marks: false,
             language: String::new(),
@@ -773,7 +811,7 @@ impl Default for AppConfig {
             vlinks_words: VlinkWords::default(),
             vlinks_self_links: false,
             vlinks_headings: false,
-            vlinks_min_len: 3,
+            vlinks_min_len: 2,
             vlinks_exclude: Vec::new(),
             vlinks_folders: Vec::new(),
             vlinks_exclude_folders: Vec::new(),
@@ -799,6 +837,8 @@ impl Default for AppConfig {
             tree_folder_tips: false,
             newtab_quote: String::new(),
             newtab_image_pick: String::new(),
+            newtab_buttons: NEWTAB_BUTTONS.iter().map(ToString::to_string).collect(),
+            calendar_language: String::new(),
         }
     }
 }
@@ -833,10 +873,7 @@ impl AppConfig {
     }
 
     pub fn from_json(bytes: &[u8], what: &str) -> (Self, Option<String>) {
-        Self::from_json_with(bytes, what, |id| {
-            let (id, text) = crate::themes::BUILTIN.iter().find(|(b, _)| *b == id)?;
-            crate::themes::parse(id, text).ok()
-        })
+        Self::from_json_with(bytes, what, Self::builtin_theme)
     }
 
     fn from_json_with(
@@ -845,6 +882,12 @@ impl AppConfig {
         theme: impl Fn(&str) -> Option<crate::themes::ThemeFile>,
     ) -> (Self, Option<String>) {
         let (mut c, note) = Self::parse_json(bytes, what);
+        c.migrate(theme);
+        (c, note)
+    }
+
+    pub(crate) fn migrate(&mut self, theme: impl Fn(&str) -> Option<crate::themes::ThemeFile>) {
+        let c = self;
         if c.themes_rev == 0 {
             let loaded = Some(c.theme_file.as_str())
                 .filter(|id| !id.is_empty())
@@ -876,7 +919,11 @@ impl AppConfig {
         if !old.trim().is_empty() && !c.newtab_images.contains(&old) {
             c.newtab_images.push(old);
         }
-        (c, note)
+    }
+
+    pub(crate) fn builtin_theme(id: &str) -> Option<crate::themes::ThemeFile> {
+        let (id, text) = crate::themes::BUILTIN.iter().find(|(b, _)| *b == id)?;
+        crate::themes::parse(id, text).ok()
     }
 
     fn parse_json(bytes: &[u8], what: &str) -> (Self, Option<String>) {
@@ -912,7 +959,10 @@ impl AppConfig {
     }
 
     pub fn save(&self, dirs: &AppDirs) -> io::Result<()> {
-        let json = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        let json = self
+            .stored()
+            .and_then(|m| serde_json::to_vec_pretty(&m))
+            .map_err(io::Error::other)?;
         std::fs::create_dir_all(&dirs.config)?;
         crate::textio::atomic_write(&Self::file(dirs), &json)
     }
@@ -988,7 +1038,7 @@ mod tests {
         assert!(note.is_none() && !c.module_vlinks && !c.vlinks_case_sensitive);
         assert!(c.vlinks_words == VlinkWords::Whole && !c.vlinks_self_links && !c.vlinks_headings);
         assert!(
-            c.vlinks_min_len == 3 && c.vlinks_exclude.is_empty() && c.vlinks_folders.is_empty()
+            c.vlinks_min_len == 2 && c.vlinks_exclude.is_empty() && c.vlinks_folders.is_empty()
         );
         let (c, _) =
             AppConfig::from_json(br#"{"vlinks_words": "start", "module_vlinks": true}"#, "t");
@@ -1026,6 +1076,10 @@ mod tests {
             ("Ann", "", true)
         );
         assert!(c.collab_on_end.is_empty() && c.collab_preview_carets && !c.collab_scrollbar_marks);
+        assert!(
+            c.collab_closed.is_empty(),
+            "every collaboration section open"
+        );
         let (c, _) = AppConfig::from_json(
             br##"{"collab_color": "#ff8000", "collab_caret_anim": false}"##,
             "t",
@@ -1180,9 +1234,17 @@ mod tests {
             r#"{"theme": "Dark", "theme_file": "later"}"#,
         )
         .unwrap();
-        assert_eq!(AppConfig::load(&dirs).themes_rev, 0, "a broken file retries");
+        assert_eq!(
+            AppConfig::load(&dirs).themes_rev,
+            0,
+            "a broken file retries"
+        );
         std::fs::write(themes.join("later.toml"), "base = \"light\"").unwrap();
-        assert_eq!(AppConfig::load(&dirs).theme, ThemePref::Light, "and migrates once it loads");
+        assert_eq!(
+            AppConfig::load(&dirs).theme,
+            ThemePref::Light,
+            "and migrates once it loads"
+        );
         for (id, want) in [("paper", ThemePref::Light), ("duo", ThemePref::Dark)] {
             std::fs::write(
                 AppConfig::file(&dirs),
@@ -1246,6 +1308,8 @@ mod tests {
         assert_eq!(c.calendar_week_start, WeekStart::Auto);
         assert!(!c.calendar_subfolders && !c.tree_folder_tips);
         assert!(c.newtab_quote.is_empty() && c.newtab_image_pick.is_empty());
+        assert_eq!(c.newtab_buttons, NEWTAB_BUTTONS);
+        assert!(c.calendar_language.is_empty());
         let (c, _) = AppConfig::from_json(
             br#"{"line_spacing": 1.5, "calendar_week_start": "sunday"}"#,
             "t",
@@ -1724,7 +1788,10 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dirs = AppDirs::at(t.path());
         std::fs::create_dir_all(&dirs.config).unwrap();
-        let want: Vec<String> = DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
+        let want: Vec<String> = DEFAULT_EXCLUDES
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
         let load = |json: &str| {
             std::fs::write(AppConfig::file(&dirs), json).unwrap();
             AppConfig::load(&dirs).exclude_globs
@@ -1800,7 +1867,10 @@ mod tests {
         assert!(d.completion_on_type && d.completion_arrow_keys && d.math_autocomplete);
         let (old, note) = AppConfig::from_json(br#"{"ui_zoom": 1.25}"#, "t");
         assert!(note.is_none() && old.completion_on_type && old.completion_arrow_keys);
-        assert!(old.math_autocomplete, "old configs get math autocomplete on");
+        assert!(
+            old.math_autocomplete,
+            "old configs get math autocomplete on"
+        );
         let c = AppConfig {
             completion_on_type: false,
             completion_arrow_keys: false,
@@ -1911,7 +1981,7 @@ mod tests {
         println!(
             "json {} bytes: {:.1} us/parse",
             json.len(),
-            t.elapsed().as_secs_f64() * 1e6 / n as f64
+            t.elapsed().as_secs_f64() * 1e6 / f64::from(n)
         );
     }
 }

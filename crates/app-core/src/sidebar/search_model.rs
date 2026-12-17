@@ -50,6 +50,7 @@ pub struct SearchModel {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    pub max_hits: Option<usize>,
     error: Option<String>,
     job: Option<SearchJob>,
     pending_since: Option<Instant>,
@@ -62,6 +63,7 @@ pub struct SearchModel {
     total: usize,
     finished: bool,
     sel: Option<usize>,
+    rev: u64,
 }
 
 impl SearchModel {
@@ -90,6 +92,14 @@ impl SearchModel {
         self.pending_since.is_some()
     }
 
+    fn limit(&self) -> usize {
+        self.max_hits.unwrap_or(MAX_HITS)
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
     pub fn rows(&self) -> &[SearchRow] {
         &self.rows
     }
@@ -114,16 +124,7 @@ impl SearchModel {
         self.total = 0;
         self.finished = false;
         self.sel = None;
-    }
-
-    fn searchable_note_paths(ix: &iron_sheets_core::index::Index) -> Vec<PathBuf> {
-        ix.notes()
-            .filter(|n| {
-                n.kind != iron_sheets_core::FileKind::Excalidraw
-                    || iron_sheets_core::FileKind::is_excalidraw_md(&n.path)
-            })
-            .map(|n| n.path.clone())
-            .collect()
+        self.rev += 1;
     }
 
     pub fn start<U>(&mut self, state: &AppState<U>) {
@@ -141,7 +142,7 @@ impl SearchModel {
             .map(|d| (d.path.clone(), d.shared_text()))
             .collect();
         if let Some(ix) = ix_arc.try_read() {
-            let paths = Self::searchable_note_paths(&ix);
+            let paths = ix.searchable_paths();
             drop(ix);
             if (paths.is_empty() || indexer.partial()) && scanning {
                 self.defer_after_scan(indexer.handle(), notify, open);
@@ -173,7 +174,7 @@ impl SearchModel {
 
     pub fn start_with(
         &mut self,
-        paths: Vec<PathBuf>,
+        paths: Arc<[PathBuf]>,
         open: OpenTexts,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) {
@@ -189,7 +190,7 @@ impl SearchModel {
             paths,
             open,
             self.search_query(),
-            MAX_HITS,
+            self.limit(),
             notify,
         ));
     }
@@ -231,7 +232,7 @@ impl SearchModel {
             if el >= DEBOUNCE {
                 self.start_parts(waker, indexer, docs);
             } else {
-                return Some(DEBOUNCE - el);
+                return Some(DEBOUNCE.saturating_sub(el));
             }
         } else if self.pending_after_scan {
             let w = waker.clone();
@@ -251,7 +252,7 @@ impl SearchModel {
             if let Some((handle, notify)) = self.pending_handle.clone() {
                 let scanning = handle.status().scanning;
                 if let Some(ix) = handle.index().try_read() {
-                    let paths = Self::searchable_note_paths(&ix);
+                    let paths = ix.searchable_paths();
                     drop(ix);
                     if (!paths.is_empty() && !handle.partial()) || !scanning {
                         let open = std::mem::take(&mut self.pending_open);
@@ -280,11 +281,20 @@ impl SearchModel {
                 SearchRow::File(g) => (self.groups[g].path.clone(), None),
                 SearchRow::Hit(g, h) => (self.groups[g].path.clone(), Some(h)),
             });
+        let n = self.groups.len();
         for h in new {
             self.add_hit(h, roots);
         }
+        if self.groups.len() > n {
+            self.groups
+                .sort_by(|a, b| (&a.dir, &a.name).cmp(&(&b.dir, &b.name)));
+            self.index = (self.groups.iter().enumerate())
+                .map(|(i, g)| (g.path.clone(), i))
+                .collect();
+        }
         self.finished |= done;
         if changed {
+            self.rev += 1;
             self.rebuild();
             if let Some((path, h)) = sel {
                 let g = self.index[&path];
@@ -307,7 +317,9 @@ impl SearchModel {
             None => {
                 let rel = roots
                     .iter()
-                    .find_map(|r| h.path.strip_prefix(r).ok())
+                    .filter(|r| h.path.starts_with(r))
+                    .max_by_key(|r| r.components().count())
+                    .and_then(|r| h.path.strip_prefix(r).ok())
                     .unwrap_or(&h.path);
                 let name = rel
                     .file_name()
@@ -317,21 +329,13 @@ impl SearchModel {
                     .parent()
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
                     .unwrap_or_default();
-                let at = self
-                    .groups
-                    .partition_point(|g| (&g.dir, &g.name) <= (&dir, &name));
-                for v in self.index.values_mut().filter(|v| **v >= at) {
-                    *v += 1;
-                }
-                self.groups.insert(
-                    at,
-                    Group {
-                        path: h.path.clone(),
-                        name,
-                        dir,
-                        hits: Vec::new(),
-                    },
-                );
+                let at = self.groups.len();
+                self.groups.push(Group {
+                    path: h.path.clone(),
+                    name,
+                    dir,
+                    hits: Vec::new(),
+                });
                 self.index.insert(h.path.clone(), at);
                 at
             }
@@ -388,14 +392,22 @@ impl SearchModel {
     }
 
     pub fn open_row(&self, row: usize, new_tab: bool) -> Option<Command> {
-        let (path, line) = match self.rows.get(row)? {
-            SearchRow::File(g) => (&self.groups[*g].path, None),
-            SearchRow::Hit(g, h) => (&self.groups[*g].path, Some(self.groups[*g].hits[*h].line)),
-        };
-        Some(Command::OpenPath {
-            path: path.to_path_buf(),
-            new_tab,
-            line,
+        Some(match self.rows.get(row)? {
+            SearchRow::File(g) => Command::OpenPath {
+                path: self.groups[*g].path.to_path_buf(),
+                new_tab,
+                line: None,
+            },
+            SearchRow::Hit(g, h) => {
+                let hit = &self.groups[*g].hits[*h];
+                Command::OpenHit {
+                    path: self.groups[*g].path.to_path_buf(),
+                    new_tab,
+                    line: hit.line,
+                    col: hit.col,
+                    len: hit.match_range.len() as u32,
+                }
+            }
         })
     }
 
@@ -418,10 +430,10 @@ impl SearchModel {
                     ("files", &trn("{n} file", "{n} files", self.groups.len())),
                 ],
             );
-            if self.total >= MAX_HITS {
+            if self.total >= self.limit() {
                 s.push_str(&fill(
                     tr(" (limit of {n} reached)"),
-                    &[("n", &MAX_HITS.to_string())],
+                    &[("n", &self.limit().to_string())],
                 ));
             }
             if !self.finished {
@@ -452,7 +464,7 @@ mod tests {
             d.path().join("sub").join("a.md"),
             d.path().join("none.md"),
         ];
-        m.start_with(paths, Default::default(), Arc::new(|| {}));
+        m.start_with(paths.into(), Default::default(), Arc::new(|| {}));
         let roots = vec![d.path().to_path_buf()];
         let t0 = Instant::now();
         while !m.finished && t0.elapsed() < Duration::from_secs(10) {
@@ -496,14 +508,16 @@ mod tests {
         assert_eq!(m.group(1).dir, "sub");
         assert_eq!(m.status_text(), "3 hits in 2 files");
         match m.open_row(2, true) {
-            Some(Command::OpenPath {
+            Some(Command::OpenHit {
                 path,
                 new_tab,
                 line,
+                col,
+                len,
             }) => {
                 assert_eq!(path, d.path().join("b.md"));
                 assert!(new_tab);
-                assert_eq!(line, Some(1));
+                assert_eq!((line, col, len), (1, 5, 5));
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -689,7 +703,7 @@ mod tests {
             ..Default::default()
         };
         let t0 = Instant::now();
-        m.start_with(paths, Default::default(), Arc::new(|| {}));
+        m.start_with(paths.into(), Default::default(), Arc::new(|| {}));
         let roots = vec![d.path().to_path_buf()];
         let (mut first_hit, mut reorders) = (None, 0);
         let mut shown: Vec<Arc<Path>> = Vec::new();

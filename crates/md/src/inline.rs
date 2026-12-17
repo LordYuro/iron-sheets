@@ -325,7 +325,7 @@ fn apply_ranges(spans: Vec<Span>, ranges: &[(u32, u32, Style, Option<u16>)]) -> 
     out
 }
 
-pub(crate) fn plain_text<'a>(node: Node<'a>) -> String {
+pub(crate) fn plain_text(node: Node<'_>) -> String {
     let mut s = String::new();
     for d in node.descendants() {
         match &d.data().value {
@@ -375,13 +375,13 @@ pub(crate) fn split_wiki(url: &str) -> (String, Option<String>, Option<String>) 
     }
 }
 
-pub(crate) fn build<'a>(root: Node<'a>, paragraph: bool) -> Inlines {
+pub(crate) fn build(root: Node<'_>, paragraph: bool) -> Inlines {
     let mut b = Builder::new();
     walk(&mut b, root);
     b.finish(paragraph)
 }
 
-pub(crate) fn build_nodes<'a>(nodes: &[Node<'a>]) -> Inlines {
+pub(crate) fn build_nodes(nodes: &[Node<'_>]) -> Inlines {
     let mut b = Builder::new();
     for &n in nodes {
         if enter(&mut b, n) {
@@ -392,7 +392,7 @@ pub(crate) fn build_nodes<'a>(nodes: &[Node<'a>]) -> Inlines {
     b.finish(true)
 }
 
-pub(crate) fn walk<'a>(b: &mut Builder, root: Node<'a>) {
+pub(crate) fn walk(b: &mut Builder, root: Node<'_>) {
     let Some(mut node) = root.first_child() else {
         return;
     };
@@ -428,7 +428,7 @@ fn nonempty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
 
-fn enter<'a>(b: &mut Builder, node: Node<'a>) -> bool {
+fn enter(b: &mut Builder, node: Node<'_>) -> bool {
     let data = node.data();
     match &data.value {
         NodeValue::Text(t) => b.push_str(t),
@@ -546,7 +546,7 @@ fn enter<'a>(b: &mut Builder, node: Node<'a>) -> bool {
     false
 }
 
-fn exit<'a>(b: &mut Builder, node: Node<'a>) {
+fn exit(b: &mut Builder, node: Node<'_>) {
     match &node.data().value {
         NodeValue::Link(_) => b.pop_link(),
         NodeValue::Emph(_) => b.node_close(Style::ITALIC),

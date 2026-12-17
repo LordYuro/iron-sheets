@@ -89,8 +89,7 @@ impl PluginAssets {
     }
 
     pub fn get(&self, plugin: &str, id: &str) -> Option<&TextureHandle> {
-        self.textures
-            .get(&(plugin.to_string(), id.to_string()))
+        self.textures.get(&(plugin.to_string(), id.to_string()))
     }
 
     pub fn get_by_key(&self, key: &str) -> Option<&TextureHandle> {

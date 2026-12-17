@@ -2,10 +2,20 @@ use crate::dialogs;
 use crate::state::AppState;
 pub use iron_sheets_app_core::command::*;
 use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_app_core::layout::Area;
 use iron_sheets_app_core::platform::Platform;
 
 pub fn collect_shortcuts(ctx: &egui::Context, state: &mut AppState) {
-    if crate::settings::handle_recording(state, ctx) {
+    let (handled, changed) = crate::settings::handle_recording(
+        ctx,
+        &mut state.settings,
+        (&mut state.config, &mut state.keymap),
+        state.palette.rebind.is_some(),
+    );
+    if changed {
+        state.touch_config();
+    }
+    if handled {
         return;
     }
     if state.settings.open && ctx.embed_viewports() {
@@ -20,6 +30,12 @@ pub fn collect_shortcuts(ctx: &egui::Context, state: &mut AppState) {
         !in_terminal || crate::keys_egui::passes_terminal(&h.binding)
     });
     for idx in hits {
+        if all_commands()[idx].id == "file.rename"
+            && let Some(i) = crate::sidebar::files::focused_root(ctx, &state.workspace.roots)
+        {
+            state.commands.push(Command::RenameRoot(i));
+            continue;
+        }
         if let Some(c) = (all_commands()[idx].make)(&state.tabs) {
             state.commands.push(c);
         }
@@ -37,17 +53,34 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
     ) {
         return iron_sheets_app_core::command::save_one(state, &p);
     }
+    if crate::sidebar::trees::take_command(state, &cmd) {
+        return;
+    }
     let reveal = match &cmd {
         Command::SetSidebarView(v) => Some(*v),
         Command::GlobalSearch { .. } => Some(crate::state::SidebarView::Search),
         _ => None,
     };
-    let shown = state.config.sidebar_visible;
+    let fronts = matches!(
+        cmd,
+        Command::ActivateTab(_)
+            | Command::OpenPath { .. }
+            | Command::OpenHit { .. }
+            | Command::OpenLink { .. }
+    );
+    let left = state.config.sidebar_visible;
     let cmd = iron_sheets_app_core::command::execute(state, platform, cmd);
+    if fronts {
+        state.ui.dock.front_active();
+    }
     if let Some(v) = reveal {
         state.ui.dock.reveal = Some(v);
-        if state.ui.dock.in_main(v) {
-            state.config.sidebar_visible = shown;
+        match state.ui.dock.layout.area_of(v.tab_id()) {
+            None | Some(Area::Left) => {}
+            at => {
+                state.config.sidebar_visible = left;
+                state.config.right_sidebar_visible |= at == Some(Area::Right);
+            }
         }
     }
     let Some(cmd) = cmd else {
@@ -59,6 +92,8 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
         #[cfg(feature = "collab")]
         Command::Collab(op) => crate::collab::frontend(state, platform, &w, op),
         Command::OpenFileDialog => dialogs::pick_files(&mut state.dialogs, &w),
+        Command::ExportSettings => dialogs::transfer_settings(state, &w, true),
+        Command::ImportSettings => dialogs::transfer_settings(state, &w, false),
         Command::SaveAsDialog { path, after } => {
             let name = suggested_name(state, &path);
             dialogs::pick_save(&mut state.dialogs, &w, path, after, &name, None);
@@ -66,11 +101,18 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
         Command::RegexHelp => state.ui.regex_help = true,
         #[cfg(feature = "graph")]
         Command::OpenGraph => {
-            state
-                .ui
-                .dock
-                .dock_view(crate::state::SidebarView::Graph.tab_id(), false, None);
+            let dock = &mut state.ui.dock;
+            match dock
+                .layout
+                .area_of(crate::state::SidebarView::Graph.tab_id())
+            {
+                Some(a) if !a.is_sidebar() => dock.show_view(crate::state::SidebarView::Graph),
+                _ => dock.dock_view(crate::state::SidebarView::Graph, Area::Main),
+            }
         }
+        Command::Dock(op) => crate::dock::run(state, op),
+        #[cfg(feature = "spell")]
+        Command::SpellFix => state.ui.editor_features.spell_fix.requested = true,
         #[cfg(all(feature = "excalidraw", feature = "typst"))]
         Command::ExcalidrawToMath => {
             if let Some(p) = state.tabs.active_path().map(std::path::Path::to_path_buf) {

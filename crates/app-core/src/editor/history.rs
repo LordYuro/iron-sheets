@@ -1,7 +1,7 @@
 use super::selection::Selections;
 use super::transaction::{Assoc, Edit, Origin, Transaction};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ struct Entry {
     wall: u64,
     closed: bool,
     bytes: usize,
+    undid: Vec<u64>,
 }
 
 pub fn wall_ms() -> u64 {
@@ -29,17 +30,50 @@ pub fn wall_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedGroup {
     pub edits: Vec<(u32, u32, String)>,
     pub origin: u8,
     pub at_ms: u64,
+    pub restore: Option<SavedSel>,
+    pub other: Option<SavedSel>,
+    pub peer: u64,
+    pub undid: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSel {
+    pub ranges: Vec<(u32, u32)>,
+    pub primary: u32,
+}
+
+impl SavedSel {
+    fn of(s: &Selections) -> SavedSel {
+        SavedSel {
+            ranges: s
+                .ranges()
+                .iter()
+                .map(|r| (r.anchor as u32, r.head as u32))
+                .collect(),
+            primary: s.primary_index() as u32,
+        }
+    }
+
+    fn load(self) -> Selections {
+        let ranges = self
+            .ranges
+            .into_iter()
+            .map(|(a, h)| super::selection::Sel::new(a as usize, h as usize))
+            .collect();
+        Selections::new(ranges, self.primary as usize)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     pub undo: Vec<SavedGroup>,
     pub redo: Vec<SavedGroup>,
+    pub peers: Vec<(u64, String)>,
 }
 
 impl Saved {
@@ -68,14 +102,14 @@ pub fn origin_code(o: Origin) -> u8 {
     }
 }
 
-fn origin_of(c: u8) -> Origin {
+fn origin_of(c: u8, peer: u64) -> Origin {
     match c {
         0 => Origin::Typing,
         1 => Origin::Ime,
         2 => Origin::Paste,
         4 => Origin::Replace,
         5 => Origin::Undo,
-        6 => Origin::Remote(0),
+        6 => Origin::Remote(peer),
         7 => Origin::SelectiveUndo,
         _ => Origin::Command,
     }
@@ -83,8 +117,9 @@ fn origin_of(c: u8) -> Origin {
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
-    undo: Vec<(Arc<Transaction>, Origin, u64)>,
-    redo: Vec<(Arc<Transaction>, Origin, u64)>,
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
+    names: BTreeMap<u64, String>,
 }
 
 impl Snapshot {
@@ -93,23 +128,44 @@ impl Snapshot {
     }
 
     pub fn to_saved(&self) -> Saved {
-        let conv = |v: &[(Arc<Transaction>, Origin, u64)]| v.iter().map(save_group).collect();
+        let conv = |v: &[Entry]| v.iter().map(save_group).collect();
+        let undo: Vec<SavedGroup> = conv(&self.undo);
+        let redo: Vec<SavedGroup> = conv(&self.redo);
+        let used: BTreeSet<u64> = undo
+            .iter()
+            .chain(&redo)
+            .flat_map(|g| std::iter::once(g.peer).chain(g.undid.iter().copied()))
+            .collect();
         Saved {
-            undo: conv(&self.undo),
-            redo: conv(&self.redo),
+            undo,
+            redo,
+            peers: self
+                .names
+                .iter()
+                .filter(|(id, _)| used.contains(id))
+                .map(|(id, n)| (*id, n.clone()))
+                .collect(),
         }
     }
 }
 
-fn save_group((tx, origin, at): &(Arc<Transaction>, Origin, u64)) -> SavedGroup {
+fn save_group(e: &Entry) -> SavedGroup {
     SavedGroup {
-        edits: tx
+        edits: e
+            .tx
             .edits
             .iter()
             .map(|x| (x.range.start as u32, x.range.end as u32, x.insert.clone()))
             .collect(),
-        origin: origin_code(*origin),
-        at_ms: *at,
+        origin: origin_code(e.origin),
+        at_ms: e.wall,
+        restore: e.restore.as_ref().map(SavedSel::of),
+        other: e.other.as_ref().map(SavedSel::of),
+        peer: match e.origin {
+            Origin::Remote(p) => p,
+            _ => 0,
+        },
+        undid: e.undid.clone(),
     }
 }
 
@@ -129,12 +185,13 @@ fn load_group(g: SavedGroup, now: Instant) -> Entry {
     Entry {
         bytes: cost(&tx),
         tx: Arc::new(tx),
-        restore: None,
-        other: None,
-        origin: origin_of(g.origin),
+        restore: g.restore.map(SavedSel::load),
+        other: g.other.map(SavedSel::load),
+        origin: origin_of(g.origin, g.peer),
         at: now,
         wall: g.at_ms,
         closed: true,
+        undid: g.undid,
     }
 }
 
@@ -155,6 +212,7 @@ pub struct StepView<'a> {
     pub inverse: &'a Transaction,
     pub origin: Origin,
     pub at_ms: u64,
+    pub undid: &'a [u64],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -386,6 +444,7 @@ fn view(e: &Entry) -> StepView<'_> {
         inverse: &e.tx,
         origin: e.origin,
         at_ms: e.wall,
+        undid: &e.undid,
     }
 }
 
@@ -478,6 +537,8 @@ pub struct History {
     redo_bytes: usize,
     max_bytes: usize,
     max_groups: usize,
+    lost: u64,
+    names: BTreeMap<u64, String>,
 }
 
 impl Default for History {
@@ -495,6 +556,8 @@ impl History {
             redo_bytes: 0,
             max_bytes,
             max_groups,
+            lost: 0,
+            names: BTreeMap::new(),
         }
     }
 
@@ -515,7 +578,11 @@ impl History {
     }
 
     pub fn clear(&mut self) {
+        let lost = self.lost + 1;
+        let names = std::mem::take(&mut self.names);
         *self = History::with_limits(self.max_bytes, self.max_groups);
+        self.lost = lost;
+        self.names = names;
     }
 
     pub fn close_group(&mut self) {
@@ -537,14 +604,14 @@ impl History {
             self.clear();
             return;
         }
-        let typing = forward.origin == Origin::Typing;
+        let typing = matches!(forward.origin, Origin::Typing | Origin::Remote(_));
         let breaks = forward
             .edits
             .iter()
             .any(|e| e.insert.chars().any(char::is_whitespace));
         if let Some(last) = self.undo.back_mut().filter(|l| {
             typing
-                && l.origin == Origin::Typing
+                && l.origin == forward.origin
                 && !l.closed
                 && now.duration_since(l.at) < GROUP_WINDOW
         }) {
@@ -572,6 +639,7 @@ impl History {
             wall: wall_ms(),
             closed: breaks || !typing,
             bytes,
+            undid: Vec::new(),
         });
         self.trim();
     }
@@ -603,6 +671,7 @@ impl History {
             wall: wall_ms(),
             closed: true,
             bytes,
+            undid: Vec::new(),
         };
         if redo {
             self.undo_bytes += bytes;
@@ -624,30 +693,68 @@ impl History {
     }
 
     pub fn export(&self, l: Limits) -> Snapshot {
-        let take = |q: &VecDeque<Entry>| {
-            q.range(keep_newest(q, l)..)
-                .map(|e| (e.tx.clone(), e.origin, e.wall))
-                .collect()
-        };
+        let take = |q: &VecDeque<Entry>| q.range(keep_newest(q, l)..).cloned().collect();
         Snapshot {
             undo: take(&self.undo),
             redo: take(&self.redo),
+            names: self.names.clone(),
         }
     }
 
     pub fn import(&mut self, saved: Saved, now: Instant) {
-        self.clear();
-        for (q, bytes, list) in [
-            (&mut self.undo, &mut self.undo_bytes, saved.undo),
-            (&mut self.redo, &mut self.redo_bytes, saved.redo),
-        ] {
-            for g in list {
-                let e = load_group(g, now);
-                *bytes += e.bytes;
-                q.push_back(e);
+        for (id, name) in saved.peers {
+            self.names.entry(id).or_insert(name);
+        }
+        let fresh = self.undo.is_empty() && self.redo.is_empty();
+        let mut undo: VecDeque<Entry> =
+            saved.undo.into_iter().map(|g| load_group(g, now)).collect();
+        self.undo_bytes += undo.iter().map(|e| e.bytes).sum::<usize>();
+        undo.append(&mut self.undo);
+        self.undo = undo;
+        if fresh {
+            for e in saved.redo.into_iter().map(|g| load_group(g, now)) {
+                self.redo_bytes += e.bytes;
+                self.redo.push_back(e);
             }
         }
         self.trim();
+    }
+
+    pub fn name_peer(&mut self, id: u64, name: &str) {
+        if self.names.get(&id).is_none_or(|n| n != name) {
+            self.names.insert(id, name.to_owned());
+        }
+    }
+
+    pub fn peer_name(&self, id: u64) -> Option<&str> {
+        self.names.get(&id).map(String::as_str)
+    }
+
+    pub fn peers(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.names.iter().map(|(id, n)| (*id, n.as_str()))
+    }
+
+    pub fn mark_undid(&mut self, peers: Vec<u64>) {
+        if let Some(e) = self.undo.back_mut() {
+            e.undid = peers;
+            e.closed = true;
+        }
+    }
+
+    pub fn last_step(&self) -> Option<Arc<Transaction>> {
+        self.undo.back().map(|e| e.tx.clone())
+    }
+
+    pub fn undo_tx(&self, k: usize) -> Option<Arc<Transaction>> {
+        self.undo.get(k).map(|e| e.tx.clone())
+    }
+
+    pub fn position_of(&self, tx: &Arc<Transaction>) -> Option<usize> {
+        self.undo.iter().rposition(|e| Arc::ptr_eq(&e.tx, tx))
+    }
+
+    pub fn lost(&self) -> u64 {
+        self.lost
     }
 
     pub fn plan_undo(&self, k: usize) -> Option<UndoPlan> {
@@ -663,7 +770,10 @@ impl History {
     }
 
     pub fn newer_than(&self, k: usize) -> Vec<Arc<Transaction>> {
-        self.undo.range(k.min(self.undo.len())..).map(|e| e.tx.clone()).collect()
+        self.undo
+            .range(k.min(self.undo.len())..)
+            .map(|e| e.tx.clone())
+            .collect()
     }
 
     fn trim(&mut self) {
@@ -674,6 +784,7 @@ impl History {
             while q.len() > self.max_groups || (*bytes > self.max_bytes && q.len() > 1) {
                 if let Some(e) = q.pop_front() {
                     *bytes -= e.bytes;
+                    self.lost += 1;
                 }
             }
         }

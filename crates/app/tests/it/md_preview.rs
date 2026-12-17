@@ -230,6 +230,24 @@ fn math_renders_an_image() {
     assert!(n >= 2, "inline and display formula painted, got {n}");
 }
 
+#[cfg(feature = "typst")]
+#[test]
+fn a_formula_over_the_size_limit_shows_its_source_and_a_message() {
+    let fx = Fx::new();
+    let mut text = String::from("# Open\n\n$$\n");
+    for i in 0..2_000 {
+        text.push_str(&format!("x_{i} + frac(a, {i})\n"));
+    }
+    text.push_str("$$\n");
+    write(&fx, "Open.md", &text);
+    let mut h = open(&fx, "Open.md", ViewMode::Preview);
+    wait_idle(&mut h);
+    let p = shot(&mut h, "md-math-too-long");
+    eprintln!("screenshot: {}", p.display());
+    find_hit(&mut h, "link:Formula too long to render");
+    assert_eq!(prev(&mut h).textures_painted, 0);
+}
+
 #[cfg(not(feature = "typst"))]
 #[test]
 fn math_shows_as_code_without_typst() {
@@ -628,7 +646,7 @@ fn two_preview_leaves_keep_their_own_selection() {
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
     settle(&mut h);
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     let rects = block_rects(&mut h, 0);
     assert_eq!(rects.len(), 2, "both leaves paint their note: {rects:?}");
@@ -810,7 +828,7 @@ fn two_leaves_on_one_note_keep_their_own_code_scroll() {
     }
     settle(&mut h);
     h.state_mut().app().state.tabs.tabs[1].path = wide;
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     wait_idle(&mut h);
     let rects = block_rects(&mut h, 0);
@@ -870,7 +888,7 @@ fn two_leaves_on_one_note_keep_their_own_selection_and_context_line() {
     settle(&mut h);
     let b = h.state_mut().app().state.tabs.tabs[1].id;
     h.state_mut().app().state.tabs.tabs[1].path = note.clone();
-    h.state_mut().app().state.ui.dock.split_off(a);
+    split_off(&mut h.state_mut().app().state, a);
     settle(&mut h);
     wait_idle(&mut h);
     let rects = block_rects(&mut h, 0);
@@ -955,7 +973,7 @@ fn mermaid_nodes_with_the_same_label_open_their_own_link() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
             .expect("active");
         assert!(active.ends_with(want), "node {k} opens {want}: {active:?}");
         let st = &mut h.state_mut().app().state;
@@ -1183,13 +1201,24 @@ fn callouts_have_colours_fold_and_italic_slants() {
         rects.iter().find(|r| r.0 == i).map(|r| r.1.height())
     };
     let closed = 1;
-    assert_eq!(height(&rects, closed + 1), Some(0.0), "the folded body takes no room");
-    let title = rects.iter().find(|r| r.0 == closed).map(|r| r.1).expect("closed callout");
+    assert_eq!(
+        height(&rects, closed + 1),
+        Some(0.0),
+        "the folded body takes no room"
+    );
+    let title = rects
+        .iter()
+        .find(|r| r.0 == closed)
+        .map(|r| r.1)
+        .expect("closed callout");
     click(&mut h, title.left_top() + vec2(30.0, 8.0), Modifiers::NONE);
     laid(&mut h);
     shot(&mut h, "callouts_preview_unfolded");
     let rects = prev(&mut h).block_rects.clone();
-    assert!(height(&rects, closed + 1).is_some_and(|y| y > 0.0), "unfolded: {rects:?}");
+    assert!(
+        height(&rects, closed + 1).is_some_and(|y| y > 0.0),
+        "unfolded: {rects:?}"
+    );
     assert!(n > 2, "later blocks still paint");
 }
 
@@ -1202,4 +1231,38 @@ fn laid(h: &mut Harness<'static, Slot>) {
         h.step();
     }
     settle(h);
+}
+
+#[test]
+fn two_preview_panes_over_the_layout_budget_keep_each_others_layouts() {
+    let fx = Fx::new();
+    let para = "word ".repeat(30_000);
+    write(&fx, "BigA.md", &format!("# A\n\n{para}\n"));
+    write(&fx, "BigB.md", &format!("# B\n\n{para}\n"));
+    let mut h = open(&fx, "BigA.md", ViewMode::Preview);
+    let a = h.state_mut().app().state.tabs.active_tab().expect("tab").id;
+    {
+        let st = &mut h.state_mut().app().state;
+        st.commands.push(Command::OpenPath {
+            path: fx.notes().join("BigB.md"),
+            new_tab: true,
+            line: None,
+        });
+        st.commands.push(Command::SetViewMode(ViewMode::Preview));
+    }
+    settle(&mut h);
+    split_off(&mut h.state_mut().app().state, a);
+    wait_idle(&mut h);
+    for _ in 0..5 {
+        h.step();
+    }
+    let before = prev(&mut h).laid_total;
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(
+        prev(&mut h).laid_total,
+        before,
+        "repaints of two panes lay out nothing new"
+    );
 }

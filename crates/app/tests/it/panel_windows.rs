@@ -15,8 +15,7 @@ fn st(h: &mut H) -> &mut AppState {
 fn strip_icon(h: &H, label: &str) -> egui::Rect {
     h.query_all_by_label(label)
         .find(|n| n.accesskit_node().role() == egui::Role::Button)
-        .map(|n| n.rect())
-        .unwrap_or_else(|| panic!("strip icon {label}"))
+        .map_or_else(|| panic!("strip icon {label}"), |n| n.rect())
 }
 
 fn drag(h: &mut H, from: Pos2, to: Pos2) {
@@ -58,15 +57,6 @@ fn right_click_at(h: &mut H, pos: Pos2) {
     settle(h);
 }
 
-fn in_window(h: &mut H, id: u64) -> bool {
-    st(h)
-        .ui
-        .dock
-        .state
-        .find_tab(&id)
-        .is_some_and(|p| !p.surface.is_main())
-}
-
 fn window_rect(h: &H, title: &str) -> egui::Rect {
     h.get_by_label(title).rect()
 }
@@ -98,9 +88,13 @@ fn a_sidebar_panel_dragged_out_of_the_app_gets_its_own_window_and_comes_back() {
     let outline = SidebarView::Outline.tab_id();
     let from = strip_icon(&h, "Outline").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
-    assert_eq!(st(&mut h).ui.dock.windows(), 1, "a window for the panel");
+    assert_eq!(
+        st(&mut h).ui.dock.layout.windows().count(),
+        1,
+        "a window for the panel"
+    );
     assert!(in_window(&mut h, outline), "the outline is in it");
-    assert!(st(&mut h).ui.dock.side.find_tab(&outline).is_none());
+    assert!(!in_sidebar(&mut h, outline));
     move_window_away(&mut h, "Outline - iron sheets");
     let w = window_rect(&h, "Outline - iron sheets");
     label_in(&h, "Books", w);
@@ -110,7 +104,10 @@ fn a_sidebar_panel_dragged_out_of_the_app_gets_its_own_window_and_comes_back() {
 
     let mut h = harness(fx.opts(vec![fx.notes()]));
     settle(&mut h);
-    assert!(in_window(&mut h, outline), "the window comes back after a restart");
+    assert!(
+        in_window(&mut h, outline),
+        "the window comes back after a restart"
+    );
     let tab = h
         .query_all_by_label("Outline panel")
         .find(|n| n.accesskit_node().role() == egui::Role::Tab)
@@ -119,8 +116,8 @@ fn a_sidebar_panel_dragged_out_of_the_app_gets_its_own_window_and_comes_back() {
     right_click_at(&mut h, tab.center());
     h.get_by_label("Move to the sidebar").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.windows(), 0);
-    assert!(st(&mut h).ui.dock.side.find_tab(&outline).is_some(), "back in the sidebar");
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 0);
+    assert!(in_sidebar(&mut h, outline), "back in the sidebar");
 }
 
 #[test]
@@ -135,12 +132,9 @@ fn the_files_panel_dragged_out_opens_a_second_tree_with_its_own_focus() {
     let from = strip_icon(&h, "Files").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
     let tree = SidebarView::TREE_BASE;
-    assert_eq!(st(&mut h).ui.dock.windows(), 1);
+    assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 1);
     assert!(in_window(&mut h, tree), "a new tree in a window");
-    assert!(
-        st(&mut h).ui.dock.side.find_tab(&files).is_some(),
-        "the sidebar keeps its tree"
-    );
+    assert!(in_sidebar(&mut h, files), "the sidebar keeps its tree");
     move_window_away(&mut h, "File tree 2 - iron sheets");
     let w = window_rect(&h, "File tree 2 - iron sheets");
     let projects = label_in(&h, "Projects", w);
@@ -150,16 +144,30 @@ fn the_files_panel_dragged_out_opens_a_second_tree_with_its_own_focus() {
     right_click_at(&mut h, journal);
     h.get_by_label("Show only these 2 folders").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).tree.focus(), None, "the sidebar tree is untouched");
-    assert_eq!(st(&mut h).tree.focus(), None, "the sidebar tree is untouched");
+    assert_eq!(
+        st(&mut h).tree.focus(),
+        None,
+        "the sidebar tree is untouched"
+    );
+    assert_eq!(
+        st(&mut h).tree.focus(),
+        None,
+        "the sidebar tree is untouched"
+    );
     let want: Vec<PathBuf> = vec![fx.notes().join("Projects"), fx.journal()];
     let saved = |h: &mut H| {
-        st(h)
-            .dock_layout
-            .as_ref()
-            .and_then(|l| l.trees.iter().find(|t| t.id == tree).map(|t| t.focus.clone()))
+        st(h).dock_layout.as_ref().and_then(|l| {
+            l.trees
+                .iter()
+                .find(|t| t.id == tree)
+                .map(|t| t.focus.clone())
+        })
     };
-    assert_eq!(saved(&mut h), Some(want.clone()), "two folders in the window's tree");
+    assert_eq!(
+        saved(&mut h),
+        Some(want.clone()),
+        "two folders in the window's tree"
+    );
     label_in(&h, "Plan.md", w);
     shot(&mut h, "panel_window_second_tree");
     h.state_mut().app().on_quit();
@@ -185,7 +193,11 @@ fn several_folders_and_a_root_can_be_shown_only() {
     right_click_at(&mut h, at);
     h.get_by_label("Show only this folder").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).tree.focuses(), [fx.journal()], "a root can be the focus");
+    assert_eq!(
+        st(&mut h).tree.focuses(),
+        [fx.journal()],
+        "a root can be the focus"
+    );
     h.get_by_label("Show the whole tree (Esc)").click();
     settle(&mut h);
     assert!(st(&mut h).tree.focuses().is_empty());
@@ -193,7 +205,10 @@ fn several_folders_and_a_root_can_be_shown_only() {
     ctrl_click(&mut h, at);
     let at = h.get_by_label("journal").rect().center();
     ctrl_click(&mut h, at);
-    assert!(!st(&mut h).tree.is_expanded(&fx.notes().join("Projects")), "ctrl+click picks, not opens");
+    assert!(
+        !st(&mut h).tree.is_expanded(&fx.notes().join("Projects")),
+        "ctrl+click picks, not opens"
+    );
     right_click_at(&mut h, at);
     h.get_by_label("Show only these 2 folders").click();
     settle(&mut h);

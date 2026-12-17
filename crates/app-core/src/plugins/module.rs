@@ -51,7 +51,7 @@ pub struct PluginCmd {
     pub plugin: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PluginState {
     New,
     Enabled,
@@ -541,10 +541,9 @@ impl PluginHost {
             }
         } else if self.wants_input {
             let now = std::time::Instant::now();
-            if self
-                .last_tick_sent
-                .is_none_or(|t| now.saturating_duration_since(t) >= std::time::Duration::from_millis(250))
-            {
+            if self.last_tick_sent.is_none_or(|t| {
+                now.saturating_duration_since(t) >= std::time::Duration::from_millis(250)
+            }) {
                 self.last_tick_sent = Some(now);
                 self.send(Job::Tick(tick));
             }
@@ -568,7 +567,11 @@ impl PluginHost {
                     .map(|_| (p.as_str(), l))
             })
             .collect();
-        out.sort_by(|(pa, la), (pb, lb)| la.z.cmp(&lb.z).then_with(|| pa.cmp(pb)).then_with(|| la.id.cmp(&lb.id)));
+        out.sort_by(|(pa, la), (pb, lb)| {
+            la.z.cmp(&lb.z)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| la.id.cmp(&lb.id))
+        });
         out
     }
 
@@ -1106,7 +1109,12 @@ impl PluginHost {
             .iter()
             .find(|p| p.id == pane)
             .map(|p| p.title.as_str())
-            .or_else(|| m.views.iter().find(|v| v.id == pane).map(|v| v.title.as_str()))?;
+            .or_else(|| {
+                m.views
+                    .iter()
+                    .find(|v| v.id == pane)
+                    .map(|v| v.title.as_str())
+            })?;
         Some(cap(title, MAX_CMD_TITLE))
     }
 
@@ -1122,7 +1130,11 @@ impl PluginHost {
         }) else {
             return PaneState::Missing;
         };
-        match (&p.failed, self.runs(p), p.panes.iter().find(|x| x.0 == pane)) {
+        match (
+            &p.failed,
+            self.runs(p),
+            p.panes.iter().find(|x| x.0 == pane),
+        ) {
             (Some(f), _, _) => PaneState::Failed(f),
             (None, false, _) => PaneState::NotRunning,
             (None, true, Some(x)) => PaneState::Ready(&x.1),
@@ -1180,7 +1192,11 @@ impl PluginHost {
         let PaneState::Ready(m) = self.pane(plugin, pane) else {
             return false;
         };
-        let ok = if cell { n < m.cells.len() } else { n < m.rows.len() };
+        let ok = if cell {
+            n < m.cells.len()
+        } else {
+            n < m.rows.len()
+        };
         let (plugin, pane) = (plugin.to_string(), pane.to_string());
         ok && self.send_counted(if cell {
             Job::PanelCell {
@@ -1438,7 +1454,8 @@ impl PluginHost {
             Msg::DrawLayers { plugin, layers } => {
                 for l in layers {
                     if l.clear {
-                        self.draw_layers.retain(|(p, x)| !(p == &plugin && x.id == l.id));
+                        self.draw_layers
+                            .retain(|(p, x)| !(p == &plugin && x.id == l.id));
                         if l.cmds.is_empty() {
                             continue;
                         }
@@ -1449,7 +1466,11 @@ impl PluginHost {
                         .find(|(p, x)| p == &plugin && x.id == l.id)
                     {
                         *cur = l;
-                    } else if self.draw_layers.iter().filter(|(p, _)| p == &plugin).count()
+                    } else if self
+                        .draw_layers
+                        .iter()
+                        .filter(|(p, _)| p == &plugin)
+                        .count()
                         < MAX_LAYERS_PER_PLUGIN
                     {
                         self.draw_layers.push((plugin.clone(), l));
@@ -1501,15 +1522,33 @@ impl PluginHost {
                                 .iter_mut()
                                 .find(|(p, s)| p == &plugin && s.id == id)
                             {
-                                *cur = LoadedShader { id, vert, frag, rev };
-                            } else if self.gpu_shaders.iter().filter(|(p, _)| p == &plugin).count()
+                                *cur = LoadedShader {
+                                    id,
+                                    vert,
+                                    frag,
+                                    rev,
+                                };
+                            } else if self
+                                .gpu_shaders
+                                .iter()
+                                .filter(|(p, _)| p == &plugin)
+                                .count()
                                 < MAX_SHADERS
                             {
-                                self.gpu_shaders.push((plugin.clone(), LoadedShader { id, vert, frag, rev }));
+                                self.gpu_shaders.push((
+                                    plugin.clone(),
+                                    LoadedShader {
+                                        id,
+                                        vert,
+                                        frag,
+                                        rev,
+                                    },
+                                ));
                             }
                         }
                         ReadyShaderOp::RemoveShader { id } => {
-                            self.gpu_shaders.retain(|(p, s)| !(p == &plugin && s.id == id));
+                            self.gpu_shaders
+                                .retain(|(p, s)| !(p == &plugin && s.id == id));
                         }
                         ReadyShaderOp::UploadBuffer {
                             id,
@@ -1538,7 +1577,11 @@ impl PluginHost {
                                         layout,
                                         rev,
                                     };
-                                } else if self.gpu_buffers.iter().filter(|(p, _)| p == &plugin).count()
+                                } else if self
+                                    .gpu_buffers
+                                    .iter()
+                                    .filter(|(p, _)| p == &plugin)
+                                    .count()
                                     < MAX_BUFFERS
                                 {
                                     self.gpu_buffers.push((
@@ -1560,7 +1603,8 @@ impl PluginHost {
                             }
                         }
                         ReadyShaderOp::RemoveBuffer { id } => {
-                            self.gpu_buffers.retain(|(p, b)| !(p == &plugin && b.id == id));
+                            self.gpu_buffers
+                                .retain(|(p, b)| !(p == &plugin && b.id == id));
                         }
                         ReadyShaderOp::SetPass(pass) => {
                             let id = pass.id.clone();
@@ -1571,12 +1615,16 @@ impl PluginHost {
                                     .filter(|(p, cur)| p == &plugin && cur.id != id)
                                     .filter_map(|(_, cur)| cur.output_target.as_deref())
                                     .collect();
-                                existing.contains(rt.as_str()) || existing.len() < super::gpu::MAX_RENDER_TARGETS
+                                existing.contains(rt.as_str())
+                                    || existing.len() < super::gpu::MAX_RENDER_TARGETS
                             });
                             if !rt_allowed {
                                 self.log(
                                     &plugin,
-                                    format!("pass {id:?} dropped: exceeds {} render targets", super::gpu::MAX_RENDER_TARGETS),
+                                    format!(
+                                        "pass {id:?} dropped: exceeds {} render targets",
+                                        super::gpu::MAX_RENDER_TARGETS
+                                    ),
                                 );
                             } else if let Some((_, cur)) = self
                                 .gpu_passes
@@ -1591,7 +1639,8 @@ impl PluginHost {
                             }
                         }
                         ReadyShaderOp::RemovePass { id } => {
-                            self.gpu_passes.retain(|(p, cur)| !(p == &plugin && cur.id == id));
+                            self.gpu_passes
+                                .retain(|(p, cur)| !(p == &plugin && cur.id == id));
                         }
                     }
                 }
@@ -1809,7 +1858,12 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
             let ok = host.open_pane(p, pane, active);
             if ok {
                 let key = format!("{p}/{pane}");
-                let i = match state.tabs.tabs.iter().position(|t| t.pane.as_ref() == Some(&key)) {
+                let i = match state
+                    .tabs
+                    .tabs
+                    .iter()
+                    .position(|t| t.pane.as_ref() == Some(&key))
+                {
                     Some(i) => i,
                     None if state.tabs.active_is_empty() => {
                         let i = state.tabs.active.unwrap_or(0);

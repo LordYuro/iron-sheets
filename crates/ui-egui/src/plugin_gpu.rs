@@ -237,7 +237,11 @@ fn compile_shader_stage(gl: &glow::Context, ty: u32, src: &str) -> Result<glow::
     }
 }
 
-fn link_program(gl: &glow::Context, vert_src: &str, frag_src: &str) -> Result<glow::Program, String> {
+fn link_program(
+    gl: &glow::Context,
+    vert_src: &str,
+    frag_src: &str,
+) -> Result<glow::Program, String> {
     let is_es = gl.version().is_embedded;
     let vs_src = prepare_glsl(vert_src, is_es, false);
     let fs_src = prepare_glsl(frag_src, is_es, true);
@@ -274,13 +278,31 @@ fn link_program(gl: &glow::Context, vert_src: &str, frag_src: &str) -> Result<gl
 fn make_rgba_tex(gl: &glow::Context, w: i32, h: i32) -> Result<glow::Texture, String> {
     // SAFETY: GL context is current and dimensions are positive.
     unsafe {
-        let tex = gl.create_texture().map_err(|e| format!("create_texture: {e}"))?;
+        let tex = gl
+            .create_texture()
+            .map_err(|e| format!("create_texture: {e}"))?;
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
-        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::LINEAR as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
@@ -463,7 +485,9 @@ impl PluginGpu {
         }
         // SAFETY: creating static fullscreen triangle VBO and VAO at location 0.
         unsafe {
-            let vbo = gl.create_buffer().map_err(|e| format!("create_buffer: {e}"))?;
+            let vbo = gl
+                .create_buffer()
+                .map_err(|e| format!("create_buffer: {e}"))?;
             let vao = gl.create_vertex_array().map_err(|e| {
                 gl.delete_buffer(vbo);
                 format!("create_vertex_array: {e}")
@@ -525,13 +549,19 @@ impl PluginGpu {
             Err(err) => {
                 self.pending_errors
                     .push((plugin.to_string(), shader_id.to_string(), err));
-                self.programs.insert(key, CompiledShader { rev, program: None });
+                self.programs
+                    .insert(key, CompiledShader { rev, program: None });
                 None
             }
         }
     }
 
-    fn ensure_buffer(&mut self, gl: &glow::Context, plugin: &str, up: &BufUpload) -> Option<glow::Buffer> {
+    fn ensure_buffer(
+        &mut self,
+        gl: &glow::Context,
+        plugin: &str,
+        up: &BufUpload,
+    ) -> Option<glow::Buffer> {
         let key = (plugin.to_string(), up.id.clone());
         if let Some(cur) = self.buffers.get(&key)
             && cur.rev == up.rev
@@ -557,13 +587,7 @@ impl PluginGpu {
             gl.buffer_data_u8_slice(target, &up.data, glow::DYNAMIC_DRAW);
             gl.bind_buffer(target, None);
         }
-        self.buffers.insert(
-            key,
-            GpuBuf {
-                rev: up.rev,
-                buf,
-            },
-        );
+        self.buffers.insert(key, GpuBuf { rev: up.rev, buf });
         Some(buf)
     }
 
@@ -585,7 +609,11 @@ impl PluginGpu {
             Some(eb) => Some(self.ensure_buffer(gl, plugin, eb)?),
             None => None,
         };
-        let key_ids = (vbuf.rev, ibuf.map_or(0, |b| b.rev), ebuf.map_or(0, |b| b.rev));
+        let key_ids = (
+            vbuf.rev,
+            ibuf.map_or(0, |b| b.rev),
+            ebuf.map_or(0, |b| b.rev),
+        );
         let map_key = (plugin.to_string(), pass_id.to_string());
         if let Some(cur) = self.vaos.get(&map_key)
             && cur.key == key_ids
@@ -704,17 +732,17 @@ impl PluginGpu {
         if job.capture_screen {
             let sw = vp_px.width_px.max(1);
             let sh = vp_px.height_px.max(1);
-            let need_realloc = self
-                .screen_tex
-                .as_ref()
-                .is_none_or(|s| s.size != [sw, sh]);
+            let need_realloc = self.screen_tex.as_ref().is_none_or(|s| s.size != [sw, sh]);
             if need_realloc {
                 if let Some(old) = self.screen_tex.take() {
                     // SAFETY: deleting resized screen scratch texture.
                     unsafe { gl.delete_texture(old.tex) };
                 }
                 if let Ok(tex) = make_rgba_tex(gl, sw, sh) {
-                    self.screen_tex = Some(ScreenTex { tex, size: [sw, sh] });
+                    self.screen_tex = Some(ScreenTex {
+                        tex,
+                        size: [sw, sh],
+                    });
                 }
             }
             if let Some(stex) = &self.screen_tex {
@@ -784,10 +812,7 @@ impl PluginGpu {
             let key = (job.plugin.clone(), job.pass_id.clone());
             let pw = vp_px.width_px.max(1);
             let ph = vp_px.height_px.max(1);
-            let need_realloc = self
-                .feedback
-                .get(&key)
-                .is_none_or(|p| p.size != [pw, ph]);
+            let need_realloc = self.feedback.get(&key).is_none_or(|p| p.size != [pw, ph]);
             if need_realloc {
                 if let Some(old) = self.feedback.remove(&key) {
                     delete_ping_pong(gl, old);
@@ -816,14 +841,11 @@ impl PluginGpu {
 
         let vao = match &job.draw {
             PreparedDraw::Fullscreen => self.ensure_fullscreen_vao(gl).ok(),
-            PreparedDraw::Arrays {
-                vbuf, ibuf, ..
-            } => self.ensure_draw_vao(gl, &job.plugin, &job.pass_id, vbuf, ibuf.as_ref(), None),
+            PreparedDraw::Arrays { vbuf, ibuf, .. } => {
+                self.ensure_draw_vao(gl, &job.plugin, &job.pass_id, vbuf, ibuf.as_ref(), None)
+            }
             PreparedDraw::Elements {
-                vbuf,
-                ibuf,
-                ebuf,
-                ..
+                vbuf, ibuf, ebuf, ..
             } => self.ensure_draw_vao(
                 gl,
                 &job.plugin,
@@ -879,7 +901,15 @@ impl PluginGpu {
                     gl.uniform_1_i32(Some(&loc), 7);
                 }
 
-                upload_builtin_uniforms(gl, prog, info, job.rect, frame, offscreen_target, job.resolution_scale);
+                upload_builtin_uniforms(
+                    gl,
+                    prog,
+                    info,
+                    job.rect,
+                    frame,
+                    offscreen_target,
+                    job.resolution_scale,
+                );
                 for (name, val) in &job.uniforms {
                     upload_custom_uniform(gl, prog, name, val);
                 }
@@ -952,9 +982,10 @@ impl PluginGpu {
         }
 
         let had_feedback = feedback_key.is_some();
-        if let Some(key) = feedback_key {
+        if let Some(key) = feedback_key
+            && let Some(pp) = self.feedback.get_mut(&key)
+        {
             let (front_tex, pw, ph) = {
-                let pp = self.feedback.get_mut(&key).unwrap();
                 pp.front = 1 - pp.front;
                 (pp.texs[pp.front], pp.size[0], pp.size[1])
             };
@@ -989,7 +1020,12 @@ impl PluginGpu {
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
             if offscreen_target.is_some() || had_feedback {
-                gl.viewport(vp_px.left_px, vp_px.from_bottom_px, vp_px.width_px, vp_px.height_px);
+                gl.viewport(
+                    vp_px.left_px,
+                    vp_px.from_bottom_px,
+                    vp_px.width_px,
+                    vp_px.height_px,
+                );
                 gl.scissor(
                     clip_px.left_px,
                     clip_px.from_bottom_px,
@@ -1170,7 +1206,12 @@ unsafe fn upload_builtin_uniforms(
     f4("u_theme_focus", f.theme_focus);
 }
 
-unsafe fn upload_custom_uniform(gl: &glow::Context, prog: glow::Program, name: &str, val: &UniformVal) {
+unsafe fn upload_custom_uniform(
+    gl: &glow::Context,
+    prog: glow::Program,
+    name: &str,
+    val: &UniformVal,
+) {
     // SAFETY: caller holds current GL context and active shader program.
     unsafe {
         let Some(loc) = gl.get_uniform_location(prog, name) else {
@@ -1249,15 +1290,11 @@ pub fn paint_layer(
     ctx: PluginRenderCtx<'_>,
 ) {
     let gen_id = ctx.host.shaders_gen();
-    let prune = ctx
-        .gpu
-        .lock()
-        .needs_prune(gen_id)
-        .then(|| {
-            let (s, b) = ctx.host.gpu_live_keys();
-            let rts = ctx.host.gpu_live_render_targets();
-            (s, b, rts)
-        });
+    let prune = ctx.gpu.lock().needs_prune(gen_id).then(|| {
+        let (s, b) = ctx.host.gpu_live_keys();
+        let rts = ctx.host.gpu_live_render_targets();
+        (s, b, rts)
+    });
     let passes = ctx.host.gpu_passes_for(target);
     if (passes.is_empty() && prune.is_none()) || !rect.is_positive() {
         return;
@@ -1275,7 +1312,8 @@ pub fn paint_layer(
             .iter()
             .filter_map(|tb| {
                 if let Some(rt_name) = tb.tex.strip_prefix("rt:") {
-                    (!rt_name.is_empty()).then(|| (tb.unit, TexSource::RenderTarget(rt_name.to_string())))
+                    (!rt_name.is_empty())
+                        .then(|| (tb.unit, TexSource::RenderTarget(rt_name.to_string())))
                 } else {
                     ctx.assets
                         .get(plugin, &tb.tex)

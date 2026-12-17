@@ -27,8 +27,8 @@ fn coloured(img: &image::RgbaImage) -> f32 {
         for x in (320..w.min(1000)).step_by(2) {
             let p = img.get_pixel(x, y).0;
             n += 1;
-            if p[..3].iter().max().copied().unwrap_or(0) as i32
-                - p[..3].iter().min().copied().unwrap_or(0) as i32
+            if i32::from(p[..3].iter().max().copied().unwrap_or(0))
+                - i32::from(p[..3].iter().min().copied().unwrap_or(0))
                 > 60
             {
                 c += 1;
@@ -39,7 +39,9 @@ fn coloured(img: &image::RgbaImage) -> f32 {
 }
 
 fn render(h: &mut egui_kittest::Harness<'static, Slot>) -> image::RgbaImage {
-    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 
@@ -137,9 +139,15 @@ fn idle_frames_lay_out_the_paragraphs_around_the_viewport_and_then_stop() {
     let hl = SyntectHighlighter::shared(&late);
     let mut h = harness(fx.opts(vec![fx.notes()]));
     let app_hl = SyntectHighlighter::shared(&h.state_mut().app().state.waker);
-    assert!(std::sync::Arc::ptr_eq(&hl, &app_hl), "the app uses the late waker");
+    assert!(
+        std::sync::Arc::ptr_eq(&hl, &app_hl),
+        "the app uses the late waker"
+    );
     for k in 0..4 {
-        hl.get("rust", &format!("fn busy_{k}() {{ let x = 1; }}\n").repeat(1500));
+        hl.get(
+            "rust",
+            &format!("fn busy_{k}() {{ let x = 1; }}\n").repeat(1500),
+        );
     }
     {
         let st = &mut h.state_mut().app().state;

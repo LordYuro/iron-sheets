@@ -4,6 +4,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::command::Command;
 use iron_sheets::state::{AppState, SidebarView};
+use iron_sheets_app_core::layout::Area;
 
 type H = Harness<'static, Slot>;
 
@@ -24,8 +25,7 @@ fn open_note(h: &mut H, name: &str) {
 fn strip_icon(h: &H, label: &str) -> egui::Rect {
     h.query_all_by_label(label)
         .find(|n| n.accesskit_node().role() == egui::Role::Button)
-        .map(|n| n.rect())
-        .unwrap_or_else(|| panic!("strip icon {label}"))
+        .map_or_else(|| panic!("strip icon {label}"), |n| n.rect())
 }
 
 fn panel_tab(h: &H, label: &str) -> Option<egui::Rect> {
@@ -71,14 +71,9 @@ fn drag(h: &mut H, from: Pos2, to: Pos2) {
 }
 
 fn main_leaf(h: &mut H) -> egui::Rect {
-    st(h)
-        .ui
-        .dock
-        .state
-        .iter_leaves()
-        .find(|(p, _)| p.surface.is_main())
-        .map(|(_, l)| l.rect)
-        .expect("main leaf")
+    let dock = &st(h).ui.dock;
+    let first = dock.layout.tabs_in(Area::Main)[0];
+    dock.group_rect(first).expect("main leaf")
 }
 
 #[test]
@@ -104,14 +99,11 @@ fn outline_dragged_into_the_main_dock_follows_the_note_ctrl_b_and_a_restart() {
     let s = st(&mut h);
     assert!(s.ui.dock.in_main(SidebarView::Outline), "outline moved");
     assert!(
-        s.ui.dock
-            .side
-            .find_tab(&SidebarView::Outline.tab_id())
-            .is_none(),
+        s.ui.dock.layout.area_of(SidebarView::Outline.tab_id()) != Some(Area::Left),
         "and left the sidebar"
     );
     assert_eq!(s.ui.dock.leaves(), 2, "a split next to the note");
-    assert_eq!(s.ui.dock.side.main_surface().num_tabs(), 0);
+    assert_eq!(s.ui.dock.layout.tabs_in(Area::Left).len(), 0);
     assert_eq!(headings(&mut h), ["Welcome"]);
     shot(&mut h, "sidepane_dock_outline_split");
 
@@ -146,7 +138,7 @@ fn outline_dragged_into_the_main_dock_follows_the_note_ctrl_b_and_a_restart() {
     let s = st(&mut h);
     assert!(s.ui.dock.in_main(SidebarView::Outline), "layout restored");
     assert!(
-        s.ui.dock.side.main_surface().num_tabs() > 0,
+        !s.ui.dock.layout.tabs_in(Area::Left).is_empty(),
         "sidebar has a view"
     );
     assert!(panel_tab(&h, "Outline panel").is_some());
@@ -161,14 +153,9 @@ fn outline_dragged_into_the_main_dock_follows_the_note_ctrl_b_and_a_restart() {
     );
     let s = st(&mut h);
     assert!(!s.ui.dock.in_main(SidebarView::Outline), "dragged back");
-    assert!(
-        s.ui.dock
-            .side
-            .find_tab(&SidebarView::Outline.tab_id())
-            .is_some()
-    );
+    assert!(s.ui.dock.layout.area_of(SidebarView::Outline.tab_id()) == Some(Area::Left));
     assert_eq!(s.ui.dock.leaves(), 1);
-    assert_eq!(s.ui.dock.side.main_surface().num_tabs(), 2);
+    assert_eq!(s.ui.dock.layout.tabs_in(Area::Left).len(), 2);
     assert!(
         panel_tab(&h, "Files panel").is_some() && panel_tab(&h, "Outline panel").is_some(),
         "two views stack as tabs in the sidebar"
@@ -181,10 +168,7 @@ fn an_old_session_without_a_sidebar_layout_loads_todays_layout() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     open_note(&mut h, "Welcome.md");
-    st(&mut h)
-        .ui
-        .dock
-        .dock_view(SidebarView::Files.tab_id(), false, None);
+    st(&mut h).ui.dock.dock_view(SidebarView::Files, Area::Main);
     settle(&mut h);
     assert!(st(&mut h).ui.dock.in_main(SidebarView::Files));
     h.state_mut().app().on_quit();
@@ -205,13 +189,47 @@ fn an_old_session_without_a_sidebar_layout_loads_todays_layout() {
     let view = s.sidebar_view;
     assert!(!s.ui.dock.in_main(SidebarView::Files));
     assert_eq!(
-        s.ui.dock
-            .side
-            .iter_all_tabs()
-            .map(|(_, t)| *t)
-            .collect::<Vec<_>>(),
+        s.ui.dock.layout.tabs_in(Area::Left),
         vec![view.tab_id()],
         "one sidebar leaf with the current view"
     );
     shot(&mut h, "sidepane_dock_old_session");
+}
+
+#[test]
+fn a_view_icon_dragged_along_the_strip_reorders_the_strip() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    open_note(&mut h, "Welcome.md");
+    let (files, outline) = (strip_icon(&h, "Files"), strip_icon(&h, "Outline"));
+    drag(&mut h, outline.center(), files.center());
+    let order: Vec<SidebarView> =
+        iron_sheets_app_core::settings_model::sidebar_layout(&st(&mut h).config.sidebar_views)
+            .into_iter()
+            .map(|o| o.0)
+            .take(2)
+            .collect();
+    assert_eq!(order, [SidebarView::Outline, SidebarView::Files]);
+    assert!(strip_icon(&h, "Outline").left() < strip_icon(&h, "Files").left());
+    assert!(
+        !st(&mut h)
+            .ui
+            .dock
+            .layout
+            .tabs_in(Area::Main)
+            .contains(&SidebarView::Outline.tab_id()),
+        "a drag along the strip does not dock the view"
+    );
+    shot(&mut h, "sidebar_strip_reordered");
+    let (outline, main) = (strip_icon(&h, "Outline"), main_leaf(&mut h));
+    drag(&mut h, outline.center(), main.center());
+    assert!(
+        st(&mut h)
+            .ui
+            .dock
+            .layout
+            .tabs_in(Area::Main)
+            .contains(&SidebarView::Outline.tab_id()),
+        "dragged out of the strip it still docks"
+    );
 }

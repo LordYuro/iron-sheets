@@ -1,3 +1,4 @@
+use crate::latest::Latest;
 use crate::palette_model::fold as fold_char;
 use crate::platform::Waker;
 use crate::state::AppState;
@@ -8,8 +9,7 @@ use iron_sheets_md::edit::{EditOp, in_math, tag_context_with, wikilink_context};
 use parking_lot::RwLock;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Condvar, Mutex};
+use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 pub const LIMIT: usize = 50;
@@ -19,6 +19,7 @@ const SYNC_POOL_MAX: usize = 4096;
 const POOL_STACK_MAX: usize = 16;
 
 const REBUILD_EVERY: Duration = Duration::from_secs(1);
+const PAR_MIN: usize = 50_000;
 
 const FLAG_NOTE: u8 = 1;
 const FLAG_DUP: u8 = 2;
@@ -27,7 +28,7 @@ const FLAG_HAS_FILE: u8 = 4;
 struct Cand {
     label: String,
     label_folded: String,
-    rel: String,
+    rel: Arc<str>,
     flags: u8,
 }
 
@@ -122,48 +123,103 @@ fn fold_label(s: &str) -> String {
     }
 }
 
-fn snapshot(ix: &Index) -> Vec<(String, Option<String>)> {
+fn snapshot(ix: &Index) -> Vec<(Arc<str>, Option<String>)> {
     let mut out = Vec::with_capacity(ix.file_count() + ix.len());
-    out.extend(ix.notes().map(|n| (n.rel.clone(), Some(n.stem.clone()))));
-    out.extend(ix.files().map(|f| (f.rel.to_string(), None)));
+    out.extend(
+        ix.notes()
+            .map(|n| (n.rel.as_str().into(), Some(n.stem.clone()))),
+    );
+    out.extend(ix.file_rels().map(|r| (r, None)));
     out
 }
 
-fn build_cands(raw: Vec<(String, Option<String>)>) -> CandIndex {
-    struct Entry {
-        label: String,
-        rel: String,
-        key: String,
-        note: bool,
+struct Entry {
+    head: u128,
+    label: String,
+    rel: Arc<str>,
+    key: String,
+    note: bool,
+}
+
+fn head(key: &str) -> u128 {
+    let mut b = [0u8; 16];
+    let n = key.len().min(16);
+    b[..n].copy_from_slice(&key.as_bytes()[..n]);
+    u128::from_be_bytes(b)
+}
+
+fn entry((rel, stem): (Arc<str>, Option<String>)) -> Option<Entry> {
+    match stem {
+        Some(s) => Some(Entry {
+            key: fold(s.trim()),
+            head: 0,
+            label: s,
+            rel,
+            note: true,
+        }),
+        None if FileKind::from_path(Path::new(&*rel)).is_note() => None,
+        None => {
+            let label = rel.rsplit(['/', '\\']).next().unwrap_or(&rel).to_string();
+            Some(Entry {
+                key: fold(label.trim()),
+                head: 0,
+                label,
+                rel,
+                note: false,
+            })
+        }
     }
-    let mut all: Vec<Entry> = raw
-        .into_iter()
-        .filter_map(|(rel, stem)| match stem {
-            Some(s) => {
-                let key = fold(s.trim());
-                Some(Entry {
-                    label: s,
-                    rel,
-                    key,
-                    note: true,
-                })
-            }
-            None if FileKind::from_path(Path::new(&rel)).is_note() => None,
-            None => {
-                let label = rel.rsplit(['/', '\\']).next().unwrap_or(&rel).to_string();
-                let key = fold(label.trim());
-                Some(Entry {
-                    label,
-                    rel,
-                    key,
-                    note: false,
-                })
-            }
+}
+
+fn entry_cmp(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    a.head
+        .cmp(&b.head)
+        .then_with(|| a.key.cmp(&b.key))
+        .then_with(|| a.rel.cmp(&b.rel))
+}
+
+fn sorted_entries(mut raw: Vec<(Arc<str>, Option<String>)>) -> Vec<Entry> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let chunk = raw.len().div_ceil(threads).max(PAR_MIN);
+    let mut parts: Vec<Vec<(Arc<str>, Option<String>)>> = Vec::new();
+    while raw.len() > chunk {
+        parts.push(raw.split_off(raw.len() - chunk));
+    }
+    parts.push(raw);
+    let sort = |part: Vec<(Arc<str>, Option<String>)>| {
+        let mut v: Vec<Entry> = part
+            .into_iter()
+            .filter_map(entry)
+            .map(|mut e| {
+                e.head = head(&e.key);
+                e
+            })
+            .collect();
+        v.sort_unstable_by(entry_cmp);
+        v
+    };
+    let runs: Vec<Vec<Entry>> = if parts.len() == 1 {
+        parts.into_iter().map(sort).collect()
+    } else {
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = parts
+                .into_iter()
+                .map(|p| sc.spawn(move || sort(p)))
+                .collect();
+            hs.into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
         })
-        .collect();
-    all.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.rel.cmp(&b.rel)));
+    };
+    let mut all: Vec<Entry> = runs.into_iter().flatten().collect();
+    all.sort_by(entry_cmp);
+    all
+}
+
+fn cands_of(all: &mut [Entry]) -> CandIndex {
     let mut cands = Vec::with_capacity(all.len());
     let mut masks = Vec::with_capacity(all.len());
+    let bad = |s: &str| s.contains(['#', '|', '^', '[', ']']);
     let mut i = 0;
     while i < all.len() {
         let mut j = i + 1;
@@ -174,28 +230,63 @@ fn build_cands(raw: Vec<(String, Option<String>)>) -> CandIndex {
         }
         let dup = j - i > 1;
         for e in &mut all[i..j] {
+            if bad(if dup { &e.rel } else { &e.label }) {
+                continue;
+            }
             let flags = (u8::from(e.note) * FLAG_NOTE)
                 | (u8::from(dup) * FLAG_DUP)
                 | (u8::from(has_file) * FLAG_HAS_FILE);
             let label = std::mem::take(&mut e.label);
-            let rel = std::mem::take(&mut e.rel);
             let key = std::mem::take(&mut e.key);
             let ascii_exact = label.is_ascii() && label.trim().len() == label.len();
             let label_folded = if ascii_exact { key } else { fold_label(&label) };
-            let cand = Cand {
+            masks.push(char_mask(&label_folded));
+            cands.push(Cand {
                 label,
                 label_folded,
-                rel,
+                rel: std::mem::take(&mut e.rel),
                 flags,
-            };
-            if !cand.insert_target().contains(['#', '|', '^', '[', ']']) {
-                masks.push(char_mask(&cand.label_folded));
-                cands.push(cand);
-            }
+            });
         }
         i = j;
     }
     CandIndex { masks, cands }
+}
+
+fn build_cands(raw: Vec<(Arc<str>, Option<String>)>) -> CandIndex {
+    let mut all = sorted_entries(raw);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let chunk = all.len().div_ceil(threads).max(PAR_MIN);
+    let mut parts: Vec<&mut [Entry]> = Vec::new();
+    let mut rest: &mut [Entry] = &mut all;
+    while rest.len() > chunk {
+        let mut at = chunk;
+        while at < rest.len() && rest[at].key == rest[at - 1].key {
+            at += 1;
+        }
+        let (a, b) = rest.split_at_mut(at);
+        parts.push(a);
+        rest = b;
+    }
+    parts.push(rest);
+    if parts.len() == 1 {
+        return parts.pop().map(cands_of).unwrap_or_default();
+    }
+    let done: Vec<CandIndex> = std::thread::scope(|sc| {
+        let hs: Vec<_> = parts
+            .into_iter()
+            .map(|p| sc.spawn(move || cands_of(p)))
+            .collect();
+        hs.into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut out = CandIndex::default();
+    for d in done {
+        out.masks.extend(d.masks);
+        out.cands.extend(d.cands);
+    }
+    out
 }
 
 type Pool = (Vec<char>, Vec<u32>);
@@ -284,7 +375,7 @@ fn narrow(ix: &CandIndex, base: Option<&Pool>, ql: &[char]) -> Pool {
     let q_mask = query_mask(ql);
     let q_ascii: Option<Vec<u8>> = ql
         .iter()
-        .all(|c| c.is_ascii())
+        .all(char::is_ascii)
         .then(|| ql.iter().map(|&c| c as u8).collect());
     let masks = ix.masks.as_slice();
     let cands = ix.cands.as_slice();
@@ -331,7 +422,6 @@ struct Request {
     cands: Arc<CandIndex>,
     pool: Arc<Pool>,
     query: String,
-    waker: Arc<dyn Waker>,
 }
 
 type TagList = Arc<[(String, u32)]>;
@@ -348,176 +438,106 @@ struct Done {
     pool: Arc<Pool>,
 }
 
-#[derive(Default)]
-struct Mailbox {
-    req: Option<Request>,
-    garbage: Vec<Arc<CandIndex>>,
-    closed: bool,
-}
-
-struct Worker {
-    shared: Arc<(Mutex<Mailbox>, Condvar)>,
-    rx: Receiver<Done>,
-    _handle: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let (lock, cvar) = &*self.shared;
-        if let Ok(mut mb) = lock.lock() {
-            mb.closed = true;
-            mb.req = None;
-            mb.garbage.clear();
-        }
-        cvar.notify_all();
-    }
-}
+type Worker = Latest<Request, Done>;
 
 fn spawn_worker() -> Option<Worker> {
-    let (tx, rx) = channel();
-    let shared = Arc::new((Mutex::new(Mailbox::default()), Condvar::new()));
-    let bg = shared.clone();
-    let handle = std::thread::Builder::new()
-        .name("wiki-complete".into())
-        .spawn(move || {
-            let (lock, cvar) = &*bg;
-            let mut cached_key: Option<(u64, usize)> = None;
-            let mut cached_cands: Arc<CandIndex> = Arc::default();
-            let mut cached_top: Vec<Item> = Vec::new();
-            let mut cached_pools: Vec<Arc<Pool>> = Vec::new();
-            let mut cached_tags_gen: Option<u64> = None;
-            let mut cached_tags: TagList = Arc::default();
-            loop {
-                let (req, garbage) = {
-                    let mut mb = match lock.lock() {
-                        Ok(g) => g,
-                        Err(e) => e.into_inner(),
-                    };
-                    loop {
-                        if mb.closed {
-                            return;
-                        }
-                        if let Some(r) = mb.req.take() {
-                            break (r, std::mem::take(&mut mb.garbage));
-                        }
-                        if !mb.garbage.is_empty() {
-                            let g = std::mem::take(&mut mb.garbage);
-                            drop(mb);
-                            drop(g);
-                            mb = match lock.lock() {
-                                Ok(g) => g,
-                                Err(e) => e.into_inner(),
-                            };
-                            continue;
-                        }
-                        mb = match cvar.wait(mb) {
-                            Ok(g) => g,
-                            Err(e) => e.into_inner(),
-                        };
-                    }
+    let mut cached_key: Option<(u64, usize)> = None;
+    let mut cached_cands: Arc<CandIndex> = Arc::default();
+    let mut cached_top: Vec<Item> = Vec::new();
+    let mut cached_pools: Vec<Arc<Pool>> = Vec::new();
+    let mut cached_tags_gen: Option<u64> = None;
+    let mut cached_tags: TagList = Arc::default();
+    Latest::spawn("wiki-complete", move |req: Request| {
+        let mut tags_out: Option<(u64, TagList)> = None;
+        let (cands, top_out, key, req_pool, from_cache) =
+            if req.rebuild && cached_key != Some(req.want_key) {
+                let (raw, key, tags) = {
+                    let g = req.idx.read();
+                    let key = (g.generation(), g.file_count());
+                    let tags = (req.want_tags && cached_tags_gen != Some(key.0))
+                        .then(|| (key.0, g.all_tags()));
+                    (snapshot(&g), key, tags)
                 };
-                drop(garbage);
-                let mut tags_out: Option<(u64, TagList)> = None;
-                let (cands, top_out, key, req_pool, from_cache) =
-                    if req.rebuild && cached_key != Some(req.want_key) {
-                        let (raw, key, tags) = {
-                            let g = req.idx.read();
-                            let key = (g.generation(), g.file_count());
-                            let tags = (req.want_tags && cached_tags_gen != Some(key.0))
-                                .then(|| (key.0, g.all_tags()));
-                            (snapshot(&g), key, tags)
-                        };
-                        if let Some((tg, t)) = tags {
-                            cached_tags_gen = Some(tg);
-                            cached_tags = t;
-                        }
-                        if req.want_tags
-                            && let Some(tg) = cached_tags_gen
-                        {
-                            tags_out = Some((tg, cached_tags.clone()));
-                        }
-                        let built = Arc::new(build_cands(raw));
-                        let top = top_items(&built);
-                        cached_key = Some(key);
-                        cached_cands = built.clone();
-                        cached_top = top.clone();
-                        cached_pools.clear();
-                        (built, Some(top), Some(key), Arc::default(), true)
-                    } else {
-                        if req.want_tags && cached_tags_gen != Some(req.want_key.0) {
-                            let (tg, t) = {
-                                let g = req.idx.read();
-                                (g.generation(), g.all_tags())
-                            };
-                            cached_tags_gen = Some(tg);
-                            cached_tags = t;
-                        }
-                        if req.want_tags
-                            && let Some(tg) = cached_tags_gen
-                        {
-                            tags_out = Some((tg, cached_tags.clone()));
-                        }
-                        if cached_key == Some(req.want_key) {
-                            let key = req.rebuild.then_some(req.want_key);
-                            let top = req.rebuild.then(|| cached_top.clone());
-                            (cached_cands.clone(), top, key, req.pool, true)
-                        } else {
-                            (req.cands, None, None, req.pool, false)
-                        }
-                    };
-                let (items, pool) = if req.prefetch {
-                    (Vec::new(), Arc::default())
-                } else if is_empty_query(&req.query) {
-                    let top = if let Some(t) = top_out.as_ref() {
-                        t.clone()
-                    } else if from_cache {
-                        cached_top.clone()
-                    } else {
-                        top_items(&cands)
-                    };
-                    (top, Arc::default())
-                } else {
-                    let ql = fold_query(&req.query);
-                    let worker_base = from_cache.then(|| best_pool(&cached_pools, &ql)).flatten();
-                    let req_base = (!req_pool.0.is_empty() && ql.starts_with(&req_pool.0))
-                        .then_some(&req_pool);
-                    let base = match (worker_base, req_base) {
-                        (Some(a), Some(b)) => Some(if a.0.len() >= b.0.len() { a } else { b }),
-                        (a, b) => a.or(b),
-                    }
-                    .map(|p| p.as_ref());
-                    let next_pool = Arc::new(narrow(&cands, base, &ql));
-                    let items = rank_items(
-                        next_pool.1.iter().map(|&i| &cands.cands[i as usize]),
-                        &req.query,
-                    );
-                    if from_cache {
-                        push_pool(&mut cached_pools, next_pool.clone());
-                    }
-                    (items, next_pool)
-                };
-                let prefetch = req.prefetch;
-                let _ = tx.send(Done {
-                    seq: req.seq,
-                    prefetch,
-                    cands,
-                    top_items: top_out,
-                    tags: tags_out,
-                    key,
-                    query: req.query,
-                    items,
-                    pool,
-                });
-                if !prefetch {
-                    req.waker.wake();
+                if let Some((tg, t)) = tags {
+                    cached_tags_gen = Some(tg);
+                    cached_tags = t;
                 }
+                if req.want_tags
+                    && let Some(tg) = cached_tags_gen
+                {
+                    tags_out = Some((tg, cached_tags.clone()));
+                }
+                let built = Arc::new(build_cands(raw));
+                let top = top_items(&built);
+                cached_key = Some(key);
+                cached_cands = built.clone();
+                cached_top = top.clone();
+                cached_pools.clear();
+                (built, Some(top), Some(key), Arc::default(), true)
+            } else {
+                if req.want_tags && cached_tags_gen != Some(req.want_key.0) {
+                    let (tg, t) = {
+                        let g = req.idx.read();
+                        (g.generation(), g.all_tags())
+                    };
+                    cached_tags_gen = Some(tg);
+                    cached_tags = t;
+                }
+                if req.want_tags
+                    && let Some(tg) = cached_tags_gen
+                {
+                    tags_out = Some((tg, cached_tags.clone()));
+                }
+                if cached_key == Some(req.want_key) {
+                    let key = req.rebuild.then_some(req.want_key);
+                    let top = req.rebuild.then(|| cached_top.clone());
+                    (cached_cands.clone(), top, key, req.pool, true)
+                } else {
+                    (req.cands, None, None, req.pool, false)
+                }
+            };
+        let (items, pool) = if req.prefetch {
+            (Vec::new(), Arc::default())
+        } else if is_empty_query(&req.query) {
+            let top = if let Some(t) = top_out.as_ref() {
+                t.clone()
+            } else if from_cache {
+                cached_top.clone()
+            } else {
+                top_items(&cands)
+            };
+            (top, Arc::default())
+        } else {
+            let ql = fold_query(&req.query);
+            let worker_base = from_cache.then(|| best_pool(&cached_pools, &ql)).flatten();
+            let req_base =
+                (!req_pool.0.is_empty() && ql.starts_with(&req_pool.0)).then_some(&req_pool);
+            let base = match (worker_base, req_base) {
+                (Some(a), Some(b)) => Some(if a.0.len() >= b.0.len() { a } else { b }),
+                (a, b) => a.or(b),
             }
-        })
-        .ok()?;
-    Some(Worker {
-        shared,
-        rx,
-        _handle: Some(handle),
+            .map(std::convert::AsRef::as_ref);
+            let next_pool = Arc::new(narrow(&cands, base, &ql));
+            let items = rank_items(
+                next_pool.1.iter().map(|&i| &cands.cands[i as usize]),
+                &req.query,
+            );
+            if from_cache {
+                push_pool(&mut cached_pools, next_pool.clone());
+            }
+            (items, next_pool)
+        };
+        Done {
+            seq: req.seq,
+            prefetch: req.prefetch,
+            cands,
+            top_items: top_out,
+            tags: tags_out,
+            key,
+            query: req.query,
+            items,
+            pool,
+        }
     })
 }
 
@@ -680,10 +700,7 @@ impl WikiModel {
         if !old.is_empty()
             && let Some(w) = &self.worker
         {
-            let (lock, _) = &*w.shared;
-            if let Ok(mut mb) = lock.lock() {
-                mb.garbage.push(old);
-            }
+            w.discard(old);
         }
         self.gen_key = Some(key);
     }
@@ -719,14 +736,14 @@ impl WikiModel {
     }
 
     pub fn prefetch<U>(&mut self, state: &AppState<U>) {
-        self.prefetch_parts(&state.indexer, &state.waker, false);
+        self.prefetch_parts(&state.indexer, false);
     }
 
     pub fn prefetch_now<U>(&mut self, state: &AppState<U>) {
-        self.prefetch_parts(&state.indexer, &state.waker, true);
+        self.prefetch_parts(&state.indexer, true);
     }
 
-    fn prefetch_parts(&mut self, indexer: &Indexer, waker: &Arc<dyn Waker>, force: bool) {
+    fn prefetch_parts(&mut self, indexer: &Indexer, force: bool) {
         self.poll();
         if self.pending.is_some() {
             return;
@@ -783,14 +800,9 @@ impl WikiModel {
             cands: self.cands.clone(),
             pool: Arc::default(),
             query: String::new(),
-            waker: waker.clone(),
         };
-        let (lock, cvar) = &*w.shared;
-        if let Ok(mut mb) = lock.lock() {
-            mb.req = Some(req);
-            cvar.notify_one();
-            self.prefetch_pending = Some((seq, key));
-        }
+        w.request(req, None);
+        self.prefetch_pending = Some((seq, key));
     }
 
     pub fn update<U>(&mut self, state: &AppState<U>, text: &str, cursor: usize, from: &Path) {
@@ -842,7 +854,7 @@ impl WikiModel {
                 && text.is_char_boundary(cursor)
                 && (text[..cursor].ends_with('[') || text[..cursor].ends_with('#'))
             {
-                self.prefetch_parts(indexer, waker, true);
+                self.prefetch_parts(indexer, true);
             }
             return;
         };
@@ -885,7 +897,7 @@ impl WikiModel {
         let mut received = Vec::new();
         let mut disconnected = false;
         loop {
-            match w.rx.try_recv() {
+            match w.try_recv() {
                 Ok(d) => received.push(d),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -1011,7 +1023,11 @@ impl WikiModel {
                 {
                     return;
                 }
-                let next_pool = Arc::new(narrow(&self.cands, base.map(|p| p.as_ref()), ql));
+                let next_pool = Arc::new(narrow(
+                    &self.cands,
+                    base.map(std::convert::AsRef::as_ref),
+                    ql,
+                ));
                 let next_items = rank_items(
                     next_pool.1.iter().map(|&i| &self.cands.cands[i as usize]),
                     query,
@@ -1052,14 +1068,9 @@ impl WikiModel {
                     cands: self.cands.clone(),
                     pool: base.cloned().unwrap_or_default(),
                     query: query.to_string(),
-                    waker: waker.clone(),
                 };
-                let (lock, cvar) = &*w.shared;
-                if let Ok(mut mb) = lock.lock() {
-                    mb.req = Some(req);
-                    cvar.notify_one();
-                    self.pending = Some((seq, key, query.to_string(), rebuild));
-                }
+                w.request(req, Some(waker.clone()));
+                self.pending = Some((seq, key, query.to_string(), rebuild));
             }
         }
         self.keep_matching(None, query);
@@ -2055,13 +2066,13 @@ mod tests {
     #[test]
     #[ignore = "perf measurement"]
     fn wiki_query_time_at_50k_candidates() {
-        let raw: Vec<(String, Option<String>)> = (0..50_000)
+        let raw: Vec<(Arc<str>, Option<String>)> = (0..50_000)
             .map(|i| {
                 if i == 25_000 {
                     ("assets/Pasted image 1.png".into(), None)
                 } else {
                     (
-                        format!("notes/d{:03}/Note_{i}.md", i % 100),
+                        format!("notes/d{:03}/Note_{i}.md", i % 100).into(),
                         Some(format!("Note_{i}")),
                     )
                 }

@@ -55,7 +55,10 @@ fn open_split(text: &str, align: SyncAlign) -> (Fx, H, PathBuf) {
         .push(Command::SetViewMode(ViewMode::Split));
     steps(&mut h, 700);
     settle(&mut h);
-    assert_eq!(st(&mut h).tabs.active_tab().expect("tab").view, ViewMode::Split);
+    assert_eq!(
+        st(&mut h).tabs.active_tab().expect("tab").view,
+        ViewMode::Split
+    );
     (fx, h, path)
 }
 
@@ -109,7 +112,10 @@ fn caret_align_syncs_preview_to_caret_viewport_fraction() {
     steps(&mut h, 500);
 
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
-    let target_pos = egui::pos2(ed_rect.left() + 80.0, ed_rect.top() + ed_rect.height() * 0.72);
+    let target_pos = egui::pos2(
+        ed_rect.left() + 80.0,
+        ed_rect.top() + ed_rect.height() * 0.72,
+    );
     click_at(&mut h, target_pos);
     let (ef0, pf0, eo0, po0) = alignment_fractions(&mut h);
     assert!(
@@ -256,11 +262,7 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                 let ye = m.y_for_line(e);
                 t.editor_scroll.force = Some(ys + frac * (ye - ys));
                 steps(&mut h, 100);
-                st(&mut h)
-                    .tabs
-                    .active_tab_mut()
-                    .expect("tab")
-                    .resync = true;
+                st(&mut h).tabs.active_tab_mut().expect("tab").resync = true;
                 steps(&mut h, 400);
                 if tag == "typ" {
                     for _ in 0..400 {
@@ -271,7 +273,12 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                     }
                 }
                 let (top, ht, _, _) = block_box(&mut h, &path, line);
-                let po = st(&mut h).tabs.active_tab().expect("tab").preview_scroll.offset;
+                let po = st(&mut h)
+                    .tabs
+                    .active_tab()
+                    .expect("tab")
+                    .preview_scroll
+                    .offset;
                 off = (po - (top + frac * ht), top, ht);
                 if off.0.abs() < line_px {
                     break;
@@ -282,11 +289,18 @@ fn split_view_keeps_tall_blocks_and_embeds_aligned() {
                 off.0, off.1, off.2
             ));
             worst = worst.max(off.0.abs() / line_px);
-            let _ = shot(&mut h, &format!("scroll-align-{tag}-{}", (frac * 100.0) as u32));
+            let _ = shot(
+                &mut h,
+                &format!("scroll-align-{tag}-{}", (frac * 100.0) as u32),
+            );
         }
     }
     eprintln!("{}", report.join("\n"));
-    assert!(worst < 1.0, "worst misalignment {worst} lines:\n{}", report.join("\n"));
+    assert!(
+        worst < 1.0,
+        "worst misalignment {worst} lines:\n{}",
+        report.join("\n")
+    );
 }
 
 #[test]
@@ -318,17 +332,32 @@ fn caret_align_composes_with_typewriter_and_preview_wheel_scroll() {
     );
     let _ = shot(&mut h, "scroll-align-typewriter");
 
-    let ed_before = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_before = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
     let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
     wheel_over(&mut h, preview_pos, -600.0);
-    let ed_after = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_after = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         ed_after - ed_before > 100.0,
         "preview wheel scroll drove editor: {ed_before} -> {ed_after}"
     );
     steps(&mut h, 250);
-    let ed_held = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.offset;
+    let ed_held = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
     assert!(
         (ed_held - ed_after).abs() < 1.0,
         "no coast-back or feedback loop after preview scroll: {ed_after} -> {ed_held}"
@@ -340,5 +369,106 @@ fn caret_align_composes_with_typewriter_and_preview_wheel_scroll() {
     assert!(
         (ef2 - 0.5).abs() < 0.04 && (pf2 - 0.5).abs() < 0.04,
         "next caret move re-centers typewriter and preview at 0.5: ef2={ef2}, pf2={pf2}"
+    );
+}
+
+#[test]
+fn editor_follows_the_preview_line_while_its_layout_settles() {
+    let mut text = String::new();
+    for i in 0..1500 {
+        text.push_str(&format!(
+            "# H{i}\n\n| a | b |\n|---|---|\n| {i} | x |\n\n- item\n  - nested **bold**\n\n"
+        ));
+        text.push_str(&"word ".repeat(20 + (i * 37) % 160));
+        text.push_str("\n\n");
+    }
+    let (_fx, mut h, _path) = open_split(&text, SyncAlign::Top);
+    st(&mut h).tabs.active_tab_mut().expect("tab").split_modes.0 = ViewMode::Live;
+    steps(&mut h, 500);
+    let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
+    let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
+    let (mut worst, mut seen) = (0.0f32, 0);
+    for k in 0..4 {
+        h.event(Event::PointerMoved(preview_pos));
+        h.step();
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -30000.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        steps(&mut h, 400);
+        h.set_size(egui::vec2(800.0 + 100.0 * (k % 2) as f32, 720.0));
+        for _ in 0..80 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(5));
+            let t = st(&mut h).tabs.active_tab().expect("tab");
+            let e = &t.editor_scroll;
+            if let Some(iron_sheets_app_core::scrollsync::Follow::Line(l)) = e.follow
+                && !e.map.is_empty()
+            {
+                let y = e.map.y_for_line(l);
+                worst = worst.max((e.offset - y).abs());
+                seen += 1;
+            }
+        }
+    }
+    let _ = shot(&mut h, "scroll-align-follow-settle");
+    assert!(
+        seen > 40,
+        "the editor followed the preview in {seen} frames"
+    );
+    assert!(worst < 2.0, "editor off the preview's line by {worst}px");
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(0..0);
+    steps(&mut h, 500);
+    let e = &st(&mut h).tabs.active_tab().expect("tab").editor_scroll;
+    assert!(
+        e.offset < 50.0,
+        "the caret jump wins over the old follow: {}",
+        e.offset
+    );
+}
+
+fn edge_lines(h: &mut H) -> ((f32, f32), (f32, f32)) {
+    let t = st(h).tabs.active_tab().expect("tab");
+    let (e, p) = (&t.editor_scroll, &t.preview_scroll);
+    let at = |s: &iron_sheets_app_core::scrollsync::PaneScroll| {
+        (
+            s.map.line_for_y(s.offset),
+            s.map.line_for_y(s.offset + s.viewport_h),
+        )
+    };
+    (at(e), at(p))
+}
+
+#[test]
+fn bottom_align_keeps_the_bottom_lines_of_both_panes_together() {
+    let (_fx, mut h, _path) = open_split(&mixed_note(80), SyncAlign::Bottom);
+    let ed_rect = h.get_by_role(Role::MultilineTextInput).rect();
+    wheel_over(&mut h, ed_rect.center(), -900.0);
+    let ((et, eb), (pt, pb)) = edge_lines(&mut h);
+    assert!(et > 5.0, "the editor scrolled: top line {et}");
+    assert!(
+        (eb - pb).abs() < 1.5,
+        "bottom lines meet: editor {eb}, preview {pb}"
+    );
+    assert!(
+        (et - pt).abs() > 5.0,
+        "the tops differ, so it is not top alignment: editor {et}, preview {pt}"
+    );
+    let _ = shot(&mut h, "scroll-align-bottom");
+
+    let preview_pos = egui::pos2(ed_rect.right() + 180.0, ed_rect.center().y);
+    wheel_over(&mut h, preview_pos, -600.0);
+    let ((_, eb2), (_, pb2)) = edge_lines(&mut h);
+    assert!(pb2 > pb + 2.0, "the preview scrolled: {pb} -> {pb2}");
+    assert!(
+        (eb2 - pb2).abs() < 1.5,
+        "the editor follows the preview's bottom line: editor {eb2}, preview {pb2}"
     );
 }

@@ -9,12 +9,20 @@ pub fn snap(delta: Vec2, view_h: f32) -> bool {
     delta.length() > view_h * SNAP_VIEWPORTS
 }
 
+pub fn bar(top: Pos2, h: f32, ppp: f32, min_x: f32) -> egui::Rect {
+    let w = (1.5 * ppp).floor().max(1.0);
+    let (x, left) = ((top.x * ppp - w / 2.0).round(), (min_x * ppp).ceil());
+    let x = if x + w >= left { x.max(left) } else { x };
+    let (y0, y1) = ((top.y * ppp).round(), ((top.y + h) * ppp).round());
+    egui::Rect::from_min_max(egui::pos2(x, y0) / ppp, egui::pos2(x + w, y1) / ppp)
+}
+
 pub fn glide(from: Pos2, to: Pos2, t0: f64, now: f64, dur: f32) -> (Pos2, bool) {
-    if dur <= 0.0 || from == to || now >= t0 + dur as f64 {
+    if dur <= 0.0 || from == to || now >= t0 + f64::from(dur) {
         return (to, false);
     }
     (
-        from.lerp(to, ease_out(((now - t0) / dur as f64) as f32)),
+        from.lerp(to, ease_out(((now - t0) / f64::from(dur)) as f32)),
         true,
     )
 }
@@ -27,10 +35,10 @@ pub fn duration(ms: u32, anim_time: f32) -> f32 {
 }
 
 pub fn tail(from: Pos2, to: Pos2, t0: f64, now: f64, dur: f32) -> Pos2 {
-    if dur <= 0.0 || now >= t0 + dur as f64 {
+    if dur <= 0.0 || now >= t0 + f64::from(dur) {
         return to;
     }
-    let e = ease_out(((now - t0) / dur as f64) as f32);
+    let e = ease_out(((now - t0) / f64::from(dur)) as f32);
     from.lerp(to, e * e)
 }
 
@@ -49,7 +57,7 @@ pub fn trail_fits(dy: f32, row_h: f32) -> bool {
 pub fn blink(since: f64, on: f32, off: f32, fade: f32) -> (f32, f32) {
     let total = on + off;
     let fade = fade.min(on).min(off).max(f32::EPSILON);
-    let t = (since.max(0.0) % total as f64) as f32;
+    let t = (since.max(0.0) % f64::from(total)) as f32;
     let smooth = |x: f32| {
         let x = (x / fade).clamp(0.0, 1.0);
         x * x * (3.0 - 2.0 * x)
@@ -166,17 +174,16 @@ impl Caret {
         };
         self.alpha = alpha;
         let top = p + origin.to_vec2();
+        let bar = bar(top, r.height(), ui.pixels_per_point(), clip.left());
         if alpha > 0.0 {
-            let stroke =
-                egui::Stroke::new(style.stroke.width, style.stroke.color.gamma_multiply(alpha));
             ui.painter_at(clip)
-                .line_segment([top, top + egui::vec2(0.0, r.height())], stroke);
+                .rect_filled(bar, 0.0, style.stroke.color.gamma_multiply(alpha));
         }
         self.trail_len = 0.0;
-        let moving = lag > 0.0 && self.tail != self.to && now < self.t0 + (dur + lag) as f64;
+        let moving = lag > 0.0 && self.tail != self.to && now < self.t0 + f64::from(dur + lag);
         let t = tail(self.tail, self.to, self.t0, now, dur + lag) + origin.to_vec2();
         let h = r.height();
-        let gap = style.stroke.width / 2.0 + TRAIL_GAP;
+        let gap = bar.width() / 2.0 + TRAIL_GAP;
         let dx = t.x - top.x;
         let trailing = moving && trail_fits(self.to.y - self.tail.y, h) && dx.abs() > gap + 1.0;
         if trailing {
@@ -213,6 +220,33 @@ impl Caret {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn bar_is_whole_pixels_and_stays_inside_the_clip() {
+        for (ppp, w) in [(1.0, 1.0), (1.25, 1.0), (1.5, 2.0), (2.0, 3.0)] {
+            for x in [10.0, 10.3, 10.5, 10.77] {
+                let r = bar(pos2(x, 3.3), 17.0, ppp, 0.0);
+                assert!((r.width() * ppp - w).abs() < 1e-3, "{ppp} {x} {r:?}");
+                for v in [r.left(), r.top(), r.bottom()] {
+                    assert!(
+                        ((v * ppp) - (v * ppp).round()).abs() < 1e-3,
+                        "{ppp} {x} {r:?}"
+                    );
+                }
+                assert!(
+                    (r.center().x - x).abs() <= 0.5 / ppp + w / ppp / 2.0,
+                    "{ppp} {x} {r:?}"
+                );
+            }
+            let off = bar(pos2(4.0, 0.0), 17.0, ppp, 10.0);
+            assert!(off.right() <= 10.0, "scrolled off to the left: {off:?}");
+            let r = bar(pos2(10.0, 0.0), 17.0, ppp, 10.0);
+            assert!(
+                r.left() >= 10.0 - 1e-4 && (r.width() * ppp - w).abs() < 1e-3,
+                "column 0: {r:?}"
+            );
+        }
+    }
 
     #[test]
     fn glide_eases_from_old_to_new_and_ends() {
@@ -269,7 +303,7 @@ mod tests {
     fn tail_with_lag_trails_after_the_head_arrives_and_arrives_at_lag() {
         let (a, b) = (pos2(0.0, 0.0), pos2(100.0, 0.0));
         let (glide_d, lag) = (0.045_f32, 0.11_f32);
-        let now = 1.0 + glide_d as f64 + 0.005;
+        let now = 1.0 + f64::from(glide_d) + 0.005;
         assert_eq!(
             glide(a, b, 1.0, now, glide_d),
             (b, false),
@@ -278,7 +312,7 @@ mod tests {
         let t = tail(a, b, 1.0, now, glide_d + lag);
         assert!(t.x > 0.0 && t.x < 90.0, "tail still on its way: {t:?}");
         assert_eq!(
-            tail(a, b, 1.0, 1.0 + (glide_d + lag) as f64, glide_d + lag),
+            tail(a, b, 1.0, 1.0 + f64::from(glide_d + lag), glide_d + lag),
             b,
             "arrives after glide + lag"
         );

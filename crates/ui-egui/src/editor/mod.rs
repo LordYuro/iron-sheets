@@ -85,6 +85,7 @@ pub struct EditorState {
     cache: FxHashMap<u64, Cached>,
     focused: Option<(u64, u64)>,
     pub passive: bool,
+    pub beside_preview: bool,
     caret: crate::caret::Caret,
     live_tex: FxHashMap<u64, egui::TextureHandle>,
     pub live_painted: usize,
@@ -133,6 +134,7 @@ struct Ghost {
     text: String,
     paths: Vec<std::path::PathBuf>,
     os: bool,
+    external: bool,
     doc: std::path::PathBuf,
 }
 
@@ -157,13 +159,28 @@ impl EditorState {
         let g = self.ghost.take_if(|g| {
             g.os && g.frame + 1 >= frame && g.paths.iter().any(|p| dropped.contains(p))
         })?;
-        let edit = Command::ApplyEdit {
-            path: g.doc,
-            range: g.at..g.at,
-            insert: g.text,
-            select: None,
+        let edit = if g.external {
+            Command::DropExternal {
+                doc: g.doc,
+                at: g.at,
+                paths: g.paths.clone(),
+                copy: None,
+            }
+        } else {
+            Command::ApplyEdit {
+                path: g.doc,
+                range: g.at..g.at,
+                insert: g.text,
+                select: None,
+            }
         };
         Some((g.paths, edit))
+    }
+
+    pub fn shows_tree_ghost(&self, frame: u64) -> bool {
+        self.ghost
+            .as_ref()
+            .is_some_and(|g| !g.os && g.frame + 1 >= frame)
     }
 
     pub fn drop_ghost(&self) -> Option<(u64, usize, &str)> {
@@ -271,10 +288,10 @@ impl paragraphs::Sections for LazySections<'_> {
         }
     }
 
-    fn line_factor(&self, unit: &str) -> f32 {
+    fn line_factor(&self, text: &str, start: usize) -> f32 {
         match self {
-            LazySections::Big(s) => s.line_factor(unit),
-            LazySections::Inc(s) => s.line_factor(unit),
+            LazySections::Big(s) => s.line_factor(text, start),
+            LazySections::Inc(s) => s.line_factor(text, start),
         }
     }
 
@@ -296,6 +313,13 @@ impl paragraphs::Sections for LazySections<'_> {
         match self {
             LazySections::Big(_) => 0,
             LazySections::Inc(s) => s.state(start, end),
+        }
+    }
+
+    fn context(&self, text: &str, start: usize, end: usize) -> u64 {
+        match self {
+            LazySections::Big(s) => s.context(text, start, end),
+            LazySections::Inc(s) => s.context(text, start, end),
         }
     }
 
@@ -338,9 +362,12 @@ fn style_epoch(
     code: Option<&crate::preview::markdown::codehl::SyntectHighlighter>,
     decos: Option<highlight::Decos>,
 ) -> u64 {
-    code.map_or(0, |c| c.epoch())
-        .wrapping_add(decos.map_or(0, |d| d.reg.epoch()))
-        .wrapping_add(highlight::math_epoch())
+    code.map_or(
+        0,
+        super::preview::markdown::codehl::SyntectHighlighter::epoch,
+    )
+    .wrapping_add(decos.map_or(0, |d| d.reg.epoch()))
+    .wrapping_add(highlight::math_epoch())
 }
 
 fn deco_generation(decos: Option<highlight::Decos>) -> u64 {
@@ -385,7 +412,7 @@ fn relayout(
     let key = (
         text_key
             ^ (highlight::limit() as u64).rotate_left(40)
-            ^ (path as u64).rotate_left(56)
+            ^ u64::from(path).rotate_left(56)
             ^ deco_generation(decos).rotate_left(8),
         wrap.round().to_bits(),
         generation,
@@ -428,11 +455,9 @@ fn relayout(
         entry.lines.layout_big(ui, text, wrap, &src, dirty, view)
     } else {
         let dirty = if path == 2 {
-            entry.big.get_or_insert_with(Default::default).update_with(
-                entry.lines.text(),
-                text,
-                known,
-            )
+            let hl = entry.big.get_or_insert_with(Default::default);
+            let d = hl.update_with(entry.lines.text(), text, known);
+            highlight::grow_big_math(hl, text, d)
         } else {
             0..0
         };
@@ -469,7 +494,7 @@ fn layout_version(
         wrap.round().to_bits(),
         generation,
         kind as u8,
-        (highlight::limit() | ((highlight::big_partial() as usize) << 62))
+        (highlight::limit() | (usize::from(highlight::big_partial()) << 62))
             ^ (epoch as usize).rotate_left(20),
     )
 }
@@ -557,7 +582,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
     let mini = minimap::width(state, full.width());
     let body = full.with_max_x(full.right() - mini.unwrap_or(0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-        show_body(ui, state, tab_index, &mut feats)
+        show_body(ui, state, tab_index, &mut feats);
     });
     if let Some(w) = mini {
         let strip = full.with_min_x(full.right() - w);
@@ -596,7 +621,7 @@ fn show_body(
             embed::prune(state, embed::frame_nr(ui.ctx()));
         }
         let AppState { tabs, docs, .. } = &mut *state;
-        for t in tabs.tabs.iter_mut() {
+        for t in &mut tabs.tabs {
             if let Some(d) = docs.get(&t.path) {
                 t.follow(d);
             }
@@ -664,16 +689,23 @@ fn tree_drop(
         .dragged_path(&ctx)
         .map(std::path::Path::to_path_buf);
     let roots = &state.workspace.roots;
-    let os = ctx.input(|i| {
+    let (os, external): (Vec<_>, Vec<_>) = ctx.input(|i| {
         i.raw
             .hovered_files
             .iter()
             .filter_map(|h| h.path.clone())
-            .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-            .collect::<Vec<_>>()
+            .partition(|p| roots.iter().any(|r| p.starts_with(r)))
     });
+    let external = tree.is_none() && os.is_empty() && !external.is_empty();
     let dragged = match &tree {
         Some(t) => vec![t.clone()],
+        None if external => ctx.input(|i| {
+            i.raw
+                .hovered_files
+                .iter()
+                .filter_map(|h| h.path.clone())
+                .collect()
+        }),
         None => os,
     };
     let pointer = ctx.pointer_latest_pos().filter(|p| area.contains(*p));
@@ -684,6 +716,14 @@ fn tree_drop(
         }
         let links = match old.as_ref().filter(|g| g.paths == dragged) {
             Some(g) => Some((g.paths.clone(), g.text.clone())),
+            None if external => {
+                let names: Vec<String> = dragged
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .collect();
+                Some((dragged.clone(), names.join(" ")))
+            }
             None => state.indexer.index().try_read().map(|ix| {
                 let (mut paths, mut links) = (Vec::new(), Vec::new());
                 for d in &dragged {
@@ -711,6 +751,7 @@ fn tree_drop(
                 text,
                 paths,
                 os: tree.is_none(),
+                external,
                 doc: path.clone(),
             });
         }
@@ -831,6 +872,10 @@ mod ghost_tests {
         let area = egui::Rangef::new(0.0, 500.0);
         assert_eq!(ghost_x(100.0, 80.0, area), 103.0);
         assert_eq!(ghost_x(480.0, 80.0, area), 397.0);
-        assert_eq!(ghost_x(50.0, 600.0, area), 2.0, "wider than the pane: starts at its left edge");
+        assert_eq!(
+            ghost_x(50.0, 600.0, area),
+            2.0,
+            "wider than the pane: starts at its left edge"
+        );
     }
 }

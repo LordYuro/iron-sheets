@@ -368,7 +368,7 @@ fn layout_time_100kb() {
     for _ in 0..n {
         std::hint::black_box(md());
     }
-    let per = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+    let per = t.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
     println!("layout() 100 KB markdown: {per:.2} ms ({} bytes)", s.len());
 }
 
@@ -515,7 +515,10 @@ fn link_completion_does_not_open_on_caret_navigation_and_ctrl_space_opens_it() {
     key(&mut h, Key::Escape);
     assert!(h.query_by_label("Ideas").is_none());
 
-    select(&mut h, "See [[Id]] here.\nLine two\n".len().."See [[Id]] here.\nLine two\n".len());
+    select(
+        &mut h,
+        "See [[Id]] here.\nLine two\n".len().."See [[Id]] here.\nLine two\n".len(),
+    );
     h.get_by_role(Role::MultilineTextInput).type_text("[[Re");
     settle(&mut h);
     assert!(
@@ -524,7 +527,10 @@ fn link_completion_does_not_open_on_caret_navigation_and_ctrl_space_opens_it() {
     );
     shot(&mut h, "link-complete-on-type");
     key(&mut h, Key::Enter);
-    assert_eq!(text(&mut h, &path), "See [[Id]] here.\nLine two\n[[Reading]]");
+    assert_eq!(
+        text(&mut h, &path),
+        "See [[Id]] here.\nLine two\n[[Reading]]"
+    );
 }
 
 #[test]
@@ -564,24 +570,14 @@ fn link_completion_settings_and_ctrl_n_p_navigation() {
     key_mod(&mut h, Modifiers::COMMAND, Key::N);
     assert_eq!(h.state_mut().app().state.tabs.tabs.len(), tabs_before);
     assert_eq!(
-        h.state_mut()
-            .app()
-            .state
-            .ui
-            .editor_features
-            .wiki_selected(),
+        h.state_mut().app().state.ui.editor_features.wiki_selected(),
         Some(1)
     );
     shot(&mut h, "link-complete-ctrl-n-p");
     key_mod(&mut h, Modifiers::COMMAND, Key::P);
     assert!(!h.state_mut().app().state.palette.open);
     assert_eq!(
-        h.state_mut()
-            .app()
-            .state
-            .ui
-            .editor_features
-            .wiki_selected(),
+        h.state_mut().app().state.ui.editor_features.wiki_selected(),
         Some(0)
     );
 
@@ -675,12 +671,7 @@ fn completion_prefetch_stays_idle_and_opens_wiki_popup_on_first_frame() {
         "warm cache must never flash Listing files..."
     );
     assert_eq!(
-        h.state_mut()
-            .app()
-            .state
-            .ui
-            .editor_features
-            .wiki_selected(),
+        h.state_mut().app().state.ui.editor_features.wiki_selected(),
         Some(0),
         "popup model is populated synchronously on the very first frame"
     );

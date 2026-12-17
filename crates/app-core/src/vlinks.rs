@@ -189,6 +189,20 @@ pub fn collect<'a>(
     (pats, targets)
 }
 
+pub fn unused_excludes<'a>(notes: impl Iterator<Item = &'a NoteMeta>, o: &Opts) -> Vec<String> {
+    let all = Opts {
+        exclude: Vec::new(),
+        case_sensitive: false,
+        ..o.clone()
+    };
+    let texts: FxHashSet<String> = collect(notes, &all).0.into_iter().collect();
+    o.exclude
+        .iter()
+        .filter(|w| !w.trim().is_empty() && !texts.contains(&*fold(w.trim())))
+        .cloned()
+        .collect()
+}
+
 impl Dict {
     pub fn new(pats: Vec<String>, targets: Vec<Target>, o: &Opts, generation: u64) -> Dict {
         let key = FxBuildHasher.hash_one((
@@ -555,7 +569,7 @@ impl Module for VLinks {
                 self.notice = Some(crate::i18n::fill(
                     crate::i18n::tr("Virtual links: cannot start its thread: {error}"),
                     &[("error", &e.to_string())],
-                ))
+                ));
             }
         }
     }

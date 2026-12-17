@@ -30,6 +30,9 @@ pub enum PromptAction {
     },
     NewWorkspace,
     RenameWorkspace,
+    RenameRoot {
+        root: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,7 +63,7 @@ pub enum Dialog {
         ok_label: String,
         on_ok: Vec<Command>,
         alt: Option<(String, Vec<Command>)>,
-        dont_ask: Option<(bool, Vec<Command>)>,
+        dont_ask: Option<(bool, Vec<Command>, Vec<Command>)>,
         focus: bool,
     },
     Unsaved {
@@ -319,6 +322,17 @@ impl Dialogs {
         });
     }
 
+    pub fn set_hint(&mut self, text: &str, exts: Option<(Vec<String>, usize)>) {
+        if let Some(Dialog::Prompt { hint, ext, .. }) = &mut self.current {
+            *hint = text.into();
+            *ext = exts.map(|(list, sel)| ExtPick {
+                sel: sel.min(list.len().saturating_sub(1)),
+                list,
+                custom: String::new(),
+            });
+        }
+    }
+
     pub fn prompt_in_folders(
         &mut self,
         title: &str,
@@ -370,7 +384,26 @@ impl Dialogs {
             ok_label: ok_label.into(),
             on_ok,
             alt: None,
-            dont_ask: Some((false, if_checked)),
+            dont_ask: Some((false, if_checked, Vec::new())),
+            focus: true,
+        });
+    }
+
+    pub fn confirm_choice(
+        &mut self,
+        title: &str,
+        message: String,
+        (ok_label, on_ok): (&str, Vec<Command>),
+        (alt_label, alt): (&str, Vec<Command>),
+        (remember_ok, remember_alt): (Vec<Command>, Vec<Command>),
+    ) {
+        self.current = Some(Dialog::Confirm {
+            title: title.into(),
+            message,
+            ok_label: ok_label.into(),
+            on_ok,
+            alt: Some((alt_label.into(), alt)),
+            dont_ask: Some((false, remember_ok, remember_alt)),
             focus: true,
         });
     }
@@ -402,8 +435,7 @@ impl Dialogs {
         } else {
             start
                 .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."))
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
         };
         self.current = Some(Dialog::FolderBrowser {
             path_text: dir.display().to_string(),

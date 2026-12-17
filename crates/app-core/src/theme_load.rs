@@ -327,7 +327,7 @@ mod tests {
     fn a_stale_result_after_a_fresh_one_does_not_hide_it() {
         let loaded = |ids: &[&str]| Loaded {
             theme_id: "t".into(),
-            snippet_ids: ids.iter().map(|s| s.to_string()).collect(),
+            snippet_ids: ids.iter().map(std::string::ToString::to_string).collect(),
             theme: None,
             snippets: Vec::new(),
             errors: Vec::new(),

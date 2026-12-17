@@ -65,7 +65,7 @@ fn sections(h: &mut H) -> Vec<String> {
             egui::Shape::Text(t) => {
                 out.extend(t.galley.job.sections.iter().map(|x| {
                     t.galley.job.text[x.byte_range.start.0..x.byte_range.end.0].to_string()
-                }))
+                }));
             }
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
             _ => {}
@@ -96,8 +96,7 @@ fn block_rect(h: &mut H, i: usize) -> egui::Rect {
         .block_rects
         .iter()
         .find(|(k, _)| *k == i)
-        .map(|(_, r)| *r)
-        .unwrap_or_else(|| panic!("block {i} not painted"))
+        .map_or_else(|| panic!("block {i} not painted"), |(_, r)| *r)
 }
 
 fn drag(h: &mut H, from: Pos2, to: Pos2) {

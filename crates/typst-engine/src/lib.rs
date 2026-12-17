@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 mod complete;
 mod doc;
 mod export;
@@ -31,11 +43,11 @@ use crate::math::MathJob;
 use crate::shared::Shared;
 use crate::world::DocFiles;
 
-pub use crate::highlight::{IncrementalTypstHighlighter, highlight, in_math};
 pub use crate::complete::{MathCompletion, math_completions};
+pub use crate::highlight::{IncrementalTypstHighlighter, highlight, in_math};
 pub use crate::ide::{IdeAnswer, IdeAsk, IdeItem, IdeReply, IdeRequest};
-pub use crate::math_hl::math_tokens;
 pub use crate::latex::{latex_command, latex_for, latex_symbol_char, latex_to_typst};
+pub use crate::math_hl::math_tokens;
 pub use crate::shared::EMBEDDED_FONTS;
 pub use crate::symbols::symbols;
 
@@ -168,7 +180,7 @@ pub struct Anchor {
     pub y_pt: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceTarget {
     Main {
         line: u32,
@@ -275,7 +287,7 @@ struct DocEntry {
     snapshot: Option<Arc<DocSnapshot>>,
     good: Option<Arc<Good>>,
     files: Arc<DocFiles>,
-    main_source: Option<typst::syntax::Source>,
+    sources: [Option<typst::syntax::Source>; 2],
     epoch: u64,
     fonts_gen: u64,
 }
@@ -364,7 +376,10 @@ impl Inner {
         match self.shared.get() {
             Some(shared) => shared.clone(),
             None => {
-                let _guard = self.shared_init.lock().unwrap_or_else(|e| e.into_inner());
+                let _guard = self
+                    .shared_init
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 self.shared.get_or_init(|| Arc::new(Shared::new())).clone()
             }
         }
@@ -382,7 +397,7 @@ impl Inner {
                     let system = catch_unwind(AssertUnwindSafe(Shared::scan_system_fonts))
                         .unwrap_or_default();
                     let _ = catch_unwind(AssertUnwindSafe(|| {
-                        inner.shared().install_system_fonts(system)
+                        inner.shared().install_system_fonts(system);
                     }));
                     *inner.fonts_done.lock() = true;
                     inner.cv_fonts.notify_all();
@@ -512,7 +527,7 @@ impl Engine {
                 let _ = catch_unwind(AssertUnwindSafe(|| drop(inner.shared())));
                 inner.warming_lib.store(false, Ordering::Release);
                 inner.notify();
-            })
+            });
         });
     }
 
@@ -550,7 +565,7 @@ impl Engine {
             for i in 0..RENDER_THREADS {
                 let inner = self.inner.clone();
                 spawn(&format!("typst-render-{i}"), move || {
-                    worker::render_worker(inner)
+                    worker::render_worker(inner);
                 });
             }
         });
@@ -559,12 +574,12 @@ impl Engine {
     fn start_math(&self) {
         self.warm();
         self.inner.math_started.call_once(|| {
-            let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
+            let cpus = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
             let threads = cpus.saturating_sub(1).clamp(2, 4);
             for i in 0..threads {
                 let inner = self.inner.clone();
                 spawn(&format!("typst-math-{i}"), move || {
-                    worker::math_worker(inner)
+                    worker::math_worker(inner);
                 });
             }
         });
@@ -605,6 +620,13 @@ impl Engine {
         MathState::Pending
     }
 
+    pub fn check_equations(&self, eqs: &[&str]) -> Vec<bool> {
+        if eqs.is_empty() {
+            return Vec::new();
+        }
+        math::check_equations(&self.inner.shared(), eqs)
+    }
+
     pub fn set_document(
         &self,
         id: DocId,
@@ -613,11 +635,24 @@ impl Engine {
         text: String,
         version: u64,
     ) {
+        self.set_document_focus(id, path, root, text, version, None);
+    }
+
+    pub fn set_document_focus(
+        &self,
+        id: DocId,
+        path: Option<PathBuf>,
+        root: Option<PathBuf>,
+        text: String,
+        version: u64,
+        focus: Option<(PathBuf, String)>,
+    ) {
         let input = Arc::new(Input {
             path,
             root,
             text,
             version,
+            focus,
         });
         {
             let mut docs = self.inner.docs.lock();
@@ -634,7 +669,7 @@ impl Engine {
                 snapshot: None,
                 good: None,
                 files: Arc::new(DocFiles::default()),
-                main_source: None,
+                sources: [None, None],
                 epoch: 0,
                 fonts_gen: 0,
             });
@@ -653,9 +688,9 @@ impl Engine {
         docs.page_pending.retain(|k| k.0 != id);
         docs.page_failed.retain(|(k, _)| k.0 != id);
         docs.actions.retain(|a| match a {
-            Action::Jump { id: i, .. }
-            | Action::Export { id: i, .. }
-            | Action::Pdf { id: i } => *i != id,
+            Action::Jump { id: i, .. } | Action::Export { id: i, .. } | Action::Pdf { id: i } => {
+                *i != id
+            }
         });
         docs.ide_queue.retain(|q| q.0 != id);
         docs.ide_latest.remove(&id);

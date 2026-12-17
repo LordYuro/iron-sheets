@@ -133,7 +133,7 @@ fn transactions_agree_with_the_reference_model() {
                 }
             }
 
-            let sels: Vec<Sel> = (0..1 + r.next(4))
+            let sels: Vec<Sel> = (0..=r.next(4))
                 .map(|_| Sel::new(offs[r.next(chars.len() + 1)], offs[r.next(chars.len() + 1)]))
                 .collect();
             let mapped = Selections::new(sels.clone(), 0).map(&tx);
@@ -642,7 +642,10 @@ fn selective_undo_of_independent_steps_in_any_order() {
     assert_eq!(p.steps, [0]);
     assert_eq!(run_plan(&doc.text, &p), "one\n2:two\nTHREE\n");
     let p = doc.history.plan_undo(1).expect("plan");
-    assert_eq!((p.steps.as_slice(), run_plan(&doc.text, &p).as_str()), (&[1][..], "ONE\n2:two\nthree\n"));
+    assert_eq!(
+        (p.steps.as_slice(), run_plan(&doc.text, &p).as_str()),
+        (&[1][..], "ONE\n2:two\nthree\n")
+    );
     let p = doc.history.plan_undo(2).expect("plan");
     assert_eq!(run_plan(&doc.text, &p), "ONE\ntwo\nTHREE\n");
     assert!(doc.history.plan_undo(3).is_none());
@@ -662,13 +665,20 @@ fn overlapping_later_steps_are_a_conflict_and_join_the_closure() {
     assert_eq!(p.steps, [0, 1], "step 1 rewrote what step 0 typed");
     assert_eq!(run_plan(&doc.text, &p), ">abc");
     let p = doc.history.plan_undo(1).expect("plan");
-    assert_eq!((p.steps.as_slice(), run_plan(&doc.text, &p).as_str()), (&[1][..], ">abc hello"));
+    assert_eq!(
+        (p.steps.as_slice(), run_plan(&doc.text, &p).as_str()),
+        (&[1][..], ">abc hello")
+    );
     let mut doc = Doc::scratch("ab");
     doc.apply(Transaction::one(1..1, "X", Origin::Command))
         .expect("valid");
     doc.apply(Transaction::one(2..2, "Y", Origin::Command))
         .expect("valid");
-    assert_eq!(doc.history.plan_undo(0).expect("plan").steps, [0, 1], "adjacent counts as touching");
+    assert_eq!(
+        doc.history.plan_undo(0).expect("plan").steps,
+        [0, 1],
+        "adjacent counts as touching"
+    );
 }
 
 #[test]
@@ -792,10 +802,13 @@ fn export_and_import_round_trip_through_postcard_and_respect_limits() {
     assert_eq!(fresh.history.redo_groups(), 0);
     let few = doc.history.export(Limits { groups: 3, ..all }).to_saved();
     assert_eq!(few.redo.len(), 3);
-    let none = doc.history.export(Limits {
-        since_ms: u64::MAX,
-        ..all
-    }).to_saved();
+    let none = doc
+        .history
+        .export(Limits {
+            since_ms: u64::MAX,
+            ..all
+        })
+        .to_saved();
     assert!(none.is_empty());
 }
 
@@ -827,8 +840,12 @@ fn plan_undo_cost_in_bad_cases() {
     let mut doc = Doc::scratch(&base);
     doc.history = History::with_limits(usize::MAX / 2, 10_000);
     let all = doc.text.len();
-    doc.apply(Transaction::one(0..all, base.to_uppercase(), Origin::Replace))
-        .expect("valid");
+    doc.apply(Transaction::one(
+        0..all,
+        base.to_uppercase(),
+        Origin::Replace,
+    ))
+    .expect("valid");
     for i in 0..1000 {
         let tx = spread(doc.text.len(), 50, 10, i);
         doc.apply(tx).expect("valid");

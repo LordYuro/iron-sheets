@@ -96,6 +96,21 @@ pub fn stretch_rows(ctx: &egui::Context, secs: &mut [egui::text::LayoutSection],
     });
 }
 
+pub fn first_row_height(ctx: &egui::Context, secs: &[egui::text::LayoutSection], k: f32) -> f32 {
+    if k == 1.0 {
+        return 0.0;
+    }
+    ctx.fonts_mut(|f| {
+        secs.iter()
+            .map(|s| {
+                s.format
+                    .line_height
+                    .unwrap_or_else(|| f.row_height(&s.format.font_id))
+            })
+            .fold(0.0, f32::max)
+    }) * k
+}
+
 impl EditorStyle {
     pub fn from_model(m: &EditorColors) -> EditorStyle {
         EditorStyle {
@@ -386,10 +401,7 @@ impl Theme {
             let gen_changed = self.key.is_none_or(|k| k.5 != settings_gen);
             let ptheme_changed = self.key.is_none_or(|k| k.6 != plugin_theme_gen);
             let pfonts_changed = self.key.is_none_or(|k| k.7 != plugin_fonts_gen);
-            if self.key.is_none_or(|k| k.4 != self.high_contrast)
-                || gen_changed
-                || ptheme_changed
-            {
+            if self.key.is_none_or(|k| k.4 != self.high_contrast) || gen_changed || ptheme_changed {
                 self.rebuild_styles_with(ctx, config, apply_overrides);
             }
             if gen_changed || pfonts_changed {
@@ -637,6 +649,7 @@ fn install_fonts_with_extra(
     for f in [FontFamily::Proportional, FontFamily::Monospace] {
         defs.families.entry(f).or_default().push("symbols".into());
     }
+    crate::icons::add_font(&mut defs);
     defaults_prop.push("symbols".into());
     defaults_mono.push("symbols".into());
     let want_lilex_explicit = (choice.editor == "lilex" && choice.editor_file.trim().is_empty())
@@ -681,7 +694,7 @@ fn install_fonts_with_extra(
         let mut v: Vec<String> = first
             .iter()
             .filter(|n| defs.font_data.contains_key(**n))
-            .map(|n| n.to_string())
+            .map(std::string::ToString::to_string)
             .collect();
         for n in rest {
             if !v.contains(n) {
@@ -808,8 +821,7 @@ fn install_fonts_with_extra(
             Arc::new(egui::FontData::from_owned(bytes.to_vec())),
         );
         let chain = with(&[key.as_str()], &defaults_mono, &defs);
-        defs.families
-            .insert(FontFamily::Name(key.into()), chain);
+        defs.families.insert(FontFamily::Name(key.into()), chain);
     }
     for d in defs.font_data.values_mut() {
         let t = f32::from(choice.tab_width.clamp(1, 8));
@@ -939,7 +951,7 @@ pub fn record_row(ctx: &egui::Context, key: &'static str, name: String, color: C
     let id = egui::Id::NULL.with(("ux_rows", key));
     ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<Vec<(String, Color32)>>(id)
-            .push((name, color))
+            .push((name, color));
     });
 }
 

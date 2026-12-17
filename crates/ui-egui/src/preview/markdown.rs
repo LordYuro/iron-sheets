@@ -69,7 +69,7 @@ use embed::EmbedCache;
 use images::ImageCache;
 use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_app_core::prefetch::parse_rules;
-use iron_sheets_core::config::MermaidRender;
+use iron_sheets_core::config::{MermaidRender, TreeHoverLink};
 use iron_sheets_md::model::*;
 pub(super) use layout::percent_decode;
 use layout::*;
@@ -317,7 +317,10 @@ struct TabView {
 struct Cached {
     layout: Arc<BlockLayout>,
     used: u64,
+    bytes: usize,
 }
+
+const LCACHE_TEXT_BYTES: usize = 256 * 1024;
 
 #[derive(Default)]
 struct Core {
@@ -339,6 +342,7 @@ type CommentBand = (std::ops::RangeInclusive<usize>, Color32, (u64, u64), String
 pub struct MarkdownPreview {
     docs: FxHashMap<PathBuf, DocView>,
     carets: Vec<(usize, std::ops::Range<usize>, usize, Option<Color32>)>,
+    hit: Option<(usize, std::ops::Range<usize>, std::ops::Range<usize>, f32)>,
     #[cfg(feature = "collab")]
     comment_bands: Vec<CommentBand>,
     inline_html: Option<(bool, bool)>,
@@ -356,6 +360,7 @@ pub struct MarkdownPreview {
     pub hits: Vec<(Rect, String)>,
     pub block_rects: Vec<(usize, Rect)>,
     pass: u64,
+    pass_frames: [u64; 2],
     pub image_full: Option<ImageWin>,
     pub image_win: Option<ImageWin>,
     pub diagram_full: Option<diagram::DiagramView>,
@@ -435,9 +440,9 @@ fn block_key_unfolded(e: &EmbedCache, hold: bool, g: Geom, doc: &Document, i: us
     if !matches!(&b.kind, BlockKind::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid")) {
         return Key { hash: e.hash(b), g };
     }
-    let ord = (layout::mermaid_ordinal(doc, i) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let ord = u64::from(layout::mermaid_ordinal(doc, i)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     Key {
-        hash: (e.hash(b) ^ ord) ^ (hold as u64) << 60,
+        hash: (e.hash(b) ^ ord) ^ u64::from(hold) << 60,
         g,
     }
 }
@@ -531,7 +536,7 @@ fn rebuild_heights(
         .blocks
         .iter()
         .enumerate()
-        .map(|(i, b)| b.hash ^ (is_hidden(dv, i) as u64).wrapping_mul(0x5851_F42D_4C95_7F2D))
+        .map(|(i, b)| b.hash ^ u64::from(is_hidden(dv, i)).wrapping_mul(0x5851_F42D_4C95_7F2D))
         .collect();
     let folds = folds(doc, &c.embeds.expanded);
     let reuse = reuse && folds == dv.folds;
@@ -566,8 +571,10 @@ fn rebuild_heights(
                 } else if keep_old && old.len() == n && old[i] > 0.0 {
                     old[i]
                 } else {
-                    estimate(&doc.blocks[i], width, size, st.soft_breaks)
-                        * line_factor(&doc.blocks[i], st.spacing)
+                    estimate(&doc.blocks[i], width, size, st.soft_breaks) * {
+                        let (l, f) = line_factor(&doc.blocks[i], st.spacing);
+                        l * f
+                    }
                 };
                 dv.heights.push(h);
                 dv.exact.push(false);
@@ -745,6 +752,7 @@ fn get_layout(
             mermaid_hold: dv.hold,
             mermaid_ordinal: layout::mermaid_ordinal(doc, i),
             block_index: i,
+            blocks: &doc.blocks,
             nbsp_ratio: c.nbsp_ratio,
             ppp,
             embeds: &mut c.embeds,
@@ -778,6 +786,7 @@ fn get_layout(
         c.lcache.insert(
             k,
             Cached {
+                bytes: l.text_bytes(),
                 layout: l.clone(),
                 used: frame,
             },
@@ -906,9 +915,9 @@ pub(crate) fn text_weight(rgba: &[u8], tf: egui::epaint::FontColorTransferFuncti
     let mut out = rgba.to_vec();
     for p in out.as_chunks_mut::<4>().0 {
         if p[3] != 0 && p[3] != 255 {
-            let k = tf.alpha_from_coverage(p[3] as f32 / 255.0) * 255.0 / p[3] as f32;
+            let k = tf.alpha_from_coverage(f32::from(p[3]) / 255.0) * 255.0 / f32::from(p[3]);
             p.iter_mut()
-                .for_each(|c| *c = (*c as f32 * k).round().min(255.0) as u8);
+                .for_each(|c| *c = (f32::from(*c) * k).round().min(255.0) as u8);
         }
     }
     out
@@ -1140,7 +1149,11 @@ pub(crate) struct FindMarks {
 const FIND_CACHE_MAX: usize = 512;
 
 impl FindCache {
-    fn marks(&mut self, hl: &iron_sheets_app_core::editor::find_model::Highlighter, g: &Arc<Galley>) -> Arc<FindMarks> {
+    fn marks(
+        &mut self,
+        hl: &iron_sheets_app_core::editor::find_model::Highlighter,
+        g: &Arc<Galley>,
+    ) -> Arc<FindMarks> {
         let key = hl.key();
         if self.key != key || self.map.len() > FIND_CACHE_MAX {
             self.key = key;
@@ -1197,19 +1210,22 @@ fn find_marks(ui: &egui::Ui, pc: &mut Pc, pos: Pos2, g: &Arc<Galley>) {
             if m.start >= end {
                 break;
             }
-            let x = |c: usize| row.pos.x + row.glyphs.get(c - start).map_or(row.size.x, |gl| gl.pos.x);
+            let x =
+                |c: usize| row.pos.x + row.glyphs.get(c - start).map_or(row.size.x, |gl| gl.pos.x);
             let rect = Rect::from_min_max(
                 pos2(x(m.start.max(start)), row.pos.y),
                 pos2(x(m.end.min(end)), row.pos.y + row.size.y),
             )
             .translate(pos.to_vec2());
             let is_cur = current == Some(mi + k);
-            let col = if is_cur {
-                Color32::from_rgba_unmultiplied(255, 140, 0, 110)
+            if is_cur {
+                let p = f
+                    .pulse_since
+                    .map_or(0.0, |t| crate::anim::hit_pulse_since(ui.ctx(), t, true));
+                painter.rect_filled(crate::anim::hit_rect(rect, p), 2.0, crate::anim::HIT_FILL);
             } else {
-                Color32::from_rgba_unmultiplied(255, 210, 0, 80)
-            };
-            painter.rect_filled(rect, 2.0, col);
+                painter.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(255, 210, 0, 80));
+            }
             any = true;
             if is_cur {
                 cur_rect.get_or_insert(rect);
@@ -1219,7 +1235,8 @@ fn find_marks(ui: &egui::Ui, pc: &mut Pc, pos: Pos2, g: &Arc<Galley>) {
     if let Some(r) = cur_rect {
         pc.hits.push((r, "find-current".into()));
     } else if any {
-        pc.hits.push((Rect::from_min_size(pos, g.size()), "find".into()));
+        pc.hits
+            .push((Rect::from_min_size(pos, g.size()), "find".into()));
     }
 }
 
@@ -1529,6 +1546,34 @@ fn caret_spot(
     Some((i, src, at))
 }
 
+fn hit_rects(
+    text: &str,
+    b: &iron_sheets_md::model::Block,
+    src: std::ops::Range<usize>,
+    l: &BlockLayout,
+    body: (f32, f32, f32),
+    r: &std::ops::Range<usize>,
+) -> Vec<Rect> {
+    use caret::Mark;
+    let at = |k| caret::locate(text, b, src.clone(), l, body, k);
+    match (at(r.start), at(r.end)) {
+        (Some(Mark::Caret(a)), Some(Mark::Caret(e))) if (a.top() - e.top()).abs() < 1.0 => {
+            vec![Rect::from_min_max(
+                a.left_top(),
+                pos2(e.left().max(a.left() + 2.0), a.bottom()),
+            )]
+        }
+        (Some(Mark::Caret(a)), Some(Mark::Caret(e))) if e.top() > a.top() => vec![
+            Rect::from_min_max(a.left_top(), pos2(body.2, a.bottom())),
+            Rect::from_min_max(pos2(body.0, e.top()), e.left_bottom()),
+        ],
+        (Some(Mark::Outline(m)), _) => vec![m],
+        (Some(Mark::Path(points)), _) => vec![Rect::from_points(&points)],
+        (Some(Mark::Caret(a)), _) => vec![a.expand2(vec2(1.0, 0.0))],
+        (None, _) => Vec::new(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_caret(
     painter: &egui::Painter,
@@ -1702,7 +1747,8 @@ fn paint_block(
             }
             if let Some(e) = err {
                 let er = Rect::from_min_size(pos2(bx, r.bottom() + 4.0), e.line.size());
-                ui.painter().galley(er.min, e.line.clone(), layout::ERROR_RED);
+                ui.painter()
+                    .galley(er.min, e.line.clone(), layout::ERROR_RED);
                 pc.hits.push((er, "math-error".into()));
                 ui.interact(er, id.with("math-err"), Sense::hover())
                     .on_hover_text(&*e.full);
@@ -2556,6 +2602,12 @@ impl MarkdownPreview {
             t.preview_scroll = scroll;
         }
         if let Some(h) = hover {
+            if matches!(
+                state.config.tree_hover_link,
+                TreeHoverLink::Both | TreeHoverLink::Preview
+            ) {
+                state.ui.page_popup.tree_hover = Some((h.clone(), ui.ctx().cumulative_frame_nr()));
+            }
             state.ui.page_popup.offer(h);
         }
     }
@@ -2575,6 +2627,7 @@ impl MarkdownPreview {
         let ctx = ui.ctx().clone();
         let path = path.to_path_buf();
         let own = text.is_none() && popup.is_none();
+        let own_doc = own;
         if (state.config.preview_show_caret && popup.is_none())
             || (own
                 && state
@@ -2597,7 +2650,10 @@ impl MarkdownPreview {
         let mut dv = self.docs.remove(&path).unwrap_or_default();
         dv.used = self.frame;
         dv.hold = state.config.mermaid_render == MermaidRender::OnSave
-            && state.docs.get(&path).is_some_and(|d| d.is_dirty());
+            && state
+                .docs
+                .get(&path)
+                .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty);
         let prefetched = if dv.doc.is_none() || dv.parsed_version != version {
             state.docs.prefetch.parsed(&path, text)
         } else {
@@ -2660,10 +2716,10 @@ impl MarkdownPreview {
         let geom = Geom {
             width: col_w as u32,
             theme: state.ui.theme.generation
-                ^ ((!state.config.math_in_markdown as u64) << 48)
+                ^ (u64::from(!state.config.math_in_markdown) << 48)
                 ^ (state.config.math_syntax as u64) << 49
-                ^ ((state.config.render_mermaid as u64) << 52)
-                ^ ((hl_on as u64) << 53),
+                ^ (u64::from(state.config.render_mermaid) << 52)
+                ^ (u64::from(hl_on) << 53),
             epoch: self.epoch,
             dir: dir_hash(&path),
             vlinks: vdict
@@ -2726,6 +2782,8 @@ impl MarkdownPreview {
             rebuild_heights(&mut self.core, &mut dv, &docp, style, col_w, true, false);
         }
         self.carets.clear();
+        self.hit = None;
+        let mut hit_reveal = None;
         #[cfg(feature = "collab")]
         self.comment_bands.clear();
         let lines = (dv.parsed_version == version)
@@ -2750,6 +2808,27 @@ impl MarkdownPreview {
             for (at, color) in own.into_iter().chain(peers) {
                 if let Some((i, src, at)) = caret_spot(&docp, li, text, at.min(text.len())) {
                     self.carets.push((i, src, at, color));
+                }
+            }
+            let on = state.config.animations && state.config.anim_search_hit;
+            if let Some(t) = state
+                .tabs
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .filter(|_| own_doc)
+            {
+                let only = t.view == iron_sheets_core::config::ViewMode::Preview;
+                if let Some(hit) = t.live_hit(version)
+                    && let Some((i, src, at)) =
+                        caret_spot(&docp, li, text, hit.range.start.min(text.len()))
+                {
+                    if only && hit.since.is_none() {
+                        hit_reveal = Some(i);
+                    }
+                    let end = hit.range.end.clamp(at, src.end);
+                    let p = crate::anim::hit_pulse_now(&ctx, hit, on);
+                    self.hit = Some((i, src, at..end, p));
                 }
             }
             #[cfg(feature = "collab")]
@@ -2804,6 +2883,7 @@ impl MarkdownPreview {
             .as_mut()
             .filter(|_| own)
             .and_then(|f| f.reveal.take())
+            .or(hit_reveal)
             && let Some(&t) = dv.tops.get(blk)
         {
             let h = dv.heights.get(blk).copied().unwrap_or(0.0).min(vh / 2.0);
@@ -2918,6 +2998,7 @@ impl MarkdownPreview {
         let pass = ctx.cumulative_pass_nr();
         if self.pass != pass {
             self.pass = pass;
+            self.pass_frames = [self.pass_frames[1], self.frame];
             self.hits.clear();
             self.block_rects.clear();
             if ctx.input(|i| i.pointer.primary_pressed()) {
@@ -3079,11 +3160,15 @@ impl MarkdownPreview {
                 anchor_force = Some(off + d);
             }
         }
-        if self.core.lcache.len() > 600 {
+        let over = |c: &FxHashMap<Key, Cached>| {
+            c.len() > 600 || c.values().map(|e| e.bytes).sum::<usize>() > LCACHE_TEXT_BYTES
+        };
+        if over(&self.core.lcache) {
             let f = self.frame;
             self.core.lcache.retain(|_, e| e.used + 30 >= f);
-            if self.core.lcache.len() > 600 {
-                self.core.lcache.clear();
+            if over(&self.core.lcache) {
+                let since = self.pass_frames[0];
+                self.core.lcache.retain(|_, e| e.used >= since);
             }
         }
         (r, anchor_force)
@@ -3108,6 +3193,7 @@ impl MarkdownPreview {
     ) -> Painted {
         let (col_w, left) = col;
         let caret_at = self.carets.clone();
+        let hit = self.hit.clone();
         #[cfg(feature = "collab")]
         let bands = std::mem::take(&mut self.comment_bands);
         let find = self.find.as_ref().filter(|_| own);
@@ -3199,7 +3285,7 @@ impl MarkdownPreview {
             }
             if ui.input(|i| i.pointer.primary_pressed()) {
                 sel_active = bg.contains_pointer();
-                if sel_active && let Some(id) = ui.memory(|m| m.focused()) {
+                if sel_active && let Some(id) = ui.memory(egui::Memory::focused) {
                     ui.memory_mut(|m| m.surrender_focus(id));
                 }
             }
@@ -3260,8 +3346,11 @@ impl MarkdownPreview {
                 #[cfg(feature = "collab")]
                 for (r, c, ids, tip) in bands.iter().filter(|b| b.0.contains(&i)) {
                     let rect = Rect::from_min_size(pos2(x0, top), vec2(col_w, l.height));
-                    ui.painter()
-                        .rect_filled(rect.expand2(vec2(4.0, 1.0)), 2.0, c.gamma_multiply(0.12));
+                    ui.painter().rect_filled(
+                        rect.expand2(vec2(4.0, 1.0)),
+                        2.0,
+                        c.gamma_multiply(0.12),
+                    );
                     ui.painter().rect_filled(
                         Rect::from_min_size(pos2(x0 - 8.0, top), vec2(3.0, l.height)),
                         1.0,
@@ -3279,9 +3368,23 @@ impl MarkdownPreview {
                         pc.hits.push((rect, "preview-comment".into()));
                         if clicked {
                             pc.cmds.push(Command::Collab(
-                                iron_sheets_app_core::collab::session::Op::ShowComment(ids.0, ids.1),
+                                iron_sheets_app_core::collab::session::Op::ShowComment(
+                                    ids.0, ids.1,
+                                ),
                             ));
                         }
+                    }
+                }
+                if let Some((_, src, r, p)) = hit.as_ref().filter(|h| h.0 == i) {
+                    let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
+                    let body = (x0 + l.indent - dx, top + l.head_h, x0 + col_w);
+                    for rect in hit_rects(pc.text, &docp.blocks[i], src.clone(), &l, body, r) {
+                        ui.painter().rect_filled(
+                            crate::anim::hit_rect(rect, *p),
+                            2.0,
+                            crate::anim::HIT_FILL,
+                        );
+                        pc.hits.push((rect, "search-hit".into()));
                     }
                 }
                 for (_, src, at, color) in caret_at.iter().filter(|c| c.0 == i) {
@@ -3300,7 +3403,12 @@ impl MarkdownPreview {
                     ) {
                         pc.hits.push((
                             r,
-                            if color.is_some() { "preview-peer-caret" } else { "preview-caret" }.into(),
+                            if color.is_some() {
+                                "preview-peer-caret"
+                            } else {
+                                "preview-caret"
+                            }
+                            .into(),
                         ));
                     }
                 }
@@ -3531,7 +3639,9 @@ pub(crate) fn user_input(ctx: &egui::Context) -> bool {
             || i.events.iter().any(|e| {
                 matches!(
                     e,
-                    egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_)
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Paste(_)
                 )
             })
     })
@@ -3619,7 +3729,7 @@ fn stale_badge(ui: &mut egui::Ui, ctx: &Context, dv: &DocView, pane_rect: Rect) 
     };
     let elapsed = since.elapsed();
     if elapsed < STALE_CUE_AFTER {
-        ctx.request_repaint_after(STALE_CUE_AFTER - elapsed);
+        ctx.request_repaint_after(STALE_CUE_AFTER.saturating_sub(elapsed));
         return;
     }
     let badge_rect = Rect::from_min_max(

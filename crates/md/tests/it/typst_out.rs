@@ -12,11 +12,16 @@ fn latex(s: &str) -> Result<String, String> {
     }
 }
 
+fn math_ok(eq: &str) -> bool {
+    !eq.contains("bad")
+}
+
 fn run(md: &str, latex_math: bool) -> TypstOut {
     let hooks = Hooks {
         resolve: &resolve,
         latex_math,
         latex: &latex,
+        math_ok: &math_ok,
     };
     to_typst(md, &hooks)
 }
@@ -194,6 +199,29 @@ fn line_map() {
     assert!(at(1).starts_with("text"));
     assert!(at(2).starts_with("#list.item[x]"));
     assert!(at(3).starts_with("#list.item[y]"));
+}
+
+#[test]
+fn line_map_inside_paragraphs() {
+    let md = "intro\n\nfirst\nsecond  \nthird $a\nb$\nfourth\n";
+    let out = run(md, false);
+    let lines: Vec<u32> = out.lines.iter().map(|l| l.0).collect();
+    assert_eq!(lines, vec![0, 2, 3, 4, 5, 6]);
+    let at = |i: usize| &out.source[out.lines[i].1..];
+    assert!(at(1).starts_with("first"));
+    assert!(at(2).starts_with("second"));
+    assert!(at(3).starts_with("third"));
+    assert!(at(5).starts_with("fourth"));
+}
+
+#[test]
+fn failing_math_becomes_raw() {
+    assert_eq!(body("x $bad(#`$ y"), "x #raw(\"bad(#`\"); y");
+    assert_eq!(
+        body("$$\nbad #foo(\n$$"),
+        "#raw(block: true, \"bad #foo(\");"
+    );
+    assert_eq!(body("$a + b$"), "$a + b$");
 }
 
 #[test]

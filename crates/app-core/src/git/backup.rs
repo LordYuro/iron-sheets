@@ -210,9 +210,9 @@ pub(super) fn undo_discard(
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = e.path();
             if p.is_dir() {
-                todo.push(p)
+                todo.push(p);
             } else {
-                files.push(p)
+                files.push(p);
             }
         }
     }
@@ -468,7 +468,7 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::write(repo.join("f"), "x").unwrap();
         let dir = backup_dir(&base, &repo);
-        std::fs::create_dir_all(dir.join(format!("{:020}", u64::MAX as u128))).unwrap();
+        std::fs::create_dir_all(dir.join(format!("{:020}", u128::from(u64::MAX)))).unwrap();
         let b = backup_file(&base, &repo, "f", &repo.join("f")).unwrap();
         let newest = stamps_of(&dir).pop().unwrap();
         assert!(
@@ -480,7 +480,7 @@ mod tests {
                     .unwrap()
                     .parse::<u128>()
                     .unwrap()
-                    > u64::MAX as u128,
+                    > u128::from(u64::MAX),
             "the new stamp sorts last"
         );
     }

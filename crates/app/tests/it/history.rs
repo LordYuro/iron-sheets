@@ -32,7 +32,9 @@ fn open(fx: &Fx, name: &str) -> (H, PathBuf) {
         line: None,
     });
     wait(&mut h, "note open", |s| s.docs.get(&path).is_some());
-    wait(&mut h, "undo history loaded", |s| s.docs.undo_loads_pending() == 0);
+    wait(&mut h, "undo history loaded", |s| {
+        s.docs.undo_loads_pending() == 0
+    });
     (h, path)
 }
 
@@ -92,7 +94,8 @@ fn timeline_lists_steps_and_undoes_an_earlier_one_keeping_later_edits() {
         s.docs.get(&q).is_some_and(|d| d.text.starts_with("one"))
     });
     assert_eq!(text(&mut h, &p), "one\n2:two\nTHREE\n", "later edits stay");
-    assert!(row(&h, |l| l.contains("Undo of an earlier step") && l.contains("+3 -3")));
+    assert!(row(&h, |l| l.contains("Undo of an earlier step")
+        && l.contains("+3 -3")));
 }
 
 #[test]
@@ -113,11 +116,16 @@ fn a_dependent_later_step_asks_before_undoing_both_and_delete_key_runs_it() {
     settle(&mut h);
     wait(&mut h, "planned", |s| s.dialogs.current.is_some());
     assert!(
-        h.query_by_label_contains("Later edits (1) changed the same text").is_some(),
+        h.query_by_label_contains("Later edits (1) changed the same text")
+            .is_some(),
         "confirmation for the dependent step"
     );
     shot(&mut h, "history_conflict_dialog");
-    assert_eq!(text(&mut h, &p), "abc HELLO", "nothing applied before the answer");
+    assert_eq!(
+        text(&mut h, &p),
+        "abc HELLO",
+        "nothing applied before the answer"
+    );
     h.get_by_label("Undo all of them").click();
     settle(&mut h);
     let q = p.clone();
@@ -135,7 +143,9 @@ fn undo_history_survives_a_restart() {
         edit(&mut h, &p, 5..5, " one");
         edit(&mut h, &p, 9..9, " two");
         st(&mut h).commands.push(Command::Save);
-        wait(&mut h, "saved", |s| !s.docs.get(&p).is_some_and(|d| d.is_dirty()));
+        wait(&mut h, "saved", |s| {
+            !s.docs.get(&p).is_some_and(iron_sheets::docs::Doc::is_dirty)
+        });
         wait(&mut h, "save finished", |s| !s.docs.is_saving(&p));
     }
     let (mut h, p) = open(&fx, "R.md");
@@ -170,7 +180,10 @@ fn files_view_lists_a_rename_and_enter_renames_it_back() {
     wait(&mut h, "journal loaded", |s| {
         s.journal.state == iron_sheets_app_core::change_history::LoadState::Ready
     });
-    assert!(h.query_by_label_contains("Renamed Old.md to New.md").is_some());
+    assert!(
+        h.query_by_label_contains("Renamed Old.md to New.md")
+            .is_some()
+    );
     shot(&mut h, "history_files");
     st(&mut h).focus_sidebar = true;
     settle(&mut h);
@@ -191,7 +204,10 @@ fn a_journal_read_error_is_shown_with_retry_and_not_retried_every_frame() {
     show_history(&mut h);
     h.get_by_label("File changes").click();
     wait(&mut h, "load failed", |s| {
-        matches!(s.journal.state, iron_sheets_app_core::change_history::LoadState::Failed(_))
+        matches!(
+            s.journal.state,
+            iron_sheets_app_core::change_history::LoadState::Failed(_)
+        )
     });
     for _ in 0..5 {
         h.step();
@@ -203,12 +219,18 @@ fn a_journal_read_error_is_shown_with_retry_and_not_retried_every_frame() {
         ),
         "stays failed: no reload loop"
     );
-    assert!(h.query_by_label_contains("Cannot read the file history").is_some());
+    assert!(
+        h.query_by_label_contains("Cannot read the file history")
+            .is_some()
+    );
     shot(&mut h, "history_files_failed");
     std::fs::remove_dir(hist.join("journal")).unwrap();
     h.get_by_label("Retry").click();
     wait(&mut h, "loaded after retry", |s| {
         s.journal.state == iron_sheets_app_core::change_history::LoadState::Ready
     });
-    assert!(h.query_by_label_contains("No file changes recorded yet").is_some());
+    assert!(
+        h.query_by_label_contains("No file changes recorded yet")
+            .is_some()
+    );
 }

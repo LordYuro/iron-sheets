@@ -129,7 +129,7 @@ fn mouse_side_buttons_and_toolbar_arrows_navigate_history() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
     };
     assert_eq!(active(&mut h), Some(b.clone()));
     let press = |h: &mut egui_kittest::Harness<'static, Slot>, button| {
@@ -318,7 +318,7 @@ fn mouse_side_buttons_are_ignored_while_a_dialog_or_settings_is_open() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf()),
+            .map(std::path::Path::to_path_buf),
         Some(b),
         "no history step behind Settings"
     );
@@ -341,4 +341,20 @@ fn f2_with_a_dialog_open_keeps_the_typed_name() {
         Some(Dialog::Prompt { value, .. }) => assert_eq!(value, "typed"),
         _ => panic!("prompt expected"),
     }
+}
+
+#[test]
+fn tab_on_a_numbered_item_starts_a_sub_list_at_one_and_shift_tab_rejoins() {
+    let (_fx, mut h) = open("N.md", "1. a\n2. b\n3. c\n");
+    if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+        t.pending_cursor = Some(9..9);
+    }
+    settle(&mut h);
+    h.key_press(Key::Tab);
+    settle(&mut h);
+    assert_eq!(doc_text(&mut h, "N.md"), "1. a\n    1. b\n2. c\n");
+    shot(&mut h, "list_indent_renumbered");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    settle(&mut h);
+    assert_eq!(doc_text(&mut h, "N.md"), "1. a\n2. b\n3. c\n");
 }

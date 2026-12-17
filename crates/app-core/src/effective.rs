@@ -162,7 +162,10 @@ mod tests {
         assert_eq!(e.theme, ThemePref::Dark, "the theme never forces a mode");
         assert_eq!(e.colors_light["ui_selection"], "#111111");
         assert_eq!(e.colors_light["editor_bg"], "#f4ecd8");
-        assert_eq!(e.colors_dark["editor_bg"], "#191307", "derived dark variant");
+        assert_eq!(
+            e.colors_dark["editor_bg"], "#191307",
+            "derived dark variant"
+        );
     }
 
     fn file(text: &str) -> ThemeFile {

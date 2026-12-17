@@ -342,7 +342,7 @@ pub fn trace(
     let mut g = Grid {
         w,
         h,
-        d: img.iter().map(|&b| b as u8).collect(),
+        d: img.iter().map(|&b| u8::from(b)).collect(),
     };
     for x in 0..w {
         g.d[x] = 0;

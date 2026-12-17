@@ -305,16 +305,15 @@ impl Canvas<'_> {
     }
 
     fn hidden(&self, r: &Range<usize>) -> bool {
-        self.live.is_some_and(|l| {
-            matches!(
-                l.unit(r.start, r.end),
-                super::live::UnitLook::Hidden(_)
-            )
-        })
+        self.live
+            .is_some_and(|l| matches!(l.unit(r.start, r.end), super::live::UnitLook::Hidden(_)))
     }
 }
 
-pub(super) fn append_line(path: &std::path::Path, len: usize) -> iron_sheets_app_core::command::Command {
+pub(super) fn append_line(
+    path: &std::path::Path,
+    len: usize,
+) -> iron_sheets_app_core::command::Command {
     iron_sheets_app_core::command::Command::Apply(
         path.to_path_buf(),
         Transaction {
@@ -338,14 +337,130 @@ pub(crate) fn request_plain_paste(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
 }
 
+#[derive(Clone)]
+struct PendingPaste {
+    id: egui::Id,
+    text: String,
+    since: std::time::Instant,
+    told: bool,
+    rx: crossbeam_channel::Receiver<Option<String>>,
+    sel: Selections,
+    version: u64,
+    held: Vec<egui::Event>,
+}
+
+const PASTE_TELL: std::time::Duration = std::time::Duration::from_millis(150);
+const PASTE_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn pending_paste_id() -> egui::Id {
+    egui::Id::NULL.with("iron_sheets_pending_paste")
+}
+
+fn paste_replay_id() -> egui::Id {
+    egui::Id::NULL.with("iron_sheets_paste_replay")
+}
+
+fn typed(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Text(_)
+            | egui::Event::Paste(_)
+            | egui::Event::Key { .. }
+            | egui::Event::Copy
+            | egui::Event::Cut
+            | egui::Event::Ime(_)
+    )
+}
+
+fn take_typed(ui: &Ui) -> Vec<egui::Event> {
+    ui.input_mut(|i| {
+        let (typed, rest) = std::mem::take(&mut i.events).into_iter().partition(typed);
+        i.events = rest;
+        typed
+    })
+}
+
+struct Here<'a> {
+    id: egui::Id,
+    sel: &'a mut Selections,
+    map: &'a dyn Fn(u64, &Selections) -> Option<Selections>,
+}
+
+fn finish_paste(
+    ui: &Ui,
+    here: &mut Here<'_>,
+    status: &mut Status,
+    fit: impl FnOnce(&str, &Selections) -> Option<String>,
+) -> bool {
+    let Some(mut p) = ui.data(|d| d.get_temp::<PendingPaste>(pending_paste_id())) else {
+        return false;
+    };
+    let focused = ui.memory(|m| m.has_focus(p.id));
+    if p.id != here.id && focused {
+        return false;
+    }
+    let html = match p.rx.try_recv() {
+        Ok(h) => h,
+        Err(crossbeam_channel::TryRecvError::Empty)
+            if focused && p.since.elapsed() < PASTE_GIVE_UP =>
+        {
+            if !p.told && p.since.elapsed() >= PASTE_TELL {
+                status.info(tr("Pasting: waiting for the clipboard…"));
+                p.told = true;
+            }
+            p.held.extend(take_typed(ui));
+            ui.data_mut(|d| d.insert_temp(pending_paste_id(), p));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(15));
+            return true;
+        }
+        Err(_) => None,
+    };
+    ui.data_mut(|d| d.remove::<PendingPaste>(pending_paste_id()));
+    if !focused {
+        status.error(tr("The paste was dropped: the editor lost focus"));
+        return p.id == here.id;
+    }
+    if p.told {
+        status.info(match &html {
+            Some(_) => tr("Pasted"),
+            None => tr("The clipboard did not answer: pasted as plain text"),
+        });
+    }
+    if let Some(sel) = (here.map)(p.version, &p.sel) {
+        *here.sel = sel;
+    }
+    let md = html
+        .filter(|h| iron_sheets_md::html_matches_text(h, &p.text))
+        .and_then(|h| iron_sheets_md::html_to_markdown(&h))
+        .map_or(p.text, |md| fit(&md, here.sel).unwrap_or(md));
+    p.held.extend(take_typed(ui));
+    if !p.held.is_empty() {
+        ui.data_mut(|d| d.insert_temp(paste_replay_id(), (p.id, p.held)));
+        ui.ctx().request_repaint();
+    }
+    ui.input_mut(|i| i.events.insert(0, egui::Event::Paste(md)));
+    true
+}
+
 fn rich_paste(
     ui: &Ui,
-    id: egui::Id,
+    (mut here, version, status): (Here<'_>, u64, &mut Status),
     html: Option<fn() -> Option<String>>,
     as_text: impl FnOnce() -> bool,
     link: impl FnOnce(&str) -> Option<String>,
+    fit: impl FnOnce(&str, &Selections) -> Option<String>,
 ) {
-    if !ui.memory(|m| m.has_focus(id)) {
+    type Replay = (egui::Id, Vec<egui::Event>);
+    if let Some((rid, events)) = ui.data_mut(|d| {
+        let r = d.get_temp::<Replay>(paste_replay_id());
+        d.remove::<Replay>(paste_replay_id());
+        r
+    }) && rid == here.id
+    {
+        ui.input_mut(|i| i.events.splice(0..0, events).for_each(drop));
+    }
+    if finish_paste(ui, &mut here, status, fit) || !ui.memory(|m| m.has_focus(here.id)) {
         return;
     }
     let plain_key = ui.input_mut(|i| {
@@ -357,31 +472,50 @@ fn rich_paste(
     if plain_key {
         request_plain_paste(ui.ctx());
     }
-    let Some(pasted) = ui.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            egui::Event::Paste(t) => Some(t.clone()),
-            _ => None,
-        })
+    let Some(at) = ui.input(|i| {
+        i.events
+            .iter()
+            .position(|e| matches!(e, egui::Event::Paste(_)))
     }) else {
+        return;
+    };
+    let Some(egui::Event::Paste(pasted)) = ui.input(|i| i.events.get(at).cloned()) else {
         return;
     };
     let now = ui.ctx().cumulative_frame_nr();
     let plain = ui
         .data_mut(|d| d.remove_temp::<u64>(plain_paste_id()))
         .is_some_and(|f| now <= f + 10);
-    let Some(md) = (!plain).then(|| link(&pasted)).flatten().or_else(|| {
-        html.filter(|_| !plain && !as_text())
-            .and_then(|f| f())
-            .filter(|h| iron_sheets_md::html_matches_text(h, &pasted))
-            .and_then(|h| iron_sheets_md::html_to_markdown(&h))
-    }) else {
-        return;
+    let md = match (!plain).then(|| link(&pasted)).flatten() {
+        Some(md) => md,
+        None => {
+            let Some(f) = html.filter(|_| !plain && !as_text()) else {
+                return;
+            };
+            let held = ui.input_mut(|i| {
+                let tail = i.events.split_off(at);
+                let (held, rest): (Vec<_>, Vec<_>) = tail.into_iter().skip(1).partition(typed);
+                i.events.extend(rest);
+                held
+            });
+            let p = PendingPaste {
+                id: here.id,
+                text: pasted,
+                since: std::time::Instant::now(),
+                told: false,
+                rx: crate::os_clip::read_async(f),
+                sel: here.sel.clone(),
+                version,
+                held,
+            };
+            ui.data_mut(|d| d.insert_temp(pending_paste_id(), p));
+            ui.ctx().request_repaint();
+            return;
+        }
     };
     ui.input_mut(|i| {
-        for e in &mut i.events {
-            if let egui::Event::Paste(t) = e {
-                t.clone_from(&md);
-            }
+        if let Some(egui::Event::Paste(t)) = i.events.get_mut(at) {
+            t.clone_from(&md);
         }
     });
 }
@@ -1026,11 +1160,11 @@ fn take_input(
             match e {
                 Event::Text(_) if drop_text => {}
                 Event::Text(t) if !t.is_empty() && t != "\n" && t != "\r" => {
-                    out.push(Input::Do(EditAction::Insert(t)))
+                    out.push(Input::Do(EditAction::Insert(t)));
                 }
                 Event::Paste(t) => out.push(Input::Do(EditAction::Paste(t))),
                 Event::MiddleClickPaste { pos, text } if own(pos) => {
-                    out.push(Input::PasteAt(pos, text))
+                    out.push(Input::PasteAt(pos, text));
                 }
                 Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
                     action: egui::accesskit::Action::ReplaceSelectedText,
@@ -1040,7 +1174,7 @@ fn take_input(
                 }) if target_node == id.accesskit_id()
                     && target_tree == egui::accesskit::TreeId::ROOT =>
                 {
-                    out.push(Input::Do(EditAction::Insert(t.to_string())))
+                    out.push(Input::Do(EditAction::Insert(t.to_string())));
                 }
                 Event::Copy => out.push(Input::Copy),
                 Event::Cut => out.extend([Input::Copy, Input::Do(EditAction::Cut)]),
@@ -1555,6 +1689,7 @@ pub(super) fn show_tab(
         docs,
         ui: ustate,
         modules,
+        status,
         #[cfg(feature = "collab")]
         collab,
         ..
@@ -1577,13 +1712,27 @@ pub(super) fn show_tab(
         let at = tab.sel.primary().head;
         let text = &doc.text;
         let sel = (tab.sel.ranges().len() == 1).then(|| tab.sel.primary_range());
+        let before = tab.sel.clone();
+        let map = |v: u64, s: &Selections| doc.map_selections(v, s);
+        let here = Here {
+            id,
+            sel: &mut tab.sel,
+            map: &map,
+        };
         rich_paste(
             ui,
-            id,
+            (here, doc.version, status),
             editor.clip_html,
             || iron_sheets_md::paste_as_text(text, at, source),
-            |p| iron_sheets_md::link_paste(text, sel?, p),
+            |p| iron_sheets_md::link_paste(text, sel.clone()?, p),
+            |md, s| {
+                let one = (source && s.ranges().len() == 1).then(|| s.primary_range())?;
+                iron_sheets_md::paste_on_line(text, one, md)
+            },
         );
+        if tab.sel != before {
+            tab.cursor = Some(tab.sel.primary_range());
+        }
     }
     let show_numbers = state.config.show_line_numbers && nested.is_none();
     let numbers_w = if show_numbers {
@@ -1648,11 +1797,10 @@ pub(super) fn show_tab(
                 .get::<iron_sheets_app_core::plugins::PluginHost>(
                     iron_sheets_app_core::modules::PLUGINS,
                 )
-                .map(|h| {
+                .map_or((None, None), |h| {
                     let s = h.editor_style();
                     (s.column_max_width, s.center_caret_y)
                 })
-                .unwrap_or((None, None))
         }
         #[cfg(not(feature = "plugins"))]
         {
@@ -1744,7 +1892,8 @@ pub(super) fn show_tab(
             }
         },
         follows_preview: config.sync_scroll
-            && tab.view == ViewMode::Split
+            && editor.beside_preview
+            && nested.is_none()
             && kind != FileKind::Typst,
         show_numbers,
         numbers_w,
@@ -1937,7 +2086,15 @@ pub(super) fn show_tab(
     #[cfg(feature = "collab")]
     if nested.is_none() && !peers.is_empty() {
         let marks = state.config.collab_scrollbar_marks;
-        peer_edges(ui, &doc.text, entry, &peers, &mut tab.editor_scroll, area, marks);
+        peer_edges(
+            ui,
+            &doc.text,
+            entry,
+            &peers,
+            &mut tab.editor_scroll,
+            area,
+            marks,
+        );
     }
     #[cfg(not(feature = "collab"))]
     let _ = area;
@@ -1954,14 +2111,18 @@ pub(super) fn show_tab(
     #[cfg(feature = "plugins")]
     {
         for (cmd_id, arg) in std::mem::take(&mut p.plugin_cmds) {
-            state.commands.push(iron_sheets_app_core::command::Command::Plugin {
-                id: Arc::from(cmd_id),
-                arg,
-            });
+            state
+                .commands
+                .push(iron_sheets_app_core::command::Command::Plugin {
+                    id: Arc::from(cmd_id),
+                    arg,
+                });
         }
         if nested.is_none()
             && modules
-                .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
                 .is_some_and(|h| h.wants_viewport() || h.wants_input())
         {
             editor.plugin_snap = Some(collect_plugin_snap(
@@ -2026,7 +2187,7 @@ fn take_pointer_sel(ui: &Ui, doc: &mut Doc, tab: &mut Tab, new: Option<Selection
     if let Some(s) = new {
         doc.close_history_group();
         if tab.composition.take().is_some() {
-            ui.memory_mut(|m| m.interrupt_ime());
+            ui.memory_mut(egui::Memory::interrupt_ime);
         }
         tab.sel = s;
     }
@@ -2082,8 +2243,12 @@ fn jump(
         a
     });
     if top_level && !passive && (take_focus || *focused != Some((tab.id, tab.nav_gen))) {
-        *focused = Some((tab.id, tab.nav_gen));
-        ui.memory_mut(|m| m.request_focus(id));
+        if ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+            *focused = Some((tab.id, tab.nav_gen));
+            ui.memory_mut(|m| m.request_focus(id));
+        } else {
+            *focused = None;
+        }
     }
     let quiet = pending.is_some_and(|at| super::take_quiet(ui.ctx(), tab.id, at));
     if pending.is_some() && !passive {
@@ -2092,7 +2257,7 @@ fn jump(
         }
         doc.close_history_group();
         if tab.composition.take().is_some() {
-            ui.memory_mut(|m| m.interrupt_ime());
+            ui.memory_mut(egui::Memory::interrupt_ime);
         }
     }
     pending
@@ -2165,7 +2330,7 @@ fn run_input(p: &mut Pass<'_>, jumped: bool) -> Typed {
                     tab: true,
                     escape,
                 },
-            )
+            );
         });
     } else {
         p.entry.view.deferred.clear();
@@ -2421,13 +2586,13 @@ fn run_queue(p: &mut Pass<'_>, out: &mut Typed, inputs: Vec<Input>, in_cell0: bo
                 }
             }
             Input::Preedit(text, active) if !env.read_only => {
-                Composition::preedit(p.composition, p.sel.primary_range().start, &text, active)
+                Composition::preedit(p.composition, p.sel.primary_range().start, &text, active);
             }
             Input::Preedit(..) => {}
             Input::ImeOff => *p.composition = None,
             Input::Do(a) => {
                 p.entry.view.caret_undo.clear();
-                key_edit(p, out, a, fresh, now)
+                key_edit(p, out, a, fresh, now);
             }
         }
     }
@@ -2892,14 +3057,7 @@ fn lay_out(
         entry, ui, &view, kind, style, code_hl, decos, &doc.text, live, relaid,
     )
     .unwrap_or_default();
-    compose(
-        ui,
-        env,
-        decos,
-        p.composition.as_ref(),
-        &doc.text,
-        entry,
-    );
+    compose(ui, env, decos, p.composition.as_ref(), &doc.text, entry);
     if entry.lines.needs_focus(&view) {
         shift += refocus(entry, ui, &view, kind, style, code_hl, decos).unwrap_or_default();
     }
@@ -3036,7 +3194,10 @@ fn look_env<'a>(
     note: &'a std::path::Path,
 ) -> (Vec<Range<usize>>, LookEnv<'a>) {
     let mut r: Vec<Range<usize>> = if env.live_mode && (env.nested.is_none() || has_focus) {
-        sel.ranges().iter().map(|s| s.range()).collect()
+        sel.ranges()
+            .iter()
+            .map(iron_sheets_app_core::editor::selection::Sel::range)
+            .collect()
     } else {
         Vec::new()
     };
@@ -3102,6 +3263,9 @@ fn keep_place(
     jumped: bool,
     typewriter_active: bool,
 ) -> bool {
+    if jumped {
+        scroll.follow = None;
+    }
     let follow = if env.follows_preview && !typewriter_active {
         scroll.follow
     } else {
@@ -3227,7 +3391,9 @@ fn peer_edges(
         if !up && r.top() <= s.offset + s.viewport_h {
             continue;
         }
-        let ink = if p.color.r() as u32 * 299 + p.color.g() as u32 * 587 + p.color.b() as u32 * 114
+        let ink = if u32::from(p.color.r()) * 299
+            + u32::from(p.color.g()) * 587
+            + u32::from(p.color.b()) * 114
             > 150_000
         {
             Color32::BLACK
@@ -3247,16 +3413,28 @@ fn peer_edges(
         x[side] = chip.left() - 4.0;
         let tip = fill(tr("Show {name}'s caret"), &[("name", p.name)]);
         let resp = ui
-            .interact(chip, ui.scope_id().with(("peer_edge", p.id)), Sense::click())
+            .interact(
+                chip,
+                ui.scope_id().with(("peer_edge", p.id)),
+                Sense::click(),
+            )
             .on_hover_text(tip.clone())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tip.clone()));
         painter.rect_filled(chip, 4.0, p.color);
         let (c, h) = (pos2(chip.left() + 9.0, chip.center().y), 4.0);
         let tri = if up {
-            vec![pos2(c.x - h, c.y + h / 2.0), pos2(c.x + h, c.y + h / 2.0), pos2(c.x, c.y - h)]
+            vec![
+                pos2(c.x - h, c.y + h / 2.0),
+                pos2(c.x + h, c.y + h / 2.0),
+                pos2(c.x, c.y - h),
+            ]
         } else {
-            vec![pos2(c.x - h, c.y - h / 2.0), pos2(c.x + h, c.y - h / 2.0), pos2(c.x, c.y + h)]
+            vec![
+                pos2(c.x - h, c.y - h / 2.0),
+                pos2(c.x + h, c.y - h / 2.0),
+                pos2(c.x, c.y + h),
+            ]
         };
         painter.add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
         painter.galley(pos2(chip.left() + 17.0, chip.top() + 2.0), g, ink);
@@ -3318,7 +3496,7 @@ fn pane(
         #[cfg(feature = "plugins")]
         plugin_cmds: Vec::new(),
     };
-    let (_, inner_rect, x_offset) = scroll_pane_viewport(
+    let ((), inner_rect, x_offset) = scroll_pane_viewport(
         ui,
         ("editor_scroll", env.tab_id),
         scroll,
@@ -3453,6 +3631,7 @@ fn paint(
         #[cfg(feature = "pdf-view")]
         open_pdf: None,
     });
+    let mut guides = Guides::default();
     for i in visible.clone() {
         let (y, _) = match lines.paragraph(i) {
             Some(p) if !lines.hidden(i) => p,
@@ -3482,15 +3661,23 @@ fn paint(
         }
         painter.galley(at, Arc::clone(&g), Color32::PLACEHOLDER);
         if env.config.indent_guides
-            && !lines.replaced(i)
             && let Some(r) = lines.range(i)
             && (r.start == 0 || text.as_bytes().get(r.start - 1) == Some(&b'\n'))
         {
-            let h = lines
-                .paragraph(i + 1)
-                .map_or(g.rect.height(), |(ny, _)| ny - y);
-            let stroke = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-            indent_guides(&painter, at, &g, h, env.config.tab_width, stroke);
+            if lines.replaced(i) {
+                guides = Guides::default();
+            } else {
+                let h = lines
+                    .paragraph(i + 1)
+                    .map_or(g.rect.height(), |(ny, _)| ny - y);
+                let stroke = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
+                let xs = (!g.text().trim().is_empty()).then(|| guide_xs(&g, env.config.tab_width));
+                guides.unit(at, h, xs, |at, h, xs| {
+                    for x in xs {
+                        painter.vline(at.x + x, at.y..=at.y + h, stroke);
+                    }
+                });
+            }
         }
         squiggles(&painter, at, &g);
         if let Some(m) = canvas.newline_marker(i, &painted) {
@@ -3598,9 +3785,9 @@ fn paint(
         .ctx()
         .accesskit_node_builder(id, |n| {
             if env.read_only {
-                n.set_read_only()
+                n.set_read_only();
             } else {
-                n.add_action(egui::accesskit::Action::ReplaceSelectedText)
+                n.add_action(egui::accesskit::Action::ReplaceSelectedText);
             }
         })
         .is_some()
@@ -3754,21 +3941,12 @@ fn report_scroll(
     }
 }
 
-fn indent_guides(
-    painter: &egui::Painter,
-    at: egui::Pos2,
-    g: &Galley,
-    h: f32,
-    tab_width: u8,
-    stroke: egui::Stroke,
-) {
+fn guide_xs(g: &Galley, tab_width: u8) -> Vec<f32> {
     let w = usize::from(tab_width.max(1));
-    let (mut col, mut starts) = (0, [0usize; 16]);
-    let mut n = 0;
+    let (mut col, mut starts) = (0, Vec::new());
     for (ci, c) in g.text().chars().enumerate() {
-        if col % w == 0 && n < starts.len() {
-            starts[n] = ci;
-            n += 1;
+        if col % w == 0 {
+            starts.push(ci);
         }
         col = match c {
             ' ' => col + 1,
@@ -3776,9 +3954,39 @@ fn indent_guides(
             _ => break,
         };
     }
-    for &ci in &starts[..n.min(col / w)] {
-        let x = at.x + g.pos_from_cursor(egui::text::CCursor::new(ci)).min.x + 0.5;
-        painter.vline(x, at.y..=at.y + h, stroke);
+    starts.truncate(col / w);
+    starts
+        .into_iter()
+        .map(|ci| g.pos_from_cursor(egui::text::CCursor::new(ci)).min.x + 0.5)
+        .collect()
+}
+
+#[derive(Default)]
+struct Guides {
+    prev: Option<Vec<f32>>,
+    gap: Vec<(Pos2, f32)>,
+}
+
+impl Guides {
+    fn unit(
+        &mut self,
+        at: Pos2,
+        h: f32,
+        xs: Option<Vec<f32>>,
+        mut paint: impl FnMut(Pos2, f32, &[f32]),
+    ) {
+        let Some(xs) = xs else {
+            if self.prev.is_some() {
+                self.gap.push((at, h));
+            }
+            return;
+        };
+        let n = self.prev.as_ref().map_or(0, |p| p.len().min(xs.len()));
+        for (at, h) in self.gap.drain(..) {
+            paint(at, h, &xs[..n]);
+        }
+        paint(at, h, &xs);
+        self.prev = Some(xs);
     }
 }
 
@@ -3842,8 +4050,13 @@ fn paint_carets(
         if let (Some(first), Some(last)) = (canvas.lines.range(p.visible.start), last) {
             let (rs, primary) = (sel.ranges(), sel.primary_index());
             let painter = ui.painter_at(viewport);
-            let mut stroke = ui.visuals().text_cursor.stroke;
-            stroke.color = stroke.color.gamma_multiply(caret.alpha);
+            let color = ui
+                .visuals()
+                .text_cursor
+                .stroke
+                .color
+                .gamma_multiply(caret.alpha);
+            let ppp = ui.pixels_per_point();
             let from = rs.partition_point(|s| s.head < first.start);
             let heads = rs
                 .iter()
@@ -3853,7 +4066,8 @@ fn paint_carets(
                 .filter(|&(i, _)| i != primary)
                 .map(|(_, s)| s.head);
             for c in canvas.caret_rects(heads) {
-                painter.line_segment([c.center_top(), c.center_bottom()], stroke);
+                let bar = crate::caret::bar(c.center_top(), c.height(), ppp, viewport.left());
+                painter.rect_filled(bar, 0.0, color);
             }
         }
     }
@@ -3895,7 +4109,14 @@ fn paint_peers(
         let (color, sel) = (p.color, p.sel);
         let r = sel.range();
         if !r.is_empty() {
-            paint_range(&painter, canvas, visible.clone(), r, color.gamma_multiply(0.25));
+            paint_range(
+                &painter,
+                canvas,
+                visible.clone(),
+                r,
+                color.gamma_multiply(0.25),
+                0.0,
+            );
         }
         let i = match carets.iter().position(|(id, _)| *id == p.id) {
             Some(i) => i,
@@ -3968,6 +4189,7 @@ pub(super) fn paint_range(
     visible: Range<usize>,
     r: Range<usize>,
     fill: Color32,
+    grow: f32,
 ) -> Option<Rect> {
     use egui::pos2;
     let mut first: Option<Rect> = None;
@@ -4012,7 +4234,7 @@ pub(super) fn paint_range(
                 pos2(canvas.origin.x + row.pos.x + left, top),
                 pos2(canvas.origin.x + row.pos.x + right, top + row.row.size.y),
             );
-            painter.rect_filled(rect, 0.0, fill);
+            painter.rect_filled(rect.expand(grow), grow.min(2.0), fill);
             first.get_or_insert(rect);
         }
     }
@@ -4037,6 +4259,7 @@ fn paint_comments(
             visible.clone(),
             n.range.clone(),
             n.color.gamma_multiply(0.18),
+            0.0,
         ) else {
             continue;
         };
@@ -4062,7 +4285,7 @@ fn paint_comments(
 fn name_flag(ui: &Ui, id: egui::Id, top: Pos2, h: f32, pane: Rect, color: Color32, name: &str) {
     let font = egui::FontId::proportional((h * 0.7).clamp(9.0, 13.0));
     let [r, g, b, _] = color.to_array();
-    let light = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 150.0;
+    let light = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b) > 150.0;
     let fg = if light {
         Color32::BLACK
     } else {
@@ -4462,9 +4685,13 @@ fn paint_extra_decos(
         let skip = super::highlight::skip_ranges_at(text, big, r.start, r.end).unwrap_or_default();
         para_decos.clear();
         let callout = || iron_sheets_md::live::in_quote_callout(text, r.start);
-        decos
-            .reg
-            .decorate_all(decos.path, &text[r.clone()], &skip, &callout, &mut para_decos);
+        decos.reg.decorate_all(
+            decos.path,
+            &text[r.clone()],
+            &skip,
+            &callout,
+            &mut para_decos,
+        );
         if para_decos.iter().all(|d| d.extra.is_none()) {
             continue;
         }
@@ -4496,7 +4723,11 @@ fn paint_extra_decos(
                 let rad = ex.glow_radius.clamp(1.0, 32.0);
                 let base = c32(gc);
                 for (frac, alpha) in [(1.0_f32, 0.08_f32), (0.66, 0.16), (0.33, 0.28)] {
-                    painter.rect_filled(span_rect.expand(rad * frac), 4.0, base.gamma_multiply(alpha));
+                    painter.rect_filled(
+                        span_rect.expand(rad * frac),
+                        4.0,
+                        base.gamma_multiply(alpha),
+                    );
                 }
             }
             if let Some(bc) = ex.border_color {
@@ -4587,7 +4818,10 @@ fn collect_plugin_snap(
     let mut visible_headings = Vec::new();
     let mut visible_code_blocks = Vec::new();
     let mut visible_callouts = Vec::new();
-    let ptr = ui.ctx().pointer_latest_pos().filter(|pt| p.viewport.contains(*pt));
+    let ptr = ui
+        .ctx()
+        .pointer_latest_pos()
+        .filter(|pt| p.viewport.contains(*pt));
     let mut open_fence: Option<(usize, String, f32)> = None;
     for u in p.visible.clone() {
         let Some((y, g)) = entry.lines.paragraph(u) else {
@@ -4608,10 +4842,18 @@ fn collect_plugin_snap(
             if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
                 if visible_code_blocks.len() < MAX_ITEMS {
                     let bot_y = p.origin.y + y + h;
-                    let rect = [p.origin.x, top_y, p.viewport.width(), (bot_y - top_y).max(1.0)];
+                    let rect = [
+                        p.origin.x,
+                        top_y,
+                        p.viewport.width(),
+                        (bot_y - top_y).max(1.0),
+                    ];
                     let hovered = ptr.is_some_and(|pt| {
-                        Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
-                            .contains(pt)
+                        Rect::from_min_size(
+                            egui::pos2(rect[0], rect[1]),
+                            egui::vec2(rect[2], rect[3]),
+                        )
+                        .contains(pt)
                     });
                     visible_code_blocks.push(VisibleCodeBlock {
                         start_line: start_l,
@@ -4634,7 +4876,10 @@ fn collect_plugin_snap(
         }
         let hashes = line_text.bytes().take_while(|&b| b == b'#').count();
         if (1..=6).contains(&hashes)
-            && line_text.as_bytes().get(hashes).is_some_and(|b| *b == b' ' || *b == b'\t')
+            && line_text
+                .as_bytes()
+                .get(hashes)
+                .is_some_and(|b| *b == b' ' || *b == b'\t')
             && visible_headings.len() < MAX_ITEMS
         {
             visible_headings.push(VisibleHeading {
@@ -4667,7 +4912,12 @@ fn collect_plugin_snap(
         && visible_code_blocks.len() < MAX_ITEMS
     {
         let bot_y = p.viewport.bottom();
-        let rect = [p.origin.x, top_y, p.viewport.width(), (bot_y - top_y).max(1.0)];
+        let rect = [
+            p.origin.x,
+            top_y,
+            p.viewport.width(),
+            (bot_y - top_y).max(1.0),
+        ];
         let hovered = ptr.is_some_and(|pt| {
             Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
                 .contains(pt)
@@ -4703,7 +4953,9 @@ fn collect_plugin_snap(
         let now = std::time::Instant::now();
         let dwell_ms = match link_hover {
             Some((prev, started)) if *prev == target => {
-                now.saturating_duration_since(*started).as_millis().min(u64::MAX as u128) as u64
+                now.saturating_duration_since(*started)
+                    .as_millis()
+                    .min(u128::from(u64::MAX)) as u64
             }
             _ => {
                 *link_hover = Some((target.clone(), now));
@@ -4976,7 +5228,10 @@ mod tests {
         };
         assert!(pinned_at_bottom(&s));
         s.force = Some(900.0);
-        assert!(!pinned_at_bottom(&s), "the sync's target wins over the old offset");
+        assert!(
+            !pinned_at_bottom(&s),
+            "the sync's target wins over the old offset"
+        );
         s.force = Some(1500.0);
         assert!(pinned_at_bottom(&s));
     }

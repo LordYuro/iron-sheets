@@ -48,6 +48,7 @@ scripts/install-linux.sh               # --uninstall removes it; PREFIX / DESTDI
 **Files and workspaces**
 - Several root folders per workspace, background indexing, quick open
 - Tabs in split leaves and extra windows; the session is restored on start
+- Settings per workspace on top of the global ones, settings export and import ([guide](docs/guide.md#settings))
 - Undo history kept across restarts, a timeline per note with undo of any earlier step, a file-change list with restore from the trash
 - Git panel, calendar with daily notes, Kanban boards, PDF and Excalidraw viewers
 - Graph view of notes and links, global or around the open note, coloured by tag
@@ -107,6 +108,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | Ctrl+E, Alt+1..4 | Cycle view mode, pick Source / Live / Split / Preview |
 | Ctrl+F / Ctrl+H | Find / find and replace |
 | Ctrl+Shift+F | Search the workspace |
+| Ctrl+Alt+O | Search file names and note contents in one list |
 | Ctrl+click | Follow a link |
 | Ctrl+B | Toggle sidebar |
 | Ctrl+, | Settings (every shortcut can be changed there) |

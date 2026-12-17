@@ -82,7 +82,7 @@ thread_local! {
 fn stable_hash(name: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in name.bytes() {
-        h ^= b as u64;
+        h ^= u64::from(b);
         h = h.wrapping_mul(0x100000001b3);
     }
     h
@@ -91,12 +91,11 @@ fn stable_hash(name: &str) -> u64 {
 #[derive(Default)]
 struct Galleys {
     key: (u64, u32),
+    fill: f32,
     map: HashMap<(u64, u32), Arc<egui::Galley>>,
 }
 
-thread_local! {
-    static GALLEYS: RefCell<Galleys> = RefCell::new(Galleys::default());
-}
+type SharedGalleys = Arc<parking_lot::Mutex<Galleys>>;
 
 pub fn title_galley(
     painter: &egui::Painter,
@@ -108,21 +107,28 @@ pub fn title_galley(
     let bucket = (max_w / 4.0).floor().max(0.0) as u32;
     let key = (stable_hash(name), bucket);
     let gen_key = (font_gen, painter.pixels_per_point().to_bits());
-    let hit = GALLEYS.with(|g| {
-        let mut g = g.borrow_mut();
-        if g.key != gen_key || g.map.len() > 2048 {
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    let fill = painter.fonts(|f| f.font_atlas_fill_ratio());
+    let cache = painter.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<SharedGalleys>(egui::Id::NULL.with("title_galleys"))
+            .clone()
+    });
+    let hit = {
+        let mut g = cache.lock();
+        if g.key != gen_key || fill < g.fill || g.map.len() > 2048 {
             g.map.clear();
             g.key = gen_key;
         }
+        g.fill = fill;
         g.map.get(&key).cloned()
-    });
+    };
     hit.unwrap_or_else(|| {
         let layout = |s: &str| {
             painter.layout_no_wrap(s.to_string(), font.clone(), egui::Color32::PLACEHOLDER)
         };
         let shown = elide_middle(name, bucket as f32 * 4.0, 0.5, |s| layout(s).size().x);
         let galley = layout(&shown);
-        GALLEYS.with(|g| g.borrow_mut().map.insert(key, galley.clone()));
+        cache.lock().map.insert(key, galley.clone());
         galley
     })
 }
@@ -279,9 +285,33 @@ mod tests {
                 a.text()
             );
             title_galley(ui.painter(), name, 120.0, 2, &font);
-            assert_eq!(GALLEYS.with(|g| g.borrow().map.len()), 1);
+            let cache = ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<SharedGalleys>(egui::Id::NULL.with("title_galleys"))
+                    .clone()
+            });
+            assert_eq!(cache.lock().map.len(), 1);
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn title_galleys_are_never_shared_between_contexts() {
+        let font = egui::FontId::proportional(13.0);
+        let galley = |ctx: &egui::Context| {
+            let mut g = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                g = Some(title_galley(ui.painter(), "Ideas.md", 120.0, 1, &font));
+            });
+            out.textures_delta.clear();
+            g.expect("laid out")
+        };
+        let (a, b) = (egui::Context::default(), egui::Context::default());
+        let first = galley(&a);
+        assert!(
+            !Arc::ptr_eq(&first, &galley(&b)),
+            "a galley points into its own context's font atlas"
+        );
+        assert!(Arc::ptr_eq(&first, &galley(&a)));
     }
 
     #[test]

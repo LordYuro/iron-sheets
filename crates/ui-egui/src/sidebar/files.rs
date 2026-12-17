@@ -4,19 +4,26 @@ use crate::theme::{RowKind, focus_ring, row_text_color, selected_bg};
 use egui::{Id, Sense, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::docs::DocStore;
 use iron_sheets_app_core::i18n::{fill, tr, trn};
+use iron_sheets_app_core::sidebar::tree_select;
 use iron_sheets_core::FileKind;
 use iron_sheets_core::tree::{SortKey, TreeEntry, TreeRow, TreeSort};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const INDENT: f32 = 14.0;
 pub const PAD: f32 = 4.0;
 pub const CHEVRON_W: f32 = 14.0;
 const DRAG_START: f32 = 8.0;
+const FREE_ROWS: f32 = 3.0;
+const LINK_W: f32 = 16.0;
 
 #[derive(Default)]
 pub struct FilesPanel {
     pub salt: u64,
-    marked: Vec<PathBuf>,
+    name_tag: bool,
+    marked: Vec<TreeEntry>,
+    anchor: Option<PathBuf>,
+    marks_gen: u64,
     gen_seen: u64,
     folder_tip: Option<(PathBuf, Vec<String>)>,
     pub last_active: Option<PathBuf>,
@@ -33,14 +40,15 @@ pub struct FilesPanel {
     released: Option<(PathBuf, egui::Pos2, u64)>,
     accepted: u64,
     os_rect: Option<(egui::Rect, u64)>,
-    root_labels_roots: Vec<PathBuf>,
+    root_labels_key: (Vec<PathBuf>, BTreeMap<PathBuf, String>),
     root_labels: Vec<(String, String)>,
+    root_drag: Option<(PathBuf, u64)>,
     link: LinkMark,
 }
 
 #[derive(Default)]
 struct LinkMark {
-    key: Option<(u64, u64, usize, u64)>,
+    key: Option<u64>,
     target: Option<PathBuf>,
     rows_gen: Option<u64>,
     row: Option<PathBuf>,
@@ -56,6 +64,10 @@ impl FilesPanel {
 
     pub fn visible_rows(&self) -> usize {
         self.visible.len()
+    }
+
+    pub fn drag_name_tag(&self) -> bool {
+        self.drag.is_some() && self.name_tag
     }
 
     pub fn link_row(&self) -> Option<&Path> {
@@ -101,10 +113,28 @@ impl FilesPanel {
 struct Drag {
     path: PathBuf,
     name: String,
+    extra: Vec<TreeEntry>,
     is_dir: bool,
     cancelled: bool,
     frame: u64,
     hinted: bool,
+}
+
+impl Drag {
+    fn items(&self) -> impl Iterator<Item = (&Path, &str)> {
+        std::iter::once((self.path.as_path(), self.name.as_str())).chain(
+            self.extra
+                .iter()
+                .map(|e| (e.path.as_path(), e.name.as_str())),
+        )
+    }
+
+    fn can_drop(&self, dir: &Path) -> bool {
+        self.items().all(|(p, _)| !dir.starts_with(p))
+            && self
+                .items()
+                .any(|(p, _)| iron_sheets_app_core::sidebar::moves::can_drop(p, dir))
+    }
 }
 
 struct TreeAnim {
@@ -146,7 +176,7 @@ fn start_toggle(state: &mut AppState, path: &std::path::Path, now: f64, dur: f64
     {
         let p = crate::anim::ease_out(((now - a.t0) / dur) as f32);
         let q = 1.0 - p.cbrt();
-        a.t0 = now - q as f64 * dur;
+        a.t0 = now - f64::from(q) * dur;
         a.opening = !a.opening;
         return;
     }
@@ -188,11 +218,12 @@ struct TreeFrame {
     root_labels: Vec<(String, String)>,
     font_gen: u64,
     has_focus_dir: bool,
-    marked: Vec<PathBuf>,
+    has_clip: bool,
     tree_rect: egui::Rect,
     drag_ptr: Option<egui::Pos2>,
     os_ptr: Option<egui::Pos2>,
     os_drop: Vec<PathBuf>,
+    os_dirs_only: bool,
     sort: TreeSort,
     link_row: Option<PathBuf>,
     new_dir: Option<PathBuf>,
@@ -206,7 +237,7 @@ struct TreeFrame {
     collab: crate::collab::Marks,
 }
 
-type Focused = (usize, PathBuf, u16, bool, bool, Nav);
+type Focused = (usize, PathBuf, u16, bool, bool, Nav, bool);
 
 #[derive(Default)]
 struct TreeOut {
@@ -215,14 +246,22 @@ struct TreeOut {
     out: Vec<Command>,
     toggles: Vec<PathBuf>,
     drop_target: Option<(PathBuf, std::ops::Range<usize>)>,
+    root_slot: Option<usize>,
     pending: Option<(PathBuf, u8)>,
     reveal_active: bool,
     escape_to_editor: bool,
     tip_dir: Option<PathBuf>,
+    mark: Option<(TreeEntry, bool)>,
+    clear_marks: bool,
+    copy: Option<Vec<PathBuf>>,
+    paste: Option<PathBuf>,
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let take_focus = std::mem::take(&mut state.focus_sidebar);
+    if ui.rect_contains_pointer(ui.max_rect()) && ui.input(|i| i.pointer.any_pressed()) {
+        state.ui.trees.recent = state.ui.files.salt;
+    }
     if state.workspace.roots.is_empty() {
         return empty_workspace(ui, state, take_focus);
     }
@@ -239,27 +278,40 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if active != state.ui.files.last_active {
         state.ui.files.last_active = active.clone();
         state.ui.files.clicked_dir = None;
-        if state.reveal_request.is_none() {
+        if state.reveal_request.is_none() && state.config.tree_follow_active {
             state.reveal_request = active.clone();
         }
     }
     let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+    let rows_gen = state.tree.rows_gen();
+    if state.ui.files.marks_gen != rows_gen {
+        state.ui.files.marks_gen = rows_gen;
+        let rows = state.tree.rows();
+        state
+            .ui
+            .files
+            .marked
+            .retain(|m| rows.iter().any(|r| r.entry.path == m.path));
+    }
     let mut scroll_to = take_reveal(state, row_h);
     let ctx = ui.ctx().clone();
     let frame = ctx.cumulative_frame_nr();
     drag_upkeep(&mut state.ui.files, &ctx, frame);
     drag_out(state, &ctx);
-    let drag_ptr = state
-        .ui
-        .files
-        .drag
-        .as_ref()
-        .filter(|d| !d.cancelled)
-        .and_then(|_| ctx.pointer_latest_pos());
+    let dragging = state.ui.files.drag.as_ref().is_some_and(|d| !d.cancelled)
+        || state.ui.files.root_drag.is_some();
+    let drag_ptr = ctx.pointer_latest_pos().filter(|_| dragging);
     let os_take = state.ui.files.takes_os_drop(&ctx);
-    let (os_hover, os_drop) = ctx.input(|i| {
+    let (os_hover, os_dirs_only, os_drop) = ctx.input(|i| {
+        let hovered: Vec<&std::path::Path> = i
+            .raw
+            .hovered_files
+            .iter()
+            .filter_map(|h| h.path.as_deref())
+            .collect();
         (
             !i.raw.hovered_files.is_empty(),
+            !hovered.is_empty() && hovered.iter().all(|p| p.is_dir()),
             i.raw
                 .dropped_files
                 .iter()
@@ -275,7 +327,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let active_dir = state.ui.files.clicked_dir.clone().or_else(|| {
         active
             .as_ref()
-            .and_then(|a| a.parent().map(|p| p.to_path_buf()))
+            .and_then(|a| a.parent().map(std::path::Path::to_path_buf))
     });
     if take_focus && state.ui.files.pending_focus.is_none() {
         if let Some(p) = focus_target(state, active.as_ref()) {
@@ -288,7 +340,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let now = ui.input(|i| i.time);
     let dur = if crate::anim::enabled(crate::anim::Group::Tree) {
-        ui.style().animation_time as f64
+        f64::from(ui.style().animation_time)
     } else {
         0.0
     };
@@ -331,11 +383,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         active_dir,
         font_gen: state.ui.theme.generation,
         has_focus_dir: state.tree.focus().is_some(),
-        marked: state.ui.files.marked.clone(),
+        has_clip: !state.ui.tree_clip.is_empty(),
         tree_rect: ui.available_rect_before_wrap(),
         drag_ptr,
         os_ptr,
         os_drop,
+        os_dirs_only,
         sort: state.workspace.tree_sort,
         link_row: link_mark(state, &ctx),
         hide_exts: state.config.tree_hide_exts.clone(),
@@ -360,13 +413,29 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         .inner;
     state.ui.files.visible = vis;
     state.ui.files.os_rect = Some((f.tree_rect, frame));
+    let in_text = state.ui.editor.shows_tree_ghost(frame);
     drag_end(
         &mut state.ui.files,
         &ctx,
         frame,
         o.drop_target.take(),
+        in_text,
         &mut o.out,
+        state.config.update_links == iron_sheets_core::config::UpdateLinks::Ask,
     );
+    if let Some((path, _)) = state.ui.files.root_drag.clone() {
+        if ctx.input(|i| i.pointer.primary_down()) {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            ctx.request_repaint();
+        } else {
+            state.ui.files.root_drag = None;
+            let from = state.workspace.roots.iter().position(|r| *r == path);
+            if let (Some(from), Some(slot)) = (from, o.root_slot) {
+                let to = if slot > from { slot - 1 } else { slot };
+                o.out.push(Command::MoveRoot { from, to });
+            }
+        }
+    }
     if o.reveal_active {
         state.reveal_request = f.active.clone();
     }
@@ -378,6 +447,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         start_toggle(state, &p, now, dur);
         ctx.request_repaint();
     }
+    apply_marks(state, &ctx, o.clear_marks, o.mark.take());
+    clip(state, &ctx, o.copy.take(), o.paste.take(), &mut o.out);
     if let Some(dirs) = o.go {
         state.ui.files.marked.clear();
         state.tree.set_focuses(dirs);
@@ -387,6 +458,101 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         state.focus_editor = true;
     }
     state.commands.extend(o.out);
+}
+
+fn apply_marks(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    clear: bool,
+    mark: Option<(TreeEntry, bool)>,
+) {
+    if clear {
+        state.ui.files.marked.clear();
+    }
+    let Some((e, range)) = mark else {
+        return;
+    };
+    let rows = state.tree.rows();
+    let files = &mut state.ui.files;
+    if range {
+        let a = files.anchor.get_or_insert_with(|| e.path.clone());
+        files.marked = tree_select::range(rows, a, &e.path);
+    } else {
+        if files.marked.is_empty() {
+            if let Some(r) = files.anchor.as_ref().and_then(|a| {
+                rows.iter()
+                    .find(|r| !r.skeleton && !r.is_root && r.entry.path == *a && *a != e.path)
+            }) {
+                files.marked.push(r.entry.clone());
+            }
+        }
+        tree_select::toggle(&mut files.marked, &e);
+        files.anchor = Some(e.path);
+    }
+    ctx.request_repaint();
+}
+
+fn clip(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    copy: Option<Vec<PathBuf>>,
+    paste: Option<PathBuf>,
+    out: &mut Vec<Command>,
+) {
+    if let Some(paths) = copy.filter(|p| !p.is_empty()) {
+        let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        ctx.copy_text(text.join("\n"));
+        state.status.info(trn(
+            "Copied {n} item: paste it into a folder of the tree",
+            "Copied {n} items: paste them into a folder of the tree",
+            paths.len(),
+        ));
+        state.ui.tree_clip = paths;
+    }
+    if let Some(dir) = paste {
+        if state.ui.tree_clip.is_empty() {
+            state.status.info(tr(
+                "Nothing to paste: copy files or folders in the tree first",
+            ));
+        } else {
+            out.push(Command::CopyInto {
+                dir,
+                paths: state.ui.tree_clip.clone(),
+            });
+        }
+    }
+}
+
+fn picked(marked: &[TreeEntry], e: &TreeEntry) -> Vec<TreeEntry> {
+    if marked.iter().any(|m| m.path == e.path) {
+        tree_select::outermost(marked)
+    } else {
+        vec![e.clone()]
+    }
+}
+
+fn dir_of(e: &TreeEntry) -> PathBuf {
+    if e.is_dir {
+        e.path.clone()
+    } else {
+        e.path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default()
+    }
+}
+
+fn trash_cmd(items: Vec<TreeEntry>, roots: &[PathBuf]) -> Option<Command> {
+    let mut paths: Vec<PathBuf> = items
+        .into_iter()
+        .map(|e| e.path)
+        .filter(|p| !roots.contains(p))
+        .collect();
+    match paths.len() {
+        0 => None,
+        1 => paths.pop().map(|path| Command::Trash { path }),
+        _ => Some(Command::TrashMany(paths)),
+    }
 }
 
 fn empty_workspace(ui: &mut egui::Ui, state: &mut AppState, take_focus: bool) {
@@ -405,30 +571,54 @@ fn empty_workspace(ui: &mut egui::Ui, state: &mut AppState, take_focus: bool) {
 }
 
 fn link_mark(state: &mut AppState, ctx: &egui::Context) -> Option<PathBuf> {
-    let cur = state
-        .tabs
-        .active_tab()
-        .filter(|_| state.config.tree_highlight_link)
-        .and_then(|t| {
-            let doc = state.docs.get(&t.path)?;
-            (doc.kind == FileKind::Markdown).then_some((t, doc))
-        });
-    let Some((tab, doc)) = cur else {
+    use std::hash::{Hash, Hasher};
+    let frame = ctx.cumulative_frame_nr();
+    let hovered = state
+        .ui
+        .page_popup
+        .tree_hover
+        .as_ref()
+        .filter(|(_, f)| frame.saturating_sub(*f) <= 1)
+        .map(|(h, _)| (h.note.clone(), h.from.clone()));
+    let caret = || {
+        let t = state
+            .tabs
+            .active_tab()
+            .filter(|_| state.config.tree_highlight_link)?;
+        let doc = state
+            .docs
+            .get(&t.path)
+            .filter(|d| d.kind == FileKind::Markdown)?;
+        let head = t.sel.primary().head;
+        Some((t.id, doc.version, head, t.path.clone(), doc))
+    };
+    let src = match hovered {
+        Some((note, from)) => Some((None, Some(note), from)),
+        None => caret().map(|(id, v, head, from, doc)| (Some((id, v, head, doc)), None, from)),
+    };
+    let Some((at, note, from)) = src else {
         state.ui.files.link = LinkMark::default();
         return None;
     };
-    let head = tab.sel.primary().head;
     let idx = state.indexer.index();
     let Some(g) = idx.try_read() else {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
         return state.ui.files.link.row.clone();
     };
-    let key = Some((tab.id, doc.version, head, g.generation()));
+    let mut h = std::hash::DefaultHasher::new();
+    (&note, &from, g.generation()).hash(&mut h);
+    if let Some((id, v, head, _)) = &at {
+        (id, v, head).hash(&mut h);
+    }
+    let key = Some(h.finish());
     let m = &mut state.ui.files.link;
     if m.key != key {
         m.key = key;
-        let target = crate::editor::features::note_link_at(&doc.text, head).and_then(|note| {
-            let from = Some(tab.path.as_path());
+        let note = note.or_else(|| {
+            at.and_then(|(_, _, head, doc)| crate::editor::features::note_link_at(&doc.text, head))
+        });
+        let target = note.and_then(|note| {
+            let from = Some(from.as_path());
             g.resolve(&note, from)
                 .and_then(|id| g.get(id))
                 .map(|meta| meta.path.clone())
@@ -487,6 +677,16 @@ fn take_reveal(state: &mut AppState, row_h: f32) -> Option<f32> {
 fn drag_upkeep(files: &mut FilesPanel, ctx: &egui::Context, frame: u64) {
     if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
         files.press = Some(o);
+    }
+    files.root_drag = files
+        .root_drag
+        .take()
+        .filter(|(_, f)| *f + 1 >= frame)
+        .map(|(p, _)| (p, frame));
+    if files.root_drag.is_some()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        files.root_drag = None;
     }
     if files
         .drag
@@ -591,8 +791,9 @@ fn place_anim(
 }
 
 fn root_labels(state: &mut AppState, roots: &[PathBuf]) -> Vec<(String, String)> {
-    if state.ui.files.root_labels_roots != roots {
-        state.ui.files.root_labels_roots = roots.to_vec();
+    let key = &state.ui.files.root_labels_key;
+    if key.0 != roots || key.1 != state.workspace.labels {
+        state.ui.files.root_labels_key = (roots.to_vec(), state.workspace.labels.clone());
         state.ui.files.root_labels = (0..roots.len())
             .map(|i| {
                 let normal = state.workspace.root_label(i);
@@ -619,7 +820,7 @@ fn viewport_ui(
     let (n, block) = (f.n, f.block.as_ref());
     let pitch = f.row_h + ui.spacing().item_spacing.y;
     let hidden = block.map_or(0.0, |b| b.hidden);
-    ui.set_height(((n as f32 - hidden) * pitch - ui.spacing().item_spacing.y).max(0.0));
+    ui.set_height(((n as f32 - hidden + FREE_ROWS) * pitch - ui.spacing().item_spacing.y).max(0.0));
     let row_at = |y: f32| {
         let r = y / pitch;
         if block.is_some_and(|b| r >= b.s as f32 + b.shown) {
@@ -638,21 +839,27 @@ fn viewport_ui(
     if let Some(p) = ptr {
         let rows = state.tree.rows();
         let under = row_at(p.y - ui.max_rect().top()).floor().max(0.0) as usize;
-        let dir = match rows.get(under) {
+        let row = rows.get(under);
+        let empty_os = row.is_none() && drag.is_none();
+        let dir = match row {
             Some(r) if r.skeleton => None,
             Some(r) if r.entry.is_dir => Some(r.entry.path.clone()),
             Some(r) => r.entry.path.parent().map(PathBuf::from),
             None => None,
         }
-        .or_else(|| f.new_dir.clone().filter(|_| drag.is_none()));
-        let dir = dir.filter(|dir| {
-            drag.is_none_or(|(d, _)| iron_sheets_app_core::sidebar::moves::can_drop(&d.path, dir))
-        });
+        .or_else(|| f.new_dir.clone().filter(|_| empty_os && !f.os_dirs_only));
+        let dir = dir.filter(|dir| drag.is_none_or(|(d, _)| d.can_drop(dir)));
+        let mut paths = f.os_drop.clone();
+        if empty_os && !paths.is_empty() {
+            let (dirs, files) = paths.into_iter().partition(|p: &PathBuf| p.is_dir());
+            o.out.push(Command::DropFolders(dirs));
+            paths = files;
+        }
         if let Some(dir) = dir {
-            if drag.is_none() && !f.os_drop.is_empty() {
+            if drag.is_none() && !paths.is_empty() {
                 o.out.push(Command::CopyInto {
                     dir: dir.clone(),
-                    paths: f.os_drop.clone(),
+                    paths,
                 });
             }
             let block = block_of(rows, &dir).map_or(0..0, |(i, k)| i..i + k + 1);
@@ -667,8 +874,16 @@ fn viewport_ui(
     let base_clip = ui.clip_rect();
     let all_rows = state.tree.rows();
     let mut skel_fill: Option<egui::Color32> = None;
+    let mut shown_root = all_rows[..range.end.min(range.start + 1)]
+        .iter()
+        .rev()
+        .find(|r| r.depth == 0)
+        .map(|r| r.entry.path.as_path());
     for (local, row) in all_rows[range.clone()].iter().enumerate() {
         let i = range.start + local;
+        if row.depth == 0 {
+            shown_root = Some(&row.entry.path);
+        }
         let in_block = block.filter(|b| i >= b.s && i < b.s + b.k);
         if in_block.is_some_and(|b| (i - b.s) as f32 >= b.shown) {
             continue;
@@ -686,7 +901,16 @@ fn viewport_ui(
             let fill = *skel_fill.get_or_insert_with(|| skeleton_fill(ui, f));
             skeleton_row(ui, rect, all_rows, i, (f.row_h, f.indent), fill);
         } else {
-            item_row(ui, f, o, &mut state.ui.files, &mut state.docs, row, i, rect);
+            item_row(
+                ui,
+                f,
+                o,
+                &mut state.ui.files,
+                &mut state.docs,
+                (row, shown_root),
+                i,
+                rect,
+            );
         }
     }
     match o.tip_dir.take() {
@@ -734,8 +958,61 @@ fn viewport_ui(
             ui.scroll_with_delta(vec2(0.0, 12.0));
         }
     }
+    if let (Some(from), Some(p)) = (
+        state
+            .ui
+            .files
+            .root_drag
+            .as_ref()
+            .and_then(|d| f.roots.iter().position(|r| *r == d.0)),
+        ui.ctx().pointer_latest_pos(),
+    ) && f.tree_rect.contains(p)
+    {
+        let y_of = |i: usize| {
+            top + (i as f32 - block.filter(|a| i >= a.s + a.k).map_or(0.0, |a| a.hidden)) * pitch
+        };
+        let all_rows = state.tree.rows();
+        let under = row_at(p.y - top).floor().max(0.0) as usize;
+        let slot = all_rows
+            .get(under)
+            .and_then(|r| f.roots.iter().position(|x| *x == r.entry.path))
+            .map(|j| j + usize::from(p.y >= y_of(under) + f.row_h / 2.0))
+            .filter(|s| *s != from && *s != from + 1);
+        if let Some(slot) = slot {
+            o.root_slot = Some(slot);
+            let y = match f.roots.get(slot) {
+                Some(r) => all_rows
+                    .iter()
+                    .position(|x| x.entry.path == *r)
+                    .map_or(top, y_of),
+                None => y_of(n),
+            } - ui.spacing().item_spacing.y / 2.0;
+            let y = y.max(top + 1.0);
+            ui.set_clip_rect(base_clip);
+            ui.painter().hline(
+                left..=left + width,
+                y,
+                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+            );
+        }
+    }
+    if bg.clicked() {
+        o.clear_marks = true;
+    }
     bg_menu(&bg, state, f, o);
     range
+}
+
+fn root_focus_id() -> Id {
+    Id::NULL.with("iron_sheets_tree_root_focus")
+}
+
+pub fn focused_root(ctx: &egui::Context, roots: &[PathBuf]) -> Option<usize> {
+    let (id, path) = ctx.data(|d| d.get_temp::<(Id, PathBuf)>(root_focus_id()))?;
+    if ctx.memory(egui::Memory::focused) != Some(id) {
+        return None;
+    }
+    roots.iter().position(|r| *r == path)
 }
 
 fn salted(id: Id, salt: u64) -> Id {
@@ -746,7 +1023,7 @@ fn guides(ui: &egui::Ui, rect: egui::Rect, depth: u16, indent: f32) {
     let guide = ui.visuals().widgets.noninteractive.bg_stroke;
     let gap_y = ui.spacing().item_spacing.y / 2.0;
     for level in 0..depth {
-        let gx = rect.left() + PAD + level as f32 * indent + PAD;
+        let gx = rect.left() + PAD + f32::from(level) * indent + PAD;
         ui.painter().line_segment(
             [
                 pos2(gx, rect.top() - gap_y),
@@ -774,7 +1051,7 @@ fn note_row(
     let font = egui::TextStyle::Body.resolve(ui.style());
     ui.painter().text(
         pos2(
-            rect.left() + PAD + depth as f32 * indent + CHEVRON_W,
+            rect.left() + PAD + f32::from(depth) * indent + CHEVRON_W,
             rect.center().y,
         ),
         egui::Align2::LEFT_CENTER,
@@ -812,7 +1089,7 @@ fn skeleton_row(
         .take_while(|r| r.skeleton && r.depth == depth)
         .count()
         % SKEL_WIDTHS.len();
-    let bar_left = rect.left() + PAD + depth as f32 * indent + CHEVRON_W;
+    let bar_left = rect.left() + PAD + f32::from(depth) * indent + CHEVRON_W;
     let bar_right_limit = (rect.right() - 8.0).max(bar_left + 16.0);
     let avail_w = (bar_right_limit - bar_left).max(16.0);
     let bar_w = (avail_w * SKEL_WIDTHS[skel_slot]).max(16.0).min(avail_w);
@@ -850,46 +1127,62 @@ fn item_row(
     o: &mut TreeOut,
     files: &mut FilesPanel,
     docs: &mut DocStore,
-    row: &TreeRow,
+    (row, shown_root): (&TreeRow, Option<&Path>),
     i: usize,
     rect: egui::Rect,
 ) {
     let e = &row.entry;
     let resp = ui.interact(
         rect,
-        salted(Id::NULL.with(("tree_row", &e.path)), files.salt),
+        salted(Id::NULL.with(("tree_row", &e.path, shown_root)), files.salt),
         Sense::click_and_drag(),
     );
     if o.pending.as_ref().is_some_and(|(p, _)| *p == e.path) {
         resp.request_focus();
         o.pending = None;
     }
-    let root_idx = f.roots.iter().position(|r| *r == e.path);
+    let root_idx = f
+        .roots
+        .iter()
+        .position(|r| *r == e.path)
+        .filter(|_| row.is_root);
     let name: &str = match root_idx {
         Some(i) => &f.root_labels[i].0,
         None => &e.name,
     };
-    if root_idx.is_none() {
-        start_drag(ui.ctx(), files, &resp, rect, e);
+    match root_idx {
+        None => start_drag(ui.ctx(), files, &resp, rect, e, &f.roots),
+        Some(_) if files.root_drag.is_none() && drag_moved(ui.ctx(), &resp, rect) => {
+            files.root_drag = Some((e.path.clone(), ui.ctx().cumulative_frame_nr()));
+        }
+        Some(_) => {}
     }
     let selected = f.active.as_ref() == Some(&e.path)
         || (row.folder_note.is_some() && row.folder_note == f.active)
-        || (e.is_dir && files.marked.contains(&e.path));
+        || files.marked.iter().any(|m| m.path == e.path);
     let is_active_dir = e.is_dir && f.active_dir.as_ref() == Some(&e.path);
     let (git_badge, git_dot, git_desc, is_ignored) = f.git_mark(ui, &e.path, e.is_dir);
     resp.widget_info(|| {
         WidgetInfo::selected(egui::Role::TreeItem, true, selected || is_active_dir, name)
     });
-    if e.is_dir || git_desc.is_some() {
+    #[cfg(feature = "collab")]
+    let shared = f.collab.source(&e.path);
+    #[cfg(not(feature = "collab"))]
+    let shared: Option<&str> = None;
+    if e.is_dir || git_desc.is_some() || shared.is_some() {
         ui.ctx().accesskit_node_builder(resp.id, |b| {
             if e.is_dir {
                 b.set_expanded(row.expanded);
             }
-            match (e.is_dir && row.folder_note.is_some(), git_desc) {
-                (true, Some(s)) => b.set_description(format!("folder note, {s}")),
-                (true, None) => b.set_description("folder note"),
-                (false, Some(s)) => b.set_description(s),
-                (false, None) => {}
+            let desc = [
+                (e.is_dir && row.folder_note.is_some()).then_some("folder note"),
+                row.empty.then_some("empty folder"),
+                git_desc,
+                shared,
+            ];
+            let desc: Vec<&str> = desc.into_iter().flatten().collect();
+            if !desc.is_empty() {
+                b.set_description(desc.join(", "));
             }
         });
     }
@@ -914,16 +1207,47 @@ fn item_row(
     }
     guides(ui, rect, row.depth, f.indent);
     focus_ring(ui, rect, &resp);
+    if resp.has_focus() && root_idx.is_some() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(root_focus_id(), (resp.id, e.path.clone())));
+    }
     if resp.has_focus() {
-        let key = row_keys(ui, resp.id, f.has_focus_dir, o);
-        if root_idx.is_none()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
-        {
-            o.out.push(Command::Trash {
-                path: e.path.clone(),
-            });
+        let (key, extend) = row_keys(ui, resp.id, f.has_focus_dir, !files.marked.is_empty(), o);
+        let (del, copy, paste) = ui.input_mut(|i| {
+            let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            let paste = i
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Delete),
+                copy || i.consume_key(egui::Modifiers::COMMAND, egui::Key::C),
+                paste || i.consume_key(egui::Modifiers::COMMAND, egui::Key::V),
+            )
+        });
+        if del {
+            o.out.extend(trash_cmd(picked(&files.marked, e), &f.roots));
         }
-        o.focused = Some((i, e.path.clone(), row.depth, e.is_dir, row.expanded, key));
+        if copy {
+            o.copy = Some(
+                picked(&files.marked, e)
+                    .into_iter()
+                    .map(|e| e.path)
+                    .collect(),
+            );
+        }
+        if paste {
+            o.paste = Some(dir_of(e));
+        }
+        o.focused = Some((
+            i,
+            e.path.clone(),
+            row.depth,
+            e.is_dir,
+            row.expanded,
+            key,
+            extend,
+        ));
     }
     if resp.hovered() {
         if e.is_dir && f.folder_tips {
@@ -931,7 +1255,11 @@ fn item_row(
         }
         resp.clone().on_hover_ui(|ui| {
             ui.label(e.path.display().to_string());
-            if let Some(d) = files.dates.hover(ui.ctx(), &e.path).filter(|d| !d.is_empty()) {
+            if let Some(d) = files
+                .dates
+                .hover(ui.ctx(), &e.path)
+                .filter(|d| !d.is_empty())
+            {
                 ui.label(d);
             }
             if let Some((_, names)) = files
@@ -946,7 +1274,7 @@ fn item_row(
             hover_prefetch(ui.ctx(), &mut files.hover, docs, &e.path);
         }
     }
-    let x = rect.left() + PAD + row.depth as f32 * f.indent;
+    let x = rect.left() + PAD + f32::from(row.depth) * f.indent;
     let kind = if selected || is_active_dir {
         RowKind::Active
     } else if is_ignored {
@@ -960,30 +1288,31 @@ fn item_row(
     crate::theme::record_row_with(ui.ctx(), "files", || e.path.display().to_string(), color);
     if e.is_dir {
         let c = pos2(x + 4.0, rect.center().y);
-        let t = f
-            .anim_arrow
-            .as_ref()
-            .filter(|(p, _)| *p == e.path)
-            .map_or(row.expanded as u8 as f32, |(_, t)| *t);
-        crate::anim::arrow(
-            ui.painter(),
-            c,
-            t,
-            if is_active_dir {
-                color
-            } else {
-                ui.visuals().weak_text_color()
-            },
-        );
+        let anim = f.anim_arrow.as_ref().filter(|(p, _)| *p == e.path);
+        let t = anim.map_or(f32::from(u8::from(row.expanded)), |(_, t)| *t);
+        let arrow_color = if is_active_dir {
+            color
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        if row.empty && anim.is_none() {
+            ui.painter().add(egui::Shape::closed_line(
+                crate::anim::chevron_points(c, crate::anim::ARROW_R, 0.0).to_vec(),
+                egui::Stroke::new(1.0, arrow_color),
+            ));
+        } else {
+            crate::anim::arrow(ui.painter(), c, t, arrow_color);
+        }
     }
     let label = match root_idx {
         Some(idx) => &f.root_labels[idx].1,
         None if e.is_dir => name,
         None => shown_name(name, &f.hide_exts),
     };
+    let link_w = if shared.is_some() { LINK_W } else { 0.0 };
     paint_name(
         ui,
-        rect,
+        rect.with_max_x(rect.right() - link_w),
         x,
         (label, f.ellipsis, e.is_dir && row.folder_note.is_some()),
         f.font_gen,
@@ -994,19 +1323,29 @@ fn item_row(
     {
         let dots = f.collab.dots(&e.path);
         if !dots.is_empty() {
-            let at = pos2(rect.right() - 20.0, rect.center().y);
+            let at = pos2(rect.right() - 20.0 - link_w, rect.center().y);
             crate::collab::paint_dots(&ui.painter().with_clip_rect(rect), at, &dots);
         }
+        if let Some(tip) = shared {
+            let r = egui::Rect::from_center_size(
+                pos2(rect.right() - LINK_W / 2.0 - 2.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            );
+            crate::collab::paint_link(ui, r, resp.id.with("shared"), tip);
+        }
     }
-    row_click(
-        ui,
-        o,
-        files,
-        &resp,
-        row,
-        (rect, f.indent),
-    );
-    f.row_menu(&resp, e, root_idx, o);
+    row_click(ui, o, files, &resp, row, (rect, f.indent));
+    f.row_menu(&resp, e, root_idx, &files.marked, o);
+}
+
+fn drag_moved(ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect) -> bool {
+    resp.dragged_by(egui::PointerButton::Primary)
+        && ctx.input(|i| {
+            i.pointer
+                .press_origin()
+                .zip(i.pointer.latest_pos())
+                .is_some_and(|(o, p)| !rect.contains(p) || o.distance(p) >= DRAG_START)
+        })
 }
 
 fn start_drag(
@@ -1015,28 +1354,38 @@ fn start_drag(
     resp: &egui::Response,
     rect: egui::Rect,
     e: &TreeEntry,
+    roots: &[PathBuf],
 ) {
-    if resp.dragged_by(egui::PointerButton::Primary) && files.drag.is_none() {
-        let moved = ctx.input(|i| {
-            i.pointer
-                .press_origin()
-                .zip(i.pointer.latest_pos())
-                .is_some_and(|(o, p)| !rect.contains(p) || o.distance(p) >= DRAG_START)
+    if files.drag.is_none() && drag_moved(ctx, resp, rect) {
+        let items = picked(&files.marked, e);
+        let lead = items
+            .iter()
+            .find(|m| e.path.starts_with(&m.path) && !roots.contains(&m.path))
+            .unwrap_or(e)
+            .clone();
+        let extra = items
+            .into_iter()
+            .filter(|m| m.path != lead.path && !roots.contains(&m.path))
+            .collect();
+        files.drag = Some(Drag {
+            path: lead.path,
+            name: lead.name,
+            extra,
+            is_dir: lead.is_dir,
+            cancelled: false,
+            frame: ctx.cumulative_frame_nr(),
+            hinted: false,
         });
-        if moved {
-            files.drag = Some(Drag {
-                path: e.path.clone(),
-                name: e.name.clone(),
-                is_dir: e.is_dir,
-                cancelled: false,
-                frame: ctx.cumulative_frame_nr(),
-                hinted: false,
-            });
-        }
     }
 }
 
-fn row_keys(ui: &egui::Ui, id: Id, has_focus_dir: bool, o: &mut TreeOut) -> Nav {
+fn row_keys(
+    ui: &egui::Ui,
+    id: Id,
+    has_focus_dir: bool,
+    has_marks: bool,
+    o: &mut TreeOut,
+) -> (Nav, bool) {
     ui.memory_mut(|m| {
         m.set_focus_lock_filter(
             id,
@@ -1049,8 +1398,14 @@ fn row_keys(ui: &egui::Ui, id: Id, has_focus_dir: bool, o: &mut TreeOut) -> Nav 
         );
     });
     ui.input_mut(|i| {
+        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowDown) {
+            return (Nav::Down, true);
+        }
+        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowUp) {
+            return (Nav::Up, true);
+        }
         let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
-        if k(egui::Key::ArrowDown) {
+        let nav = if k(egui::Key::ArrowDown) {
             Nav::Down
         } else if k(egui::Key::ArrowUp) {
             Nav::Up
@@ -1063,7 +1418,9 @@ fn row_keys(ui: &egui::Ui, id: Id, has_focus_dir: bool, o: &mut TreeOut) -> Nav 
         } else if k(egui::Key::End) {
             Nav::End
         } else if k(egui::Key::Escape) {
-            if has_focus_dir {
+            if has_marks {
+                o.clear_marks = true;
+            } else if has_focus_dir {
                 o.go = Some(Vec::new());
             } else {
                 o.escape_to_editor = true;
@@ -1071,7 +1428,8 @@ fn row_keys(ui: &egui::Ui, id: Id, has_focus_dir: bool, o: &mut TreeOut) -> Nav 
             Nav::None
         } else {
             Nav::None
-        }
+        };
+        (nav, false)
     })
 }
 
@@ -1083,7 +1441,10 @@ type DatesMsg = (PathBuf, String);
 struct RowDates {
     cache: std::collections::VecDeque<DatesMsg>,
     hovered: Option<(PathBuf, u64)>,
-    chan: Option<(std::sync::mpsc::Sender<DatesMsg>, std::sync::mpsc::Receiver<DatesMsg>)>,
+    chan: Option<(
+        std::sync::mpsc::Sender<DatesMsg>,
+        std::sync::mpsc::Receiver<DatesMsg>,
+    )>,
 }
 
 impl RowDates {
@@ -1245,8 +1606,8 @@ fn row_click(
     (rect, indent): (egui::Rect, f32),
 ) {
     let (e, ctx) = (&row.entry, ui.ctx());
-    let x = rect.left() + PAD + row.depth as f32 * indent;
-    let new_tab = ui.input(|i| i.modifiers.command) || resp.middle_clicked();
+    let x = rect.left() + PAD + f32::from(row.depth) * indent;
+    let (cmd, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
     let released_here = || {
         let (press, p) = (files.press, ctx.input(|i| i.pointer.latest_pos()));
         files.drag.is_none()
@@ -1259,8 +1620,34 @@ fn row_click(
     if clicked {
         resp.request_focus();
     }
+    let enter = clicked && resp.has_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let new_tab = (cmd && enter) || resp.middle_clicked();
+    if clicked && !enter && (cmd || shift) {
+        o.mark = Some((e.clone(), shift));
+        return;
+    }
+    if clicked && !enter {
+        o.clear_marks = true;
+        files.anchor = Some(e.path.clone());
+    }
+    if enter
+        && files.marked.iter().any(|m| m.path == e.path)
+        && files.marked.iter().any(|m| !m.is_dir)
+    {
+        o.out.extend(
+            files
+                .marked
+                .iter()
+                .filter(|m| !m.is_dir)
+                .map(|m| Command::OpenPath {
+                    path: m.path.clone(),
+                    new_tab: true,
+                    line: None,
+                }),
+        );
+        return;
+    }
     if clicked || resp.middle_clicked() {
-        let enter = resp.has_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
         let on_name = resp
             .interact_pointer_pos()
             .is_some_and(|p| p.x >= x + CHEVRON_W);
@@ -1273,12 +1660,6 @@ fn row_click(
         } else if e.is_dir {
             if resp.middle_clicked() {
                 o.go = Some(vec![e.path.clone()]);
-            }
-            if clicked && new_tab {
-                match files.marked.iter().position(|m| *m == e.path) {
-                    Some(i) => drop(files.marked.remove(i)),
-                    None => files.marked.push(e.path.clone()),
-                }
             } else if clicked {
                 o.toggles.push(e.path.clone());
                 files.clicked_dir = Some(e.path.clone());
@@ -1318,6 +1699,12 @@ fn bg_menu(bg: &egui::Response, state: &AppState, f: &TreeFrame, o: &mut TreeOut
             });
             ui.close();
         }
+        if let Some(dir) = f.new_dir.clone().filter(|_| f.has_clip) {
+            if ui.add(paste_button(ui)).clicked() {
+                o.paste = Some(dir);
+                ui.close();
+            }
+        }
         if ui.button(tr("Add folder to workspace...")).clicked() {
             o.out.push(Command::AddRootDialog);
             ui.close();
@@ -1334,35 +1721,55 @@ fn bg_menu(bg: &egui::Response, state: &AppState, f: &TreeFrame, o: &mut TreeOut
     });
 }
 
+fn paste_button(ui: &egui::Ui) -> egui::Button<'static> {
+    egui::Button::new(tr("Paste")).shortcut_text(ui.ctx().format_shortcut(
+        &egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::V),
+    ))
+}
+
 fn drag_end(
     files: &mut FilesPanel,
     ctx: &egui::Context,
     frame: u64,
     drop_target: Option<(PathBuf, std::ops::Range<usize>)>,
+    in_text: bool,
     out: &mut Vec<Command>,
+    links_ask: bool,
 ) {
     if files.drag.is_none() {
         return;
     }
     if ctx.input(|i| i.pointer.primary_down()) {
         ctx.request_repaint();
+        files.name_tag = !in_text;
         if let Some(d) = files.drag.as_ref().filter(|d| !d.cancelled) {
+            let name = match d.extra.len() {
+                0 => d.name.clone(),
+                n => format!("{} +{n}", d.name),
+            };
             drag_ghost(
                 ctx,
-                &d.name,
+                (!in_text).then_some(name.as_str()),
                 drop_target.is_some() || files.accepted + 1 == frame,
             );
         }
     } else if let Some(d) = files.drag.take() {
         match (d.cancelled, drop_target) {
-            (false, Some((dir, _))) => out.push(Command::Move {
-                to: dir.join(&d.name),
-                from: d.path,
-                links: None,
-                dnd: true,
-            }),
+            (false, Some((dir, _))) => {
+                let links = (links_ask && !d.extra.is_empty()).then_some(true);
+                out.extend(
+                    d.items()
+                        .filter(|(p, _)| p.parent() != Some(dir.as_path()))
+                        .map(|(p, name)| Command::Move {
+                            to: dir.join(name),
+                            from: p.to_path_buf(),
+                            links,
+                            dnd: true,
+                        }),
+                );
+            }
             (false, None) if !d.is_dir => {
-                files.released = ctx.pointer_latest_pos().map(|p| (d.path, p, frame))
+                files.released = ctx.pointer_latest_pos().map(|p| (d.path, p, frame));
             }
             _ => {}
         }
@@ -1371,7 +1778,7 @@ fn drag_end(
 
 fn key_nav(
     state: &mut AppState,
-    (idx, path, depth, is_dir, mut expanded, key): Focused,
+    (idx, path, depth, is_dir, mut expanded, key, extend): Focused,
     toggles: &mut Vec<PathBuf>,
 ) {
     let rows = state.tree.rows();
@@ -1402,7 +1809,7 @@ fn key_nav(
         Nav::Home => (0..rows.len()).find(|&k| !rows[k].skeleton),
         Nav::End => (0..rows.len()).rev().find(|&k| !rows[k].skeleton),
         Nav::Right if is_dir && !expanded => {
-            toggles.push(path);
+            toggles.push(path.clone());
             None
         }
         Nav::Right => (is_dir
@@ -1411,7 +1818,7 @@ fn key_nav(
             && !rows[idx + 1].skeleton)
             .then_some(idx + 1),
         Nav::Left if is_dir && expanded => {
-            toggles.push(path);
+            toggles.push(path.clone());
             None
         }
         Nav::Left => rows[..idx]
@@ -1423,20 +1830,28 @@ fn key_nav(
         .and_then(|t| rows.get(t))
         .map(|r| r.entry.path.clone())
     {
-        state.ui.files.pending_focus = Some((t.clone(), 4));
+        let files = &mut state.ui.files;
+        if extend {
+            let a = files.anchor.get_or_insert(path);
+            files.marked = tree_select::range(rows, a, &t);
+        } else {
+            files.anchor = Some(t.clone());
+            files.marked.clear();
+        }
+        files.pending_focus = Some((t.clone(), 4));
         state.reveal_request = Some(t);
     }
 }
 
-fn drag_ghost(ctx: &egui::Context, name: &str, can_drop: bool) {
-    let Some(p) = ctx.pointer_latest_pos() else {
-        return;
-    };
+fn drag_ghost(ctx: &egui::Context, name: Option<&str>, can_drop: bool) {
     ctx.set_cursor_icon(if can_drop {
         egui::CursorIcon::Grabbing
     } else {
         egui::CursorIcon::NoDrop
     });
+    let (Some(p), Some(name)) = (ctx.pointer_latest_pos(), name) else {
+        return;
+    };
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         Id::NULL.with("tree_drag_ghost"),
@@ -1616,14 +2031,12 @@ impl TreeFrame {
         resp: &egui::Response,
         e: &TreeEntry,
         root_idx: Option<usize>,
+        marked: &[TreeEntry],
         o: &mut TreeOut,
     ) {
-        let dir_for_new = if e.is_dir {
-            e.path.clone()
-        } else {
-            e.path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
-        };
+        let dir_for_new = dir_of(e);
         crate::anim::context_menu(resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+            let items = picked(marked, e);
             let mut extra: Vec<Command> = Vec::new();
             let mut item = |ui: &mut egui::Ui, text: &str, c: Command| {
                 let r = ui.button(text);
@@ -1667,18 +2080,22 @@ impl TreeFrame {
                 o.go = Some(vec![e.path.clone()]);
                 ui.close();
             }
+            let dirs: Vec<PathBuf> = items
+                .iter()
+                .filter(|m| m.is_dir)
+                .map(|m| m.path.clone())
+                .collect();
             if e.is_dir
-                && self.marked.len() > 1
-                && self.marked.contains(&e.path)
+                && dirs.len() > 1
                 && ui
                     .button(fill(
                         tr("Show only these {n} folders"),
-                        &[("n", &self.marked.len().to_string())],
+                        &[("n", &dirs.len().to_string())],
                     ))
                     .on_hover_text(tr("Ctrl+click folders to pick them"))
                     .clicked()
             {
-                o.go = Some(self.marked.clone());
+                o.go = Some(dirs);
                 ui.close();
             }
             if e.is_dir && root_idx.is_none() {
@@ -1692,21 +2109,44 @@ impl TreeFrame {
                 )
                 .on_hover_text(tr("Left out of the tree, the index, links and search"));
             }
-            if root_idx.is_none() {
+            if e.is_dir && !self.roots.contains(&e.path) {
                 item(
+                    ui,
+                    tr("Set as root folder"),
+                    Command::AddRoot(e.path.clone()),
+                )
+                .on_hover_text(tr("Adds this folder to the workspace as its own root"));
+            }
+            match root_idx {
+                None => item(
                     ui,
                     tr("Rename..."),
                     Command::Rename {
                         path: e.path.clone(),
                     },
-                );
+                ),
+                Some(i) => item(ui, tr("Rename..."), Command::RenameRoot(i)).on_hover_text(tr(
+                    "Changes the name shown in the workspace, not the folder on disk",
+                )),
+            };
+            if let Some(i) = root_idx.filter(|i| *i > 0) {
+                item(ui, tr("Move up"), Command::MoveRoot { from: i, to: i - 1 });
+            }
+            if let Some(i) = root_idx.filter(|i| i + 1 < self.roots.len()) {
                 item(
                     ui,
-                    tr("Move to trash"),
-                    Command::Trash {
-                        path: e.path.clone(),
-                    },
+                    tr("Move down"),
+                    Command::MoveRoot { from: i, to: i + 1 },
                 );
+            }
+            if let Some(c) = trash_cmd(items.clone(), &self.roots) {
+                let text = match &c {
+                    Command::TrashMany(p) => {
+                        trn("Move {n} item to trash", "Move {n} items to trash", p.len())
+                    }
+                    _ => tr("Move to trash").to_string(),
+                };
+                item(ui, &text, c);
             }
             item(
                 ui,
@@ -1750,6 +2190,22 @@ impl TreeFrame {
                 );
             }
             item(ui, tr("Copy as file"), Command::CopyAsFile(e.path.clone()));
+            let copy = egui::Button::new(match items.len() {
+                1 => tr("Copy").to_string(),
+                n => trn("Copy {n} item", "Copy {n} items", n),
+            })
+            .shortcut_text(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::C,
+            )));
+            if ui.add(copy).clicked() {
+                o.copy = Some(items.iter().map(|m| m.path.clone()).collect());
+                ui.close();
+            }
+            if ui.add_enabled(self.has_clip, paste_button(ui)).clicked() {
+                o.paste = Some(dir_for_new.clone());
+                ui.close();
+            }
             if let Some(i) = root_idx {
                 item(
                     ui,
@@ -1822,6 +2278,7 @@ mod tests {
             skeleton,
             note: None,
             folder_note: None,
+            empty: false,
         }
     }
 
@@ -1838,7 +2295,11 @@ mod tests {
                 let _ = d.hover(&ctx, &a);
             }
         };
-        assert_eq!(d.hover(&ctx, &a), None, "the path alone until the dates arrive");
+        assert_eq!(
+            d.hover(&ctx, &a),
+            None,
+            "the path alone until the dates arrive"
+        );
         wait(&mut d, &|d| !d.cache.is_empty());
         assert!(d.hover(&ctx, &a).is_some_and(|t| t.contains("Modified: ")));
         for i in 0..DATES_CACHED + 5 {

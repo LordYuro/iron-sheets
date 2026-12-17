@@ -151,7 +151,11 @@ fn recording_waits_until_every_key_is_released() {
     key(&mut h, true, Modifiers::COMMAND);
     {
         let st = &h.state_mut().app().state;
-        assert_eq!(st.settings.recording, Some(entry), "held keys do not commit");
+        assert_eq!(
+            st.settings.recording,
+            Some(entry),
+            "held keys do not commit"
+        );
         assert!(!st.keymap.bindings[entry].contains(&ctrl_k));
     }
     assert!(h.get_all_by_label_contains("Ctrl+K…").next().is_some());
@@ -198,7 +202,7 @@ fn mouse_back_button_follows_its_setting() {
             .state
             .tabs
             .active_path()
-            .map(|p| p.to_path_buf())
+            .map(std::path::Path::to_path_buf)
     };
     h.state_mut().app().state.config.mouse_nav_buttons = false;
     assert_eq!(back(&mut h), Some(b), "off: the button does nothing");
@@ -417,7 +421,10 @@ fn keymap_dispatch_cost_old_vs_new() {
             .collect();
         order.sort_by_key(|c| {
             std::cmp::Reverse(c.shortcut.map_or(0, |s| {
-                s.mods.alt as u32 + s.mods.ctrl as u32 + s.mods.shift as u32 + s.mods.command as u32
+                u32::from(s.mods.alt)
+                    + u32::from(s.mods.ctrl)
+                    + u32::from(s.mods.shift)
+                    + u32::from(s.mods.command)
             }))
         });
         let mut n = 0;
@@ -469,8 +476,8 @@ fn keymap_dispatch_cost_old_vs_new() {
         assert_eq!(hit_old, hit_new, "{name}: same commands fire");
         results.push(format!(
             "{name}: old {:.2} us, new {:.2} us per frame",
-            t_old.as_secs_f64() * 1e6 / n as f64,
-            t_new.as_secs_f64() * 1e6 / n as f64
+            t_old.as_secs_f64() * 1e6 / f64::from(n),
+            t_new.as_secs_f64() * 1e6 / f64::from(n)
         ));
     }
     println!("DISPATCH {}", results.join(" | "));
@@ -609,7 +616,11 @@ fn typst_settings_are_on_the_typst_page_and_link_to_their_home() {
     settle(&mut h);
     h.state_mut().app().state.settings.section = Section::Typst;
     settle(&mut h);
-    assert!(h.query_all_by_label_contains("Typst in Markdown notes").count() >= 1);
+    assert!(
+        h.query_all_by_label_contains("Typst in Markdown notes")
+            .count()
+            >= 1
+    );
     h.get_by_label_contains("Render math in Markdown");
     shot(&mut h, "settings_typst_mirrors");
     h.query_all_by_label_contains("Also in Preview › Math")
@@ -747,4 +758,32 @@ fn settings_history_breadcrumb_and_grouped_caret_rows() {
     h.key_press(Key::Escape);
     settle(&mut h);
     assert!(!st(&mut h).settings.open, "Esc closes");
+}
+
+#[test]
+fn link_registration_has_register_and_unregister_buttons_and_a_status_line() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    settle(&mut h);
+    h.state_mut().app().state.settings.search = "iron-sheets links".into();
+    settle(&mut h);
+    let t0 = std::time::Instant::now();
+    while h.query_by_label_contains("egistered").is_none()
+        && h.query_by_label_contains("Failed").is_none()
+    {
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the status line never settled"
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.get_by_label("Register iron-sheets links");
+    h.get_by_label("Unregister");
+    shot(&mut h, "settings_app_links");
+    assert!(
+        h.state_mut().app().state.link_registration.is_none(),
+        "only checked, nothing registered"
+    );
 }

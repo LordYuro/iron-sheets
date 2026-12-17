@@ -3,7 +3,7 @@ use crate::editor::history::History;
 use crate::editor::selection::Selections;
 use crate::editor::transaction::{EditError, Origin, Transaction};
 use crate::platform::Waker;
-use crate::saver::{self, SaveDone, SaveJob, Saver, hash_text};
+use crate::saver::{self, Done, SaveDone, SaveJob, Saver, hash_text};
 use crossbeam_channel::TryRecvError;
 use iron_sheets_core::FileKind;
 use iron_sheets_core::textio::{self, LineEnding};
@@ -116,6 +116,8 @@ pub struct Doc {
     pub(crate) collab: Option<Box<crate::collab::Binding>>,
     #[cfg(feature = "collab")]
     pub(crate) collab_ended: Option<crate::collab::CollabError>,
+    #[cfg(feature = "collab")]
+    pub(crate) was_guest: bool,
 }
 
 type Change = (u64, Box<[(Range<usize>, usize)]>);
@@ -302,11 +304,6 @@ impl Doc {
                     crate::i18n::tr("the shared text and the note differ").into(),
                 ));
             }
-            return Ok(Applied {
-                version: self.version,
-                select: None,
-                tx: None,
-            });
         }
         if matches!(tx.origin, Origin::Remote(_)) {
             return Ok(Applied {
@@ -315,16 +312,27 @@ impl Doc {
                 tx: None,
             });
         }
-        if self.history_at != from {
-            self.history.clear();
-        }
-        self.history.record(tx, inverse, before, now);
-        self.history_at = self.version;
+        self.record(from, tx, inverse, before, now);
         Ok(Applied {
             version: self.version,
             select: None,
             tx: None,
         })
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        from: u64,
+        tx: &Transaction,
+        inverse: Transaction,
+        before: Option<Selections>,
+        now: Instant,
+    ) {
+        if self.history_at != from {
+            self.history.clear();
+        }
+        self.history.record(tx, inverse, before, now);
+        self.history_at = self.version;
     }
 
     pub fn map_selections(&self, since: u64, sel: &Selections) -> Option<Selections> {
@@ -352,11 +360,24 @@ impl Doc {
     }
 
     pub fn history(&self) -> Option<&History> {
-        #[cfg(feature = "collab")]
-        if self.collab.is_some() {
-            return None;
-        }
         (self.history_at == self.version).then_some(&self.history)
+    }
+
+    #[cfg(not(feature = "collab"))]
+    pub fn peer_id(&self) -> Option<u64> {
+        None
+    }
+
+    pub fn may_undo_step(&self, k: usize) -> bool {
+        #[cfg(feature = "collab")]
+        if self.is_guest() {
+            return self.history.undo_step(k).is_some_and(|s| {
+                !matches!(s.origin, Origin::Remote(_))
+                    || self.peer_id().is_some_and(|me| s.undid.contains(&me))
+            });
+        }
+        let _ = k;
+        true
     }
 
     pub fn undo_plan(&self, k: usize) -> Option<crate::editor::history::UndoPlan> {
@@ -417,9 +438,14 @@ impl Doc {
         });
         self.history = history;
         self.history_at = self.version;
+        let text = &self.text;
         Some(Applied {
             version: self.version,
-            select: select?,
+            select: select?.filter(|s| {
+                s.ranges()
+                    .iter()
+                    .all(|r| text.is_char_boundary(r.anchor) && text.is_char_boundary(r.head))
+            }),
             tx: done,
         })
     }
@@ -579,6 +605,8 @@ impl Doc {
             collab: None,
             #[cfg(feature = "collab")]
             collab_ended: None,
+            #[cfg(feature = "collab")]
+            was_guest: false,
         };
         d.mark_saved();
         d
@@ -595,11 +623,14 @@ pub struct DocStore {
     saver: Saver,
     saving: FxHashMap<PathBuf, InFlight>,
     waker: Option<Arc<dyn Waker>>,
-    recheck: parking_lot::Mutex<FxHashSet<PathBuf>>,
+    closing: FxHashSet<PathBuf>,
+    checks: std::collections::VecDeque<u64>,
+    sync_saves: u64,
     finished: Vec<SaveFinished>,
-    reloading: Vec<PathBuf>,
+    reloading: Vec<(PathBuf, Option<u64>)>,
     undo: Option<crate::undo_store::UndoStore>,
     pub(crate) undo_gate: crate::undo_store::Gate,
+    hist_reported: FxHashSet<PathBuf>,
 }
 
 #[derive(Default)]
@@ -607,6 +638,7 @@ struct InFlight {
     announce: bool,
     next: Option<Next>,
     started: Option<Instant>,
+    delete: bool,
 }
 
 #[derive(Default)]
@@ -619,7 +651,7 @@ pub struct SaveFinished {
     pub path: PathBuf,
     pub announce: bool,
     pub error: Option<String>,
-    pub reloaded: bool,
+    pub reopen: bool,
     pub hist_error: Option<String>,
 }
 
@@ -662,7 +694,7 @@ impl DocStore {
     pub fn dirty_paths(&self) -> Vec<PathBuf> {
         self.docs
             .values()
-            .filter(|d| d.is_dirty())
+            .filter(|d| d.is_dirty() && !self.closing.contains(&d.path))
             .map(|d| d.path.clone())
             .collect()
     }
@@ -676,6 +708,7 @@ impl DocStore {
                 Doc::empty_with_mtime(path, kind, meta.modified().ok())
             } else if let Some((loaded, derived)) = self.prefetch.take_with_derived(path) {
                 self.loads += 1;
+                self.verify(path);
                 let mut d = Doc::from_loaded(path, kind, loaded);
                 d.seed(derived);
                 d
@@ -698,6 +731,7 @@ impl DocStore {
             self.docs.insert(path.to_path_buf(), doc);
             self.request_undo(path);
         }
+        self.closing.remove(path);
         match self.docs.get_mut(path) {
             Some(d) => Ok(d),
             None => Err(io::Error::other("document vanished")),
@@ -706,6 +740,7 @@ impl DocStore {
 
     pub fn take_open(&mut self, path: &Path) -> Option<io::Result<&mut Doc>> {
         if self.docs.contains_key(path) {
+            self.closing.remove(path);
             return Some(
                 self.docs
                     .get_mut(path)
@@ -713,6 +748,7 @@ impl DocStore {
             );
         }
         let res = self.prefetch.take_open_with_derived(path)?;
+        self.verify(path);
         let kind = FileKind::from_path(path);
         let doc = match res {
             Ok((loaded, derived)) => {
@@ -748,20 +784,24 @@ impl DocStore {
         }
         let untitled = self.is_untitled(path);
         #[cfg(feature = "collab")]
-        let shared = doc.collab.is_some();
+        let shared = doc.was_guest;
         #[cfg(not(feature = "collab"))]
         let shared = false;
-        let hist = self.undo.as_ref().filter(|_| !untitled && !shared).map(|u| {
-            Box::new(crate::undo_store::HistJob {
-                gate: self.undo_gate.clone(),
-                epoch: self.undo_gate.epoch(),
-                file: crate::undo_store::sidecar(&u.dir, path),
-                saved: doc
-                    .history()
-                    .map(|h| h.export(crate::undo_store::limits()))
-                    .unwrap_or_default(),
-            })
-        });
+        let hist = self
+            .undo
+            .as_ref()
+            .filter(|_| !untitled && !shared)
+            .map(|u| {
+                Box::new(crate::undo_store::HistJob {
+                    gate: self.undo_gate.clone(),
+                    epoch: self.undo_gate.epoch(),
+                    file: crate::undo_store::sidecar(&u.dir, path),
+                    saved: doc
+                        .history()
+                        .map(|h| h.export(crate::undo_store::limits()))
+                        .unwrap_or_default(),
+                })
+            });
         Some(SaveJob {
             hist,
             path: path.to_path_buf(),
@@ -799,33 +839,107 @@ impl DocStore {
     fn finish_background(&mut self, d: SaveDone) {
         let path = d.path.clone();
         let flight = self.saving.remove(&path).unwrap_or_default();
-        let hist_error = d.hist_error.clone();
+        let hist_error = d
+            .hist_error
+            .clone()
+            .filter(|_| self.hist_reported.insert(path.clone()));
         let error = self.apply_done(d).err().map(|e| e.to_string());
-        let mut reloaded = false;
-        if self.recheck.lock().remove(&path) && self.changed_on_disk(&path) {
-            if self.docs.get(&path).is_some_and(|d| d.is_dirty()) {
-                if let Some(d) = self.docs.get_mut(&path) {
-                    d.external_change = true;
-                }
-            } else {
-                reloaded = self.reload(&path).is_ok();
-            }
-        }
+        let closing = self.closing.contains(&path);
         self.finished.push(SaveFinished {
             path: path.clone(),
             announce: flight.announce,
             error: error.clone(),
-            reloaded,
+            reopen: closing && error.is_some(),
             hist_error,
         });
-        if let (None, Some(next), Some(w)) = (error, flight.next, self.waker.clone()) {
+        if let (None, Some(next), Some(w)) = (&error, flight.next, self.waker.clone()) {
             if next.force || !self.docs.get(&path).is_some_and(Doc::autosave_blocked) {
                 self.save_async(&path, next.force, next.announce, &w);
             }
         }
+        if closing && flight.delete {
+            let _ = std::fs::remove_file(&path);
+        }
+        if closing && !self.saving.contains_key(&path) {
+            self.closing.remove(&path);
+            if error.is_none() {
+                self.docs.remove(&path);
+            }
+        }
+    }
+
+    pub fn verify(&mut self, path: &Path) {
+        if let Some(w) = self.waker.clone() {
+            if self.saver.check(path.to_path_buf(), &w) {
+                self.checks.push_back(self.sync_saves);
+            }
+        }
+    }
+
+    pub fn checks_pending(&self) -> usize {
+        self.checks.len()
+    }
+
+    fn on_checked(&mut self, path: PathBuf, mtime: Option<std::time::SystemTime>) {
+        let Some(doc) = self.docs.get_mut(&path) else {
+            return;
+        };
+        #[cfg(feature = "collab")]
+        if doc.is_guest() {
+            return;
+        }
+        let Some(m) = mtime.filter(|m| doc.disk_mtime != Some(*m)) else {
+            return;
+        };
+        if matches!(doc.kind, FileKind::Image | FileKind::Pdf) {
+            doc.disk_mtime = Some(m);
+        } else if doc.is_dirty() {
+            doc.external_change = true;
+        } else if let Some(w) = self.waker.clone() {
+            self.reload_async(&path, w);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn changed_on_disk(&self, path: &Path) -> bool {
+        let Some(doc) = self
+            .docs
+            .get(path)
+            .filter(|_| !self.saving.contains_key(path))
+        else {
+            return false;
+        };
+        #[cfg(feature = "collab")]
+        if doc.is_guest() {
+            return false;
+        }
+        std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| doc.disk_mtime != Some(m))
+    }
+
+    pub fn set_waker(&mut self, waker: &Arc<dyn Waker>) {
+        self.waker = Some(waker.clone());
+    }
+
+    pub fn cancel_reload(&mut self, path: &Path) {
+        if self.reloading.iter().any(|r| r.0 == path) {
+            self.reloading.retain(|r| r.0 != path);
+            self.prefetch.invalidate(path);
+        }
     }
 
     pub fn save_async(&mut self, path: &Path, force: bool, announce: bool, waker: &Arc<dyn Waker>) {
+        if self.closing.contains(path) {
+            return;
+        }
+        if let Some(doc) = self.docs.get(path).filter(|d| d.is_dirty()) {
+            let discarding = (path.to_path_buf(), Some(doc.version));
+            if !force && self.reloading.contains(&discarding) {
+                return;
+            }
+            self.cancel_reload(path);
+        }
         if let Some(flight) = self.saving.get_mut(path) {
             let next = flight.next.get_or_insert(Next::default());
             next.force |= force;
@@ -844,6 +958,7 @@ impl DocStore {
                         announce,
                         next: None,
                         started: Some(Instant::now()),
+                        delete: false,
                     },
                 );
             }
@@ -865,7 +980,7 @@ impl DocStore {
                     path: path.to_path_buf(),
                     announce,
                     error,
-                    reloaded: false,
+                    reopen: false,
                     hist_error: None,
                 });
                 waker.wake();
@@ -877,7 +992,12 @@ impl DocStore {
         self.poll_undo();
         loop {
             match self.saver.try_recv() {
-                Ok(d) => self.finish_background(d),
+                Ok(Done::Saved(d)) => self.finish_background(d),
+                Ok(Done::Checked(p, m)) => {
+                    if self.checks.pop_front() == Some(self.sync_saves) {
+                        self.on_checked(p, m);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.reset_saver();
@@ -901,27 +1021,67 @@ impl DocStore {
     fn reset_saver(&mut self) {
         self.saver = Saver::default();
         self.saving.clear();
+        self.checks.clear();
+        for p in std::mem::take(&mut self.closing) {
+            self.docs.remove(&p);
+        }
     }
 
-    pub fn wait_saved_under(&mut self, path: &Path) {
-        for (p, flight) in self.saving.iter_mut() {
+    pub fn saving_under(&mut self, path: &Path) -> bool {
+        let mut any = false;
+        for (p, flight) in &mut self.saving {
             if p.starts_with(path) {
-                flight.next = None;
+                if flight.next.as_ref().is_some_and(|n| !n.force) {
+                    flight.next = None;
+                }
+                any = true;
             }
         }
-        while self.saving.keys().any(|p| p.starts_with(path)) {
+        any
+    }
+
+    pub fn flush(&mut self) {
+        while !self.saving.is_empty() {
             match self.saver.recv() {
-                Some(d) => self.finish_background(d),
-                None => self.reset_saver(),
+                Some(Done::Saved(d)) => self.finish_background(d),
+                Some(Done::Checked(..)) => {
+                    self.checks.pop_front();
+                }
+                None => {
+                    self.reset_saver();
+                    return;
+                }
             }
         }
+    }
+
+    pub fn drop_chains(&mut self) {
+        for flight in self.saving.values_mut() {
+            flight.next = None;
+        }
+    }
+
+    pub fn any_saving(&self) -> bool {
+        !self.saving.is_empty()
     }
 
     pub fn save(&mut self, path: &Path) -> io::Result<bool> {
-        self.wait_saved_under(path);
+        if self.closing.contains(path) {
+            return Ok(false);
+        }
+        if let Some(flight) = self.saving.get_mut(path) {
+            if !self.docs.get(path).is_some_and(Doc::is_dirty) {
+                return Ok(false);
+            }
+            let next = flight.next.get_or_insert(Next::default());
+            next.force = true;
+            return Ok(true);
+        }
         let Some(job) = self.snapshot(path) else {
             return Ok(false);
         };
+        self.cancel_reload(path);
+        self.sync_saves += 1;
         self.apply_done(saver::run(job)).map(|()| true)
     }
 
@@ -940,17 +1100,33 @@ impl DocStore {
         Ok(())
     }
 
+    pub fn reload_discarding(&mut self, path: &Path, waker: Arc<dyn Waker>) {
+        let Some(doc) = self.docs.get_mut(path) else {
+            return;
+        };
+        doc.external_change |= doc.is_dirty();
+        let version = doc.version;
+        if let Some(flight) = self.saving.get_mut(path) {
+            flight.next = None;
+        }
+        self.reload_async(path, waker);
+        if let Some(r) = self.reloading.iter_mut().find(|r| r.0 == path) {
+            r.1 = Some(version);
+        }
+    }
+
     pub fn reload_async(&mut self, path: &Path, waker: Arc<dyn Waker>) {
         let Some(doc) = self.docs.get_mut(path) else {
             return;
         };
         self.prefetch.invalidate(path);
         if matches!(doc.kind, FileKind::Image | FileKind::Pdf) {
-            doc.disk_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            self.waker = Some(waker);
+            self.verify(path);
             return;
         }
-        if !self.reloading.iter().any(|p| p == path) {
-            self.reloading.push(path.to_path_buf());
+        if !self.reloading.iter().any(|r| r.0 == path) {
+            self.reloading.push((path.to_path_buf(), None));
         }
         self.prefetch.request_open(path, waker);
     }
@@ -961,16 +1137,22 @@ impl DocStore {
 
     pub fn poll_reloads(&mut self, waker: &Arc<dyn Waker>) -> ReloadPoll {
         let mut out = ReloadPoll::default();
-        for path in std::mem::take(&mut self.reloading) {
+        for (path, discard) in std::mem::take(&mut self.reloading) {
             let Some(doc) = self.docs.get(&path) else {
                 continue;
             };
-            if doc.is_dirty() {
+            let forced = discard == Some(doc.version);
+            if doc.is_dirty() && !forced {
                 if let Some(doc) = self.docs.get_mut(&path) {
                     doc.external_change = true;
                 }
                 self.prefetch.invalidate(&path);
                 out.kept = true;
+                continue;
+            }
+            if self.saving.contains_key(&path) {
+                self.prefetch.invalidate(&path);
+                self.reloading.push((path, discard));
                 continue;
             }
             let known = doc.disk_mtime;
@@ -979,7 +1161,7 @@ impl DocStore {
                     let Some(doc) = self.docs.get_mut(&path) else {
                         continue;
                     };
-                    if known.is_none() || l.mtime != known {
+                    if forced || known.is_none() || l.mtime != known {
                         self.loads += 1;
                         reload_doc(doc, l, Some(derived));
                         out.reloaded.push(path);
@@ -990,29 +1172,11 @@ impl DocStore {
                     if !self.prefetch.has_pending_open(&path) {
                         self.prefetch.request_open(&path, waker.clone());
                     }
-                    self.reloading.push(path);
+                    self.reloading.push((path, discard));
                 }
             }
         }
         out
-    }
-
-    pub fn changed_on_disk(&self, path: &Path) -> bool {
-        if self.saving.contains_key(path) {
-            self.recheck.lock().insert(path.to_path_buf());
-            return false;
-        }
-        let Some(doc) = self.docs.get(path) else {
-            return false;
-        };
-        #[cfg(feature = "collab")]
-        if doc.is_guest() {
-            return false;
-        }
-        match std::fs::metadata(path).and_then(|m| m.modified()) {
-            Ok(m) => doc.disk_mtime != Some(m),
-            Err(_) => false,
-        }
     }
 
     pub fn close_if_unused(&mut self, path: &Path, used: impl Fn(&Path) -> bool) {
@@ -1020,7 +1184,7 @@ impl DocStore {
             return;
         }
         #[cfg(feature = "collab")]
-        if self.docs.get(path).is_some_and(|d| d.is_shared()) {
+        if self.docs.get(path).is_some_and(Doc::is_shared) {
             return;
         }
         if self.docs.get(path).is_some_and(|d| !d.is_dirty()) {
@@ -1028,11 +1192,25 @@ impl DocStore {
         }
     }
 
+    pub fn discard(&mut self, path: &Path) {
+        if let Some(flight) = self.saving.get_mut(path) {
+            flight.next = None;
+            flight.delete = true;
+        }
+        self.remove(path);
+    }
+
     pub fn remove(&mut self, path: &Path) {
-        self.wait_saved_under(path);
-        self.docs.remove(path);
+        if let Some(flight) = self.saving.get_mut(path) {
+            if flight.next.as_ref().is_some_and(|n| !n.force) {
+                flight.next = None;
+            }
+            self.closing.insert(path.to_path_buf());
+        } else {
+            self.docs.remove(path);
+        }
         self.prefetch.forget(path);
-        self.reloading.retain(|p| p != path);
+        self.reloading.retain(|r| r.0 != path);
     }
 
     pub fn set_undo_dir(&mut self, dir: Option<PathBuf>, waker: &Arc<dyn Waker>) {
@@ -1064,18 +1242,28 @@ impl DocStore {
         crate::undo_store::clear_in_background(dir, self.undo_gate.clone())
     }
 
+    pub fn move_history(&mut self, from: &Path, to: &Path) {
+        if let Some(u) = self.undo.as_mut() {
+            u.rename(from, to);
+        }
+    }
+
     fn request_undo(&mut self, path: &Path) {
         let untitled = self.is_untitled(path);
         let (Some(u), Some(d)) = (self.undo.as_mut(), self.docs.get(path)) else {
             return;
         };
         if !untitled && !matches!(d.kind, FileKind::Image | FileKind::Pdf) {
-            u.request(path, d.version, d.shared_text());
+            u.request(path, d.version, d.history.lost(), d.shared_text());
         }
     }
 
     fn poll_undo(&mut self) {
-        while let Some(l) = self.undo.as_mut().and_then(|u| u.try_recv()) {
+        while let Some(l) = self
+            .undo
+            .as_mut()
+            .and_then(super::undo_store::UndoStore::try_recv)
+        {
             self.install_undo(l);
         }
     }
@@ -1098,21 +1286,19 @@ impl DocStore {
         let Some(doc) = self.docs.get_mut(&l.path) else {
             return;
         };
-        if doc.version != l.version || doc.history_at != doc.version {
+        if doc.version < l.version || doc.history_at != doc.version || doc.history.lost() != l.lost
+        {
             return;
         }
         match l.outcome {
-            crate::undo_store::Outcome::Fresh(saved) => {
-                if doc.history.undo_groups() == 0 && doc.history.redo_groups() == 0 {
-                    doc.history.import(saved, Instant::now());
-                }
-            }
+            crate::undo_store::Outcome::Fresh(saved) => doc.history.import(saved, Instant::now()),
             crate::undo_store::Outcome::Stale(at) => doc.history_dropped = Some(at),
             crate::undo_store::Outcome::Missing => {}
         }
     }
 
     pub fn rename(&mut self, from: &Path, to: &Path) {
+        self.move_history(from, to);
         let keys: Vec<PathBuf> = self
             .docs
             .keys()
@@ -1126,9 +1312,6 @@ impl DocStore {
                 } else {
                     to.join(k.strip_prefix(from).unwrap_or(Path::new("")))
                 };
-                if let Some(u) = self.undo.as_mut() {
-                    u.rename(&k, &new);
-                }
                 d.path = new.clone();
                 d.kind = FileKind::from_path(&new);
                 self.docs.insert(new, d);
@@ -1179,7 +1362,10 @@ mod tests {
         s.open(&note).expect("open");
         s.wait_undo();
         let doc = s.get_mut(&note).expect("doc");
-        assert_eq!((doc.history.undo_groups(), doc.history.redo_groups()), (0, 2));
+        assert_eq!(
+            (doc.history.undo_groups(), doc.history.redo_groups()),
+            (0, 2)
+        );
         doc.redo().expect("redo after a restart");
         assert_eq!(doc.text, "1a\nb");
         assert!(s.save(&note).expect("save"));
@@ -1197,6 +1383,106 @@ mod tests {
         let mut s = store(None);
         s.open(&note).expect("open");
         assert_eq!(s.undo_loads_pending(), 0, "off: nothing is loaded");
+    }
+
+    #[test]
+    fn a_check_answered_before_our_own_sync_save_is_not_an_external_change() {
+        let d = tempfile::tempdir().expect("tmp");
+        let note = d.path().join("n.md");
+        std::fs::write(&note, "one").expect("write");
+        let waker: Arc<dyn Waker> = Arc::new(crate::test_support::NoopWaker);
+        let mut s = DocStore::new(d.path().join("untitled"));
+        s.set_waker(&waker);
+        s.open(&note).expect("open");
+        while s.checks_pending() > 0 {
+            s.poll_saves();
+        }
+        s.verify(&note);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        s.get_mut(&note).expect("doc").apply_edit(0..0, "A");
+        assert!(s.save(&note).expect("save"));
+        s.get_mut(&note).expect("doc").apply_edit(0..0, "B");
+        while s.checks_pending() > 0 {
+            s.poll_saves();
+        }
+        assert!(!s.get(&note).expect("doc").external_change);
+    }
+
+    #[test]
+    fn stored_steps_restore_their_selections_and_early_typing_keeps_the_stored_history() {
+        use crate::editor::selection::Sel;
+        let d = tempfile::tempdir().expect("tmp");
+        let (note, hist) = (d.path().join("n.md"), d.path().join("cache/history"));
+        std::fs::write(&note, "alpha beta").expect("write");
+        let waker: Arc<dyn Waker> = Arc::new(crate::test_support::NoopWaker);
+        let store = || {
+            let mut s = DocStore::new(d.path().join("untitled"));
+            s.set_undo_dir(Some(hist.clone()), &waker);
+            s
+        };
+        let mut s = store();
+        s.open(&note).expect("open");
+        s.wait_undo();
+        let doc = s.get_mut(&note).expect("doc");
+        let mut tx = Transaction::one(6..10, "gamma", Origin::Command);
+        tx.select = Some(Selections::caret(11));
+        let before = Selections::new(vec![Sel::new(6, 10), Sel::new(0, 2)], 0);
+        doc.apply_at(tx, Some(before.clone()), Instant::now())
+            .expect("edit");
+        assert!(s.save(&note).expect("save"));
+        drop(s);
+
+        let mut s = store();
+        s.open(&note).expect("open");
+        s.wait_undo();
+        let doc = s.get_mut(&note).expect("doc");
+        let undone = doc.undo().expect("undo");
+        assert_eq!(doc.text, "alpha beta");
+        assert_eq!(undone.select, Some(before));
+        let redone = doc.redo().expect("redo");
+        assert_eq!(redone.select, Some(Selections::caret(11)));
+        drop(s);
+
+        let mut s = store();
+        let doc = s.open(&note).expect("open");
+        assert!(
+            doc.apply_edit(0..0, "X"),
+            "typed before the history arrives"
+        );
+        s.wait_undo();
+        let doc = s.get_mut(&note).expect("doc");
+        assert_eq!(doc.history.undo_groups(), 2, "stored steps kept below");
+        doc.undo().expect("undo the new edit");
+        doc.undo().expect("undo the stored step");
+        assert_eq!(doc.text, "alpha beta");
+    }
+
+    #[test]
+    fn a_stored_selection_outside_the_text_is_not_restored() {
+        use crate::editor::history::{Saved, SavedGroup, SavedSel};
+        let mut d = Doc::scratch("ab");
+        let sel = SavedSel {
+            ranges: vec![(99, 99)],
+            primary: 0,
+        };
+        d.history.import(
+            Saved {
+                undo: vec![SavedGroup {
+                    edits: vec![(0, 1, String::new())],
+                    origin: 0,
+                    at_ms: 0,
+                    restore: Some(sel),
+                    other: None,
+                    peer: 0,
+                    undid: Vec::new(),
+                }],
+                redo: Vec::new(),
+                peers: Vec::new(),
+            },
+            Instant::now(),
+        );
+        let a = d.undo().expect("undo");
+        assert_eq!((d.text.as_str(), a.select), ("b", None));
     }
 
     #[test]
@@ -1220,7 +1506,10 @@ mod tests {
         assert!(!file.exists());
         assert_eq!(s.get(&note).map(|d| d.history.undo_groups()), Some(0));
         saver::run(late);
-        assert!(!file.exists(), "a save queued before the clear writes no sidecar");
+        assert!(
+            !file.exists(),
+            "a save queued before the clear writes no sidecar"
+        );
     }
 
     #[test]
@@ -1427,6 +1716,56 @@ mod tests {
         assert!(f.len() == 1 && f[0].error.is_none());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
         assert!(!s.get(&p).unwrap().is_dirty());
+    }
+
+    #[test]
+    fn a_sidecar_that_cannot_be_written_is_reported_once_per_note() {
+        let waker: Arc<dyn Waker> = Arc::new(crate::test_support::NoopWaker);
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a.md");
+        std::fs::write(&p, "hello").unwrap();
+        let hist = t.path().join("history");
+        std::fs::write(&hist, "a file, not a folder").unwrap();
+        let mut s = DocStore::new(t.path().join("untitled"));
+        s.set_undo_dir(Some(hist), &waker);
+        s.open(&p).unwrap();
+        s.wait_undo();
+        let mut errors = 0;
+        for i in 0..2 {
+            assert!(s.get_mut(&p).unwrap().apply_edit(i..i, "X"));
+            s.save_async(&p, false, false, &waker);
+            let t0 = Instant::now();
+            let mut f = Vec::new();
+            while f.is_empty() && t0.elapsed() < std::time::Duration::from_secs(10) {
+                f = s.poll_saves();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(f.len() == 1 && f[0].error.is_none());
+            errors += usize::from(f[0].hist_error.is_some());
+        }
+        assert_eq!(errors, 1);
+    }
+
+    #[test]
+    fn a_stale_prefetched_text_is_replaced_after_the_background_check() {
+        let waker: Arc<dyn Waker> = Arc::new(crate::test_support::NoopWaker);
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a.md");
+        std::fs::write(&p, "one").unwrap();
+        let mut s = DocStore::default();
+        s.set_waker(&waker);
+        s.prefetch.request(&p);
+        s.prefetch.wait_idle(std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&p, "changed outside").unwrap();
+        assert_eq!(s.open(&p).unwrap().text, "one", "painted from the prefetch");
+        let t0 = Instant::now();
+        while s.get(&p).unwrap().text != "changed outside" && t0.elapsed().as_secs() < 10 {
+            s.poll_saves();
+            s.poll_reloads(&waker);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(s.get(&p).unwrap().text, "changed outside");
     }
 
     #[test]

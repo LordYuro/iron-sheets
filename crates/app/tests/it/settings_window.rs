@@ -2,9 +2,11 @@ use crate::common::*;
 use egui::Event;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use iron_sheets::command::Command;
 use iron_sheets::settings::{self, Section, SettingsUi};
 use iron_sheets_app_core::i18n::tr;
 use std::cell::RefCell;
+use std::time::Duration;
 
 type H = Harness<'static, Slot>;
 
@@ -86,6 +88,8 @@ struct NativeAux {
     tree: Vec<(String, f64, f64, f64)>,
     frames: usize,
     size: Option<egui::Vec2>,
+    again: bool,
+    main_asked: usize,
 }
 
 thread_local! {
@@ -94,48 +98,101 @@ thread_local! {
 
 const AUX_SIZE: egui::Vec2 = egui::vec2(760.0, 560.0);
 
-fn native_viewports() {
-    egui::Context::set_immediate_viewport_renderer(|ctx, mut vp| {
-        let size = NATIVE.with(|n| n.borrow().size).unwrap_or(AUX_SIZE);
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let info = egui::ViewportInfo {
-            inner_rect: Some(rect),
-            outer_rect: Some(rect),
-            focused: Some(true),
-            native_pixels_per_point: Some(1.0),
-            ..Default::default()
-        };
-        let input = egui::RawInput {
-            viewport_id: vp.ids.this,
-            viewports: std::iter::once((vp.ids.this, info)).collect(),
-            screen_rect: Some(rect),
-            events: NATIVE.with(|n| std::mem::take(&mut n.borrow_mut().events)),
-            time: Some(ctx.input(|i| i.time)),
-            focused: true,
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| (vp.viewport_ui_cb)(ui));
-        out.textures_delta.clear();
-        let tree = out
-            .platform_output
-            .accesskit_update
-            .map(|u| {
-                u.nodes
-                    .iter()
-                    .filter_map(|(_, n)| {
-                        let b = n.bounds()?;
-                        let text = n.value().or(n.label())?.to_string();
-                        Some((text, b.x0, b.y0, b.y1))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        NATIVE.with(|n| {
-            let mut n = n.borrow_mut();
-            n.tree = tree;
-            n.frames += 1;
-        });
+fn render_native(h: &mut H) {
+    let vid = iron_sheets::aux_window::viewport_id("settings");
+    let Some(cb) = h
+        .output()
+        .viewport_output
+        .get(&vid)
+        .and_then(|v| v.viewport_ui_cb.clone())
+    else {
+        return;
+    };
+    let ctx = h.ctx.clone();
+    let size = NATIVE.with(|n| n.borrow().size).unwrap_or(AUX_SIZE);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let info = egui::ViewportInfo {
+        inner_rect: Some(rect),
+        outer_rect: Some(rect),
+        focused: Some(true),
+        native_pixels_per_point: Some(1.0),
+        ..Default::default()
+    };
+    let input = egui::RawInput {
+        viewport_id: vid,
+        viewports: std::iter::once((vid, info)).collect(),
+        screen_rect: Some(rect),
+        events: NATIVE.with(|n| std::mem::take(&mut n.borrow_mut().events)),
+        time: Some(ctx.input(|i| i.time)),
+        focused: true,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| cb(ui));
+    out.textures_delta.clear();
+    let again = out
+        .viewport_output
+        .get(&vid)
+        .is_some_and(|v| v.repaint_delay == Duration::ZERO);
+    let main_asked = out
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .is_some_and(|v| v.repaint_delay == Duration::ZERO);
+    let tree = out
+        .platform_output
+        .accesskit_update
+        .map(|u| {
+            u.nodes
+                .iter()
+                .filter_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    let text = n.value().or(n.label())?.to_string();
+                    Some((text, b.x0, b.y0, b.y1))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    NATIVE.with(|n| {
+        let mut n = n.borrow_mut();
+        n.tree = tree;
+        n.frames += 1;
+        n.again = again;
+        n.main_asked += usize::from(main_asked);
     });
+}
+
+fn repaint_requested(h: &H) -> bool {
+    let vid = iron_sheets::aux_window::viewport_id("settings");
+    h.output()
+        .viewport_output
+        .get(&vid)
+        .is_some_and(|v| v.repaint_delay == Duration::ZERO)
+}
+
+fn nstep(h: &mut H) -> bool {
+    h.step();
+    let asked = repaint_requested(h);
+    let input = NATIVE.with(|n| {
+        let n = n.borrow();
+        n.again || !n.events.is_empty()
+    });
+    if asked || input {
+        render_native(h);
+    }
+    asked
+}
+
+fn nsettle(h: &mut H) {
+    for _ in 0..8 {
+        nstep(h);
+    }
+}
+
+fn open_native(h: &mut H, s: Section) {
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        st.settings.open = true;
+        st.settings.section = s;
+    });
+    nsettle(h);
 }
 
 fn native_top(label: &str) -> Option<f64> {
@@ -164,27 +221,23 @@ fn native_wheel_at(h: &mut H, at: egui::Pos2, dy: f32) {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
             },
-        ])
+        ]);
     });
-    for _ in 0..8 {
-        h.step();
-    }
+    nsettle(h);
 }
 
 #[test]
 fn every_settings_page_scrolls_in_the_separate_window() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
-    native_viewports();
     h.ctx.set_embed_viewports(false);
     for s in Section::ALL {
-        let st = &mut h.state_mut().app().state;
-        st.settings.open = true;
-        st.settings.section = s;
-        settle(&mut h);
+        open_native(&mut h, s);
         let probe = if s == Section::Keyboard {
-            let km = &h.state_mut().app().state.keymap;
-            tr(km.entries[settings::keyboard_rows(km, "")[0]].title).to_string()
+            settings::with_lent(&mut h.state_mut().app().state, |st| {
+                let km = &st.keymap;
+                tr(km.entries[settings::keyboard_rows(km, "")[0]].title).to_string()
+            })
         } else {
             let items = settings::visible_items(&SettingsUi::default(), s);
             if items.len() < 8 {
@@ -391,26 +444,26 @@ fn the_palette_row_menu_removes_and_resets_shortcuts() {
 fn an_open_settings_window_grows_no_state_while_it_sits_in_the_background() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
-    native_viewports();
     h.ctx.set_embed_viewports(false);
     for s in [Section::Files, Section::Keyboard] {
-        open_settings(&mut h, s);
+        open_native(&mut h, s);
         for _ in 0..20 {
-            h.step();
+            nstep(&mut h);
         }
         let probe = |h: &mut H| {
-            let n = h.ctx.data(|d| d.len());
-            let st = &h.state_mut().app().state;
-            (
-                n,
-                st.config_gen,
-                st.settings.path_states.len(),
-                st.settings.lines_text.len(),
-            )
+            let n = h.ctx.data(egui::util::IdTypeMap::len);
+            settings::with_lent(&mut h.state_mut().app().state, |st| {
+                (
+                    n,
+                    st.config_gen,
+                    st.settings.path_states.len(),
+                    st.settings.lines_text.len(),
+                )
+            })
         };
         let before = probe(&mut h);
         for _ in 0..300 {
-            h.step();
+            nstep(&mut h);
         }
         assert_eq!(probe(&mut h), before, "{s:?}");
     }
@@ -506,11 +559,10 @@ fn the_topic_list_scrolls_in_a_short_settings_window() {
 fn the_topic_list_scrolls_in_a_short_separate_window() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
-    native_viewports();
     NATIVE.with(|n| n.borrow_mut().size = Some(egui::vec2(760.0, 300.0)));
     h.ctx.set_embed_viewports(false);
     let (s, last) = longest_section();
-    open_settings(&mut h, s);
+    open_native(&mut h, s);
     let jump = format!("Jump to {}", tr(last));
     let find = |jump: &str| {
         NATIVE.with(|n| {
@@ -536,19 +588,269 @@ fn the_topic_list_scrolls_in_a_short_separate_window() {
                 pressed: true,
                 modifiers: egui::Modifiers::NONE,
             },
-        ])
+        ]);
     });
-    h.step();
+    nstep(&mut h);
     NATIVE.with(|n| {
         n.borrow_mut().events.push(Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
             pressed: false,
             modifiers: egui::Modifiers::NONE,
+        });
+    });
+    nsettle(&mut h);
+    let place = settings::with_lent(&mut h.state_mut().app().state, |st| {
+        (st.settings.section, st.settings.current)
+    });
+    assert_eq!(place, (s, Some(last)));
+    NATIVE.with(|n| n.borrow_mut().size = None);
+}
+
+fn click_native(h: &mut H, label: &str) {
+    let (x, y0, y1) = NATIVE
+        .with(|n| {
+            n.borrow()
+                .tree
+                .iter()
+                .filter(|(t, _, _, _)| t == label)
+                .map(|&(_, x, y0, y1)| (x, y0, y1))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
         })
+        .unwrap_or_else(|| panic!("{label} shown in the separate window"));
+    let at = egui::pos2(x as f32 + 6.0, ((y0 + y1) / 2.0) as f32);
+    for pressed in [true, false] {
+        NATIVE.with(|n| {
+            n.borrow_mut().events.extend([
+                Event::PointerMoved(at),
+                Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        });
+        nstep(h);
+    }
+    nsettle(h);
+}
+
+fn line_numbers(h: &mut H) -> (bool, bool, bool, u64) {
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        (
+            st.config.show_line_numbers,
+            st.config_global.show_line_numbers,
+            st.workspace.settings.contains_key("show_line_numbers"),
+            st.config_gen,
+        )
+    })
+}
+
+#[test]
+fn an_edit_in_the_separate_window_reaches_the_config_and_its_scope() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    open_native(&mut h, Section::Editor);
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        st.settings.search = "Show line numbers".into();
+    });
+    nsettle(&mut h);
+    let (on, global, pinned, gen0) = line_numbers(&mut h);
+    assert_eq!((on, global, pinned), (on, on, false));
+    click_native(&mut h, tr("Show line numbers"));
+    let (now, global, pinned, gen1) = line_numbers(&mut h);
+    assert_eq!((now, global, pinned), (!on, !on, false), "all workspaces");
+    assert!(gen1 > gen0, "the main frame applied the edit");
+
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        st.settings.scope_workspace = true;
+    });
+    nsettle(&mut h);
+    click_native(&mut h, tr("Show line numbers"));
+    let (now, global, pinned, _) = line_numbers(&mut h);
+    assert_eq!(
+        (now, global, pinned),
+        (on, !on, true),
+        "this workspace only"
+    );
+}
+
+#[test]
+fn the_separate_window_repaints_for_main_changes_and_not_for_typing() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: fx.notes().join("Welcome.md"),
+        new_tab: true,
+        line: None,
     });
     settle(&mut h);
-    let st = &h.state_mut().app().state;
-    assert_eq!((st.settings.section, st.settings.current), (s, Some(last)));
-    NATIVE.with(|n| n.borrow_mut().size = None);
+    open_native(&mut h, Section::Editor);
+    if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+        t.pending_cursor = Some(0..0);
+    }
+    nsettle(&mut h);
+    let frames = NATIVE.with(|n| n.borrow().frames);
+    let len = |h: &mut H| {
+        let st = &h.state_mut().app().state;
+        st.tabs
+            .active_path()
+            .and_then(|p| st.docs.get(p))
+            .map_or(0, |d| d.text.len())
+    };
+    let l0 = len(&mut h);
+    let mut asked = 0;
+    for _ in 0..30 {
+        h.event(Event::Text("a".into()));
+        asked += usize::from(nstep(&mut h));
+    }
+    assert_eq!(len(&mut h), l0 + 30, "the keys reached the editor");
+    for _ in 0..30 {
+        asked += usize::from(nstep(&mut h));
+    }
+    assert_eq!(asked, 0, "typing and idle frames leave Settings alone");
+    assert_eq!(NATIVE.with(|n| n.borrow().frames), frames);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetSetting {
+            label: "Show line numbers",
+            value: None,
+        });
+    assert!(nstep(&mut h), "a palette toggle repaints Settings");
+    assert!(NATIVE.with(|n| n.borrow().frames) > frames);
+}
+
+#[test]
+fn a_shortcut_is_recorded_in_the_separate_window() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    open_native(&mut h, Section::Keyboard);
+    let gen0 = h.state_mut().app().state.config_gen;
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        st.settings.recording = st.keymap.index_of("view.sync");
+    });
+    for pressed in [true, false] {
+        NATIVE.with(|n| {
+            n.borrow_mut().events.push(Event::Key {
+                key: egui::Key::F7,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            });
+        });
+        nstep(&mut h);
+    }
+    nsettle(&mut h);
+    let (recording, saved, gen1) = settings::with_lent(&mut h.state_mut().app().state, |st| {
+        (
+            st.settings.recording,
+            st.config.keybindings.get("view.sync").cloned(),
+            st.config_gen,
+        )
+    });
+    assert_eq!(recording, None);
+    assert!(
+        saved.is_some_and(|b| b.iter().any(|k| k.contains("F7"))),
+        "bound and saved"
+    );
+    assert!(gen1 > gen0, "the main frame saw the new binding");
+    assert!(
+        NATIVE.with(|n| n.borrow().tree.iter().any(|t| t.0.contains("Ctrl+F7"))),
+        "the window shows it"
+    );
+}
+
+fn main_asked() -> usize {
+    NATIVE.with(|n| n.borrow().main_asked)
+}
+
+#[test]
+fn an_old_status_message_does_not_wake_the_main_window_from_settings() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    h.state_mut().app().state.status.info("Saved");
+    settle(&mut h);
+    open_native(&mut h, Section::General);
+    let asked = main_asked();
+    for i in 0..10 {
+        NATIVE.with(|n| {
+            n.borrow_mut()
+                .events
+                .push(Event::PointerMoved(egui::pos2(300.0, 100.0 + i as f32)));
+        });
+        nstep(&mut h);
+    }
+    assert_eq!(
+        main_asked(),
+        asked,
+        "Settings input leaves the main window idle"
+    );
+}
+
+#[test]
+fn no_settings_page_keeps_reporting_changes() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    settle(&mut h);
+    for s in Section::ALL {
+        open_native(&mut h, s);
+        nsettle(&mut h);
+        let asked = main_asked();
+        let gen0 = settings::with_lent(&mut h.state_mut().app().state, |st| st.config_gen);
+        let mut repaints = 0;
+        for _ in 0..6 {
+            NATIVE.with(|n| n.borrow_mut().again = true);
+            repaints += usize::from(nstep(&mut h));
+        }
+        let gen1 = settings::with_lent(&mut h.state_mut().app().state, |st| st.config_gen);
+        assert_eq!(
+            main_asked(),
+            asked,
+            "{s:?} wakes the main window on idle passes"
+        );
+        assert_eq!(repaints, 0, "{s:?} repaints Settings on idle passes");
+        assert_eq!(gen1, gen0, "{s:?} changes the config on idle passes");
+    }
+}
+
+#[test]
+fn an_empty_quote_list_does_not_keep_waking_the_main_window() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx.set_embed_viewports(false);
+    {
+        let st = &mut h.state_mut().app().state;
+        st.config.newtab_quotes = true;
+        st.config.newtab_quotes_file = fx.notes().join("missing-quotes.txt").display().to_string();
+        st.touch_config();
+    }
+    settle(&mut h);
+    open_native(&mut h, Section::Appearance);
+    settings::with_lent(&mut h.state_mut().app().state, |st| {
+        st.settings.search = "New-tab quote".into();
+    });
+    nsettle(&mut h);
+    assert!(
+        NATIVE.with(|n| n
+            .borrow()
+            .tree
+            .iter()
+            .any(|(t, ..)| t.contains("New-tab quote"))),
+        "the quote row is shown"
+    );
+    let asked = main_asked();
+    for _ in 0..6 {
+        NATIVE.with(|n| n.borrow_mut().again = true);
+        nstep(&mut h);
+    }
+    assert_eq!(main_asked(), asked);
 }

@@ -40,18 +40,22 @@ fn ready(fx: &Fx) -> H {
 }
 
 #[test]
-fn sidebar_corner_button_hides_and_top_left_button_shows_the_sidebar() {
+fn sidebar_button_keeps_its_place_left_of_the_back_button() {
     let fx = Fx::new();
     let mut h = ready(&fx);
     assert!(st(&mut h).config.sidebar_visible);
     assert_eq!(h.query_all_by_label("Hide sidebar").count(), 1);
     let r = h.get_by_label("Hide sidebar").rect();
-    let files = h.get_by_label("Files").rect();
-    assert!(r.left() > files.right() + 100.0, "{r:?} {files:?}");
-    assert!((r.center().y - files.center().y).abs() < 4.0, "{r:?} {files:?}");
-    st(&mut h)
-        .commands
-        .push(Command::SetSidebarView(iron_sheets::state::SidebarView::Search));
+    let back = h.get_by_label_contains("Back").rect();
+    let left_of_back = |r: egui::Rect, back: egui::Rect| {
+        r.right() <= back.left() + 1.0
+            && back.left() - r.right() < 12.0
+            && (r.center().y - back.center().y).abs() < 4.0
+    };
+    assert!(left_of_back(r, back), "{r:?} {back:?}");
+    st(&mut h).commands.push(Command::SetSidebarView(
+        iron_sheets::state::SidebarView::Search,
+    ));
     settle(&mut h);
     assert_eq!(h.query_all_by_label("Hide sidebar").count(), 1);
     let s = h.get_by_label("Hide sidebar").rect();
@@ -61,7 +65,11 @@ fn sidebar_corner_button_hides_and_top_left_button_shows_the_sidebar() {
     assert!(!st(&mut h).config.sidebar_visible);
     let _ = shot(&mut h, "buttons_sidebar_closed");
     let r = h.get_by_label("Show sidebar").rect();
-    assert!(r.top() < 30.0 && r.left() < 40.0, "{r:?}");
+    let back = h.get_by_label_contains("Back").rect();
+    assert!(
+        left_of_back(r, back),
+        "same place when hidden: {r:?} {back:?}"
+    );
     h.get_by_label("Show sidebar").click();
     settle(&mut h);
     assert!(st(&mut h).config.sidebar_visible);

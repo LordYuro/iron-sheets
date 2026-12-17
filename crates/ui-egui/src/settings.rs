@@ -1,27 +1,38 @@
-use crate::keymap::{Captured, FIXED_KEYS};
+use crate::keymap::{Captured, FIXED_KEYS, Keymap};
 use crate::keys::Shortcut;
 use crate::keys::shortcut_label;
 pub use crate::settings_model::*;
 use crate::state::AppState;
 use crate::theme_model::{Rgba, contrast_ratio, format_hex};
 use egui::{Color32, RichText};
+use iron_sheets_app_core::command::Command;
 use iron_sheets_app_core::i18n::{fill, tr, trn};
 use iron_sheets_app_core::tr_noop;
-use iron_sheets_core::config::{AppConfig, MathSyntax, ViewMode};
+use iron_sheets_core::config::{AppConfig, AuxWindowGeom, MathSyntax, ViewMode};
+use iron_sheets_core::workspace::Workspace;
+use parking_lot::{Mutex, RwLock};
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
 
-pub fn handle_recording(state: &mut AppState, ctx: &egui::Context) -> bool {
+pub fn handle_recording(
+    ctx: &egui::Context,
+    settings: &mut SettingsUi,
+    (config, keymap): (&mut AppConfig, &mut Keymap),
+    from_palette: bool,
+) -> (bool, bool) {
     let waiting = kb_search(ctx).waiting;
-    if state.settings.recording.is_none() && !waiting {
+    if settings.recording.is_none() && !waiting {
         if crate::keys_egui::capture_pending(ctx).is_some() {
             crate::keys_egui::reset_capture(ctx);
         }
-        return false;
+        return (false, false);
     }
-    let from_palette = state.palette.rebind.is_some();
     if crate::aux_window::is_native(ctx)
         && (ctx.viewport_id() == egui::ViewportId::ROOT) != from_palette
     {
-        return false;
+        return (false, false);
     }
     if waiting {
         match crate::keys_egui::capture(ctx) {
@@ -35,9 +46,9 @@ pub fn handle_recording(state: &mut AppState, ctx: &egui::Context) -> bool {
                 },
             ),
         }
-        return true;
+        return (true, false);
     }
-    handle_captured(state, crate::keys_egui::capture(ctx))
+    capture_into(settings, config, keymap, crate::keys_egui::capture(ctx))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -69,6 +80,162 @@ const SPEC: crate::aux_window::AuxSpec<'static> = crate::aux_window::AuxSpec {
     min_size: egui::vec2(520.0, 320.0),
 };
 
+pub struct Lent {
+    config: AppConfig,
+    config_global: AppConfig,
+    workspace: Workspace,
+    keymap: Keymap,
+    settings: SettingsUi,
+    modules: iron_sheets_app_core::modules::Registry,
+    status: iron_sheets_app_core::state::Status,
+    commands: Vec<Command>,
+    session_dirty_at: Option<Instant>,
+    dirs: iron_sheets_core::paths::AppDirs,
+    index: Arc<RwLock<iron_sheets_core::index::Index>>,
+    active_path: Option<PathBuf>,
+    quotes: Arc<[String]>,
+    images: Arc<[String]>,
+    palette_rebind: bool,
+    app_links: (bool, bool, Option<String>),
+    changed: bool,
+    wants_lists: bool,
+    lists_fed: bool,
+    status_seen: Option<Instant>,
+    shows_live: bool,
+    focus_search: bool,
+    placed: Option<crate::aux_window::Placed>,
+    geom: AuxWindowGeom,
+    closed: bool,
+    geom_changed: bool,
+    sig: u64,
+    saved_git: iron_sheets_core::workspace::WorkspaceGit,
+    lent: bool,
+}
+
+pub type SettingsWindow = Arc<Mutex<Lent>>;
+
+impl Lent {
+    fn new(state: &AppState) -> Lent {
+        Lent {
+            config: AppConfig::default(),
+            config_global: AppConfig::default(),
+            workspace: Workspace::default(),
+            keymap: Keymap::build(&Default::default()),
+            settings: SettingsUi::default(),
+            modules: Default::default(),
+            status: Default::default(),
+            commands: Vec::new(),
+            session_dirty_at: None,
+            dirs: state.dirs.clone(),
+            index: state.indexer.index(),
+            active_path: None,
+            quotes: Arc::new([]),
+            images: Arc::new([]),
+            palette_rebind: false,
+            app_links: (false, false, None),
+            changed: false,
+            wants_lists: false,
+            lists_fed: false,
+            status_seen: None,
+            shows_live: false,
+            focus_search: false,
+            placed: None,
+            geom: AuxWindowGeom::default(),
+            closed: false,
+            geom_changed: false,
+            sig: 0,
+            saved_git: state.workspace.git.clone(),
+            lent: false,
+        }
+    }
+
+    fn route_config(&mut self, to_workspace: bool) -> bool {
+        let changed = self.config.route(
+            &mut self.config_global,
+            &mut self.workspace.settings,
+            to_workspace,
+        );
+        if changed {
+            self.session_dirty_at = Some(Instant::now());
+        }
+        changed
+    }
+
+    fn outbox(&self) -> bool {
+        self.changed
+            || self.closed
+            || self.geom_changed
+            || !self.commands.is_empty()
+            || self.status.msgs.last().map(|m| m.until) != self.status_seen
+            || (self.wants_lists && !self.lists_fed)
+    }
+}
+
+fn exchange(state: &mut AppState, l: &mut Lent) {
+    use std::mem::swap;
+    swap(&mut state.config, &mut l.config);
+    swap(&mut state.config_global, &mut l.config_global);
+    swap(&mut state.workspace, &mut l.workspace);
+    swap(&mut state.keymap, &mut l.keymap);
+    swap(&mut state.settings, &mut l.settings);
+    swap(&mut state.modules, &mut l.modules);
+    swap(&mut state.status, &mut l.status);
+    swap(&mut state.commands, &mut l.commands);
+    swap(&mut state.session_dirty_at, &mut l.session_dirty_at);
+    l.lent = !l.lent;
+}
+
+pub fn lend(ctx: &egui::Context, state: &mut AppState) {
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    if crate::aux_window::is_native(ctx) && !l.lent {
+        l.status_seen = state.status.msgs.last().map(|m| m.until);
+        exchange(state, &mut l);
+    }
+}
+
+pub fn reclaim(state: &mut AppState) {
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    if !l.lent {
+        return;
+    }
+    exchange(state, &mut l);
+    state.commands.append(&mut l.commands);
+    state.status.msgs.append(&mut l.status.msgs);
+    if std::mem::take(&mut l.changed) {
+        after_edit(state, &mut l.saved_git);
+    }
+}
+
+pub fn with_lent<R>(state: &mut AppState, f: impl FnOnce(&mut AppState) -> R) -> R {
+    let m = state.ui.settings_win.clone();
+    let mut l = m.as_ref().map(|m| m.lock()).filter(|l| l.lent);
+    if let Some(l) = l.as_mut() {
+        exchange(state, l);
+    }
+    let r = f(state);
+    if let Some(l) = l.as_mut() {
+        exchange(state, l);
+    }
+    r
+}
+
+fn after_edit(state: &mut AppState, saved_git: &mut iron_sheets_core::workspace::WorkspaceGit) {
+    state.touch_config();
+    apply(state, false);
+    state.route_config(state.settings.scope_workspace);
+    state.settings.routed_gen = state.config_gen;
+    if *saved_git != state.workspace.git {
+        state.flush_session_async();
+        *saved_git = state.workspace.git.clone();
+    }
+}
+
 fn sync_open(state: &mut AppState, open: bool) {
     let cur = state.config.settings_window;
     if cur.is_some_and(|g| g.open) != open {
@@ -79,8 +246,105 @@ fn sync_open(state: &mut AppState, open: bool) {
     }
 }
 
+fn view_sig(state: &AppState, l: &Lent) -> u64 {
+    let mut h = rustc_hash::FxHasher::default();
+    let s = &state.settings;
+    (state.config_gen, state.settings_gen, s.section, &s.search).hash(&mut h);
+    (
+        s.recording,
+        s.record_replaces,
+        &s.note,
+        state.palette.rebind,
+    )
+        .hash(&mut h);
+    let ws = &state.workspace;
+    (
+        &ws.name,
+        &ws.roots,
+        ws.settings.len(),
+        &state.tabs.active_path(),
+    )
+        .hash(&mut h);
+    l.app_links.hash(&mut h);
+    (Arc::as_ptr(&l.quotes) as *const () as usize).hash(&mut h);
+    (Arc::as_ptr(&l.images) as *const () as usize).hash(&mut h);
+    if l.shows_live {
+        live_sig(state, &mut h);
+    }
+    h.finish()
+}
+
+fn live_sig(state: &AppState, h: &mut impl Hasher) {
+    state
+        .indexer
+        .index()
+        .try_read()
+        .map(|i| i.generation())
+        .hash(h);
+    #[cfg(feature = "spell")]
+    if let Some(sp) = state
+        .modules
+        .get::<iron_sheets_app_core::spell::SpellModule>(iron_sheets_app_core::modules::SPELL)
+    {
+        for l in sp.langs().unwrap_or_default() {
+            (&l.id, std::mem::discriminant(&l.state)).hash(h);
+        }
+        for (id, f) in sp.fetches() {
+            (id, std::mem::discriminant(f)).hash(h);
+        }
+        sp.words().hash(h);
+    }
+    #[cfg(feature = "plugins")]
+    if let Some(host) = state
+        .modules
+        .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+    {
+        use iron_sheets_app_core::plugins::SettingKind;
+        for p in host.plugins().unwrap_or_default() {
+            (p.id(), host.state(p), p.log.len(), p.settings.len()).hash(h);
+            for s in &p.settings {
+                (&s.group, &s.label, &s.cmd, &s.description).hash(h);
+                std::mem::discriminant(&s.kind).hash(h);
+                match &s.kind {
+                    SettingKind::Toggle { checked } => checked.hash(h),
+                    SettingKind::Slider {
+                        value,
+                        min,
+                        max,
+                        step,
+                        suffix,
+                    } => {
+                        (
+                            value.to_bits(),
+                            min.to_bits(),
+                            max.to_bits(),
+                            step.map(f32::to_bits),
+                            suffix,
+                        )
+                            .hash(h);
+                    }
+                    SettingKind::Select { value, options } => (value, options).hash(h),
+                    SettingKind::Text { value, placeholder } => (value, placeholder).hash(h),
+                    SettingKind::Color { value } => value.hash(h),
+                    SettingKind::Button { text } | SettingKind::Label { text } => text.hash(h),
+                }
+            }
+        }
+    }
+    #[cfg(feature = "git")]
+    if let Some(g) = iron_sheets_app_core::git::GitModule::of(state) {
+        for r in &g.snapshot().repos {
+            r.repo_root.hash(h);
+        }
+    }
+}
+
 pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if !state.settings.open {
+        if commit_text_edits(state) {
+            state.touch_config();
+            apply(state, false);
+        }
         state.settings.browse = None;
         state.settings.editing = None;
         state.settings.edits_done.clear();
@@ -92,6 +356,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         if kb_search(ctx).waiting || kb_search(ctx).found.is_some() {
             set_kb_search(ctx, KbSearch::default());
         }
+        state.ui.settings_win = None;
         return;
     }
     sync_open(state, true);
@@ -99,59 +364,140 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if just_opened {
         ctx.data_mut(|d| d.insert_temp(opened_key(), true));
         state.settings.snippet_list = None;
-        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
     }
     let focus = std::mem::take(&mut state.settings.focus_request);
-    let mut geom = state.config.settings_window.unwrap_or_default();
-    let mut ui_state = std::mem::take(&mut state.settings);
-    let mut changed = false;
+    if state.settings.routed_gen != state.config_gen {
+        state.route_config(false);
+        state.settings.routed_gen = state.config_gen;
+    }
+    if state.ui.settings_win.is_none() {
+        state.ui.settings_win = Some(Arc::new(Mutex::new(Lent::new(state))));
+    }
+    let Some(m) = state.ui.settings_win.clone() else {
+        return;
+    };
+    let mut l = m.lock();
+    let ix = state.indexer.index();
+    if !Arc::ptr_eq(&l.index, &ix) {
+        l.index = ix;
+    }
+    if l.dirs != state.dirs {
+        l.dirs = state.dirs.clone();
+    }
+    if l.active_path.as_deref() != state.tabs.active_path() {
+        l.active_path = state.tabs.active_path().map(PathBuf::from);
+    }
+    l.palette_rebind = state.palette.rebind.is_some();
+    l.app_links = (
+        state.link_registration.is_some(),
+        matches!(
+            state.link_state,
+            Some(Ok(iron_sheets_app_core::applink::LinkState::Here))
+        ),
+        iron_sheets_app_core::applink::status_line(state),
+    );
+    if l.wants_lists {
+        #[cfg(feature = "quotes")]
+        {
+            l.quotes = crate::newtab::quote_lines(ctx, state);
+        }
+        l.images = crate::newtab::image_lines(ctx, state);
+    }
+    l.lists_fed = l.wants_lists;
     let spec = crate::aux_window::AuxSpec {
         title: tr(SPEC.title),
         ..SPEC
     };
-    let shown = crate::aux_window::show(ctx, &spec, &mut geom, focus, |ui| {
-        if !ui.ctx().embed_viewports() {
-            let mut tmp = std::mem::take(&mut ui_state);
-            std::mem::swap(&mut state.settings, &mut tmp);
-            handle_recording(state, ui.ctx());
-            std::mem::swap(&mut state.settings, &mut tmp);
-            ui_state = tmp;
+    let mut changed = false;
+    let close = if crate::aux_window::is_native(ctx) {
+        if std::mem::take(&mut l.geom_changed) {
+            state.config.settings_window = Some(l.geom);
+            state.config_dirty_at = Some(Instant::now());
         }
-        content(ui, state, &mut ui_state, &mut changed, just_opened);
-    });
-    if shown.close {
-        ui_state.open = false;
-        ui_state.recording = None;
+        l.geom = state.config.settings_window.unwrap_or_default();
+        let close = std::mem::take(&mut l.closed);
+        l.focus_search |= just_opened;
+        let sig = view_sig(state, &l);
+        let placed = crate::aux_window::prepare(ctx, &spec, &l.geom, focus);
+        if let Some((builder, p)) = placed.filter(|_| !close) {
+            let p = l.placed.map_or(p, |old| old.merge(p));
+            l.placed = Some(p);
+            if sig != l.sig || p.pending() {
+                l.sig = sig;
+                ctx.request_repaint_of(p.viewport());
+            }
+            let w = m.clone();
+            ctx.show_viewport_deferred(p.viewport(), builder, move |ui, class| {
+                window(ui, class, &w);
+            });
+        }
+        close
+    } else {
+        exchange(state, &mut l);
+        let mut ui_state = std::mem::take(&mut l.settings);
+        let shown = crate::aux_window::show_embedded(ctx, &spec, focus, |ui| {
+            content(ui, &mut l, &mut ui_state, &mut changed, just_opened);
+        });
+        l.settings = ui_state;
+        exchange(state, &mut l);
+        changed |= std::mem::take(&mut l.changed);
+        shown.close
+    };
+    if close {
+        state.settings.open = false;
+        state.settings.recording = None;
         changed = true;
         ctx.request_repaint();
     }
-    state.settings = ui_state;
-    if shown.geom_changed {
-        state.config.settings_window = Some(geom);
-        state.config_dirty_at = Some(std::time::Instant::now());
-    }
     if changed {
-        state.touch_config();
-        apply(state, false);
-    }
-    if changed && ctx.data(|d| d.get_temp(saved_ws_id())).as_ref() != Some(&state.workspace.git) {
-        state.flush_session_async();
-        ctx.data_mut(|d| d.insert_temp(saved_ws_id(), state.workspace.git.clone()));
+        after_edit(state, &mut l.saved_git);
     }
 }
 
-fn saved_ws_id() -> egui::Id {
-    egui::Id::NULL.with("settings_saved_workspace_git")
+fn window(ui: &mut egui::Ui, class: egui::ViewportClass, m: &Mutex<Lent>) {
+    let mut guard = m.lock();
+    let l = &mut *guard;
+    let Some(placed) = l.placed.filter(|_| l.lent) else {
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+        return;
+    };
+    let mut geom = l.geom;
+    let mut ui_state = std::mem::take(&mut l.settings);
+    let mut changed = false;
+    let focus_search = std::mem::take(&mut l.focus_search);
+    let shown = crate::aux_window::window_ui(ui, class, &placed, &mut geom, |ui| {
+        let (_, ch) = handle_recording(
+            ui.ctx(),
+            &mut ui_state,
+            (&mut l.config, &mut l.keymap),
+            l.palette_rebind,
+        );
+        changed |= ch;
+        content(ui, l, &mut ui_state, &mut changed, focus_search);
+    });
+    l.settings = ui_state;
+    if let Some(p) = l.placed.as_mut() {
+        p.consumed();
+    }
+    l.geom = geom;
+    l.changed |= changed;
+    l.closed |= shown.close;
+    l.geom_changed |= shown.geom_changed;
+    if l.outbox() {
+        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+    }
 }
 
 fn content(
     ui: &mut egui::Ui,
-    state: &mut AppState,
+    state: &mut Lent,
     ui_state: &mut SettingsUi,
     changed: &mut bool,
     focus_search: bool,
 ) {
     ui.visuals_mut().text_cursor.blink = false;
+    state.shows_live = false;
+    state.wants_lists = false;
     if !ui.ctx().embed_viewports() {
         nav_keys(ui.ctx(), ui_state, state.config.mouse_nav_buttons);
     }
@@ -205,11 +551,30 @@ fn content(
                 .on_hover_text(tr("Reset every option and shortcut to its default"))
                 .clicked()
             {
-                reset_all(state);
+                if reset_all_of(
+                    &mut state.config,
+                    &mut state.config_global,
+                    &mut state.workspace.settings,
+                    &mut state.keymap,
+                ) {
+                    state.session_dirty_at = Some(Instant::now());
+                }
                 ui_state.lines_text.clear();
                 *changed = true;
             }
         });
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("Changes apply to:"));
+        ui.selectable_value(&mut ui_state.scope_workspace, false, tr("All workspaces"));
+        ui.selectable_value(
+            &mut ui_state.scope_workspace,
+            true,
+            fill(
+                tr("This workspace ({name})"),
+                &[("name", &state.workspace.name)],
+            ),
+        );
     });
     ui.separator();
     egui::Panel::left("settings_sections")
@@ -228,7 +593,7 @@ fn content(
             set_kb_search(ui.ctx(), KbSearch::default());
         }
         if !searching && ui_state.section == Section::Keyboard {
-            keyboard_section(ui, state, ui_state);
+            *changed |= keyboard_section(ui, state, ui_state);
             return;
         }
         egui::ScrollArea::vertical()
@@ -419,7 +784,7 @@ pub fn nav_keys(ctx: &egui::Context, ui_state: &mut SettingsUi, mouse: bool) {
         )
     });
     let typing = ctx.text_edit_focused()
-        && !(ui_state.search.is_empty() && ctx.memory(|m| m.focused()) == Some(search_id()));
+        && !(ui_state.search.is_empty() && ctx.memory(egui::Memory::focused) == Some(search_id()));
     if ui_state.recording.is_some() || kb_search(ctx).waiting {
         return;
     }
@@ -567,6 +932,120 @@ pub fn rgb_row(ui: &mut egui::Ui, value: &mut String, auto: Color32, label: egui
     changed
 }
 
+fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bool {
+    use iron_sheets_app_core::setting_cmds::newtab_label;
+    let pick_id = egui::Id::NULL.with("newtab_button_pick");
+    let mut query: String = ui.data_mut(|d| d.get_temp(pick_id).unwrap_or_default());
+    let found: Vec<(&'static str, String)> = if query.trim().is_empty() {
+        Vec::new()
+    } else {
+        let all: Vec<_> = iron_sheets_app_core::setting_cmds::newtab_entries(cfg)
+            .filter(|(id, _)| !cfg.newtab_buttons.iter().any(|b| b == id))
+            .collect();
+        iron_sheets_core::fuzzy::fuzzy_rank(
+            &query,
+            all.iter().enumerate().map(|(i, e)| (i, e.1.as_str())),
+            8,
+        )
+        .into_iter()
+        .map(|(i, _)| all[i].clone())
+        .collect()
+    };
+    let empty = iron_sheets_app_core::tabs::Tabs::default();
+    let list = &mut cfg.newtab_buttons;
+    let (mut moved, mut removed, mut added) = (None, None, None);
+    let mut rows = Vec::new();
+    let mut dragged = None;
+    ui.vertical(|ui| {
+        let n = list.len();
+        for (i, id) in list.iter().enumerate() {
+            let name = newtab_label(id).unwrap_or_else(|| id.clone());
+            let shown = iron_sheets_app_core::setting_cmds::entry_command(id, &empty).is_some();
+            let row = ui.horizontal(|ui| {
+                let r = ui
+                    .add(
+                        egui::Label::new(&name)
+                            .selectable(false)
+                            .sense(egui::Sense::drag()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if r.drag_stopped() {
+                    dragged = Some(i);
+                }
+                if !shown {
+                    ui.weak(tr("not available on the new-tab page"));
+                }
+                for (delta, icon, tip, ok) in [
+                    (-1, crate::icons::Icon::Up, tr("Move {name} up"), i > 0),
+                    (
+                        1,
+                        crate::icons::Icon::Down,
+                        tr("Move {name} down"),
+                        i + 1 < n,
+                    ),
+                ] {
+                    let tip = fill(tip, &[("name", &name)]);
+                    if ui
+                        .add_enabled_ui(ok, |ui| crate::icons::button(ui, icon, &tip))
+                        .inner
+                        .clicked()
+                    {
+                        moved = Some((i, i.saturating_add_signed(delta)));
+                    }
+                }
+                let tip = fill(tr("Remove {item}"), &[("item", &name)]);
+                if crate::icons::button(ui, crate::icons::Icon::Close, &tip).clicked() {
+                    removed = Some(i);
+                }
+            });
+            rows.push(row.response.rect.bottom());
+        }
+        ui.horizontal(|ui| {
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text(tr("Add a button: search the palette commands"))
+                        .desired_width(260.0),
+                )
+                .labelled_by(label);
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter && let Some((id, _)) = found.first() {
+                added = Some(*id);
+                r.request_focus();
+            }
+        });
+        for (id, title) in &found {
+            if ui.button(title).clicked() {
+                added = Some(*id);
+            }
+        }
+    });
+    if let (Some(from), Some(p)) = (dragged, ui.ctx().pointer_interact_pos()) {
+        let to = rows
+            .iter()
+            .position(|&b| p.y < b)
+            .unwrap_or(rows.len().saturating_sub(1));
+        moved = Some((from, to));
+    }
+    let mut changed = false;
+    if let Some((from, to)) = moved.filter(|(f, t)| f != t && *t < list.len()) {
+        let id = list.remove(from);
+        list.insert(to, id);
+        changed = true;
+    }
+    if let Some(i) = removed {
+        list.remove(i);
+        changed = true;
+    }
+    if let Some(id) = added {
+        list.push(id.to_string());
+        query.clear();
+        changed = true;
+    }
+    ui.data_mut(|d| d.insert_temp(pick_id, query));
+    changed
+}
+
 fn pick_row(
     ui: &mut egui::Ui,
     id: &'static str,
@@ -596,7 +1075,13 @@ fn pick_row(
                 cur.clear();
                 changed = true;
             }
+            let row = egui::vec2(0.0, ui.spacing().interact_size.y);
             for s in list {
+                let at = egui::Rect::from_min_size(ui.cursor().min, row);
+                if !ui.is_rect_visible(at.expand2(egui::vec2(1.0, row.y))) {
+                    ui.allocate_space(row);
+                    continue;
+                }
                 if ui
                     .selectable_label(cur == s, short(s))
                     .on_hover_text(s)
@@ -733,8 +1218,9 @@ fn also_links(
     });
 }
 
-fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, it: &Item) -> bool {
+fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
     let mut changed = false;
+    state.shows_live |= live_row(&it.kind);
     ui.horizontal_wrapped(|ui| {
         (|ui: &mut egui::Ui| {
             let cfg = &mut state.config;
@@ -774,7 +1260,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     changed |= r.changed();
                 }
                 Kind::U32(f, lo, hi) => {
-                    let speed = ((*hi - *lo) as f64 / 200.0).max(1.0);
+                    let speed = (f64::from(*hi - *lo) / 200.0).max(1.0);
                     let r = ui
                         .add(
                             egui::DragValue::new(f(cfg))
@@ -795,7 +1281,11 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let cur = if cfg.daily_root.is_empty() {
                         tr("First folder").to_string()
                     } else {
-                        cfg.daily_root.clone()
+                        let ws = &state.workspace;
+                        ws.roots
+                            .iter()
+                            .position(|r| *r.to_string_lossy() == cfg.daily_root)
+                            .map_or_else(|| cfg.daily_root.clone(), |i| ws.root_label(i))
                     };
                     egui::ComboBox::from_id_salt("opt_dailyroot")
                         .icon(combo_icon("opt_dailyroot"))
@@ -808,10 +1298,14 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                                 cfg.daily_root.clear();
                                 changed = true;
                             }
-                            for r in &state.workspace.roots {
+                            for (i, r) in state.workspace.roots.iter().enumerate() {
                                 let s = r.to_string_lossy();
                                 if ui
-                                    .selectable_label(cfg.daily_root == *s, s.as_ref())
+                                    .selectable_label(
+                                        cfg.daily_root == *s,
+                                        state.workspace.root_label(i),
+                                    )
+                                    .on_hover_text(s.as_ref())
                                     .clicked()
                                 {
                                     cfg.daily_root = s.into_owned();
@@ -959,7 +1453,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let cur = f(cfg).id().to_owned();
                     let list: Vec<_> = list
                         .iter()
-                        .filter(|(id, _)| cfg!(feature = "font-lilex") || *id != "lilex")
+                        .filter(|(id, _)| iron_sheets_app_core::setting_cmds::choice_offered(id))
                         .collect();
                     let text = list
                         .iter()
@@ -982,28 +1476,12 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         .labelled_by(lab.id);
                 }
                 Kind::Text(f) => {
-                    let r = ui
-                        .add(
-                            egui::TextEdit::singleline(f(cfg))
-                                .hint_text(tr("none"))
-                                .desired_width(260.0),
-                        )
-                        .labelled_by(lab.id);
-                    if r.lost_focus() {
-                        changed = true;
-                    }
+                    changed |= text_field(ui, &mut ui_state.text_edits, it.label, f(cfg), lab.id).1;
                 }
                 Kind::Path(f, k) => {
-                    let r = ui
-                        .add(
-                            egui::TextEdit::singleline(f(cfg))
-                                .hint_text(tr("none"))
-                                .desired_width(260.0),
-                        )
-                        .labelled_by(lab.id);
-                    if r.lost_focus() {
-                        changed = true;
-                    }
+                    let (r, commit) =
+                        text_field(ui, &mut ui_state.text_edits, it.label, f(cfg), lab.id);
+                    changed |= commit;
                     browse_button(
                         ui,
                         ui_state,
@@ -1016,7 +1494,7 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &state.workspace.roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
                     if let Some(n) = (!r.has_focus())
                         .then(|| path_hint(ui, ui_state, &at, &cur, *k))
@@ -1025,12 +1503,14 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                         *f(cfg) = n;
                         changed = true;
                     }
+                    content_hint(ui, ui_state, it.label, &cur, (*k, at.base));
                 }
                 Kind::Action(button, cmd) => {
                     if ui.button(tr(button)).labelled_by(lab.id).clicked() {
                         state.commands.push(cmd());
                     }
                 }
+                Kind::AppLinks => app_links_row(ui, state),
                 Kind::Rgb(f) => {
                     #[cfg(feature = "collab")]
                     let auto = {
@@ -1048,15 +1528,20 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                 Kind::NewtabQuote => {
                     #[cfg(feature = "quotes")]
                     {
-                        let list = crate::newtab::quote_lines(ui.ctx(), state);
+                        state.wants_lists = true;
+                        let list = state.quotes.clone();
                         let cur = &mut state.config.newtab_quote;
                         changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
                     }
                 }
+                Kind::NewtabButtons => {
+                    changed |= newtab_buttons(ui, cfg, lab.id);
+                }
                 Kind::NewtabImage => {
-                    let c = &mut state.config;
-                    let (cur, list) = (&mut c.newtab_image_pick, &c.newtab_images);
-                    changed |= pick_row(ui, it.label, cur, list, lab.id, &mut state.commands);
+                    state.wants_lists = true;
+                    let list = state.images.clone();
+                    let cur = &mut state.config.newtab_image_pick;
+                    changed |= pick_row(ui, it.label, cur, &list, lab.id, &mut state.commands);
                 }
                 Kind::SidebarViews => {
                     ui.vertical(|ui| {
@@ -1110,13 +1595,14 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &state.workspace.roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
+                    let hints = match_hints(ui.ctx(), it.label, (cfg, &state.modules), &at);
                     changed |= lines_row(
                         ui,
                         (ui_state, &mut state.status),
                         (it.label, lab.id, *pk),
-                        &at,
+                        (&at, &hints),
                         f(cfg),
                     );
                 }
@@ -1125,13 +1611,13 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
                     let at = Places {
                         base: &state.dirs.config,
                         roots: &roots,
-                        index: &state.indexer,
+                        index: &state.index,
                     };
                     changed |= lines_row(
                         ui,
                         (ui_state, &mut state.status),
                         (it.label, lab.id, *pk),
-                        &at,
+                        (&at, &[]),
                         f(&mut state.workspace),
                     );
                 }
@@ -1242,30 +1728,133 @@ fn item_row(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi, 
             );
             changed = true;
         }
+        if changed {
+            state.route_config(ui_state.scope_workspace);
+        }
+        changed |= scope_mark(ui, state, ui_state, it);
     });
     if !it.help.is_empty() {
         ui.label(RichText::new(tr(it.help)).small().weak());
     }
-    if let Some(ex) = iron_sheets_app_core::settings_model::example(it.label, &state.config)
-        .or_else(|| attachment_example(it.label, state))
+    match iron_sheets_app_core::settings_model::example(it.label, &state.config)
+        .or_else(|| attachment_example(it.label, state).map(Ok))
     {
-        ui.label(RichText::new(ex).small());
+        Some(Ok(ex)) => {
+            ui.label(RichText::new(ex).small());
+        }
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e).small());
+        }
+        None => {}
     }
     ui.add_space(4.0);
     changed
+}
+
+fn live_row(kind: &Kind) -> bool {
+    match kind {
+        Kind::Lines(..) | Kind::WsLines(..) | Kind::Path(..) => true,
+        #[cfg(feature = "git")]
+        Kind::GitRepos => true,
+        #[cfg(feature = "spell")]
+        Kind::SpellLangs | Kind::SpellWords => true,
+        #[cfg(feature = "spell-download")]
+        Kind::SpellDownload => true,
+        #[cfg(feature = "plugins")]
+        Kind::Plugins => true,
+        _ => false,
+    }
+}
+
+fn scope_mark(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
+    use iron_sheets_app_core::settings_model::{keys_scope, row_keys};
+    let keys = ui_state
+        .row_keys
+        .entry(it.label)
+        .or_insert_with(|| row_keys(&it.kind));
+    let pinned = keys
+        .iter()
+        .any(|k| state.workspace.settings.contains_key(k));
+    if pinned {
+        ui.label(RichText::new(tr("Set for this workspace")).small().strong());
+        let reset = ui
+            .small_button(tr("Use the value for all workspaces"))
+            .on_hover_text(tr(
+                "Remove this workspace's own value; the row follows the setting for all workspaces again",
+            ))
+            .clicked();
+        if reset {
+            state
+                .config
+                .unpin(&state.config_global, &mut state.workspace.settings, keys);
+            state.session_dirty_at = Some(Instant::now());
+        }
+        return reset;
+    }
+    if ui_state.scope_workspace && keys_scope(keys) == Some(false) {
+        ui.label(
+            RichText::new(tr("Applies to all workspaces"))
+                .small()
+                .weak(),
+        );
+    }
+    false
+}
+
+fn text_field(
+    ui: &mut egui::Ui,
+    edits: &mut std::collections::HashMap<&'static str, String>,
+    label: &'static str,
+    value: &mut String,
+    lab: egui::Id,
+) -> (egui::Response, bool) {
+    let mut text = edits.get(label).unwrap_or(value).clone();
+    let r = ui
+        .add(
+            egui::TextEdit::singleline(&mut text)
+                .hint_text(tr("none"))
+                .desired_width(260.0),
+        )
+        .labelled_by(lab);
+    if r.has_focus() {
+        edits.insert(label, text);
+        return (r, false);
+    }
+    let commit = edits.remove(label).is_some();
+    if commit {
+        *value = text;
+    }
+    (r, commit)
+}
+
+pub fn commit_text_edits(state: &mut AppState) -> bool {
+    let edits = std::mem::take(&mut state.settings.text_edits);
+    for (label, text) in &edits {
+        if let Some(Kind::Text(f) | Kind::Path(f, _)) = ITEMS
+            .iter()
+            .find(|it| it.label == *label)
+            .map(|it| &it.kind)
+        {
+            *f(&mut state.config) = text.clone();
+        }
+    }
+    if !edits.is_empty() {
+        state.route_config(state.settings.scope_workspace);
+    }
+    !edits.is_empty()
 }
 
 fn lines_row(
     ui: &mut egui::Ui,
     (ui_state, status): (&mut SettingsUi, &mut iron_sheets_app_core::state::Status),
     (label, lab_id, pk): (&'static str, egui::Id, Option<PathKind>),
-    at: &Places,
+    (at, hints): (&Places, &[Option<(String, bool)>]),
     list: &mut Vec<String>,
 ) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
         let (mut remove, mut hint) = (None, None);
-        for e in list.iter() {
+        for (i, e) in list.iter().enumerate() {
             ui.horizontal(|ui| {
                 if ui_state.editing.as_ref().is_some_and(|x| x.is(label, e)) {
                     let lost = edit_text(ui, &mut ui_state.editing, e);
@@ -1288,6 +1877,23 @@ fn lines_row(
                         text: n,
                         ..LineEdit::new(label, e)
                     });
+                }
+                if let Some(k) = pk {
+                    content_hint(ui, ui_state, label, e, (k, at.base));
+                }
+                let missing = pk.is_some_and(|k| {
+                    matches!(
+                        ui_state.path_states.get(&(e.clone(), k)),
+                        Some(PathState::Missing | PathState::Outside(_))
+                    )
+                });
+                if let Some(Some((text, warn))) = hints.get(i).filter(|_| !missing) {
+                    let text = RichText::new(text).small();
+                    if *warn {
+                        ui.colored_label(ui.visuals().warn_fg_color, text);
+                    } else {
+                        ui.weak(text);
+                    }
                 }
             });
         }
@@ -1330,10 +1936,13 @@ fn lines_row(
 }
 
 #[cfg(feature = "git")]
-fn git_repos_row(ui: &mut egui::Ui, state: &mut AppState) -> bool {
+fn git_repos_row(ui: &mut egui::Ui, state: &mut Lent) -> bool {
     use iron_sheets_app_core::git::GitModule;
     let mut changed = false;
-    let Some(git) = GitModule::of(state) else {
+    let Some(git) = state
+        .modules
+        .get::<GitModule>(iron_sheets_app_core::modules::GIT)
+    else {
         ui.weak(tr("Turn Git integration on to see the repositories."));
         return false;
     };
@@ -1402,16 +2011,27 @@ fn browse_button(
     roots: &[std::path::PathBuf],
     status: &mut iron_sheets_app_core::state::Status,
 ) -> bool {
-    let r = ui
-        .add_enabled(ui_state.browse.is_none(), egui::Button::new(tr("Browse…")))
-        .on_hover_text(tr("Choose with the system file dialog"));
-    if !r.clicked() {
+    let free = ui_state.browse.is_none();
+    let tip = tr("Choose with the system file dialog");
+    let mut folder = matches!(kind, PathKind::Folder | PathKind::WsFolder);
+    let mut clicked = ui
+        .add_enabled(free, egui::Button::new(tr("Browse…")))
+        .on_hover_text(tip)
+        .clicked();
+    if kind == PathKind::FileOrFolder
+        && ui
+            .add_enabled(free, egui::Button::new(tr("Browse folder…")))
+            .on_hover_text(tip)
+            .clicked()
+    {
+        (clicked, folder) = (true, true);
+    }
+    if !clicked {
         return false;
     }
     let start = matches!(kind, PathKind::WsFile | PathKind::WsFolder)
         .then(|| roots.first().cloned())
         .flatten();
-    let folder = matches!(kind, PathKind::Folder | PathKind::WsFolder);
     let tx = ui_state.start_browse(label);
     let title = tr(label).trim().to_string();
     if let Err(e) = crate::dialogs::pick_path(folder, title, start, ui.ctx().clone(), tx) {
@@ -1427,11 +2047,10 @@ fn browse_button(
 struct Places<'a> {
     base: &'a std::path::Path,
     roots: &'a [std::path::PathBuf],
-    index: &'a iron_sheets_core::index::Indexer,
+    index: &'a Arc<RwLock<iron_sheets_core::index::Index>>,
 }
 
-fn refresh_folders(ui_state: &mut SettingsUi, index: &iron_sheets_core::index::Indexer) {
-    let index = index.index();
+fn refresh_folders(ui_state: &mut SettingsUi, index: &Arc<RwLock<iron_sheets_core::index::Index>>) {
     let Some(ix) = index.try_read() else { return };
     let g = ix.generation();
     if ui_state.folders.as_ref().is_some_and(|(old, _)| *old == g) {
@@ -1478,11 +2097,127 @@ fn path_hint(
     }
 }
 
-fn attachment_example(label: &str, state: &AppState) -> Option<String> {
+const COUNT_LIMIT: usize = 200_000;
+
+fn match_hints(
+    ctx: &egui::Context,
+    label: &str,
+    (cfg, modules): (&AppConfig, &iron_sheets_app_core::modules::Registry),
+    at: &Places,
+) -> Vec<Option<(String, bool)>> {
+    #[cfg(not(feature = "spell"))]
+    let _ = modules;
+    let hint = |text: &str, warn: bool| Some((text.to_string(), warn));
+    match label.trim() {
+        #[cfg(feature = "spell")]
+        "Dictionary folders" => {
+            use iron_sheets_app_core::settings_model::expand_home;
+            let Some(langs) = modules
+                .get::<iron_sheets_app_core::spell::SpellModule>(
+                    iron_sheets_app_core::modules::SPELL,
+                )
+                .and_then(|m| m.langs())
+            else {
+                return Vec::new();
+            };
+            cfg.spell_dirs
+                .iter()
+                .map(|d| {
+                    let dir = expand_home(d);
+                    if langs.iter().any(|l| l.dic.parent() == Some(dir.as_path())) {
+                        None
+                    } else {
+                        hint(tr("no dictionary used from this folder"), true)
+                    }
+                })
+                .collect()
+        }
+        "Exclude patterns" => {
+            let (roots, pats) = (at.roots.to_vec(), cfg.exclude_globs.clone());
+            let key = (roots.clone(), pats.clone());
+            let Some(Some(counts)) = crate::file_check::cached(ctx, key, None, move || {
+                iron_sheets_core::glob::count_matches(&roots, &pats, COUNT_LIMIT)
+            }) else {
+                return Vec::new();
+            };
+            cfg.exclude_globs
+                .iter()
+                .zip(counts)
+                .map(|(p, n)| match (p.trim(), n) {
+                    ("", _) => None,
+                    (p, _) if p.starts_with('#') => None,
+                    (_, 0) => hint(tr("matches nothing"), true),
+                    _ => hint(
+                        &trn("hides {n} file or folder", "hides {n} files or folders", n),
+                        false,
+                    ),
+                })
+                .collect()
+        }
+        "Excluded words" => {
+            let index = at.index.clone();
+            let generation = index.try_read().map(|i| i.link_generation());
+            let o = iron_sheets_app_core::vlinks::Opts::of(cfg);
+            let key = (
+                o.exclude.clone(),
+                o.folders.clone(),
+                o.exclude_folders.clone(),
+                o.min_len,
+                o.headings,
+            );
+            let Some(unused) = crate::file_check::cached(ctx, key, generation, move || {
+                iron_sheets_app_core::vlinks::unused_excludes(index.read().notes(), &o)
+            }) else {
+                return Vec::new();
+            };
+            cfg.vlinks_exclude
+                .iter()
+                .map(|w| {
+                    if unused.contains(w) {
+                        hint(tr("matches no note name"), true)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn content_hint(
+    ui: &mut egui::Ui,
+    ui_state: &SettingsUi,
+    label: &str,
+    entry: &str,
+    (kind, config_dir): (PathKind, &std::path::Path),
+) {
+    use crate::file_check::{Check, result};
+    let Some(check) = Check::of_row(label).filter(|_| !entry.trim().is_empty()) else {
+        return;
+    };
+    if matches!(
+        ui_state.path_states.get(&(entry.to_string(), kind)),
+        Some(PathState::Missing | PathState::Outside(_))
+    ) {
+        return;
+    }
+    match result(ui.ctx(), &check.path(entry, config_dir), check) {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
+            ui.colored_label(ui.visuals().warn_fg_color, RichText::new(e).small());
+        }
+        None => {
+            ui.weak(RichText::new(tr("checking…")).small());
+        }
+    }
+}
+
+fn attachment_example(label: &str, state: &Lent) -> Option<String> {
     if !label.starts_with("Attachment") {
         return None;
     }
-    let note = state.tabs.active_path().filter(|p| {
+    let note = state.active_path.as_deref().filter(|p| {
         iron_sheets_core::FileKind::from_path(p) == iron_sheets_core::FileKind::Markdown
     })?;
     let roots = &state.workspace.roots;
@@ -1528,12 +2263,15 @@ struct PluginInstallUi {
 }
 
 #[cfg(feature = "plugins")]
-fn spawn_plugin_picker(ctx: &egui::Context, title: String) -> crossbeam_channel::Receiver<PickedPlugin> {
+fn spawn_plugin_picker(
+    ctx: &egui::Context,
+    title: String,
+) -> Result<crossbeam_channel::Receiver<PickedPlugin>, std::io::Error> {
     let (tx, rx) = crossbeam_channel::bounded(1);
-    let tx_bg = tx.clone();
     let ctx = ctx.clone();
+    let vid = ctx.viewport_id();
     let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
-    let spawned = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("iron-sheets-plugin-pick".into())
         .spawn(move || {
             let started = std::time::Instant::now();
@@ -1548,13 +2286,10 @@ fn spawn_plugin_picker(ctx: &egui::Context, title: String) -> crossbeam_channel:
                 None if started.elapsed().as_millis() < 150 => PickedPlugin::Unavailable,
                 None => PickedPlugin::Cancelled,
             };
-            let _ = tx_bg.send(msg);
-            ctx.request_repaint();
-        });
-    if spawned.is_err() {
-        let _ = tx.send(PickedPlugin::Unavailable);
-    }
-    rx
+            let _ = tx.send(msg);
+            ctx.request_repaint_of(vid);
+        })?;
+    Ok(rx)
 }
 
 #[cfg(feature = "spell")]
@@ -1584,6 +2319,30 @@ fn path_actions(
         if ui.button(tr("Reveal in file manager")).clicked() {
             commands.push(Command::RevealInFileManager(path.to_path_buf()));
         }
+    });
+}
+
+fn app_links_row(ui: &mut egui::Ui, state: &mut Lent) {
+    use iron_sheets_app_core::applink::LinkJob;
+    let (busy, here, line) = state.app_links.clone();
+    if line.is_none() {
+        state.commands.push(Command::AppLinks(LinkJob::Check));
+    }
+    ui.vertical(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (text, job, on) in [
+                (tr("Register iron-sheets links"), LinkJob::Register, true),
+                (tr("Unregister"), LinkJob::Unregister, here),
+            ] {
+                if ui
+                    .add_enabled(!busy && on, egui::Button::new(text))
+                    .clicked()
+                {
+                    state.commands.push(Command::AppLinks(job));
+                }
+            }
+        });
+        ui.label(RichText::new(line.as_deref().unwrap_or(tr("checking…"))).small());
     });
 }
 
@@ -1989,11 +2748,24 @@ fn plugins_row(
                                 .on_hover_text(tr("Remove this plugin folder and replace it with a chosen .wasm or plugin.toml"))
                                 .clicked()
                             {
-                                install.replace_id = Some(id.clone());
-                                install.rx = Some(spawn_plugin_picker(
+                                match spawn_plugin_picker(
                                     ui.ctx(),
                                     fill(tr("Replace plugin {name}"), &[("name", &p.name())]),
-                                ));
+                                ) {
+                                    Ok(rx) => {
+                                        install.replace_id = Some(id.clone());
+                                        install.rx = Some(rx);
+                                    }
+                                    Err(e) => {
+                                        let msg = fill(
+                                            tr("Cannot install plugin: {error}"),
+                                            &[("error", &e.to_string())],
+                                        );
+                                        status.error(msg.clone());
+                                        install.feedback = Some(Err(msg));
+                                        install.replace_id = None;
+                                    }
+                                }
                             }
                             if ui.button(tr("Open folder")).clicked() {
                                 commands.push(crate::command::Command::OpenExternal(p.dir.clone()));
@@ -2022,8 +2794,21 @@ fn plugins_row(
                 )
                 .clicked()
             {
-                install.replace_id = None;
-                install.rx = Some(spawn_plugin_picker(ui.ctx(), tr("Install plugin").to_string()));
+                match spawn_plugin_picker(ui.ctx(), tr("Install plugin").to_string()) {
+                    Ok(rx) => {
+                        install.replace_id = None;
+                        install.rx = Some(rx);
+                    }
+                    Err(e) => {
+                        let msg = fill(
+                            tr("Cannot install plugin: {error}"),
+                            &[("error", &e.to_string())],
+                        );
+                        status.error(msg.clone());
+                        install.feedback = Some(Err(msg));
+                        install.replace_id = None;
+                    }
+                }
             }
             if host.is_some() && ui.button(tr("Reload")).clicked() {
                 commands.push(run("@reload".into()));
@@ -2096,7 +2881,12 @@ fn plugin_settings_ui(
                             } => {
                                 let sid = egui::Id::NULL.with(("plugin_set_sld", plugin_id, idx));
                                 let host_val = value.clamp(*min, *max);
-                                let (mut val, mut last_host, mut last_sent, was_dragged): (f32, f32, f32, bool) = ui
+                                let (mut val, mut last_host, mut last_sent, was_dragged): (
+                                    f32,
+                                    f32,
+                                    f32,
+                                    bool,
+                                ) = ui
                                     .data(|d| d.get_temp(sid))
                                     .unwrap_or((host_val, host_val, host_val, false));
                                 if !was_dragged && (host_val - last_host).abs() > 1e-5 {
@@ -2122,69 +2912,71 @@ fn plugin_settings_ui(
                                     d.insert_temp(sid, (val, last_host, last_sent, dragged));
                                 });
                             }
-                        SettingKind::Select { value, options } => {
-                            egui::ComboBox::from_id_salt(("plugin_set_sel", plugin_id, idx))
-                                .selected_text(value)
-                                .show_ui(ui, |ui| {
-                                    for opt in options {
-                                        if ui.selectable_label(opt == value, opt).clicked() {
-                                            send(commands, &c.cmd, opt.clone());
+                            SettingKind::Select { value, options } => {
+                                egui::ComboBox::from_id_salt(("plugin_set_sel", plugin_id, idx))
+                                    .selected_text(value)
+                                    .show_ui(ui, |ui| {
+                                        for opt in options {
+                                            if ui.selectable_label(opt == value, opt).clicked() {
+                                                send(commands, &c.cmd, opt.clone());
+                                            }
                                         }
-                                    }
-                                });
-                        }
-                        SettingKind::Text { value, placeholder } => {
-                            let tid = egui::Id::NULL.with(("plugin_set_txt", plugin_id, idx));
-                            let mut buf: String = ui
-                                .data(|d| d.get_temp(tid))
-                                .unwrap_or_else(|| value.clone());
-                            let mut te = egui::TextEdit::singleline(&mut buf).desired_width(160.0);
-                            if let Some(ph) = placeholder {
-                                te = te.hint_text(ph);
+                                    });
                             }
-                            let resp = ui.add(te);
-                            if resp.lost_focus()
-                                && (buf != *value
-                                    || ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                            {
-                                send(commands, &c.cmd, buf.clone());
-                            }
-                            if resp.has_focus() {
-                                ui.data_mut(|d| d.insert_temp(tid, buf));
-                            } else {
-                                ui.data_mut(|d| d.insert_temp(tid, value.clone()));
-                            }
-                        }
-                        SettingKind::Color { value } => {
-                            let mut rgba = iron_sheets_app_core::plugins::abi::color_rgba(value)
-                                .unwrap_or([255, 255, 255, 255]);
-                            let mut col = Color32::from_rgba_unmultiplied(
-                                rgba[0], rgba[1], rgba[2], rgba[3],
-                            );
-                            if egui::color_picker::color_edit_button_srgba(
-                                ui,
-                                &mut col,
-                                egui::color_picker::Alpha::OnlyBlend,
-                            )
-                            .changed()
-                            {
-                                rgba = col.to_srgba_unmultiplied();
-                                let hex = if rgba[3] == 255 {
-                                    format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2])
+                            SettingKind::Text { value, placeholder } => {
+                                let tid = egui::Id::NULL.with(("plugin_set_txt", plugin_id, idx));
+                                let mut buf: String = ui
+                                    .data(|d| d.get_temp(tid))
+                                    .unwrap_or_else(|| value.clone());
+                                let mut te =
+                                    egui::TextEdit::singleline(&mut buf).desired_width(160.0);
+                                if let Some(ph) = placeholder {
+                                    te = te.hint_text(ph);
+                                }
+                                let resp = ui.add(te);
+                                if resp.lost_focus()
+                                    && (buf != *value
+                                        || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                {
+                                    send(commands, &c.cmd, buf.clone());
+                                }
+                                if resp.has_focus() {
+                                    ui.data_mut(|d| d.insert_temp(tid, buf));
                                 } else {
-                                    format!(
-                                        "#{:02x}{:02x}{:02x}{:02x}",
-                                        rgba[0], rgba[1], rgba[2], rgba[3]
-                                    )
-                                };
-                                send(commands, &c.cmd, hex);
+                                    ui.data_mut(|d| d.insert_temp(tid, value.clone()));
+                                }
                             }
-                        }
-                        SettingKind::Button { text } => {
-                            if ui.button(text).clicked() {
-                                send(commands, &c.cmd, String::new());
+                            SettingKind::Color { value } => {
+                                let mut rgba =
+                                    iron_sheets_app_core::plugins::abi::color_rgba(value)
+                                        .unwrap_or([255, 255, 255, 255]);
+                                let mut col = Color32::from_rgba_unmultiplied(
+                                    rgba[0], rgba[1], rgba[2], rgba[3],
+                                );
+                                if egui::color_picker::color_edit_button_srgba(
+                                    ui,
+                                    &mut col,
+                                    egui::color_picker::Alpha::OnlyBlend,
+                                )
+                                .changed()
+                                {
+                                    rgba = col.to_srgba_unmultiplied();
+                                    let hex = if rgba[3] == 255 {
+                                        format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2])
+                                    } else {
+                                        format!(
+                                            "#{:02x}{:02x}{:02x}{:02x}",
+                                            rgba[0], rgba[1], rgba[2], rgba[3]
+                                        )
+                                    };
+                                    send(commands, &c.cmd, hex);
+                                }
                             }
-                        }
+                            SettingKind::Button { text } => {
+                                if ui.button(text).clicked() {
+                                    send(commands, &c.cmd, String::new());
+                                }
+                            }
                             SettingKind::Label { text } => {
                                 ui.weak(text);
                             }
@@ -2210,7 +3002,8 @@ fn cell(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui)) {
     );
 }
 
-fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut SettingsUi) {
+fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi) -> bool {
+    let mut changed = false;
     let mut search = kb_search(ui.ctx());
     let gaps = 2.0 * ui.spacing().item_spacing.x;
     let k = ((ui.available_width() - gaps) / (COL_CMD + COL_KEYS + COL_REC)).clamp(0.3, 1.0);
@@ -2243,7 +3036,8 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
             };
         }
         if ui.button(tr("Reset all shortcuts")).clicked() {
-            reset_all_bindings(state);
+            reset_all_bindings_of(&mut state.config, &mut state.keymap);
+            changed = true;
             ui_state.note = tr("All shortcuts reset to their defaults").into();
         }
     });
@@ -2391,11 +3185,14 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut AppState, ui_state: &mut Sett
         toggle_recording(ui_state, i);
     }
     if let Some((i, bi)) = remove {
-        remove_binding(state, i, bi);
+        remove_binding_of(&mut state.config, &mut state.keymap, i, bi);
+        changed = true;
     }
     if let Some(i) = reset {
-        reset_binding(state, i);
+        reset_binding_of(&mut state.config, &mut state.keymap, i);
+        changed = true;
     }
+    changed
 }
 
 #[cfg(test)]

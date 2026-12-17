@@ -14,6 +14,7 @@ pub struct Find {
     pub refocus: Option<Id>,
     preview: Option<Rendered>,
     reveal: bool,
+    pulse_since: Option<f64>,
 }
 
 struct Rendered {
@@ -29,6 +30,7 @@ pub struct PreviewFind {
     pub hl: iron_sheets_app_core::editor::find_model::Highlighter,
     pub current: Option<(usize, usize)>,
     pub reveal: Option<usize>,
+    pub pulse_since: Option<f64>,
 }
 
 fn source<'a>(
@@ -104,15 +106,30 @@ impl Find {
         self.model.shown_for(tab_id)
     }
 
-    fn select_current(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) {
+    fn select_current(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) -> bool {
         self.reveal |= preview;
-        if preview || self.model.select_current(state, ti) {
+        let moved = preview || self.model.select_current(state, ti);
+        if moved {
             let id = if ui.memory(|m| m.has_focus(replace_id())) {
                 replace_id()
             } else {
                 field_id()
             };
             self.refocus.get_or_insert(id);
+        }
+        moved
+    }
+
+    fn mark_jump(&mut self, ui: &Ui, state: &mut AppState, ti: usize, preview: bool) {
+        if preview {
+            self.pulse_since = Some(ui.input(|i| i.time));
+            return;
+        }
+        let Some(t) = state.tabs.tabs.get(ti) else {
+            return;
+        };
+        if let (Some(r), Some(d)) = (t.pending_cursor.clone(), state.docs.get(&t.path)) {
+            state.tabs.mark_hit(ti, r.clone(), r, d.version);
         }
     }
 
@@ -157,13 +174,19 @@ impl Find {
         }
     }
 
-    pub fn preview_paint(&mut self, preview_only: bool) -> Option<PreviewFind> {
+    pub fn preview_paint(&mut self, preview_only: bool, pulse: bool) -> Option<PreviewFind> {
         let hl = self.model.highlighter()?;
         let current = self
             .preview
             .as_ref()
             .filter(|_| preview_only)
-            .and_then(|r| crate::preview::markdown::match_block(&r.starts, self.model.matches(), self.model.current_index()));
+            .and_then(|r| {
+                crate::preview::markdown::match_block(
+                    &r.starts,
+                    self.model.matches(),
+                    self.model.current_index(),
+                )
+            });
         let reveal = current
             .map(|c| c.0)
             .filter(|_| std::mem::take(&mut self.reveal));
@@ -171,6 +194,7 @@ impl Find {
             hl,
             current,
             reveal,
+            pulse_since: self.pulse_since.filter(|_| pulse),
         })
     }
 
@@ -214,10 +238,11 @@ impl Find {
             self.model.toggle_scope(selection, version);
         }
         if a.changed || a.scope {
-            let select = source(&self.preview, state, ti, preview).is_some_and(|(text, version, _)| {
-                self.model.search_from(from, version);
-                self.model.refresh(text, version, from, &state.waker)
-            });
+            let select =
+                source(&self.preview, state, ti, preview).is_some_and(|(text, version, _)| {
+                    self.model.search_from(from, version);
+                    self.model.refresh(text, version, from, &state.waker)
+                });
             if select && ui.memory(|m| m.has_focus(field_id()) || m.has_focus(replace_id())) {
                 self.select_current(ui, state, ti, preview);
             }
@@ -237,7 +262,9 @@ impl Find {
         });
         if a.nav != 0 {
             if self.model.go(a.nav).is_some() {
-                self.select_current(ui, state, ti, preview);
+                if self.select_current(ui, state, ti, preview) {
+                    self.mark_jump(ui, state, ti, preview);
+                }
             }
             if a.lost_enter {
                 self.refocus.get_or_insert(field_id());
@@ -428,11 +455,12 @@ impl Find {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let matches = self.model.matches();
-        if !self.model.open || matches.is_empty() {
+        if !self.model.open {
             return;
         }
         let cur = self.model.current_index();
         let painter = ui.painter_at(clip);
+        let scope = self.model.scope();
         for i in visible {
             let Some(r) = canvas.lines.range(i) else {
                 continue;
@@ -447,6 +475,17 @@ impl Find {
                         .translate(move_),
                 )
             };
+            if let Some(sc) = scope
+                .as_ref()
+                .filter(|sc| sc.start < r.end && sc.end > r.start)
+                && let (Some(a), Some(b)) = (at(sc.start.max(r.start)), at(sc.end.min(r.end)))
+            {
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(clip.x_range(), a.top()..=b.bottom()),
+                    0.0,
+                    ui.visuals().selection.bg_fill.gamma_multiply(0.2),
+                );
+            }
             for (n, m) in matches
                 .iter()
                 .enumerate()

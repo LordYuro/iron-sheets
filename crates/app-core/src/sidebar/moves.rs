@@ -8,7 +8,14 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub struct Done {
+const SYNC_NOTES: usize = 1_000;
+
+pub enum Done {
+    Planned(u64, Pending, Option<bool>, bool),
+    Rewritten(Report),
+}
+
+pub struct Report {
     prefix: String,
     undo: Option<Command>,
     links: usize,
@@ -78,19 +85,50 @@ pub(crate) fn mv_inner(
     if to.starts_with(&from) {
         return state.status.error(tr("Cannot move a folder into itself"));
     }
-    let pending = state
+    let asked = state
         .pending_move
         .take()
         .filter(|p| p.from == from && p.to == to && links.is_some());
-    let (plan, incomplete) = match pending {
-        Some(p) => (p.plan, p.incomplete),
-        None => {
-            let incomplete = state.indexer.status().scanning;
-            let index = state.indexer.index();
-            let g = index.read();
-            (Plan::build(&g, &from, &to), incomplete)
-        }
+    if let Some(p) = asked {
+        return planned(state, p, links, dnd);
+    }
+    let incomplete = state.indexer.status().scanning;
+    let index = state.indexer.index();
+    let keep = links == Some(false)
+        || (links.is_none() && state.config.update_links == UpdateLinks::Never);
+    let plan = if keep {
+        Some(Plan::default())
+    } else {
+        index
+            .try_read()
+            .filter(|g| g.len() <= SYNC_NOTES)
+            .map(|g| Plan::build(&g, &from, &to))
     };
+    let pending = move |plan, from, to| Pending {
+        from,
+        to,
+        plan,
+        incomplete,
+    };
+    if let Some(plan) = plan {
+        return planned(state, pending(plan, from, to), links, dnd);
+    }
+    let (tx, waker) = (state.relink_tx.clone(), state.waker.clone());
+    let runtime = *state.runtime_gen;
+    std::thread::spawn(move || {
+        let plan = Plan::build(&index.read(), &from, &to);
+        let _ = tx.send(Done::Planned(runtime, pending(plan, from, to), links, dnd));
+        waker.wake();
+    });
+}
+
+fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: bool) {
+    let Pending {
+        from,
+        to,
+        plan,
+        incomplete,
+    } = pending;
     let update = match links {
         Some(b) => b,
         None => match state.config.update_links {
@@ -132,7 +170,21 @@ pub(crate) fn mv_inner(
             }
         },
     };
-    state.docs.wait_saved_under(&from);
+    let again = Command::Move {
+        from: from.clone(),
+        to: to.clone(),
+        links: Some(update),
+        dnd,
+    };
+    if crate::command::wait_for_saves(state, &from, again) {
+        *state.pending_move = Some(Pending {
+            from,
+            to,
+            plan,
+            incomplete,
+        });
+        return;
+    }
     if let Err(e) = ops::rename(&from, &to) {
         return state.status.error(fill(
             tr("Cannot move: {error}"),
@@ -152,7 +204,7 @@ pub(crate) fn mv_inner(
     state.indexer.file_changed(to.clone());
     state.modules.on_save(&from);
     state.modules.on_save(&to);
-    let mut done = Done {
+    let mut done = Report {
         prefix: String::new(),
         undo: None,
         links: 0,
@@ -223,7 +275,7 @@ pub(crate) fn mv_inner(
                 Err(e) => done.failed.push((plan.new_of(&old), e.to_string())),
             }
         }
-        let _ = tx.send(done);
+        let _ = tx.send(Done::Rewritten(done));
         waker.wake();
     });
 }
@@ -233,14 +285,28 @@ pub fn poll<U>(state: &mut AppState<U>) {
 }
 
 fn poll_inner(state: &mut CoreMut<'_>) {
-    while let Ok(mut done) = state.relink_rx.try_recv() {
+    let mut held = Vec::new();
+    while let Ok(done) = state.relink_rx.try_recv() {
+        let mut done = match done {
+            Done::Planned(runtime, ..) if runtime != *state.runtime_gen => {
+                state
+                    .status
+                    .error(tr("Not moved: the workspace changed meanwhile"));
+                continue;
+            }
+            Done::Planned(..) if state.dialogs.current.is_some() => {
+                held.push(done);
+                continue;
+            }
+            Done::Planned(_, p, links, dnd) => {
+                planned(state, p, links, dnd);
+                continue;
+            }
+            Done::Rewritten(r) => r,
+        };
         for p in std::mem::take(&mut done.written) {
-            match state.docs.get(&p).map(|d| d.is_dirty()) {
-                Some(false) => {
-                    if let Err(e) = state.docs.reload(&p) {
-                        done.failed.push((p, e.to_string()));
-                    }
-                }
+            match state.docs.get(&p).map(super::super::docs::Doc::is_dirty) {
+                Some(false) => state.docs.reload_async(&p, state.waker.clone()),
                 Some(true) => done.failed.push((
                     p,
                     tr("opened and edited meanwhile; its file changed on disk").into(),
@@ -250,9 +316,12 @@ fn poll_inner(state: &mut CoreMut<'_>) {
         }
         finish(state, done);
     }
+    for done in held {
+        let _ = state.relink_tx.send(done);
+    }
 }
 
-fn finish(state: &mut CoreMut<'_>, done: Done) {
+fn finish(state: &mut CoreMut<'_>, done: Report) {
     if !done.failed.is_empty() {
         let list: Vec<String> = done
             .failed
@@ -360,6 +429,89 @@ mod tests {
     }
 
     #[test]
+    fn a_big_workspace_plans_a_move_off_the_ui_thread() {
+        let (_t, mut st) = crate::test_support::state_with_many(SYNC_NOTES + 1);
+        let (old, new) = (
+            st.vault_path("f000/Note Ünï 00000.md"),
+            st.vault_path("new.md"),
+        );
+        let linking = st.vault_path("f001/Note Ünï 00001.md");
+        std::fs::write(&linking, "[[Note Ünï 00000]]").unwrap();
+        st.indexer.file_changed(linking.clone());
+        assert!(st.indexer.wait_idle(std::time::Duration::from_secs(10)));
+        st.config.update_links = UpdateLinks::Always;
+        mv(&mut st, old.clone(), new.clone(), None, false);
+        assert!(old.exists(), "the plan comes first");
+        pump(&mut st);
+        assert!(new.exists() && !old.exists());
+        assert_eq!(std::fs::read_to_string(&linking).unwrap(), "[[new]]");
+        st.notice = None;
+        mv(&mut st, new, old.clone(), Some(false), false);
+        assert!(old.exists(), "no links to update, no plan");
+    }
+
+    #[test]
+    fn a_planned_move_checks_the_state_it_lands_in() {
+        let (_t, mut st) = crate::test_support::state_with_many(SYNC_NOTES + 1);
+        st.config.update_links = UpdateLinks::Always;
+        let old = st.vault_path("f000/Note \u{dc}n\u{ef} 00000.md");
+        let new = st.vault_path("new.md");
+        let plan = |st: &mut AppState| {
+            mv(st, old.clone(), new.clone(), None, false);
+            let t = std::time::Instant::now();
+            while st.relink_rx.is_empty() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        plan(&mut st);
+        st.runtime_gen += 1;
+        poll(&mut st);
+        assert!(old.exists(), "the workspace is another one now");
+        assert!(st.status.current().is_some() && st.relink_rx.is_empty());
+        plan(&mut st);
+        st.dialogs
+            .confirm("Other", "question".into(), "OK", Vec::new());
+        poll(&mut st);
+        assert!(old.exists(), "waits for the open dialog");
+        st.dialogs.current = None;
+        poll(&mut st);
+        assert!(new.exists() && !old.exists());
+    }
+
+    #[test]
+    #[ignore = "perf measurement"]
+    fn ui_thread_time_of_a_move_and_a_search_at_50k_notes() {
+        let (_t, mut st) = crate::test_support::state_with_many(50_000);
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+        st.config.update_links = UpdateLinks::Always;
+        let mut m = crate::sidebar::search_model::SearchModel::default();
+        m.query = "N1".into();
+        let search = [(); 3].map(|()| {
+            let t = std::time::Instant::now();
+            m.start(&st);
+            ms(t)
+        });
+        let t = std::time::Instant::now();
+        let (from, to) = (st.vault_path("f000"), st.vault_path("g000"));
+        mv(&mut st, from, to.clone(), None, true);
+        let started = ms(t);
+        let mut poll_ms = 0f64;
+        while st.notice.is_none() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(30));
+            let p = std::time::Instant::now();
+            poll(&mut st);
+            poll_ms = poll_ms.max(ms(p));
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+        assert!(to.exists());
+        println!(
+            "PERF 50k notes: search start {search:.2?} ms, move of a folder: UI thread {started:.2} ms, longest poll {poll_ms:.2} ms, done after {:.1} ms",
+            ms(t)
+        );
+    }
+
+    #[test]
     fn ask_never_and_refused_moves() {
         let (_t, mut st) = crate::test_support::state_with(&[
             ("old.md", "x"),
@@ -391,7 +543,7 @@ mod tests {
     #[test]
     fn unchecked_index_and_failures_are_reported() {
         let (_t, mut st) = crate::test_support::state_with(&[("a.md", "x")]);
-        let done = Done {
+        let done = Report {
             prefix: String::new(),
             undo: None,
             links: 0,
@@ -423,7 +575,7 @@ mod tests {
         st.docs.open(&c).unwrap();
         st.docs.open(&d).unwrap();
         st.docs.get_mut(&d).unwrap().apply_edit(0..0, "z");
-        let done = Done {
+        let done = Report {
             prefix: String::new(),
             undo: None,
             links: 1,
@@ -433,8 +585,14 @@ mod tests {
             incomplete: false,
         };
         std::fs::write(&c, "[[new]]").unwrap();
-        st.relink_tx.send(done).unwrap();
+        st.relink_tx.send(Done::Rewritten(done)).unwrap();
         poll(&mut st);
+        let t = std::time::Instant::now();
+        while st.docs.reloading() > 0 {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10));
+            let failed = st.docs.poll_reloads(&st.waker.clone()).failed;
+            assert!(failed.is_empty());
+        }
         assert_eq!(st.docs.get(&c).unwrap().text, "[[new]]");
         assert!(
             st.docs.get(&d).unwrap().text.starts_with('z'),

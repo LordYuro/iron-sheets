@@ -20,7 +20,7 @@ pub const MAX_SHARED_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_UPDATE_BYTES: usize = 8 * 1024 * 1024;
 const UNDO_GROUP_MS: u64 = 1000;
 const LOCAL: &str = "local";
-const REMOTE: &str = "remote";
+const PEER: &[u8; 4] = b"peer";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollabError {
@@ -56,16 +56,23 @@ impl std::fmt::Display for CollabError {
     }
 }
 
-type Inbox = Arc<Mutex<Vec<Option<Vec<Edit>>>>>;
+type Inbox = Arc<Mutex<Vec<(Option<u64>, Option<Vec<Edit>>)>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub update: Vec<u8>,
+    pub reverted: Option<(Vec<u64>, String)>,
+}
 
 pub struct Binding {
     ydoc: yrs::Doc,
     text: TextRef,
     undo: UndoManager<()>,
-    outbox: Arc<Mutex<Vec<Vec<u8>>>>,
+    outbox: Arc<Mutex<Vec<Outgoing>>>,
     inbox: Inbox,
     close_next: bool,
     host: bool,
+    me: u64,
     clock: Arc<std::sync::atomic::AtomicU64>,
     epoch: std::time::Instant,
 }
@@ -73,6 +80,19 @@ pub struct Binding {
 fn is(txn: &yrs::TransactionMut, origin: &str) -> bool {
     txn.origin()
         .is_some_and(|o| o.as_ref() == origin.as_bytes())
+}
+
+fn peer_origin(id: u64) -> [u8; 12] {
+    let mut o = [0; 12];
+    o[..4].copy_from_slice(PEER);
+    o[4..].copy_from_slice(&id.to_le_bytes());
+    o
+}
+
+fn peer_of(txn: &yrs::TransactionMut) -> Option<u64> {
+    let o = txn.origin()?.as_ref();
+    let id = o.strip_prefix(PEER)?;
+    Some(u64::from_le_bytes(id.try_into().ok()?))
 }
 
 fn edits_of(delta: &[Delta]) -> Option<Vec<Edit>> {
@@ -109,19 +129,22 @@ impl Binding {
         if !seed.is_empty() {
             text.insert(&mut ydoc.transact_mut(), 0, seed);
         }
-        let outbox: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let outbox: Arc<Mutex<Vec<Outgoing>>> = Arc::default();
         let inbox: Inbox = Arc::default();
         let o = outbox.clone();
         ydoc.observe_update_v1("out", move |txn, e| {
-            if !is(txn, REMOTE) && !std::thread::panicking() {
-                o.lock().push(e.update.clone());
+            if peer_of(txn).is_none() && !std::thread::panicking() {
+                o.lock().push(Outgoing {
+                    update: e.update.clone(),
+                    reverted: None,
+                });
             }
         })
         .map_err(|e| CollabError::Ended(e.to_string()))?;
         let i = inbox.clone();
         text.observe("in", move |txn, e: &TextEvent| {
             if !is(txn, LOCAL) && !std::thread::panicking() {
-                i.lock().push(edits_of(e.delta(txn)));
+                i.lock().push((peer_of(txn), edits_of(e.delta(txn))));
             }
         });
         let clock: Arc<std::sync::atomic::AtomicU64> = Arc::default();
@@ -141,6 +164,7 @@ impl Binding {
             inbox,
             close_next: false,
             host,
+            me: 0,
             clock,
             epoch: std::time::Instant::now(),
         })
@@ -213,6 +237,7 @@ impl Doc {
         }
         self.collab = Some(Box::new(Binding::new("", false)?));
         self.collab_ended = None;
+        self.was_guest = true;
         Ok(())
     }
 
@@ -237,11 +262,36 @@ impl Doc {
         self.collab.as_ref().is_some_and(|b| !b.host)
     }
 
-    pub fn collab_take_updates(&mut self) -> Vec<Vec<u8>> {
+    pub fn collab_take_out(&mut self) -> Vec<Outgoing> {
         self.collab
             .as_ref()
             .map(|b| std::mem::take(&mut *b.outbox.lock()))
             .unwrap_or_default()
+    }
+
+    pub fn collab_take_updates(&mut self) -> Vec<Vec<u8>> {
+        self.collab_take_out()
+            .into_iter()
+            .map(|o| o.update)
+            .collect()
+    }
+
+    pub fn collab_set_me(&mut self, me: u64) {
+        if let Some(b) = self.collab.as_mut() {
+            b.me = me;
+        }
+    }
+
+    pub fn peer_id(&self) -> Option<u64> {
+        self.collab.as_ref().map(|b| b.me).filter(|&me| me != 0)
+    }
+
+    pub(crate) fn collab_mark_reverted(&mut self, peers: Vec<u64>, what: String) {
+        if let Some(b) = self.collab.as_ref().filter(|b| b.host)
+            && let Some(o) = b.outbox.lock().last_mut()
+        {
+            o.reverted = Some((peers, what));
+        }
     }
 
     pub fn collab_state_vector(&self) -> Result<Vec<u8>, CollabError> {
@@ -279,11 +329,15 @@ impl Doc {
     }
 
     pub fn collab_receive(&mut self, update: &[u8]) -> Result<(), CollabError> {
+        self.collab_receive_from(update, 0)
+    }
+
+    pub fn collab_receive_from(&mut self, update: &[u8], peer: u64) -> Result<(), CollabError> {
         if self.collab.is_none() {
             return Err(CollabError::NotShared);
         }
         match decode_update(update) {
-            Ok(u) => self.collab_apply(u),
+            Ok(u) => self.collab_apply(u, peer),
             Err(CollabError::TooLarge) => {
                 self.end_collab(CollabError::TooLarge);
                 Err(CollabError::TooLarge)
@@ -292,11 +346,30 @@ impl Doc {
         }
     }
 
-    pub fn collab_apply(&mut self, update: Update) -> Result<(), CollabError> {
+    pub fn collab_apply_reverted(
+        &mut self,
+        update: Update,
+        by: u64,
+        targets: Vec<u64>,
+    ) -> Result<Option<Arc<Transaction>>, CollabError> {
+        self.history.close_group();
+        let before = self.history.last_step();
+        let r = self.collab_apply(update, by);
+        let after = self
+            .history
+            .last_step()
+            .filter(|a| before.as_ref().is_none_or(|b| !Arc::ptr_eq(a, b)));
+        if after.is_some() {
+            self.history.mark_undid(targets);
+        }
+        r.map(|()| after)
+    }
+
+    pub fn collab_apply(&mut self, update: Update, peer: u64) -> Result<(), CollabError> {
         let b = self.collab.as_mut().ok_or(CollabError::NotShared)?;
         let merged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             b.ydoc
-                .transact_mut_with(REMOTE)
+                .transact_mut_with(&peer_origin(peer)[..])
                 .apply_update(update)
                 .map_err(|e| CollabError::Bad(e.to_string()))
         }));
@@ -315,13 +388,20 @@ impl Doc {
         };
         let batches = std::mem::take(&mut *b.inbox.lock());
         let mut last = None;
-        for edits in batches {
+        let now = std::time::Instant::now();
+        for (peer, edits) in batches {
             let tx = edits.map(|edits| Transaction {
                 edits,
                 select: None,
-                origin,
+                origin: peer.map_or(origin, Origin::Remote),
             });
-            if let Some(tx) = tx.filter(|tx| self.apply_raw(tx).is_ok()) {
+            let from = self.version;
+            if let Some((tx, inverse)) =
+                tx.and_then(|tx| self.apply_raw(&tx).ok().map(|inv| (tx, inv)))
+            {
+                if !tx.edits.is_empty() {
+                    self.record(from, &tx, inverse, None, now);
+                }
                 last = Some(tx);
             } else {
                 let e = CollabError::Ended(tr("a peer's change does not fit this note").into());
@@ -523,8 +603,8 @@ mod tests {
         assert_eq!(a.text, "aaa middle bbb");
         assert_eq!(
             a.history.undo_groups(),
-            0,
-            "a shared note does not use the plain history"
+            2,
+            "a shared note's history has every step, its own and the peer's"
         );
         let r = a.undo().expect("A undoes");
         assert!(r.tx.is_some_and(|tx| tx.origin == Origin::Undo));
@@ -545,6 +625,308 @@ mod tests {
             ("aaa middle", "aaa middle")
         );
         assert!(mirrored(&a) && mirrored(&b));
+    }
+
+    const HOST: u64 = 11;
+    const BOB: u64 = 22;
+    const CLEO: u64 = 33;
+
+    fn trio(text: &str) -> [Doc; 3] {
+        let (mut a, mut b) = pair(text);
+        let mut c = Doc::scratch("");
+        c.join().expect("join");
+        sync(&mut a, &mut c);
+        for (d, me) in [(&mut a, HOST), (&mut b, BOB), (&mut c, CLEO)] {
+            d.collab_set_me(me);
+            for (id, name) in [(HOST, "Hana"), (BOB, "Bob"), (CLEO, "Cleo")] {
+                if id != me {
+                    d.history.name_peer(id, name);
+                }
+            }
+        }
+        [a, b, c]
+    }
+
+    fn hub(d: &mut [Doc; 3]) -> Vec<Option<Arc<Transaction>>> {
+        let mut back = Vec::new();
+        for o in d[0].collab_take_out() {
+            for g in &mut d[1..] {
+                match &o.reverted {
+                    None => g.collab_receive_from(&o.update, HOST).expect("receive"),
+                    Some((targets, _)) => back.push(
+                        g.collab_apply_reverted(
+                            decode_update(&o.update).expect("decode"),
+                            HOST,
+                            targets.clone(),
+                        )
+                        .expect("reverted"),
+                    ),
+                }
+            }
+        }
+        for (g, id) in [(1, BOB), (2, CLEO)] {
+            for u in d[g].collab_take_updates() {
+                d[0].collab_receive_from(&u, id).expect("host receives");
+                d[3 - g].collab_receive_from(&u, id).expect("relayed");
+            }
+        }
+        for x in d.iter() {
+            assert!(mirrored(x) && x.text == d[0].text);
+        }
+        back
+    }
+
+    fn origins(d: &Doc) -> Vec<Origin> {
+        let h = d.history().expect("history");
+        (0..h.undo_groups())
+            .map(|k| h.undo_step(k).expect("step").origin)
+            .collect()
+    }
+
+    fn step_of(d: &Doc, o: Origin) -> usize {
+        origins(d)
+            .iter()
+            .rposition(|x| *x == o)
+            .expect("a step of that origin")
+    }
+
+    fn undo_step(d: &mut Doc, k: usize) -> UndoPlanResult {
+        let plan = d.undo_plan(k).expect("plan");
+        if !plan.steps.iter().all(|&s| d.may_undo_step(s)) {
+            return UndoPlanResult::Refused(plan.steps);
+        }
+        d.apply_undo_plan(&plan).expect("applied");
+        UndoPlanResult::Done
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum UndoPlanResult {
+        Done,
+        Refused(Vec<usize>),
+    }
+
+    #[test]
+    fn every_peers_edits_are_steps_of_their_own_with_its_name() {
+        let mut d = trio("one two");
+        let t = Instant::now();
+        type_at(&mut d[0], 0, "H", t);
+        hub(&mut d);
+        let end = d[1].text.len();
+        type_at(&mut d[1], end, "b", t);
+        hub(&mut d);
+        let end = d[1].text.len();
+        type_at(&mut d[1], end, "o", t + Duration::from_millis(100));
+        hub(&mut d);
+        type_at(&mut d[2], 1, "c", t);
+        hub(&mut d);
+        assert_eq!(d[0].text, "Hcone twobo");
+        assert_eq!(
+            origins(&d[0]),
+            vec![Origin::Typing, Origin::Remote(BOB), Origin::Remote(CLEO)],
+            "the host sees who made each step; Bob's two updates are one step"
+        );
+        assert_eq!(
+            origins(&d[1]),
+            vec![
+                Origin::Remote(0),
+                Origin::Remote(HOST),
+                Origin::Typing,
+                Origin::Remote(CLEO)
+            ],
+            "the note as joined is the guest's first step"
+        );
+        assert_eq!(d[2].history().and_then(|h| h.peer_name(BOB)), Some("Bob"));
+        d[1].undo().expect("Ctrl+Z still takes the own step only");
+        hub(&mut d);
+        assert_eq!(d[0].text, "Hcone two");
+        assert_eq!(
+            origins(&d[1]).last(),
+            Some(&Origin::Undo),
+            "a yrs undo is an own step"
+        );
+    }
+
+    #[test]
+    fn the_host_undoes_a_guests_older_step_and_the_guest_takes_it_back() {
+        let mut d = trio("one two three");
+        let t = Instant::now();
+        type_at(&mut d[1], 3, " B", t);
+        hub(&mut d);
+        let end = d[2].text.len();
+        type_at(&mut d[2], end, " C", t);
+        hub(&mut d);
+        let k = step_of(&d[0], Origin::Remote(BOB));
+        assert_eq!(undo_step(&mut d[0], k), UndoPlanResult::Done);
+        d[0].history.mark_undid(vec![BOB]);
+        d[0].collab_mark_reverted(vec![BOB], "+0 -2 \"B\"".into());
+        let back = hub(&mut d);
+        assert_eq!(d[1].text, "one two three C", "undone for everyone");
+        let Some(Some(step)) = back.first().cloned() else {
+            panic!("Bob's copy knows the host's step")
+        };
+        let mine = d[1]
+            .history()
+            .expect("history")
+            .position_of(&step)
+            .expect("found");
+        let theirs = step_of(&d[2], Origin::Remote(HOST));
+        assert_eq!(
+            d[2].history()
+                .and_then(|h| h.undo_step(theirs))
+                .map(|s| s.undid.to_vec()),
+            Some(vec![BOB]),
+            "everyone's timeline knows whose change the host undid"
+        );
+        assert!(d[1].may_undo_step(mine), "Bob may take it back");
+        assert!(!d[2].may_undo_step(theirs), "Cleo may not");
+        assert_eq!(undo_step(&mut d[1], mine), UndoPlanResult::Done);
+        hub(&mut d);
+        assert_eq!(d[2].text, "one B two three C", "taken back for everyone");
+    }
+
+    #[test]
+    fn take_back_after_someone_else_edited_the_same_place_is_refused() {
+        let mut d = trio("one two");
+        type_at(&mut d[1], 3, " B", Instant::now());
+        hub(&mut d);
+        let k = step_of(&d[0], Origin::Remote(BOB));
+        undo_step(&mut d[0], k);
+        d[0].collab_mark_reverted(vec![BOB], String::new());
+        let step = hub(&mut d)[0].clone().expect("step");
+        type_at(&mut d[2], 4, "!", Instant::now());
+        hub(&mut d);
+        let mine = d[1]
+            .history()
+            .expect("h")
+            .position_of(&step)
+            .expect("found");
+        assert!(matches!(
+            undo_step(&mut d[1], mine),
+            UndoPlanResult::Refused(s) if s.len() == 2
+        ));
+        assert_eq!(d[1].text, "one !two", "nothing applied");
+    }
+
+    #[test]
+    fn a_guest_undoes_its_own_older_step_but_never_anothers() {
+        let mut d = trio("alpha beta");
+        let t = Instant::now();
+        type_at(&mut d[1], 0, "1 ", t);
+        hub(&mut d);
+        type_at(&mut d[2], 7, "c", t);
+        hub(&mut d);
+        let end = d[1].text.len();
+        type_at(&mut d[1], end, " 2", t + Duration::from_secs(5));
+        hub(&mut d);
+        assert_eq!(d[0].text, "1 alphac beta 2");
+        let own = d[1].history().expect("h").undo_groups() - 3;
+        assert_eq!(origins(&d[1])[own], Origin::Typing);
+        assert_eq!(undo_step(&mut d[1], own), UndoPlanResult::Done);
+        hub(&mut d);
+        assert_eq!(
+            d[2].text, "alphac beta 2",
+            "the older own step went, the later stayed"
+        );
+        let cleo = step_of(&d[1], Origin::Remote(CLEO));
+        assert!(!d[1].may_undo_step(cleo));
+        assert!(
+            d[0].may_undo_step(step_of(&d[0], Origin::Remote(CLEO))),
+            "the host may"
+        );
+    }
+
+    #[test]
+    fn the_host_keeps_everyones_steps_in_its_sidecar_and_a_guest_writes_none() {
+        let d = tempfile::tempdir().expect("tmp");
+        let (pa, pb, hist) = (
+            d.path().join("host.md"),
+            d.path().join("guest.md"),
+            d.path().join("cache/history"),
+        );
+        std::fs::write(&pa, "one").expect("write");
+        std::fs::write(&pb, "").expect("write");
+        let waker: Arc<dyn crate::platform::Waker> = Arc::new(crate::test_support::NoopWaker);
+        let store = || {
+            let mut s = crate::docs::DocStore::new(d.path().join("untitled"));
+            s.set_undo_dir(Some(hist.clone()), &waker);
+            s
+        };
+        let mut s = store();
+        s.open(&pa).expect("open").share().expect("share");
+        s.open(&pb).expect("open").join().expect("join");
+        s.wait_undo();
+        let sv = s.get(&pb).expect("b").collab_state_vector().expect("sv");
+        let diff = s.get(&pa).expect("a").collab_diff(&sv).expect("diff");
+        s.get_mut(&pb)
+            .expect("b")
+            .collab_receive(&diff)
+            .expect("join");
+        let b = s.get_mut(&pb).expect("b");
+        b.collab_take_updates();
+        b.apply_edit(3..3, " two").then_some(()).expect("edit");
+        let a = s.get_mut(&pa).expect("a");
+        a.history.name_peer(BOB, "Bob");
+        for u in s.get_mut(&pb).expect("b").collab_take_updates() {
+            s.get_mut(&pa)
+                .expect("a")
+                .collab_receive_from(&u, BOB)
+                .expect("receive");
+        }
+        assert!(s.save(&pa).expect("save") && s.save(&pb).expect("save"));
+        assert!(
+            !crate::undo_store::sidecar(&hist, &pb).exists(),
+            "a guest's copy leaves no history behind"
+        );
+        s.get_mut(&pa).expect("a").unshare();
+        drop(s);
+        let mut s = store();
+        s.open(&pa).expect("open");
+        s.wait_undo();
+        let h = s.get(&pa).and_then(Doc::history).expect("history");
+        let last = h.undo_step(h.undo_groups() - 1).expect("step");
+        assert_eq!(
+            (last.origin, h.peer_name(BOB)),
+            (Origin::Remote(BOB), Some("Bob"))
+        );
+        s.get_mut(&pa)
+            .expect("a")
+            .undo()
+            .expect("undo after the session");
+        assert_eq!(s.get(&pa).expect("a").text, "one");
+    }
+
+    #[test]
+    fn a_former_guests_copy_never_writes_history_even_after_the_session_ends() {
+        let d = tempfile::tempdir().expect("tmp");
+        let (pa, pb, hist) = (
+            d.path().join("host.md"),
+            d.path().join("guest.md"),
+            d.path().join("cache/history"),
+        );
+        std::fs::write(&pa, "secret").expect("write");
+        std::fs::write(&pb, "").expect("write");
+        let waker: Arc<dyn crate::platform::Waker> = Arc::new(crate::test_support::NoopWaker);
+        let mut s = crate::docs::DocStore::new(d.path().join("untitled"));
+        s.set_undo_dir(Some(hist.clone()), &waker);
+        s.open(&pa).expect("open").share().expect("share");
+        s.open(&pb).expect("open").join().expect("join");
+        s.wait_undo();
+        let sv = s.get(&pb).expect("b").collab_state_vector().expect("sv");
+        let diff = s.get(&pa).expect("a").collab_diff(&sv).expect("diff");
+        let b = s.get_mut(&pb).expect("b");
+        b.collab_receive(&diff).expect("join");
+        b.end_collab(CollabError::Ended("host left".into()));
+        b.apply_edit(6..6, "!").then_some(()).expect("edit");
+        assert!(s.save(&pb).expect("save"));
+        assert!(!crate::undo_store::sidecar(&hist, &pb).exists());
+        let b = s.get_mut(&pb).expect("b");
+        b.share().expect("share as host");
+        b.apply_edit(7..7, "?").then_some(()).expect("edit");
+        assert!(s.save(&pb).expect("save"));
+        assert!(!crate::undo_store::sidecar(&hist, &pb).exists());
+        let b = s.get_mut(&pb).expect("b");
+        b.undo().expect("undo stays in memory");
+        assert_eq!(b.text, "secret!");
     }
 
     #[test]

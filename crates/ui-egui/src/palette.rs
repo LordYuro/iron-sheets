@@ -106,28 +106,38 @@ impl Palette {
         if model.rebind.is_some() {
             ctx.input_mut(|i| {
                 i.events
-                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_)))
+                    .retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_)));
             });
         }
         model.refresh(state);
-        if model.throttled() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(160));
-        }
         let screen_h = ctx.content_rect().height();
         let top_gap = 70.0_f32.min(screen_h * 0.1);
         let list_h = LIST_H.min((screen_h - top_gap - 80.0).max(ROW_H * 2.0));
-        let mut enter: Option<bool> = None;
         let mut moved = false;
         let rebind = ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::Enter));
         if let Some(c) = model.selected_cmd().filter(|_| rebind) {
             crate::keys_egui::reset_capture(ctx);
             model.start_rebind(c, state);
         }
+        let mut enter = None;
         ctx.input_mut(|i| {
+            let at = i.events.iter().position(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        pressed: true,
+                        ..
+                    }
+                )
+            });
             if i.consume_key(Modifiers::COMMAND, Key::Enter) {
                 enter = Some(true);
             } else if i.consume_key(Modifiers::NONE, Key::Enter) {
                 enter = Some(false);
+            }
+            if let Some(at) = at.filter(|_| enter.is_some()) {
+                i.events.truncate(at);
             }
             for (key, nav) in [
                 (Key::ArrowDown, Nav::Down),
@@ -140,6 +150,19 @@ impl Palette {
                 if i.consume_key(Modifiers::NONE, key) {
                     moved |= model.nav(nav);
                 }
+            }
+            let edits = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Cut
+                        | egui::Event::Ime(_)
+                )
+            });
+            if let Some(new_tab) = enter.take_if(|_| !edits) {
+                model.press_enter(new_tab);
             }
         });
         if moved {
@@ -166,7 +189,7 @@ impl Palette {
             },
             _ => self.dwell = None,
         }
-        if let Some(new_tab) = enter {
+        if let Some(new_tab) = model.take_enter() {
             let s = model.selected();
             model.activate(s, new_tab, state);
             return;
@@ -193,6 +216,7 @@ impl Palette {
                 }
                 if r.changed() {
                     model.query_changed();
+                    model.refresh(state);
                     self.scroll_to = Some(0.0);
                 }
                 ui.add_space(4.0);
@@ -327,7 +351,10 @@ impl Palette {
                             );
                         }
                         let mid = resp.middle_clicked()
-                            && matches!(row.kind, RowKind::File(_) | RowKind::Create(_));
+                            && matches!(
+                                row.kind,
+                                RowKind::File(_) | RowKind::Create(_) | RowKind::Hit { .. }
+                            );
                         if (resp.clicked() || mid) && model.rebind.is_none() {
                             clicked = Some((i, mid || ui.input(|i| i.modifiers.command)));
                         }
@@ -340,6 +367,16 @@ impl Palette {
                 ui.add_space(4.0);
                 ui.weak(egui::RichText::new(model.footer()).small());
             });
+        if let Some(new_tab) = enter {
+            model.press_enter(new_tab);
+            ctx.request_repaint();
+        }
+        if model.throttled() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(160));
+        }
+        if let Some(d) = model.repaint_after() {
+            ctx.request_repaint_after(d);
+        }
         match menu {
             Some((c, KeyAct::Set)) => {
                 crate::keys_egui::reset_capture(ctx);

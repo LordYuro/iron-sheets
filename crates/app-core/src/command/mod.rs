@@ -4,6 +4,7 @@ use crate::editor::selection::Selections;
 use crate::editor::transaction::{Edit, Origin, Transaction};
 use crate::i18n::{fill, tr};
 use crate::keys::{Key, Mods, Shortcut};
+use crate::layout::{Area, DockOp, Side};
 use crate::palette_model::PaletteMode;
 use crate::platform::{Platform, Waker};
 use crate::state::{AppState, CoreMut, RemovedRoot, SidebarView};
@@ -25,17 +26,19 @@ mod nav;
 mod save;
 mod tabs;
 mod view;
+pub(crate) use save::wait_for_saves;
+pub(crate) use view::keep_top_lines;
 mod workspace;
 
-pub use copy::{CopyJobs, poll_copies};
+pub use copy::{CopyJobs, attachment_dir, poll_copies};
 use edit::apply_transaction;
 pub use edit::nth_line_start;
-pub use files::{clean_ext, poll_trash};
+pub use files::{clean_ext, name_problem, poll_trash};
 pub(crate) use nav::open_created;
 pub use nav::{
     LinkPrefetch, PendingLink, poll_open, prefetch_link_targets, prefetch_restored_tabs,
 };
-use nav::{create_linked_note, open_link, open_path};
+use nav::{create_linked_note, open_hit, open_link, open_path};
 pub use save::{
     after_save, autosave_async, autosave_path, fix_cursors, poll_saves, save_all, save_all_async,
     save_all_force, save_one, save_path, save_path_async, suggested_name,
@@ -66,6 +69,13 @@ pub enum Command {
         path: PathBuf,
         new_tab: bool,
         line: Option<u32>,
+    },
+    OpenHit {
+        path: PathBuf,
+        new_tab: bool,
+        line: u32,
+        col: u32,
+        len: u32,
     },
     OpenLink {
         note: String,
@@ -116,6 +126,7 @@ pub enum Command {
     RetryOpen(usize),
     CloseOtherTabs(usize),
     CloseTabsToRight(usize),
+    CloseTabs(Vec<u64>),
     CloseAllTabs,
     ActivateTab(usize),
     NextTab,
@@ -156,25 +167,39 @@ pub enum Command {
     Trash {
         path: PathBuf,
     },
+    TrashMany(Vec<PathBuf>),
     CopyInto {
         dir: PathBuf,
         paths: Vec<PathBuf>,
     },
+    DropFolders(Vec<PathBuf>),
+    DropExternal {
+        doc: PathBuf,
+        at: usize,
+        paths: Vec<PathBuf>,
+        copy: Option<bool>,
+    },
     CopyAsFile(PathBuf),
     RevealInFileManager(PathBuf),
     RevealInTree(PathBuf),
+    ShowOnlyFolder(PathBuf),
     OpenExternal(PathBuf),
     CopyPath(PathBuf),
     CopyAppLink {
         path: PathBuf,
         at_caret: bool,
     },
-    RegisterAppLinks,
+    AppLinks(crate::applink::LinkJob),
     ClearUndoHistories,
     SelectiveUndo {
         path: PathBuf,
         step: usize,
         version: u64,
+        closure: bool,
+    },
+    UndoStepOf {
+        path: PathBuf,
+        step: std::sync::Arc<Transaction>,
         closure: bool,
     },
     RestoreText {
@@ -198,6 +223,7 @@ pub enum Command {
     ToggleSyncScroll,
     TogglePreviewFullWidth,
     QuickOpen,
+    SearchAll,
     CommandPalette,
     GlobalSearch {
         query: Option<String>,
@@ -208,6 +234,11 @@ pub enum Command {
     AddRoot(PathBuf),
     RemoveRoot(usize),
     UndoRemoveRoot,
+    RenameRoot(usize),
+    MoveRoot {
+        from: usize,
+        to: usize,
+    },
     SetTreeSort(iron_sheets_core::tree::TreeSort),
     CollapseTree,
     HideFolder(PathBuf),
@@ -251,19 +282,32 @@ pub enum Command {
     OpenSnippetsFolder,
     ReloadThemes,
     Quit,
+    Restart,
     OpenFileDialog,
+    ExportSettings,
+    ImportSettings,
     ExportPdf,
     Export,
     About,
     RegexHelp,
     OpenSettings,
+    OpenSettingsAt(crate::settings_model::Section),
+    SetSetting {
+        label: &'static str,
+        value: Option<&'static str>,
+    },
     #[cfg(feature = "graph")]
     OpenGraph,
+    Dock(DockOp),
     #[cfg(feature = "typst")]
     ExcalidrawToMath,
+    #[cfg(feature = "spell")]
+    SpellFix,
     PromptSubmit(PromptAction, String),
     TrashConfirmed(PathBuf),
     SetConfirmTrash(bool),
+    SetConfirmDropFolder(bool),
+    SetDropExternal(iron_sheets_core::config::DropExternal),
     NoteExt(String),
     AddNoteExt(String),
     DeleteWorkspaceConfirmed(String),
@@ -297,9 +341,10 @@ impl CommandInfo {
 
 const SIDEBAR: &str = crate::tr_noop!("Sidebar");
 const EDITOR_MODE: &str = crate::tr_noop!("Editor mode");
+const PANES: &str = crate::tr_noop!("Panes");
 const THEME: &str = crate::tr_noop!("Dark mode");
 const ZOOM: &str = crate::tr_noop!("Zoom");
-pub const MENU_GROUPS: &[&str] = &[SIDEBAR, EDITOR_MODE, THEME, ZOOM];
+pub const MENU_GROUPS: &[&str] = &[SIDEBAR, PANES, EDITOR_MODE, THEME, ZOOM];
 
 const fn sc(m: Mods, k: Key) -> Option<Shortcut> {
     Some(Shortcut::new(m, k))
@@ -418,11 +463,32 @@ static COMMANDS: &[CommandInfo] = &[
         |_| Some(Command::OpenSettings)
     ),
     cmd!(
+        "app.export_settings",
+        crate::tr_noop!("Export settings..."),
+        Some("File"),
+        None,
+        |_| Some(Command::ExportSettings)
+    ),
+    cmd!(
+        "app.import_settings",
+        crate::tr_noop!("Import settings..."),
+        Some("File"),
+        None,
+        |_| Some(Command::ImportSettings)
+    ),
+    cmd!(
         "file.quick_open",
         crate::tr_noop!("Quick open"),
         Some("File"),
         sc(C, Key::O),
         |_| Some(Command::QuickOpen)
+    ),
+    cmd!(
+        "file.search_all",
+        crate::tr_noop!("Search file names and contents"),
+        Some("File"),
+        sc(Mods::COMMAND.plus(Mods::ALT), Key::O),
+        |_| Some(Command::SearchAll)
     ),
     cmd!(
         "file.save",
@@ -494,6 +560,22 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         None,
         |s| active_real(s).map(Command::RevealInFileManager)
+    ),
+    cmd!(
+        "file.reveal_tree",
+        crate::tr_noop!("Reveal active note in file tree"),
+        Some("File"),
+        sc(CS, Key::R),
+        |s| active_real(s).map(Command::RevealInTree)
+    ),
+    cmd!(
+        "file.show_only_folder",
+        crate::tr_noop!("Show only the active note's folder in the file tree"),
+        Some("File"),
+        None,
+        |s| active_real(s)
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .map(Command::ShowOnlyFolder)
     ),
     cmd!(
         "file.open_external",
@@ -660,6 +742,13 @@ static COMMANDS: &[CommandInfo] = &[
         |_| Some(Command::Quit)
     ),
     cmd!(
+        "app.restart",
+        crate::tr_noop!("Restart iron sheets"),
+        Some("File"),
+        None,
+        |_| Some(Command::Restart)
+    ),
+    cmd!(
         "edit.find",
         crate::tr_noop!("Find in note"),
         Some("Edit"),
@@ -680,6 +769,17 @@ static COMMANDS: &[CommandInfo] = &[
         sc(C, Key::P),
         sc(CS, Key::P),
         |_| Some(Command::CommandPalette)
+    ),
+    #[cfg(feature = "spell")]
+    cmd!(
+        "edit.spell_fix",
+        crate::tr_noop!("Fix spelling at the caret"),
+        Some("Edit"),
+        sc(C, Key::Period),
+        |s| s
+            .active_path()
+            .filter(|p| FileKind::from_path(p) == FileKind::Markdown)
+            .map(|_| Command::SpellFix)
     ),
     cmd!(
         "edit.fold_all",
@@ -896,6 +996,14 @@ static COMMANDS: &[CommandInfo] = &[
     )
     .in_group(SIDEBAR),
     cmd!(
+        "view.another_tree",
+        crate::tr_noop!("Open another file tree"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::AnotherTree))
+    )
+    .in_group(SIDEBAR),
+    cmd!(
         "view.search",
         crate::tr_noop!("Show search"),
         Some("View"),
@@ -944,6 +1052,118 @@ static COMMANDS: &[CommandInfo] = &[
         |_| Some(Command::SetSidebarView(SidebarView::History))
     )
     .in_group(SIDEBAR),
+    cmd!(
+        "pane.split_right",
+        crate::tr_noop!("Split right"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Right)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_down",
+        crate::tr_noop!("Split down"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Bottom)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_left",
+        crate::tr_noop!("Split left"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Left)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.split_up",
+        crate::tr_noop!("Split up"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Split(Side::Top)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.next",
+        crate::tr_noop!("Focus next pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::FocusStep { forward: true }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.previous",
+        crate::tr_noop!("Focus previous pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::FocusStep { forward: false }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.move_next",
+        crate::tr_noop!("Move tab to next pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::MoveStep { forward: true }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.move_previous",
+        crate::tr_noop!("Move tab to previous pane"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::MoveStep { forward: false }))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_main",
+        crate::tr_noop!("Move tab to the main area"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Main)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_left",
+        crate::tr_noop!("Move tab to the sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Left)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_right",
+        crate::tr_noop!("Move tab to the right sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::To(Area::Right)))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.to_window",
+        crate::tr_noop!("Move tab to new window"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::NewWindow))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.toggle_right",
+        crate::tr_noop!("Toggle right sidebar"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::ToggleRight))
+    )
+    .in_group(PANES),
+    cmd!(
+        "pane.reset",
+        crate::tr_noop!("Reset pane layout"),
+        Some("View"),
+        None,
+        |_| Some(Command::Dock(DockOp::Reset))
+    )
+    .in_group(PANES),
     #[cfg(feature = "graph")]
     cmd!(
         "view.graph",
@@ -1409,6 +1629,7 @@ fn prompt_submit(state: &mut CoreMut<'_>, action: PromptAction, value: String) {
         PromptAction::Rename { path } => files::rename(state, path, value),
         PromptAction::NewWorkspace => workspace::create(state, value),
         PromptAction::RenameWorkspace => workspace::rename(state, value),
+        PromptAction::RenameRoot { root } => workspace::set_root_label(state, &root, &value),
     }
 }
 
@@ -1426,6 +1647,7 @@ pub fn execute<U>(
     let cmd = crate::collab::session::execute(state, cmd)?;
     #[cfg(feature = "updater")]
     let cmd = crate::update::execute(state, cmd)?;
+    let cmd = crate::restart::execute(state, cmd)?;
     let cmd = crate::applink::execute(state, platform, cmd)?;
     execute_inner(&mut state.core_mut(), platform, cmd)
 }
@@ -1438,10 +1660,13 @@ fn execute_inner(
     match cmd {
         c @ (Command::AddRootDialog
         | Command::OpenFileDialog
+        | Command::ExportSettings
+        | Command::ImportSettings
         | Command::ExportPdf
         | Command::Export
         | Command::CopyAsFile(_)
         | Command::RegexHelp
+        | Command::Dock(_)
         | Command::SaveAsDialog { .. }) => Some(c),
         #[cfg(feature = "collab")]
         c @ Command::Collab(_) => Some(c),
@@ -1449,6 +1674,8 @@ fn execute_inner(
         c @ Command::OpenGraph => Some(c),
         #[cfg(feature = "typst")]
         c @ Command::ExcalidrawToMath => Some(c),
+        #[cfg(feature = "spell")]
+        c @ Command::SpellFix => Some(c),
         Command::SaveAs { path, after }
             if state.workspace.roots.is_empty()
                 && state.dialogs.native_ok
@@ -1469,6 +1696,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
     if matches!(
         cmd,
         OpenPath { .. }
+            | OpenHit { .. }
             | OpenLink { .. }
             | ActivateTab(_)
             | NextTab
@@ -1514,6 +1742,13 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             new_tab,
             line,
         } => open_path(state, path, new_tab, line),
+        OpenHit {
+            path,
+            new_tab,
+            line,
+            col,
+            len,
+        } => open_hit(state, path, new_tab, line, (col, len)),
         OpenLink {
             note,
             heading,
@@ -1521,7 +1756,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             new_tab,
         } => {
             let new_tab = new_tab != state.config.links_new_tab;
-            open_link(state, &note, heading.as_deref(), from, new_tab)
+            open_link(state, &note, heading.as_deref(), from, new_tab);
         }
         #[cfg(feature = "pdf-view")]
         OpenPdf {
@@ -1545,7 +1780,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         OpenWeb { .. } | Web { .. } => {}
         #[cfg(feature = "terminal")]
         NewTerminal | CloseTerminal(_) => {}
-        CopyAppLink { .. } | RegisterAppLinks => {}
+        CopyAppLink { .. } | AppLinks(_) | Restart => {}
         ClearUndoHistories => {
             state
                 .docs
@@ -1561,6 +1796,11 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             version,
             closure,
         } => crate::change_history::selective_undo(state, &path, step, version, closure),
+        UndoStepOf {
+            path,
+            step,
+            closure,
+        } => crate::change_history::undo_step_of(state, &path, step, closure),
         RestoreText {
             path,
             version,
@@ -1607,6 +1847,10 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         }
         CloseOtherTabs(keep) => close_tabs(state, |j| j != keep),
         CloseTabsToRight(i) => close_tabs(state, |j| j > i),
+        CloseTabs(ids) => {
+            let order: Vec<u64> = state.tabs.tabs.iter().map(|t| t.id).collect();
+            close_tabs(state, |j| ids.contains(&order[j]));
+        }
         CloseAllTabs => close_tabs(state, |_| true),
         CloseTabByPath { path, discard } => tabs::close_by_path(state, &path, discard),
         ActivateTab(i) => tabs::activate(state, i),
@@ -1634,8 +1878,24 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
             links,
             dnd,
         } => crate::sidebar::moves::mv_inner(state, from, to, links, dnd),
-        Trash { path } => files::trash(state, path),
-        CopyInto { dir, paths } => copy::copy_into(state, dir, paths),
+        Trash { path } => files::trash(state, vec![path]),
+        TrashMany(paths) => files::trash(state, paths),
+        CopyInto { dir, paths } => copy::copy_into(state, dir, paths, None),
+        DropFolders(paths) => copy::drop_folders(state, paths),
+        DropExternal {
+            doc,
+            at,
+            paths,
+            copy,
+        } => copy::drop_external(state, doc, at, paths, copy),
+        SetConfirmDropFolder(on) => {
+            state.config.confirm_drop_folder = on;
+            state.touch_config();
+        }
+        SetDropExternal(d) => {
+            state.config.drop_external = d;
+            state.touch_config();
+        }
         SetConfirmTrash(on) => {
             state.config.confirm_trash = on;
             state.touch_config();
@@ -1655,6 +1915,9 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         AddRoot(p) => add_root(state, &p),
         RemoveRoot(i) => workspace::remove_root(state, i),
         UndoRemoveRoot => workspace::undo_remove_root(state),
+        RenameRoot(_) if state.dialogs.current.is_some() => {}
+        RenameRoot(i) => workspace::rename_root_prompt(state, i),
+        MoveRoot { from, to } => workspace::move_root(state, from, to),
         SetTreeSort(sort) => {
             state.workspace.tree_sort = sort;
             state.tree.set_sort(sort);

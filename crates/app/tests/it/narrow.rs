@@ -59,7 +59,10 @@ fn every_sidebar_view_fits_a_narrow_sidebar() {
             st(&mut h).commands.push(Command::SetSidebarView(v));
             settle(&mut h);
             let hide = h.get_by_label("Hide sidebar").rect();
-            let area = egui::Rect::from_min_max(egui::pos2(0.0, hide.bottom()), egui::pos2(hide.right() + 4.0, 690.0));
+            let area = egui::Rect::from_min_max(
+                egui::pos2(0.0, hide.bottom() + 8.0),
+                egui::pos2(hide.left() - 4.0, 690.0),
+            );
             for c in cut_off(&h, area) {
                 bad.push(format!("{w} {}: {c}", v.id()));
             }
@@ -84,10 +87,10 @@ fn the_symbol_panel_fits_every_narrow_width_also_as_a_sidebar_tab() {
     let mut bad = Vec::new();
     for tabs in [false, true] {
         if tabs {
-            st(&mut h)
-                .ui
-                .dock
-                .dock_view(SidebarView::Outline.tab_id(), true, None);
+            st(&mut h).ui.dock.dock_view(
+                SidebarView::Outline,
+                iron_sheets_app_core::layout::Area::Left,
+            );
             st(&mut h)
                 .commands
                 .push(Command::SetSidebarView(SidebarView::Symbols));
@@ -97,8 +100,8 @@ fn the_symbol_panel_fits_every_narrow_width_also_as_a_sidebar_tab() {
             settle(&mut h);
             let hide = h.get_by_label("Hide sidebar").rect();
             let area = egui::Rect::from_min_max(
-                egui::pos2(0.0, hide.bottom()),
-                egui::pos2(hide.right() + 4.0, 690.0),
+                egui::pos2(0.0, hide.bottom() + 8.0),
+                egui::pos2(hide.left() - 4.0, 690.0),
             );
             for c in cut_off(&h, area) {
                 bad.push(format!("{w} tabs={tabs}: {c}"));
@@ -208,7 +211,11 @@ fn dialogs_and_popups_fit_a_narrow_window() {
     for (name, c) in opens {
         st(&mut h).commands.push(c);
         settle(&mut h);
-        bad.extend(cut_off(&h, area).into_iter().map(|c| format!("{name}: {c}")));
+        bad.extend(
+            cut_off(&h, area)
+                .into_iter()
+                .map(|c| format!("{name}: {c}")),
+        );
         shot(&mut h, &format!("narrow_dialog_{name}"));
         h.key_press(egui::Key::Escape);
         settle(&mut h);

@@ -156,7 +156,7 @@ fn bench_editor_highlight_layout(c: &mut Criterion) {
                 &style,
                 800.0,
             ))
-        })
+        });
     });
     let _ = highlight::layout(&text_a, FileKind::Markdown, &style, 800.0);
     let mut kflip = true;
@@ -170,7 +170,7 @@ fn bench_editor_highlight_layout(c: &mut Criterion) {
                 &style,
                 800.0,
             ))
-        })
+        });
     });
     group.finish();
 }
@@ -187,7 +187,7 @@ fn bench_app_frames(c: &mut Criterion) {
     {
         let (_dir, ctx, mut app, _) = setup_app(&note_100k, ViewMode::Source, 200);
         group.bench_function("idle_100kb_source_200_dirs", |b| {
-            b.iter(|| cpu_frame(&ctx, &mut app, vec![]))
+            b.iter(|| cpu_frame(&ctx, &mut app, vec![]));
         });
     }
 
@@ -212,7 +212,7 @@ fn bench_app_frames(c: &mut Criterion) {
                 };
                 insert_next = !insert_next;
                 cpu_frame(&ctx, &mut app, evs);
-            })
+            });
         });
     }
 
@@ -240,14 +240,14 @@ fn bench_app_frames(c: &mut Criterion) {
                 };
                 insert_next = !insert_next;
                 cpu_frame(&ctx, &mut app, evs);
-            })
+            });
         });
     }
 
     {
         let (_dir, ctx, mut app, _) = setup_app(&note_100k, ViewMode::Split, 50);
         group.bench_function("idle_100kb_split", |b| {
-            b.iter(|| cpu_frame(&ctx, &mut app, vec![]))
+            b.iter(|| cpu_frame(&ctx, &mut app, vec![]));
         });
     }
 
@@ -268,7 +268,7 @@ fn bench_app_frames(c: &mut Criterion) {
                 };
                 insert_next = !insert_next;
                 cpu_frame(&ctx, &mut app, evs);
-            })
+            });
         });
     }
 

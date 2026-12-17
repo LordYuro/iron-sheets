@@ -54,7 +54,8 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     wait_frames(&mut h, 40);
     #[cfg(feature = "quotes")]
     {
-        h.get_by_role_and_label(Role::Label, "Only quote here - Tester");
+        h.get_by_role_and_label(Role::Label, "Only quote here");
+        h.get_by_role_and_label(Role::Label, "— Tester");
     }
     let _ = shot(&mut h, "newtab_quote_image");
     assert!(
@@ -66,7 +67,7 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     wait_frames(&mut h, 4);
     #[cfg(feature = "quotes")]
     assert!(
-        h.query_by_label("Only quote here - Tester").is_none(),
+        h.query_by_label("Only quote here").is_none(),
         "professional mode hides the quote"
     );
     assert_eq!(
@@ -88,7 +89,7 @@ fn newtab_shows_the_background_image_and_quote_and_professional_mode_hides_them(
     st(&mut h).commands.push(Command::ToggleProfessional);
     wait_frames(&mut h, 4);
     #[cfg(feature = "quotes")]
-    h.get_by_role_and_label(Role::Label, "Only quote here - Tester");
+    h.get_by_role_and_label(Role::Label, "Only quote here");
     assert!(!st(&mut h).config.professional);
 }
 
@@ -147,8 +148,9 @@ fn quote_apostrophes_keep_their_glyph_and_the_space_before_them() {
     let q = p.display().to_string();
     let mut h = ready(&fx, |c| c.newtab_quotes_file = q);
     wait_frames(&mut h, 40);
-    let shown = "You accept 'gotta' and they'll say it's fine - Tester";
+    let shown = "You accept 'gotta' and they'll say it's fine";
     h.get_by_role_and_label(Role::Label, shown);
+    h.get_by_role_and_label(Role::Label, "— Tester");
     let _ = shot(&mut h, "newtab_quote_apostrophes");
     let shapes = &h.output().shapes;
     let mut galleys = Vec::new();
@@ -164,5 +166,151 @@ fn quote_apostrophes_keep_their_glyph_and_the_space_before_them() {
     assert!(
         g.job.sections.iter().all(|s| !s.format.italics),
         "no synthetic italics: egui skews each glyph from its own bottom, so an apostrophe drifts left"
+    );
+}
+
+fn frames_for(h: &mut H, d: Duration) {
+    let t = std::time::Instant::now();
+    while t.elapsed() < d {
+        h.step();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(feature = "quotes")]
+#[test]
+fn an_edited_quotes_file_shows_on_the_next_new_tab_without_a_restart() {
+    let fx = Fx::new();
+    let p = fx.journal().join("quotes.txt");
+    std::fs::write(&p, "Old words here — A\n").expect("write");
+    let q = p.display().to_string();
+    let mut h = ready(&fx, |c| c.newtab_quotes_file = q);
+    wait_frames(&mut h, 40);
+    h.get_by_role_and_label(Role::Label, "Old words here");
+
+    std::fs::write(&p, "Fresh words here — B\n").expect("write");
+    frames_for(&mut h, Duration::from_millis(2600));
+    st(&mut h).commands.push(Command::NewTab);
+    wait_frames(&mut h, 10);
+    h.get_by_role_and_label(Role::Label, "Fresh words here");
+    let _ = shot(&mut h, "newtab_quote_live");
+    assert!(st(&mut h).status.msgs.iter().all(|m| !m.error));
+
+    std::fs::write(&p, "# nothing\n").expect("write");
+    frames_for(&mut h, Duration::from_millis(2600));
+    st(&mut h).commands.push(Command::NewTab);
+    wait_frames(&mut h, 10);
+    h.get_by_role_and_label(Role::Label, "Fresh words here");
+    let errors = st(&mut h).status.msgs.iter().filter(|m| m.error).count();
+    assert_eq!(
+        errors, 1,
+        "a broken file reports once and keeps the last good quotes"
+    );
+}
+
+#[test]
+fn a_folder_of_background_images_is_listed_and_refreshed() {
+    let fx = Fx::new();
+    let dir = fx.dir.path().join("backgrounds");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let pic = fx.journal().join("picture.png");
+    std::fs::copy(&pic, dir.join("a.png")).expect("copy");
+    std::fs::write(dir.join("notes.txt"), "not an image").expect("write");
+    let folder = dir.display().to_string();
+    let mut h = ready(&fx, |c| c.newtab_images = vec![folder]);
+    wait_frames(&mut h, 40);
+    assert_eq!(
+        st(&mut h).ui.newtab.shown.as_deref(),
+        Some(dir.join("a.png").as_path())
+    );
+
+    std::fs::copy(&pic, dir.join("b.png")).expect("copy");
+    let b = dir.join("b.png").display().to_string();
+    frames_for(&mut h, Duration::from_millis(2600));
+    let ctx = h.ctx.clone();
+    let list = iron_sheets::newtab::image_lines(&ctx, st(&mut h));
+    assert_eq!(*list, [dir.join("a.png").display().to_string(), b.clone()]);
+    st(&mut h).config.newtab_image_pick = b;
+    st(&mut h).commands.push(Command::NewTab);
+    wait_frames(&mut h, 20);
+    assert_eq!(
+        st(&mut h).ui.newtab.shown.as_deref(),
+        Some(dir.join("b.png").as_path())
+    );
+    assert!(st(&mut h).status.msgs.iter().all(|m| !m.error));
+    let _ = shot(&mut h, "newtab_image_folder");
+}
+
+#[test]
+fn the_next_image_is_decoded_while_a_note_is_in_front_and_closed_pages_free_textures() {
+    let fx = Fx::new();
+    let dir = fx.dir.path().join("bgs");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let pic = fx.journal().join("picture.png");
+    for i in 0..6 {
+        std::fs::copy(&pic, dir.join(format!("{i}.png"))).expect("copy");
+    }
+    let mut h = ready(&fx, |_| {});
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Welcome.md"),
+        new_tab: false,
+        line: None,
+    });
+    wait_frames(&mut h, 4);
+    st(&mut h).config.newtab_images = vec![dir.display().to_string()];
+    st(&mut h).touch_config();
+    frames_for(&mut h, Duration::from_millis(1000));
+    assert_eq!(
+        st(&mut h).ui.newtab.textures(),
+        1,
+        "the next pick is decoded ahead"
+    );
+    st(&mut h).ui.newtab.shown = None;
+    st(&mut h).commands.push(Command::NewTab);
+    h.step();
+    assert!(
+        st(&mut h).ui.newtab.shown.is_some(),
+        "the new tab shows its image on its first frame"
+    );
+    for _ in 0..8 {
+        st(&mut h).commands.push(Command::NewTab);
+        wait_frames(&mut h, 6);
+    }
+    assert!(st(&mut h).ui.newtab.textures() <= 4);
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Welcome.md"),
+        new_tab: false,
+        line: None,
+    });
+    wait_frames(&mut h, 4);
+    assert!(
+        st(&mut h).ui.newtab.textures() <= 1,
+        "only the prefetched texture stays while no new-tab page is shown"
+    );
+}
+
+#[test]
+fn an_open_tab_keeps_its_image_when_the_folder_grows() {
+    let fx = Fx::new();
+    let dir = fx.dir.path().join("bgs");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let pic = fx.journal().join("picture.png");
+    std::fs::copy(&pic, dir.join("a.png")).expect("copy");
+    let folder = dir.display().to_string();
+    let mut h = ready(&fx, |c| c.newtab_images = vec![folder]);
+    wait_frames(&mut h, 20);
+    let first = st(&mut h).ui.newtab.shown.clone();
+    assert_eq!(first.as_deref(), Some(dir.join("a.png").as_path()));
+    for i in 0..30 {
+        std::fs::copy(&pic, dir.join(format!("{i:02}.png"))).expect("copy");
+    }
+    frames_for(&mut h, Duration::from_millis(2600));
+    let ctx = h.ctx.clone();
+    assert_eq!(iron_sheets::newtab::image_lines(&ctx, st(&mut h)).len(), 31);
+    wait_frames(&mut h, 4);
+    assert_eq!(
+        st(&mut h).ui.newtab.shown,
+        first,
+        "the tab keeps its picture"
     );
 }

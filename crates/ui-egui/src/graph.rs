@@ -2,9 +2,9 @@ use crate::command::Command;
 use crate::state::AppState;
 use egui::{Color32, Pos2, Rect, Sense, Vec2, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::graph::{Graph, Msg, NodeKind, Opts, Worker};
+use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_core::index::Index;
 use parking_lot::RwLock;
-use iron_sheets_app_core::i18n::{fill, tr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,7 +39,14 @@ pub struct GraphUi {
     mesh: Option<MeshCache>,
 }
 
-type MeshKey = (Vec2, f32, Option<u32>, Option<(u32, Pos2)>, Rect, [Color32; 4]);
+type MeshKey = (
+    Vec2,
+    f32,
+    Option<u32>,
+    Option<(u32, Pos2)>,
+    Rect,
+    [Color32; 4],
+);
 type MeshCache = (Arc<[[f32; 2]]>, MeshKey, Arc<egui::Mesh>);
 
 impl GraphUi {
@@ -143,6 +150,7 @@ fn opts(state: &AppState, filter: &str) -> Opts {
 
 fn toolbar(ui: &mut egui::Ui, state: &mut AppState, g: &mut GraphUi) {
     let mut changed = false;
+    let take_focus = std::mem::take(&mut state.focus_sidebar);
     ui.horizontal_wrapped(|ui| {
         let c = &mut state.config;
         for (local, label) in [(false, tr("Global")), (true, tr("Local"))] {
@@ -154,19 +162,21 @@ fn toolbar(ui: &mut egui::Ui, state: &mut AppState, g: &mut GraphUi) {
             }
         }
         if c.graph_local {
-            ui.label(tr("Depth"));
+            let name = ui.label(tr("Depth"));
             changed |= ui
                 .add(egui::DragValue::new(&mut c.graph_depth).range(1..=3))
+                .labelled_by(name.id)
                 .changed();
         }
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut g.filter)
-                    .hint_text(tr("Filter: name, tag:x, path:x"))
-                    .desired_width(160.0),
-            )
-            .changed()
-        {
+        let filter = ui.add(
+            egui::TextEdit::singleline(&mut g.filter)
+                .hint_text(tr("Filter: name, tag:x, path:x"))
+                .desired_width(160.0),
+        );
+        if take_focus {
+            filter.request_focus();
+        }
+        if filter.changed() {
             g.filter_at = Some(Instant::now());
         }
         for (v, label) in [
@@ -217,7 +227,8 @@ fn request(ui: &egui::Ui, state: &mut AppState, g: &mut GraphUi, want: &Opts) {
             Some((sg, at)) if sg == generation => {
                 let ready = at.elapsed() >= DEBOUNCE;
                 if !ready {
-                    ui.ctx().request_repaint_after(DEBOUNCE - at.elapsed());
+                    ui.ctx()
+                        .request_repaint_after(DEBOUNCE.saturating_sub(at.elapsed()));
                 }
                 ready
             }
@@ -245,7 +256,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         if t.elapsed() >= TYPING {
             (g.applied, g.filter_at) = (g.filter.clone(), None);
         } else {
-            ui.ctx().request_repaint_after(TYPING - t.elapsed());
+            ui.ctx()
+                .request_repaint_after(TYPING.saturating_sub(t.elapsed()));
         }
     }
     let want = opts(state, &g.applied);
@@ -318,7 +330,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         v.selection.stroke.color,
         v.warn_fg_color,
     ];
-    let key: MeshKey = (g.pan, g.zoom, g.hover, drag_index(&g, &graph), g.rect(), colors);
+    let key: MeshKey = (
+        g.pan,
+        g.zoom,
+        g.hover,
+        drag_index(&g, &graph),
+        g.rect(),
+        colors,
+    );
     let mesh = match &g.mesh {
         Some((p, k, m)) if Arc::ptr_eq(p, &snap_pos) && *k == key => m.clone(),
         _ => Arc::new(mesh(ui, &g, &graph, &adj, &pos, &pinned)),
@@ -510,7 +529,10 @@ fn mesh(
     let clip = g.rect().expand(40.0);
     let scr: Vec<Pos2> = pos.iter().map(|p| g.to_screen(*p)).collect();
     let near = g.hover.and_then(|h| adj.get(h as usize));
-    let lit = |i: u32| g.hover.is_none_or(|h| h == i || near.is_some_and(|n| n.contains(&i)));
+    let lit = |i: u32| {
+        g.hover
+            .is_none_or(|h| h == i || near.is_some_and(|n| n.contains(&i)))
+    };
     let mut mesh = egui::Mesh::default();
     let edge = v.weak_text_color().gamma_multiply(0.35);
     let dim = |c: Color32, on: bool| if on { c } else { c.gamma_multiply(0.2) };
@@ -536,8 +558,18 @@ fn mesh(
             continue;
         }
         if pinned.get(i).copied().unwrap_or(false) {
-            disc(&mut mesh, p, r + 2.5, dim(v.selection.stroke.color, lit(i as u32)));
-            disc(&mut mesh, p, r + 1.0, dim(v.extreme_bg_color, lit(i as u32)));
+            disc(
+                &mut mesh,
+                p,
+                r + 2.5,
+                dim(v.selection.stroke.color, lit(i as u32)),
+            );
+            disc(
+                &mut mesh,
+                p,
+                r + 1.0,
+                dim(v.extreme_bg_color, lit(i as u32)),
+            );
         }
         disc(&mut mesh, p, r, dim(node_color(v, graph, i), lit(i as u32)));
     }
@@ -552,7 +584,12 @@ fn labels(ui: &egui::Ui, g: &GraphUi, graph: &Graph, adj: &[Vec<u32>], pos: &[[f
     let mut labels: Vec<usize> = Vec::new();
     if let Some(h) = g.hover.filter(|&h| (h as usize) < scr.len()) {
         labels.push(h as usize);
-        labels.extend(adj.get(h as usize).into_iter().flatten().map(|&j| j as usize));
+        labels.extend(
+            adj.get(h as usize)
+                .into_iter()
+                .flatten()
+                .map(|&j| j as usize),
+        );
     } else {
         let seen: Vec<usize> = (0..scr.len())
             .filter(|&i| g.rect().contains(scr[i]))
@@ -621,6 +658,10 @@ mod tests {
             g.rect = Some(r);
         }
         assert!((g.zoom - 1.5).abs() < 1e-4, "zoom {}", g.zoom);
-        assert!((g.pan - vec2(30.0, -12.0)).length() < 1e-3, "pan {:?}", g.pan);
+        assert!(
+            (g.pan - vec2(30.0, -12.0)).length() < 1e-3,
+            "pan {:?}",
+            g.pan
+        );
     }
 }

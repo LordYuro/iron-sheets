@@ -64,8 +64,8 @@ impl PaneScroll {
         let y = match follow {
             Follow::Top => 0.0,
             Follow::Bottom => max_offset,
-            Follow::Line(l) => self.map.y_for_line(l),
-            Follow::Anchor { line, frac } => self.map.y_for_line(line) - frac * self.viewport_h,
+            Follow::Line(l) => y_at(&self.map, l),
+            Follow::Anchor { line, frac } => y_at(&self.map, line) - frac * self.viewport_h,
             Follow::Fraction(f) => f * max_offset,
         };
         y.clamp(0.0, max_offset)
@@ -73,6 +73,31 @@ impl PaneScroll {
 }
 
 const EDGE: f32 = 0.5;
+
+fn pad(map: &ScrollMap) -> (f32, f32) {
+    (
+        map.line_for_y(f32::NEG_INFINITY),
+        map.y_for_line(f32::NEG_INFINITY),
+    )
+}
+
+fn line_at(map: &ScrollMap, y: f32) -> f32 {
+    let (l0, y0) = pad(map);
+    if y0 > 0.0 && y < y0 {
+        l0 - (y0 - y.max(0.0)) / y0
+    } else {
+        map.line_for_y(y)
+    }
+}
+
+fn y_at(map: &ScrollMap, line: f32) -> f32 {
+    let (l0, y0) = pad(map);
+    if line < l0 {
+        y0 * (1.0 - (l0 - line)).max(0.0)
+    } else {
+        map.y_for_line(line)
+    }
+}
 
 fn drive_top(a: &PaneScroll, b: &PaneScroll) -> Follow {
     let max_a = a.max_offset();
@@ -83,7 +108,7 @@ fn drive_top(a: &PaneScroll, b: &PaneScroll) -> Follow {
     } else if a.map.is_empty() || b.map.is_empty() {
         Follow::Fraction(if max_a > 0.0 { a.shown / max_a } else { 0.0 })
     } else {
-        Follow::Line(a.map.line_for_y(a.shown))
+        Follow::Line(line_at(&a.map, a.shown))
     }
 }
 
@@ -91,6 +116,13 @@ fn drive(a: &PaneScroll, b: &mut PaneScroll, align: SyncAlign) {
     let (max_a, max_b) = (a.max_offset(), b.max_offset());
     let follow = match align {
         SyncAlign::Top => drive_top(a, b),
+        SyncAlign::Bottom => match drive_top(a, b) {
+            Follow::Line(_) => Follow::Anchor {
+                line: line_at(&a.map, a.shown + a.viewport_h),
+                frac: 1.0,
+            },
+            f => f,
+        },
         SyncAlign::Caret => {
             if a.map.is_empty() || b.map.is_empty() {
                 drive_top(a, b)
@@ -107,7 +139,7 @@ fn drive(a: &PaneScroll, b: &mut PaneScroll, align: SyncAlign) {
                         0.0
                     };
                     Follow::Anchor {
-                        line: a.map.line_for_y(a.shown + anchor),
+                        line: line_at(&a.map, a.shown + anchor),
                         frac,
                     }
                 }
@@ -128,6 +160,15 @@ pub fn sync(tab: &mut Tab, enabled: bool, align: SyncAlign) {
     let p_moved = p.user_scrolled || (caret && p.anchor_moved);
     if resync && !e_moved && !p_moved {
         drive(e, p, align);
+    }
+    let stale = |f: Option<Follow>| matches!(f, Some(Follow::Fraction(_)));
+    let settled = |s: &PaneScroll| !s.map.is_empty() && s.force.is_none();
+    if enabled && !e_moved && !p_moved && settled(e) && settled(p) {
+        if stale(p.follow) {
+            drive(e, p, align);
+        } else if stale(e.follow) {
+            drive(p, e, align);
+        }
     }
     if e_moved {
         e.follow = None;
@@ -232,6 +273,42 @@ mod tests {
     }
 
     #[test]
+    fn a_fraction_follow_from_before_the_maps_becomes_a_line_follow() {
+        let mut t = tab();
+        t.editor_scroll.offset = 400.0;
+        t.editor_scroll.shown = 400.0;
+        t.preview_scroll.follow = Some(Follow::Fraction(0.25));
+        sync(&mut t, true, SyncAlign::Top);
+        assert_eq!(t.preview_scroll.follow, Some(Follow::Line(20.0)));
+        assert!((t.preview_scroll.force.unwrap_or(0.0) - 600.0).abs() < 0.01);
+        t.preview_scroll.force = None;
+        t.editor_scroll.map = ScrollMap::default();
+        t.preview_scroll.follow = Some(Follow::Fraction(0.25));
+        sync(&mut t, true, SyncAlign::Top);
+        assert_eq!(
+            t.preview_scroll.follow,
+            Some(Follow::Fraction(0.25)),
+            "no map yet"
+        );
+        sync(&mut t, false, SyncAlign::Top);
+        assert!(t.preview_scroll.force.is_none(), "sync off");
+    }
+
+    #[test]
+    fn a_fraction_follow_waits_for_a_pending_editor_force() {
+        let mut t = tab();
+        t.editor_scroll.force = Some(400.0);
+        t.preview_scroll.follow = Some(Follow::Fraction(0.25));
+        sync(&mut t, true, SyncAlign::Top);
+        assert_eq!(t.preview_scroll.follow, Some(Follow::Fraction(0.25)));
+        t.editor_scroll.force = None;
+        t.editor_scroll.offset = 400.0;
+        t.editor_scroll.shown = 400.0;
+        sync(&mut t, true, SyncAlign::Top);
+        assert_eq!(t.preview_scroll.follow, Some(Follow::Line(20.0)));
+    }
+
+    #[test]
     fn editor_drives_preview() {
         let mut t = tab();
         t.editor_scroll.offset = 400.0;
@@ -241,6 +318,45 @@ mod tests {
         assert!((t.preview_scroll.force.unwrap() - 600.0).abs() < 0.01);
         assert!(t.editor_scroll.force.is_none());
         assert!(!t.editor_scroll.user_scrolled);
+    }
+
+    #[test]
+    fn an_offset_inside_the_top_pad_maps_proportionally() {
+        let mut t = tab();
+        t.editor_scroll.map = ScrollMap::from_points(
+            (0..100)
+                .map(|l| (l as f32, 100.0 + l as f32 * 20.0))
+                .collect(),
+        );
+        t.preview_scroll.map = ScrollMap::from_points(
+            (0..100)
+                .map(|l| (l as f32, 60.0 + l as f32 * 30.0))
+                .collect(),
+        );
+        t.editor_scroll.offset = 50.0;
+        t.editor_scroll.shown = 50.0;
+        t.editor_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Top);
+        assert!((t.preview_scroll.force.unwrap() - 30.0).abs() < 0.01);
+        t.preview_scroll.force = None;
+        t.preview_scroll.offset = 15.0;
+        t.preview_scroll.shown = 15.0;
+        t.preview_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Top);
+        assert!((t.editor_scroll.force.unwrap() - 25.0).abs() < 0.01);
+        t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (99.0, 1980.0)]);
+        sync_from_editor(&mut t, 0.0 + 10.0);
+        assert!(
+            (t.preview_scroll.force.unwrap() - 75.0).abs() < 0.01,
+            "below the pad: line 0.5"
+        );
+    }
+
+    fn sync_from_editor(t: &mut Tab, y: f32) {
+        t.editor_scroll.offset = y;
+        t.editor_scroll.shown = y;
+        t.editor_scroll.user_scrolled = true;
+        sync(t, true, SyncAlign::Top);
     }
 
     #[test]
@@ -470,5 +586,48 @@ mod tests {
         sync(&mut t, true, SyncAlign::Caret);
         assert!(t.editor_scroll.follow.is_none());
         assert!((t.preview_scroll.force.unwrap() - 900.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn bottom_align_puts_the_line_at_one_pane_bottom_at_the_other_pane_bottom() {
+        let mut t = tab();
+        t.preview_scroll.viewport_h = 300.0;
+        t.editor_scroll.offset = 200.0;
+        t.editor_scroll.shown = 200.0;
+        t.editor_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Bottom);
+        assert_eq!(
+            t.preview_scroll.follow,
+            Some(Follow::Anchor {
+                line: 30.0,
+                frac: 1.0
+            })
+        );
+        let force = t.preview_scroll.force.take().expect("preview force");
+        assert!(
+            (force - 600.0).abs() < 0.01,
+            "line 30 at y=900 - 300 = 600, got {force}"
+        );
+
+        t.preview_scroll.offset = 900.0;
+        t.preview_scroll.shown = 900.0;
+        t.preview_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Bottom);
+        let force = t.editor_scroll.force.expect("editor force");
+        assert!(
+            (force - 400.0).abs() < 0.01,
+            "line 40 at y=800 - 400 = 400, got {force}"
+        );
+
+        let mut t = tab();
+        t.editor_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Bottom);
+        assert_eq!(t.preview_scroll.follow, Some(Follow::Top));
+        let mut t = tab();
+        t.editor_scroll.offset = 1600.0;
+        t.editor_scroll.shown = 1600.0;
+        t.editor_scroll.user_scrolled = true;
+        sync(&mut t, true, SyncAlign::Bottom);
+        assert_eq!(t.preview_scroll.follow, Some(Follow::Bottom));
     }
 }

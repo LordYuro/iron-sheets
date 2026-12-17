@@ -1,5 +1,5 @@
 use super::*;
-use crate::dialogs::ExtPick;
+use std::ops::Range;
 
 pub(super) fn apply_trash_result(state: &mut CoreMut<'_>, path: PathBuf, res: std::io::Result<()>) {
     match res {
@@ -110,8 +110,18 @@ pub(super) fn new_note_prompt(state: &mut CoreMut<'_>, dir: Option<PathBuf>) {
         "",
         PromptAction::NewNote { dir },
     );
+    let list = note_ext_list(&state.config.note_exts);
+    let last = clean_ext(&state.config.note_ext);
+    let sel = list
+        .iter()
+        .position(|e| Some(e) == last.as_ref())
+        .unwrap_or(0);
+    state.dialogs.set_hint("Untitled", Some((list, sel)));
+}
+
+pub(super) fn note_ext_list(exts: &[String]) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
-    for e in &state.config.note_exts {
+    for e in exts {
         if let Some(e) = clean_ext(e).filter(|e| !list.contains(e)) {
             list.push(e);
         }
@@ -119,16 +129,72 @@ pub(super) fn new_note_prompt(state: &mut CoreMut<'_>, dir: Option<PathBuf>) {
     if list.is_empty() {
         list.push("md".into());
     }
-    let last = clean_ext(&state.config.note_ext);
-    let sel = list.iter().position(|e| Some(e) == last.as_ref()).unwrap_or(0);
-    if let Some(Dialog::Prompt { hint, ext, .. }) = &mut state.dialogs.current {
-        *hint = "Untitled".into();
-        *ext = Some(ExtPick {
-            list,
-            sel,
-            custom: String::new(),
-        });
+    list
+}
+
+pub fn name_problem(name: &str, nested: bool) -> Option<(String, Vec<Range<usize>>)> {
+    let bad = |c: char| {
+        c.is_control()
+            || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            || (!nested && matches!(c, '/' | '\\'))
+    };
+    let at: Vec<Range<usize>> = name
+        .char_indices()
+        .filter(|&(_, c)| bad(c))
+        .map(|(i, c)| i..i + c.len_utf8())
+        .collect();
+    if !at.is_empty() {
+        let mut chars: Vec<String> = Vec::new();
+        for r in &at {
+            let c = name[r.clone()].escape_default().to_string();
+            if !chars.contains(&c) {
+                chars.push(c);
+            }
+        }
+        return Some((
+            fill(
+                tr("Not allowed in a name: {chars}"),
+                &[("chars", &chars.join(" "))],
+            ),
+            at,
+        ));
     }
+    if name.trim().is_empty() {
+        return None;
+    }
+    let mut start = 0;
+    for part in name.split(['/', '\\']) {
+        let range = start..start + part.len();
+        start = range.end + 1;
+        let stem = part.split('.').next().unwrap_or("").trim_end();
+        let up = stem.to_ascii_uppercase();
+        let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&up.as_str())
+            || (up.len() == 4
+                && (up.starts_with("COM") || up.starts_with("LPT"))
+                && up.ends_with(|c: char| ('1'..='9').contains(&c)));
+        let msg = if part.trim().is_empty() {
+            tr("A folder name in the path is empty")
+        } else if part == "." || part == ".." {
+            tr("\".\" and \"..\" are not names")
+        } else if reserved {
+            tr("Reserved name on Windows")
+        } else if part.ends_with(['.', ' ']) {
+            let end = part.trim_end_matches(['.', ' ']).len();
+            return Some((
+                tr("A name must not end with a dot or a space").into(),
+                std::iter::once(range.start + end..range.end).collect(),
+            ));
+        } else {
+            continue;
+        };
+        let range = match range.start {
+            _ if !range.is_empty() => range,
+            a if a < name.len() => a..a + 1,
+            a => a.saturating_sub(1)..a,
+        };
+        return Some((msg.into(), std::iter::once(range).collect()));
+    }
+    None
 }
 
 pub fn clean_ext(e: &str) -> Option<String> {
@@ -141,7 +207,7 @@ pub fn clean_ext(e: &str) -> Option<String> {
         })
         && !e.ends_with('.')
         && e.chars().count() <= 32)
-    .then(|| e.to_string())
+        .then(|| e.to_string())
 }
 
 pub(super) fn note_ext(state: &mut CoreMut<'_>, ext: &str, remember: bool) {
@@ -153,7 +219,13 @@ pub(super) fn note_ext(state: &mut CoreMut<'_>, ext: &str, remember: bool) {
         return;
     };
     let mut changed = false;
-    if !remember && !state.config.note_exts.iter().any(|x| clean_ext(x).as_ref() == Some(&e)) {
+    if !remember
+        && !state
+            .config
+            .note_exts
+            .iter()
+            .any(|x| clean_ext(x).as_ref() == Some(&e))
+    {
         state.config.note_exts.push(e.clone());
         changed = true;
     }
@@ -168,12 +240,15 @@ pub(super) fn note_ext(state: &mut CoreMut<'_>, ext: &str, remember: bool) {
 
 pub(super) fn new_folder_prompt(state: &mut CoreMut<'_>, parent: Option<PathBuf>) {
     match parent.or_else(|| state.default_note_dir()) {
-        Some(parent) => state.dialogs.prompt(
-            tr("New folder"),
-            tr("Folder name"),
-            "New folder",
-            PromptAction::NewFolder { parent },
-        ),
+        Some(parent) => {
+            state.dialogs.prompt(
+                tr("New folder"),
+                tr("Folder name"),
+                "",
+                PromptAction::NewFolder { parent },
+            );
+            state.dialogs.set_hint(tr("New folder"), None);
+        }
         None => state
             .status
             .error(tr("Add a folder to the workspace first")),
@@ -185,38 +260,59 @@ pub(super) fn rename_prompt(state: &mut CoreMut<'_>, path: PathBuf) {
     let v = if is_dir {
         path.file_name().map(|s| s.to_string_lossy().into_owned())
     } else {
-        FileKind::note_stem(&path).map(|s| s.into_owned())
+        FileKind::note_stem(&path).map(std::borrow::Cow::into_owned)
     };
     let v = v.unwrap_or_default();
+    let list = note_ext_list(&state.config.note_exts);
+    let sel = (!is_dir && !FileKind::is_excalidraw_md(&path))
+        .then(|| path.extension().and_then(|e| e.to_str()))
+        .flatten()
+        .and_then(|e| list.iter().position(|l| l.eq_ignore_ascii_case(e)));
     state.dialogs.prompt(
         tr("Rename"),
         tr("New name"),
         &v,
         PromptAction::Rename { path },
     );
+    if let Some(sel) = sel {
+        state.dialogs.set_hint("", Some((list, sel)));
+    }
 }
 
-pub(super) fn trash(state: &mut CoreMut<'_>, path: PathBuf) {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+pub(super) fn trash(state: &mut CoreMut<'_>, paths: Vec<PathBuf>) {
+    let msg = match paths.as_slice() {
+        [] => return,
+        [path] => {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            fill(tr("Move \"{name}\" to the trash?"), &[("name", &name)])
+        }
+        _ => crate::i18n::trn(
+            "Move {n} item to the trash?",
+            "Move {n} items to the trash?",
+            paths.len(),
+        ),
+    };
+    let confirmed = paths.into_iter().map(Command::TrashConfirmed).collect();
     if state.config.confirm_trash {
-        let msg = fill(tr("Move \"{name}\" to the trash?"), &[("name", &name)]);
         state.dialogs.confirm_dont_ask(
             tr("Move to trash"),
             msg,
             tr("Move to trash"),
-            vec![Command::TrashConfirmed(path)],
+            confirmed,
             vec![Command::SetConfirmTrash(false)],
         );
     } else {
-        state.commands.push(Command::TrashConfirmed(path));
+        state.commands.extend(confirmed);
     }
 }
 
 pub(super) fn trash_confirmed(state: &mut CoreMut<'_>, path: PathBuf) {
-    state.docs.wait_saved_under(&path);
+    if super::save::wait_for_saves(state, &path, Command::TrashConfirmed(path.clone())) {
+        return;
+    }
     for j in (0..state.tabs.tabs.len()).rev() {
         if state.tabs.tabs[j].path.starts_with(&path) {
             let p = state.tabs.tabs[j].path.clone();
@@ -248,6 +344,9 @@ pub(super) fn trash_confirmed(state: &mut CoreMut<'_>, path: PathBuf) {
 }
 
 pub(super) fn reveal(state: &mut CoreMut<'_>, p: PathBuf) {
+    if !crate::opener::allowed() {
+        return;
+    }
     if let Err(e) = select_in_file_manager(p) {
         state.status.error(fill(
             tr("Cannot open file manager: {error}"),
@@ -277,7 +376,7 @@ fn select_in_file_manager(p: PathBuf) -> std::io::Result<()> {
         .name("iron-sheets-reveal".into())
         .spawn(move || {
             if !show_items(&p) {
-                let _ = open::that_detached(parent_of(&p));
+                let _ = crate::opener::launch(parent_of(&p));
             }
         })
         .map(drop)
@@ -325,7 +424,7 @@ fn show_items(p: &Path) -> bool {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 fn select_in_file_manager(p: PathBuf) -> std::io::Result<()> {
-    open::that_detached(parent_of(&p))
+    crate::opener::launch(parent_of(&p))
 }
 
 #[cfg(unix)]
@@ -344,7 +443,7 @@ pub(super) fn file_uri(p: &Path) -> String {
 }
 
 pub(super) fn open_external(state: &mut CoreMut<'_>, p: &Path) {
-    if let Err(e) = open::that_detached(p) {
+    if let Err(e) = crate::opener::launch(p) {
         state.status.error(cannot_open(p, &e.to_string()));
     }
 }

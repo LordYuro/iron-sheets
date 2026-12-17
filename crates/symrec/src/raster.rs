@@ -115,7 +115,7 @@ pub fn fill(polys: &[Poly], w: usize, h: usize) -> Vec<bool> {
         let row = &mut cov[(k / SS) * w..(k / SS + 1) * w];
         let mut wind = 0i32;
         for i in 0..r.len() - 1 {
-            wind += r[i].1 as i32;
+            wind += i32::from(r[i].1);
             if wind != 0 {
                 add_span(row, r[i].0, r[i + 1].0);
             }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -23,6 +23,21 @@ implicit_clone = "warn"
 inefficient_to_string = "warn"
 unnecessary_to_owned = "warn"
 trivially_copy_pass_by_ref = "warn"
+# Mechanical idioms, all auto-fixable (`cargo clippy --fix`).
+cast_lossless = "warn"
+derive_partial_eq_without_eq = "warn"
+elidable_lifetime_names = "warn"
+equatable_if_let = "warn"
+explicit_iter_loop = "warn"
+ignored_unit_patterns = "warn"
+manual_is_variant_and = "warn"
+map_unwrap_or = "warn"
+range_plus_one = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+single_char_pattern = "warn"
+uninlined_format_args = "warn"
+unnested_or_patterns = "warn"
 
 # Shared dependency versions. Keep these aligned with what `typst` 0.15 already
 # pulls in (tiny-skia 0.12, resvg/usvg 0.47, fontdb 0.23, syntect 5 + two-face 0.4)
@@ -74,12 +89,6 @@ debug = false
 opt-level = 3
 [profile.dev.package.typst-eval]
 opt-level = 3
-[profile.dev.package.typst-html]
-opt-level = 3
-[profile.dev.package.typst-ide]
-opt-level = 3
-[profile.dev.package.typst-kit]
-opt-level = 3
 [profile.dev.package.typst-layout]
 opt-level = 3
 [profile.dev.package.typst-library]
@@ -87,8 +96,6 @@ opt-level = 3
 [profile.dev.package.typst-realize]
 opt-level = 3
 [profile.dev.package.typst-render]
-opt-level = 3
-[profile.dev.package.typst-svg]
 opt-level = 3
 [profile.dev.package.typst-syntax]
 opt-level = 3
@@ -107,8 +114,6 @@ opt-level = 3
 [profile.dev.package.read-fonts]
 opt-level = 3
 [profile.dev.package.ttf-parser]
-opt-level = 3
-[profile.dev.package.font-types]
 opt-level = 3
 [profile.dev.package.fontdb]
 opt-level = 3
@@ -132,27 +137,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.hayro]
 opt-level = 3
-[profile.dev.package.hayro-interpret]
-opt-level = 3
-[profile.dev.package.hayro-svg]
-opt-level = 3
-[profile.dev.package.hayro-syntax]
-opt-level = 3
 [profile.dev.package.image]
 opt-level = 3
-[profile.dev.package.pic-scale]
-opt-level = 3
-[profile.dev.package.moxcms]
-opt-level = 3
-[profile.dev.package.pxfm]
-opt-level = 3
 [profile.dev.package.png]
-opt-level = 3
-[profile.dev.package.zune-jpeg]
-opt-level = 3
-[profile.dev.package.gif]
-opt-level = 3
-[profile.dev.package.image-webp]
 opt-level = 3
 [profile.dev.package.fdeflate]
 opt-level = 3
@@ -169,8 +156,6 @@ opt-level = 3
 [profile.dev.package.egui]
 opt-level = 3
 [profile.dev.package.syntect]
-opt-level = 3
-[profile.dev.package.two-face]
 opt-level = 3
 [profile.dev.package.fancy-regex]
 opt-level = 3
@@ -190,6 +175,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rustc-hash]
 opt-level = 3
+
+# Linked through `zvariant_utils`, never run.
+[profile.dev.package.syn]
+opt-level = 0
 
 # Heavy non-hot / test-only / PDF-export / IPC / windowing crates at opt-level = 0:
 [profile.dev.package.naga]
@@ -337,6 +326,60 @@ opt-level = 0
 [profile.dev.package.blocking]
 opt-level = 0
 [profile.dev.package.polling]
+opt-level = 0
+[profile.dev.package.jiff]
+opt-level = 0
+[profile.dev.package.jiff-core]
+opt-level = 0
+[profile.dev.package.notify]
+opt-level = 0
+[profile.dev.package.toml_edit]
+opt-level = 0
+[profile.dev.package.trash]
+opt-level = 0
+[profile.dev.package.x11-dl]
+opt-level = 0
+[profile.dev.package.icu_collator]
+opt-level = 0
+[profile.dev.package.icu_locale_core]
+opt-level = 0
+[profile.dev.package.icu_segmenter]
+opt-level = 0
+[profile.dev.package.icu_collections]
+opt-level = 0
+[profile.dev.package.icu_normalizer]
+opt-level = 0
+[profile.dev.package.hayro-jbig2]
+opt-level = 0
+[profile.dev.package.hayro-jpeg2000]
+opt-level = 0
+[profile.dev.package.serde_yaml]
+opt-level = 0
+[profile.dev.package.tex2typst-rs]
+opt-level = 0
+[profile.dev.package.num-bigint]
+opt-level = 0
+[profile.dev.package.time]
+opt-level = 0
+[profile.dev.package.xml-rs]
+opt-level = 0
+[profile.dev.package.tar]
+opt-level = 0
+[profile.dev.package.yaml-rust]
+opt-level = 0
+[profile.dev.package.rust_decimal]
+opt-level = 0
+[profile.dev.package.url]
+opt-level = 0
+[profile.dev.package.idna]
+opt-level = 0
+[profile.dev.package.tree_magic_mini]
+opt-level = 0
+[profile.dev.package.kamadak-exif]
+opt-level = 0
+[profile.dev.package.zvariant_utils]
+opt-level = 0
+[profile.dev.package.mermaid-rs-renderer]
 opt-level = 0
 
 # Distribution build. Fat LTO + one codegen unit: 85.6 -> 66.3 MB, startup and Typst compiles unchanged.

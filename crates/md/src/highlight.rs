@@ -57,6 +57,18 @@ pub fn highlight(text: &str, out: &mut Vec<HlSpan>) {
     h.run();
 }
 
+pub fn fence_info(line: &str) -> Option<(usize, &str)> {
+    let i = line.find(|c: char| {
+        !matches!(
+            c,
+            ' ' | '\t' | '>' | '-' | '*' | '+' | '.' | ')' | '0'..='9'
+        )
+    })?;
+    let rest = &line[i..];
+    (rest.starts_with("```") || rest.starts_with("~~~"))
+        .then(|| (i, rest.trim_start_matches(['`', '~']).trim()))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Normal,
@@ -108,7 +120,7 @@ fn combine(base: Tok, add: Tok) -> Tok {
     }
 }
 
-impl<'a, 'o> Hl<'a, 'o> {
+impl Hl<'_, '_> {
     #[inline]
     fn emit(&mut self, end: usize, tok: Tok) {
         if end <= self.pos {
@@ -440,8 +452,32 @@ impl<'a, 'o> Hl<'a, 'o> {
             self.state = State::Math;
             return;
         }
+        if p == ls
+            && !code
+            && !self.in_table
+            && let Some(n) = self.setext_level(end)
+        {
+            let tok = Tok::Heading(n);
+            self.inline(p, le, tok, 0);
+            self.emit(end, tok);
+            return;
+        }
         self.inline(p, le, Tok::Text, 0);
         self.emit_eol(end);
+    }
+
+    fn setext_level(&self, from: usize) -> Option<u8> {
+        let b = self.b;
+        let le = memchr::memchr(b'\n', b.get(from..)?).map_or(b.len(), |p| from + p);
+        let j = self.skip_ws(from, le);
+        let line = b[j..le].trim_ascii_end();
+        if self.col(from, j) >= 4 || line.len() < 3 {
+            return None;
+        }
+        [(b'=', 1), (b'-', 2)]
+            .into_iter()
+            .find(|&(c, _)| line.iter().all(|&x| x == c))
+            .map(|(_, n)| n)
     }
 
     fn emit_eol(&mut self, end: usize) {

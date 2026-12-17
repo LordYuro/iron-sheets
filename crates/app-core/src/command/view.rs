@@ -37,6 +37,12 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.tree.set_expanded(&p, true);
             *state.reveal_request = Some(p);
         }
+        ShowOnlyFolder(p) => {
+            *state.sidebar_view = SidebarView::Files;
+            state.config.sidebar_visible = true;
+            state.touch_config();
+            state.tree.set_focus(Some(p));
+        }
         SetSidebarView(v) => {
             *state.sidebar_view = v;
             state.config.sidebar_visible = true;
@@ -57,6 +63,7 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.touch_config();
         }
         QuickOpen => state.palette.begin(PaletteMode::Files),
+        SearchAll => state.palette.begin(PaletteMode::Search),
         CommandPalette => state.palette.begin(PaletteMode::Commands),
         GlobalSearch { query } => {
             *state.sidebar_view = SidebarView::Search;
@@ -74,7 +81,7 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
         {
             state
                 .status
-                .info(tr("Appearance is fixed while professional mode is on"))
+                .info(tr("Appearance is fixed while professional mode is on"));
         }
         ZoomIn => zoom(state, Some(0.1)),
         ZoomOut => zoom(state, Some(-0.1)),
@@ -107,6 +114,11 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
         OpenSettings => {
             state.settings.open = true;
         }
+        OpenSettingsAt(s) => {
+            state.settings.open = true;
+            state.settings.go(s, None, 0.0);
+        }
+        SetSetting { label, value } => crate::setting_cmds::run(state, label, value),
         About => state.notify(
             format!("iron sheets {}", env!("CARGO_PKG_VERSION")),
             Some((tr("README"), Command::OpenUrl(crate::readme_url()))),
@@ -117,9 +129,11 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
 }
 
 pub(crate) fn open_folder(state: &mut CoreMut<'_>, dir: std::path::PathBuf, failed: &str) {
-    match std::fs::create_dir_all(&dir).and_then(|_| std::path::absolute(&dir)) {
+    match std::fs::create_dir_all(&dir).and_then(|()| std::path::absolute(&dir)) {
         Ok(abs) => open_in_background(state, abs.into_os_string(), failed),
-        Err(e) => state.status.error(fill(failed, &[("error", &e.to_string())])),
+        Err(e) => state
+            .status
+            .error(fill(failed, &[("error", &e.to_string())])),
     }
 }
 
@@ -133,26 +147,6 @@ fn open_errors() -> &'static OpenErrors {
     CHANNEL.get_or_init(crossbeam_channel::unbounded)
 }
 
-#[cfg(not(test))]
-fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    open::that_detached(target)
-}
-
-#[cfg(test)]
-pub(crate) static LAUNCHED: std::sync::Mutex<Vec<std::ffi::OsString>> =
-    std::sync::Mutex::new(Vec::new());
-
-#[cfg(test)]
-fn launch(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    if let Ok(mut l) = LAUNCHED.lock() {
-        l.push(target.to_owned());
-    }
-    if target.to_string_lossy().contains("fail-to-open") {
-        return Err(std::io::Error::other("no opener"));
-    }
-    Ok(())
-}
-
 pub(crate) fn open_in_background(
     state: &mut CoreMut<'_>,
     target: std::ffi::OsString,
@@ -164,13 +158,15 @@ pub(crate) fn open_in_background(
     let spawned = std::thread::Builder::new()
         .name("iron-sheets-open".into())
         .spawn(move || {
-            if let Err(e) = launch(&target) {
+            if let Err(e) = crate::opener::launch(&target) {
                 let _ = tx.send(fill(&msg, &[("error", &e.to_string())]));
                 waker.wake();
             }
         });
     if let Err(e) = spawned {
-        state.status.error(fill(failed, &[("error", &e.to_string())]));
+        state
+            .status
+            .error(fill(failed, &[("error", &e.to_string())]));
     }
 }
 
@@ -245,7 +241,19 @@ fn cycle_view_mode(state: &mut CoreMut<'_>) {
     }
 }
 
+pub(crate) fn keep_top_lines(tabs: &mut crate::tabs::Tabs) {
+    for t in &mut tabs.tabs {
+        for s in [&mut t.editor_scroll, &mut t.preview_scroll] {
+            if !s.map.is_empty() {
+                let line = s.restore_line.unwrap_or_else(|| s.map.line_for_y(s.offset));
+                s.restore(line);
+            }
+        }
+    }
+}
+
 fn zoom(state: &mut CoreMut<'_>, step: Option<f32>) {
+    keep_top_lines(state.tabs);
     let z = step.map_or(1.0, |s| state.config.ui_zoom + s);
     state.config.ui_zoom = ((z * 10.0).round() / 10.0).clamp(0.5, 3.0);
     if step.is_none() {
@@ -261,6 +269,7 @@ fn zoom(state: &mut CoreMut<'_>, step: Option<f32>) {
 }
 
 fn font_zoom(state: &mut CoreMut<'_>, steps: i32) {
+    keep_top_lines(state.tabs);
     let c = &mut state.config;
     let ed = (c.editor_font_size + steps as f32)
         .round()

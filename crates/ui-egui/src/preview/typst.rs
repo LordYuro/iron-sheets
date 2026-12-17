@@ -4,6 +4,9 @@ use crate::state::AppState;
 #[cfg(feature = "typst")]
 #[path = "../typst_ui/preview.rs"]
 mod imp;
+#[cfg(feature = "typst")]
+#[path = "../typst_ui/md_feed.rs"]
+mod md_feed;
 #[cfg(feature = "pdf")]
 pub use imp::export_pdf;
 #[cfg(feature = "typst")]

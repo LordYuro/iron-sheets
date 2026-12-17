@@ -47,26 +47,26 @@ pub struct FileRef<'a> {
 
 struct Slot {
     meta: NoteMeta,
-    rel_lc: String,
+    rel_lc: Arc<str>,
     rel_lc_noext: String,
 }
 
 struct FileSlot {
     root: u16,
-    rel: String,
-    rel_lc: String,
+    rel: Arc<str>,
+    rel_lc: Arc<str>,
+    note: Option<NoteId>,
 }
 
 pub(crate) struct Prepared {
-    path: PathBuf,
+    path: Arc<Path>,
     fname: String,
-    fname_bucket: Vec<PathBuf>,
+    fname_bucket: Vec<Arc<Path>>,
     file: FileSlot,
     note: Option<PreparedNote>,
 }
 
 struct PreparedNote {
-    path: PathBuf,
     slot: Slot,
     stem_lc: String,
     stem_bucket: Vec<NoteId>,
@@ -81,7 +81,8 @@ impl Prepared {
         kind: FileKind,
         note: Option<NoteData>,
     ) -> Prepared {
-        let rel_lc = fold(&rel);
+        let rel_lc: Arc<str> = fold(&rel).into();
+        let key: Arc<Path> = path.as_path().into();
         let fname = rel_lc.rsplit('/').next().unwrap_or("").to_string();
         let note = note.map(|nd| {
             let stem = FileKind::note_stem(&path).unwrap_or_default().into_owned();
@@ -102,7 +103,7 @@ impl Prepared {
             let aliases_lc = aliases.iter().map(|a| fold(a)).collect();
             let meta = NoteMeta {
                 id: 0,
-                path: path.clone(),
+                path,
                 root,
                 rel: rel.clone(),
                 stem,
@@ -116,7 +117,6 @@ impl Prepared {
                 aliases,
             };
             PreparedNote {
-                path: path.clone(),
                 slot: Slot {
                     meta,
                     rel_lc: rel_lc.clone(),
@@ -128,10 +128,15 @@ impl Prepared {
             }
         });
         Prepared {
-            fname_bucket: vec![path.clone()],
-            path,
+            fname_bucket: vec![key.clone()],
+            path: key,
             fname,
-            file: FileSlot { root, rel, rel_lc },
+            file: FileSlot {
+                root,
+                rel: rel.into(),
+                rel_lc,
+                note: None,
+            },
             note,
         }
     }
@@ -153,15 +158,16 @@ pub struct Index {
     roots: Vec<PathBuf>,
     slots: Vec<Option<Slot>>,
     free: Vec<NoteId>,
-    by_path: FxHashMap<PathBuf, NoteId>,
     by_stem: FxHashMap<String, Vec<NoteId>>,
     by_alias: FxHashMap<String, Vec<NoteId>>,
-    files: FxHashMap<PathBuf, FileSlot>,
-    by_fname: FxHashMap<String, Vec<PathBuf>>,
+    files: FxHashMap<Arc<Path>, FileSlot>,
+    by_fname: FxHashMap<String, Vec<Arc<Path>>>,
     n_notes: usize,
     generation: u64,
+    link_generation: u64,
     backlink_cache: Mutex<Option<(u64, Arc<BacklinkMap>)>>,
     tag_cache: Mutex<Option<(u64, TagList)>>,
+    path_cache: Mutex<Option<(u64, Arc<[PathBuf]>)>>,
 }
 
 pub(crate) struct NoteData {
@@ -302,6 +308,10 @@ impl Index {
         self.generation
     }
 
+    pub fn link_generation(&self) -> u64 {
+        self.link_generation
+    }
+
     #[doc(hidden)]
     pub fn insert_plain_file(&mut self, path: PathBuf, root: u16, rel: String) {
         let kind = FileKind::from_path(&path);
@@ -345,8 +355,16 @@ impl Index {
         found
     }
 
+    pub fn has_file(&self, path: &Path) -> bool {
+        self.files.contains_key(path)
+    }
+
     pub fn by_path(&self, path: &Path) -> Option<NoteId> {
-        self.by_path.get(path).copied()
+        self.files.get(path)?.note
+    }
+
+    pub fn file_rels(&self) -> impl Iterator<Item = Arc<str>> + '_ {
+        self.files.values().map(|f| f.rel.clone())
     }
 
     pub fn files(&self) -> impl Iterator<Item = FileRef<'_>> {
@@ -369,9 +387,23 @@ impl Index {
     pub(crate) fn reserve(&mut self, cap: usize) {
         self.slots.reserve(cap);
         self.files.reserve(cap);
-        self.by_path.reserve(cap);
         self.by_stem.reserve(cap);
         self.by_fname.reserve(cap);
+    }
+
+    fn reorder_roots(&mut self, roots: &[PathBuf]) -> bool {
+        let Some(map) = permutation(&self.roots, roots) else {
+            return false;
+        };
+        for s in self.slots.iter_mut().flatten() {
+            s.meta.root = map[s.meta.root as usize];
+        }
+        for f in self.files.values_mut() {
+            f.root = map[f.root as usize];
+        }
+        self.roots = roots.to_vec();
+        self.bump();
+        true
     }
 
     #[cfg(test)]
@@ -384,11 +416,11 @@ impl Index {
     }
 
     fn restamp(&mut self, path: &Path, mtime_ms: u64, size: u64) {
-        if let Some(id) = self.by_path.get(path) {
-            if let Some(Some(slot)) = self.slots.get_mut(*id as usize) {
-                slot.meta.mtime_ms = mtime_ms;
-                slot.meta.size = size;
-            }
+        if let Some(id) = self.by_path(path)
+            && let Some(Some(slot)) = self.slots.get_mut(id as usize)
+        {
+            slot.meta.mtime_ms = mtime_ms;
+            slot.meta.size = size;
         }
     }
 
@@ -409,60 +441,49 @@ impl Index {
             path,
             fname,
             fname_bucket,
-            file,
+            mut file,
             note,
         } = p;
-        let replaced = match self.files.entry(path) {
-            Entry::Vacant(v) => {
-                match self.by_fname.entry(fname) {
-                    Entry::Vacant(b) => {
-                        b.insert(fname_bucket);
-                    }
-                    Entry::Occupied(mut b) => b.get_mut().extend(fname_bucket),
-                }
-                v.insert(file);
-                false
-            }
-            Entry::Occupied(mut o) => {
-                o.insert(file);
-                true
-            }
-        };
-        let Some(n) = note else {
-            return;
-        };
-        if replaced {
-            if let Some(&id) = self.by_path.get(&n.path) {
+        let old = self.by_path(&path);
+        file.note = old;
+        if let Some(n) = note {
+            let same_links = old
+                .and_then(|id| self.get(id))
+                .is_some_and(|m| m.links == n.slot.meta.links && m.aliases == n.slot.meta.aliases);
+            self.link_generation += u64::from(!same_links);
+            if let Some(id) = old {
                 self.unlink_names(id);
-                self.slots[id as usize] = None;
                 self.n_notes -= 1;
-                self.by_path.remove(&n.path);
-                self.free.push(id);
             }
-        }
-        let id = match self.free.pop() {
-            Some(id) => id,
-            None => {
+            let id = old.or_else(|| self.free.pop()).unwrap_or_else(|| {
                 self.slots.push(None);
                 (self.slots.len() - 1) as NoteId
+            });
+            file.note = Some(id);
+            let mut slot = n.slot;
+            slot.meta.id = id;
+            let mut bucket = n.stem_bucket;
+            bucket.push(id);
+            match self.by_stem.entry(n.stem_lc) {
+                Entry::Vacant(b) => {
+                    b.insert(bucket);
+                }
+                Entry::Occupied(mut b) => b.get_mut().push(id),
             }
-        };
-        let mut slot = n.slot;
-        slot.meta.id = id;
-        let mut bucket = n.stem_bucket;
-        bucket.push(id);
-        match self.by_stem.entry(n.stem_lc) {
-            Entry::Vacant(b) => {
-                b.insert(bucket);
+            for a in n.aliases_lc {
+                self.by_alias.entry(a).or_default().push(id);
             }
-            Entry::Occupied(mut b) => b.get_mut().push(id),
+            self.slots[id as usize] = Some(slot);
+            self.n_notes += 1;
         }
-        for a in n.aliases_lc {
-            self.by_alias.entry(a).or_default().push(id);
+        if self.files.insert(path, file).is_none() {
+            match self.by_fname.entry(fname) {
+                Entry::Vacant(b) => {
+                    b.insert(fname_bucket);
+                }
+                Entry::Occupied(mut b) => b.get_mut().extend(fname_bucket),
+            }
         }
-        self.by_path.insert(n.path, id);
-        self.slots[id as usize] = Some(slot);
-        self.n_notes += 1;
     }
 
     fn unlink_names(&mut self, id: NoteId) {
@@ -493,12 +514,13 @@ impl Index {
         };
         let fname = f.rel_lc.rsplit('/').next().unwrap_or("").to_string();
         if let Some(v) = self.by_fname.get_mut(&fname) {
-            v.retain(|p| p != path);
+            v.retain(|p| **p != *path);
             if v.is_empty() {
                 self.by_fname.remove(&fname);
             }
         }
-        if let Some(id) = self.by_path.remove(path) {
+        if let Some(id) = f.note {
+            self.link_generation += 1;
             self.unlink_names(id);
             self.slots[id as usize] = None;
             self.free.push(id);
@@ -507,7 +529,7 @@ impl Index {
         true
     }
 
-    pub(crate) fn paths_under(&self, dir: &Path) -> Vec<PathBuf> {
+    pub(crate) fn paths_under(&self, dir: &Path) -> Vec<Arc<Path>> {
         let d = dir.as_os_str().as_encoded_bytes();
         let sep = |c: u8| c == std::path::MAIN_SEPARATOR as u8 || (cfg!(windows) && c == b'/');
         let d = match d.split_last() {
@@ -553,13 +575,13 @@ impl Index {
             Cow::Borrowed(trimmed)
         };
         let p = lexical_join(base, &t);
-        if let Some(&id) = self.by_path.get(&p) {
+        if let Some(id) = self.by_path(&p) {
             return Some(id);
         }
         for ext in [".md", ".typ", ".excalidraw", ".excalidraw.md"] {
             let mut s = p.clone().into_os_string();
             s.push(ext);
-            if let Some(&id) = self.by_path.get(Path::new(&s)) {
+            if let Some(id) = self.by_path(Path::new(&s)) {
                 return Some(id);
             }
         }
@@ -627,11 +649,12 @@ impl Index {
         };
         if let Some(ids) = self.by_stem.get(stem_key) {
             if let Some(id) = self.pick_best_note(ids, from, |slot| {
-                if has_ext {
-                    ends_with_component(&slot.rel_lc, t)
+                let (rel, t) = if has_ext {
+                    (&*slot.rel_lc, t)
                 } else {
-                    ends_with_component(&slot.rel_lc_noext, &t_noext)
-                }
+                    (slot.rel_lc_noext.as_str(), &*t_noext)
+                };
+                ends_with_component(rel, t) || self.outer_rel_ends_with(slot.meta.root, rel, t)
             }) {
                 return Some(id);
             }
@@ -658,6 +681,24 @@ impl Index {
         None
     }
 
+    fn outer_rel_ends_with(&self, root: u16, rel_lc: &str, t: &str) -> bool {
+        let Some(r) = self.roots.get(root as usize).filter(|_| t.contains('/')) else {
+            return false;
+        };
+        self.roots.iter().any(|o| {
+            o != r
+                && r.strip_prefix(o).is_ok_and(|pre| {
+                    let mut s = String::new();
+                    for c in pre.components() {
+                        s.push_str(&fold(&c.as_os_str().to_string_lossy()));
+                        s.push('/');
+                    }
+                    s.push_str(rel_lc);
+                    ends_with_component(&s, t)
+                })
+        })
+    }
+
     pub fn resolve(&self, target: &str, from: Option<&Path>) -> Option<NoteId> {
         if let Some(id) = self.resolve_relative(target, from) {
             return Some(id);
@@ -674,11 +715,12 @@ impl Index {
         }
         let last = t.rsplit_once('/').map_or(t, |(_, r)| r);
         let paths = self.by_fname.get(last)?;
-        let mut first: Option<(&PathBuf, &FileSlot)> = None;
-        let mut best: Option<(TieCtx<'_>, TieKey<'_>, &PathBuf)> = None;
-        for p in paths {
+        let mut first: Option<(&Path, &FileSlot)> = None;
+        let mut best: Option<(TieCtx<'_>, TieKey<'_>, &Path)> = None;
+        for p in paths.iter().map(|p| &**p) {
             let Some(f) = self.files.get(p) else { continue };
-            if !ends_with_component(&f.rel_lc, t) {
+            if !ends_with_component(&f.rel_lc, t) && !self.outer_rel_ends_with(f.root, &f.rel_lc, t)
+            {
                 continue;
             }
             if let Some((ctx, best_key, best_p)) = &mut best {
@@ -696,8 +738,8 @@ impl Index {
                 first = Some((p, f));
             }
         }
-        best.map(|(_, _, p)| p.clone())
-            .or_else(|| first.map(|(p, _)| p.clone()))
+        best.map(|(_, _, p)| p.to_path_buf())
+            .or_else(|| first.map(|(p, _)| p.to_path_buf()))
     }
 
     pub fn resolve_file(&self, target: &str, from: Option<&Path>) -> Option<PathBuf> {
@@ -715,7 +757,7 @@ impl Index {
                     Cow::Borrowed(trimmed)
                 };
                 let p = lexical_join(base, &tt);
-                if self.files.contains_key(&p) {
+                if self.files.contains_key(p.as_path()) {
                     return Some(p);
                 }
             }
@@ -744,14 +786,14 @@ impl Index {
         } else {
             self.by_fname
                 .get(&lc(path.file_name()))
-                .is_some_and(|v| v.iter().any(|p| !except.contains(p)))
+                .is_some_and(|v| v.iter().any(|p| !except.contains(&**p)))
         }
     }
 
     pub fn wiki_target(&self, path: &Path) -> String {
         let note = FileKind::from_path(path).is_note();
         let short = if note {
-            FileKind::note_stem(path).map(|s| s.into_owned())
+            FileKind::note_stem(path).map(std::borrow::Cow::into_owned)
         } else {
             path.file_name().map(|n| n.to_string_lossy().into_owned())
         }
@@ -777,7 +819,7 @@ impl Index {
     fn backlink_map(&self) -> Arc<BacklinkMap> {
         let mut cache = self.backlink_cache.lock();
         if let Some((g, m)) = cache.as_ref() {
-            if *g == self.generation {
+            if *g == self.link_generation {
                 return m.clone();
             }
         }
@@ -798,12 +840,28 @@ impl Index {
             v.sort_by_key(|b| (b.from, b.line));
         }
         let m = Arc::new(map);
-        *cache = Some((self.generation, m.clone()));
+        *cache = Some((self.link_generation, m.clone()));
         m
     }
 
     pub fn backlinks(&self, id: NoteId) -> Vec<Backlink> {
         self.backlink_map().get(&id).cloned().unwrap_or_default()
+    }
+
+    pub fn searchable_paths(&self) -> Arc<[PathBuf]> {
+        let mut cache = self.path_cache.lock();
+        if let Some((g, paths)) = cache.as_ref()
+            && *g == self.generation
+        {
+            return paths.clone();
+        }
+        let paths: Arc<[PathBuf]> = self
+            .notes()
+            .filter(|n| n.kind != FileKind::Excalidraw || FileKind::is_excalidraw_md(&n.path))
+            .map(|n| n.path.clone())
+            .collect();
+        *cache = Some((self.generation, paths.clone()));
+        paths
     }
 
     pub fn all_tags(&self) -> Arc<[(String, u32)]> {
@@ -858,11 +916,21 @@ pub struct IndexStatus {
     pub failed: bool,
 }
 
+fn permutation(old: &[PathBuf], new: &[PathBuf]) -> Option<Vec<u16>> {
+    if old.len() != new.len() {
+        return None;
+    }
+    old.iter()
+        .map(|r| new.iter().position(|n| n == r).map(|i| i as u16))
+        .collect()
+}
+
 enum Cmd {
     Rescan,
     SetRoots(Vec<PathBuf>),
+    Reorder(Vec<PathBuf>),
     FileChanged(PathBuf),
-    UpdateText(PathBuf, String),
+    UpdateText(PathBuf, Arc<str>),
 }
 
 struct Shared {
@@ -971,7 +1039,7 @@ impl Indexer {
             .name("iron-sheets-index".into())
             .spawn(move || {
                 if !max_wait.is_zero()
-                    && let Err(RecvTimeoutError::Disconnected) = start_rx.recv_timeout(max_wait)
+                    && start_rx.recv_timeout(max_wait) == Err(RecvTimeoutError::Disconnected)
                 {
                     return;
                 }
@@ -988,6 +1056,10 @@ impl Indexer {
                             Ok(Cmd::SetRoots(r)) => {
                                 roots = r;
                                 break;
+                            }
+                            Ok(Cmd::Reorder(r)) => {
+                                worker_shared.pending.fetch_sub(1, Ordering::SeqCst);
+                                roots = r;
                             }
                             Ok(c @ (Cmd::UpdateText(..) | Cmd::FileChanged(_))) => {
                                 worker_shared.pending.fetch_sub(1, Ordering::SeqCst);
@@ -1011,7 +1083,9 @@ impl Indexer {
                     cache_file,
                     overrides: FxHashSet::default(),
                     notify,
-                    last_notify: Instant::now() - Duration::from_secs(1),
+                    last_notify: Instant::now()
+                        .checked_sub(NOTIFY_INTERVAL)
+                        .unwrap_or_else(Instant::now),
                     pending_notify: false,
                 };
                 worker.run(held);
@@ -1062,6 +1136,10 @@ impl Indexer {
         self.send(Cmd::SetRoots(roots), true);
     }
 
+    pub fn reorder_roots(&self, roots: Vec<PathBuf>) {
+        self.send(Cmd::Reorder(roots), false);
+    }
+
     pub fn rescan(&self) {
         self.send(Cmd::Rescan, true);
     }
@@ -1070,8 +1148,8 @@ impl Indexer {
         self.send(Cmd::FileChanged(path), false);
     }
 
-    pub fn update_from_text(&self, path: &Path, text: &str) {
-        self.send(Cmd::UpdateText(path.to_path_buf(), text.to_string()), false);
+    pub fn update_from_text(&self, path: &Path, text: impl Into<Arc<str>>) {
+        self.send(Cmd::UpdateText(path.to_path_buf(), text.into()), false);
     }
 
     pub fn read_count(&self) -> usize {
@@ -1092,7 +1170,7 @@ impl Indexer {
 
 fn build_pool() -> Option<rayon::ThreadPool> {
     let n = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, std::num::NonZero::get)
         .saturating_sub(2)
         .max(2);
     let build = |n| {
@@ -1241,7 +1319,7 @@ fn persist_disk_cache(
         });
     }
     for f in ix.files.values() {
-        if !FileKind::from_path(Path::new(&f.rel)).is_note() {
+        if !FileKind::from_path(Path::new(&*f.rel)).is_note() {
             items.push(ItemRef {
                 root: f.root,
                 rel: &f.rel,
@@ -1367,7 +1445,7 @@ struct Entry {
     note: Option<NoteData>,
 }
 
-fn mtime_ms_of(md: &std::fs::Metadata) -> u64 {
+pub fn mtime_ms_of(md: &std::fs::Metadata) -> u64 {
     md.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -1441,7 +1519,12 @@ impl<'a> Progress<'a> {
 
 type DirJob = (PathBuf, u16, String);
 
-fn walk(start: Vec<DirJob>, excludes: &ExcludeSet, progress: Option<&Progress<'_>>) -> Vec<Item> {
+fn walk(
+    start: Vec<DirJob>,
+    skip: &[PathBuf],
+    excludes: &ExcludeSet,
+    progress: Option<&Progress<'_>>,
+) -> Vec<Item> {
     let mut items = Vec::new();
     let mut frontier = start;
     while !frontier.is_empty() {
@@ -1471,7 +1554,9 @@ fn walk(start: Vec<DirJob>, excludes: &ExcludeSet, progress: Option<&Progress<'_
                         continue;
                     }
                     if ft.is_dir() {
-                        dirs.push((path, *root, child_rel));
+                        if !skip.contains(&path) {
+                            dirs.push((path, *root, child_rel));
+                        }
                     } else if ft.is_file()
                         || (ft.is_symlink() && std::fs::metadata(&path).is_ok_and(|m| m.is_file()))
                     {
@@ -1530,6 +1615,19 @@ fn data_from_meta(m: &NoteMeta) -> NoteData {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
+enum Op {
+    Remove(Arc<Path>),
+    Insert(Prepared),
+    Restamp(PathBuf, u64, u64),
+}
+
+enum Found {
+    Dir(PathBuf),
+    File(Item),
+    Gone(PathBuf),
+}
+
 struct ComputeStats {
     read_any: bool,
     missed_or_new: bool,
@@ -1537,13 +1635,12 @@ struct ComputeStats {
     all_notes_unchanged: bool,
 }
 
-fn roots_disjoint(roots: &[PathBuf]) -> bool {
-    !roots.iter().enumerate().any(|(i, a)| {
-        roots
-            .iter()
-            .enumerate()
-            .any(|(j, b)| i != j && a.starts_with(b))
-    })
+pub(crate) fn nested_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .filter(|a| roots.iter().any(|b| *a != b && a.starts_with(b)))
+        .cloned()
+        .collect()
 }
 
 struct HydrateInfo {
@@ -1690,27 +1787,42 @@ impl Worker {
             .filter(|c| matches!(c, Cmd::Rescan | Cmd::SetRoots(_)))
             .count();
         let mut changed = false;
+        let mut files = Vec::new();
         let mut to_persist = None;
         for (i, c) in batch.into_iter().enumerate() {
             match c {
                 Cmd::SetRoots(r) => self.roots = r,
+                Cmd::Reorder(r) => {
+                    if permutation(&self.roots, &r).is_some() {
+                        self.shared.index.write().reorder_roots(&r);
+                        self.roots = r;
+                        changed = true;
+                    } else {
+                        self.roots = r;
+                        to_persist = self.full_scan(false);
+                        self.fire();
+                    }
+                }
                 Cmd::Rescan => {}
                 Cmd::FileChanged(p) => {
                     if last_full.is_none_or(|l| i > l) {
-                        changed |= self.file_changed(&p);
+                        files.push(p);
                     } else {
                         self.overrides.remove(&p);
                     }
                 }
-                Cmd::UpdateText(p, t) => changed |= self.update_text(&p, &t),
+                Cmd::UpdateText(p, t) => {
+                    changed |= self.files_changed(std::mem::take(&mut files));
+                    changed |= self.update_text(&p, &t);
+                }
             }
             if last_full == Some(i) {
                 to_persist = self.full_scan(false);
                 changed = false;
             }
         }
+        changed |= self.files_changed(files);
         if changed {
-            self.shared.index.write().bump();
             self.update_counts(None);
         }
         if n_full > 0 {
@@ -1921,7 +2033,7 @@ impl Worker {
     fn compute(
         &self,
         items: Vec<Item>,
-        force_refresh: Option<&Path>,
+        forced: &FxHashSet<PathBuf>,
         progress: Option<&Progress<'_>>,
         materialize_reused: bool,
     ) -> (Vec<Entry>, ComputeStats) {
@@ -1943,7 +2055,7 @@ impl Worker {
                         if !item.kind.is_note() {
                             return Some(Entry { item, note: None });
                         }
-                        let forced = force_refresh == Some(item.path.as_path());
+                        let forced = forced.contains(&item.path);
                         if !forced
                             && self.overrides.contains(&item.path)
                             && known(&item.path).is_some()
@@ -1983,15 +2095,10 @@ impl Worker {
         let reused_notes = reused_notes.load(Ordering::Relaxed);
         let mut all_notes_unchanged = false;
 
-        let check_skip =
-            !materialize_reused && !read_any && !missed_or_new && force_refresh.is_none();
+        let check_skip = !materialize_reused && !read_any && !missed_or_new;
         if reused_notes > 0 || check_skip {
             let index = self.shared.index.read();
-            if check_skip
-                && reused_notes == index.len()
-                && index.roots() == self.roots.as_slice()
-                && roots_disjoint(&self.roots)
-            {
+            if check_skip && reused_notes == index.len() && index.roots() == self.roots.as_slice() {
                 all_notes_unchanged = true;
             } else if reused_notes > 0 {
                 entries.retain_mut(|e| {
@@ -2032,8 +2139,8 @@ impl Worker {
                             1usize,
                             ix_ref
                                 .files
-                                .get(&e.item.path)
-                                .is_some_and(|f| f.root == e.item.root && f.rel == e.item.rel),
+                                .get(e.item.path.as_path())
+                                .is_some_and(|f| f.root == e.item.root && *f.rel == *e.item.rel),
                         )
                     })
                     .reduce(|| (0, true), |a, b| (a.0 + b.0, a.1 && b.1))
@@ -2047,58 +2154,91 @@ impl Worker {
             self.pool.spawn(move || drop(entries));
             return (notes_len, false);
         }
-        let (stale, add) = {
+        let mut ops = Vec::new();
+        {
             let ix = self.shared.index.read();
-            let mut stale = Vec::new();
             if ix.file_count() > ix.len() {
                 let keep: FxHashSet<&Path> = entries
                     .iter()
                     .filter(|e| !e.item.kind.is_note())
                     .map(|e| e.item.path.as_path())
                     .collect();
-                stale = ix
-                    .files
-                    .keys()
-                    .filter(|p| !ix.by_path.contains_key(*p) && !keep.contains(p.as_path()))
-                    .cloned()
-                    .collect();
+                ops.extend(
+                    ix.files
+                        .iter()
+                        .filter(|(p, f)| f.note.is_none() && !keep.contains(&***p))
+                        .map(|(p, _)| Op::Remove(p.clone())),
+                );
             }
-            let add: Vec<Prepared> = entries
-                .into_iter()
-                .filter(|e| {
-                    !e.item.kind.is_note()
-                        && !ix
-                            .files
-                            .get(&e.item.path)
-                            .is_some_and(|f| f.root == e.item.root && f.rel == e.item.rel)
-                })
-                .map(|e| Prepared::new(e.item.path, e.item.root, e.item.rel, e.item.kind, None))
-                .collect();
-            (stale, add)
-        };
-        let mut ops = stale
-            .into_iter()
-            .map(Err)
-            .chain(add.into_iter().map(Ok))
-            .peekable();
-        loop {
-            let th = Instant::now();
-            let mut g = self.shared.index.write();
-            for op in ops.by_ref().take(SECTION) {
-                match op {
-                    Err(p) => {
-                        g.remove(&p);
-                    }
-                    Ok(p) => g.insert_prepared(p),
+        }
+        ops.extend(
+            self.changes(
+                entries
+                    .into_iter()
+                    .filter(|e| !e.item.kind.is_note())
+                    .collect(),
+            ),
+        );
+        (notes_len, self.apply(ops))
+    }
+
+    fn changes(&self, entries: Vec<Entry>) -> Vec<Op> {
+        let guard = self.shared.index.read();
+        let ix: &Index = &guard;
+        let change = |Entry { item, note }: Entry| {
+            let known = ix
+                .files
+                .get(item.path.as_path())
+                .filter(|f| f.root == item.root && *f.rel == *item.rel);
+            if let Some(f) = known {
+                let Some(nd) = &note else {
+                    return None;
+                };
+                if let Some(m) = f.note.and_then(|id| ix.get(id))
+                    && same_scan(m, &nd.scan)
+                {
+                    return ((m.mtime_ms, m.size) != (nd.mtime_ms, nd.size))
+                        .then_some(Op::Restamp(item.path, nd.mtime_ms, nd.size));
                 }
             }
-            if ops.peek().is_none() {
+            Some(Op::Insert(Prepared::new(
+                item.path, item.root, item.rel, item.kind, note,
+            )))
+        };
+        self.pool
+            .install(|| entries.into_par_iter().filter_map(change).collect())
+    }
+
+    fn apply(&self, ops: Vec<Op>) -> bool {
+        let mut changed = false;
+        let mut ops = ops.into_iter();
+        while ops.len() > 0 {
+            let th = Instant::now();
+            let mut section_changed = false;
+            let mut g = self.shared.index.write();
+            for op in ops.by_ref().take(SECTION) {
+                section_changed |= match op {
+                    Op::Remove(p) => g.remove(&p),
+                    Op::Insert(p) => {
+                        g.insert_prepared(p);
+                        true
+                    }
+                    Op::Restamp(p, mtime_ms, size) => {
+                        g.restamp(&p, mtime_ms, size);
+                        false
+                    }
+                };
+            }
+            if section_changed {
                 g.bump();
-                return (g.len(), true);
             }
             drop(g);
-            std::thread::sleep(th.elapsed() / 2);
+            changed |= section_changed;
+            if ops.len() > 0 {
+                std::thread::sleep(th.elapsed() / 2);
+            }
         }
+        changed
     }
 
     fn full_scan(&mut self, force_persist: bool) -> Option<PathBuf> {
@@ -2126,8 +2266,10 @@ impl Worker {
             };
         }
         let progress = Progress::with_floor(&shared, &*notify, t0, files_before);
+        let skip = nested_roots(&self.roots);
         let (info, items) = std::thread::scope(|sc| {
-            let walk_all = || pool.install(|| walk(start.clone(), &excludes, Some(&progress)));
+            let walk_all =
+                || pool.install(|| walk(start.clone(), &skip, &excludes, Some(&progress)));
             let walker = std::thread::Builder::new()
                 .name("iron-sheets-walk".into())
                 .spawn_scoped(sc, walk_all);
@@ -2146,7 +2288,8 @@ impl Worker {
             let n = self.shared.index.read().len();
             (stats, true, n)
         } else {
-            let (entries, stats) = self.compute(items, None, Some(&progress), false);
+            let (entries, stats) =
+                self.compute(items, &FxHashSet::default(), Some(&progress), false);
             if stats.all_notes_unchanged {
                 let (len, changed) = self.sync_non_notes(entries);
                 files_changed = changed;
@@ -2177,7 +2320,8 @@ impl Worker {
                     },
                 );
                 if !self.overrides.is_empty() {
-                    self.overrides.retain(|p| fresh.files.contains_key(p));
+                    self.overrides
+                        .retain(|p| fresh.files.contains_key(p.as_path()));
                 }
                 let fresh_len = fresh.len();
                 let (notes_changed, old) = {
@@ -2187,6 +2331,7 @@ impl Worker {
                         || guard.len() != fresh.len()
                         || guard.roots() != fresh.roots();
                     fresh.generation = guard.generation + 1;
+                    fresh.link_generation = guard.link_generation + 1;
                     (notes_changed, std::mem::replace(&mut *guard, fresh))
                 };
                 self.pool.spawn(move || drop(old));
@@ -2248,93 +2393,70 @@ impl Worker {
         Some((i as u16, s))
     }
 
-    fn file_changed(&mut self, path: &Path) -> bool {
-        let (is_root, located) = if self.roots.iter().any(|r| r == path) {
-            (true, None)
-        } else {
-            match self.locate(path) {
-                Some(loc) => (false, Some(loc)),
-                None => return false,
-            }
-        };
-        let was_override = self.overrides.remove(path);
-        let md = std::fs::symlink_metadata(path);
+    fn find(&self, path: PathBuf) -> Option<Found> {
+        let is_root = self.roots.contains(&path);
+        let located = self.locate(&path);
+        if !is_root && located.is_none() {
+            return None;
+        }
+        let md = std::fs::symlink_metadata(&path);
         let hidden = !is_root && md.as_ref().is_ok_and(crate::tree::os_hidden);
-        let is_dir = !hidden && md.as_ref().is_ok_and(|m| m.is_dir());
-        if is_dir {
-            return self.rescan_subtree(path);
+        if !hidden && md.as_ref().is_ok_and(std::fs::Metadata::is_dir) {
+            return Some(Found::Dir(path));
         }
-        let is_file = match &md {
-            _ if hidden => false,
-            Ok(m) if m.is_file() => true,
-            Ok(m) if m.file_type().is_symlink() => {
-                std::fs::metadata(path).is_ok_and(|m| m.is_file())
-            }
-            _ => false,
-        };
+        let is_file = !hidden
+            && md.is_ok_and(|m| {
+                m.is_file()
+                    || m.file_type().is_symlink()
+                        && std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+            });
         if !is_file {
-            let under = {
-                let ix = self.shared.index.read();
-                if ix.files.contains_key(path) {
-                    vec![path.to_path_buf()]
-                } else {
-                    ix.paths_under(path)
-                }
-            };
-            if under.is_empty() {
-                return false;
-            }
-            let mut ix = self.shared.index.write();
-            let mut any = false;
-            for p in under {
-                any |= ix.remove(&p);
-            }
-            return any;
+            return Some(Found::Gone(path));
         }
-        if is_root {
+        let (root, rel) = located.filter(|_| !is_root)?;
+        Some(Found::File(Item {
+            kind: FileKind::from_path(&path),
+            path,
+            root,
+            rel,
+        }))
+    }
+
+    fn files_changed(&mut self, mut paths: Vec<PathBuf>) -> bool {
+        if paths.is_empty() {
             return false;
         }
-        let Some((root, rel)) = located else {
-            return false;
-        };
-        let kind = FileKind::from_path(path);
-        let force_refresh = was_override.then_some(path);
-        let (mut entries, _) = self.compute(
-            vec![Item {
-                path: path.to_path_buf(),
-                root,
-                rel,
-                kind,
-            }],
-            force_refresh,
-            None,
-            true,
-        );
-        let Some(Entry { item, note }) = entries.pop() else {
-            return false;
-        };
-        let mut ix = self.shared.index.write();
-        let Some(nd) = note else {
-            if ix
-                .files
-                .get(path)
-                .is_some_and(|f| f.root == item.root && f.rel == item.rel)
-            {
-                return false;
-            }
-            ix.insert(item.path, item.root, item.rel, item.kind, None);
-            return true;
-        };
-        if ix
-            .by_path(path)
-            .and_then(|id| ix.get(id))
-            .is_some_and(|m| same_scan(m, &nd.scan))
+        paths.sort_unstable();
+        paths.dedup();
+        let forced: FxHashSet<PathBuf> = paths
+            .iter()
+            .filter(|p| self.overrides.remove(*p))
+            .cloned()
+            .collect();
+        let found: Vec<Found> = self
+            .pool
+            .install(|| paths.into_par_iter().filter_map(|p| self.find(p)).collect());
+        let (mut dirs, mut items, mut ops) = (Vec::new(), Vec::new(), Vec::new());
         {
-            ix.restamp(path, nd.mtime_ms, nd.size);
-            return false;
+            let ix = self.shared.index.read();
+            for f in found {
+                match f {
+                    Found::Dir(p) => dirs.push(p),
+                    Found::File(item) => items.push(item),
+                    Found::Gone(p) if ix.files.contains_key(p.as_path()) => {
+                        ops.push(Op::Remove(p.into()));
+                    }
+                    Found::Gone(p) => ops.extend(ix.paths_under(&p).into_iter().map(Op::Remove)),
+                }
+            }
         }
-        ix.insert(item.path, item.root, item.rel, item.kind, Some(nd));
-        true
+        let (entries, _) = self.compute(items, &forced, None, true);
+        ops.extend(self.changes(entries));
+        let mut changed = self.apply(ops);
+        for d in dirs {
+            changed |= self.rescan_subtree(&d);
+        }
+        changed
     }
 
     fn rescan_subtree(&mut self, dir: &Path) -> bool {
@@ -2347,23 +2469,30 @@ impl Worker {
         else {
             return false;
         };
+        let mut start = vec![(dir.to_path_buf(), root, rel)];
+        start.extend(
+            self.roots
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| *r != dir && r.starts_with(dir))
+                .map(|(i, r)| (r.clone(), i as u16, String::new())),
+        );
+        let skip = nested_roots(&self.roots);
         let items = self
             .pool
-            .install(|| walk(vec![(dir.to_path_buf(), root, rel)], &self.excludes, None));
-        let (entries, _) = self.compute(items, None, None, true);
-        let existing = self.shared.index.read().paths_under(dir);
-        let mut ix = self.shared.index.write();
-        let keep: FxHashSet<&Path> = entries.iter().map(|e| e.item.path.as_path()).collect();
-        for p in existing {
-            if !keep.contains(p.as_path()) {
-                ix.remove(&p);
-            }
-        }
-        drop(keep);
-        for e in entries {
-            ix.insert(e.item.path, e.item.root, e.item.rel, e.item.kind, e.note);
-        }
-        true
+            .install(|| walk(start, &skip, &self.excludes, None));
+        let (entries, _) = self.compute(items, &FxHashSet::default(), None, true);
+        let mut ops: Vec<Op> = {
+            let keep: FxHashSet<&Path> = entries.iter().map(|e| e.item.path.as_path()).collect();
+            let under = self.shared.index.read().paths_under(dir);
+            under
+                .into_iter()
+                .filter(|p| !keep.contains(&**p))
+                .map(Op::Remove)
+                .collect()
+        };
+        ops.extend(self.changes(entries));
+        self.apply(ops)
     }
 
     fn update_text(&mut self, path: &Path, text: &str) -> bool {
@@ -2400,6 +2529,7 @@ impl Worker {
                 scan,
             }),
         );
+        ix.bump();
         drop(ix);
         self.overrides.insert(path.to_path_buf());
         true
@@ -2735,6 +2865,43 @@ mod tests {
     }
 
     #[test]
+    fn indexer_reorder_roots_remaps_without_a_rescan() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        let b = t.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("x.md"), "# X\n").unwrap();
+        std::fs::write(b.join("y.md"), "# Y\n").unwrap();
+        let ix = Indexer::spawn(vec![a.clone(), b.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let g0 = ix.index().read().generation();
+        std::fs::remove_file(a.join("x.md")).unwrap();
+        ix.reorder_roots(vec![b.clone(), a.clone()]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let index = ix.index();
+        let g = index.read();
+        assert_eq!(g.roots(), [b.clone(), a.clone()]);
+        assert!(g.generation() > g0);
+        let x = g.by_path(&a.join("x.md")).expect("no rescan dropped x.md");
+        assert_eq!(g.get(x).unwrap().root, 1);
+        let y = g.by_path(&b.join("y.md")).unwrap();
+        assert_eq!(g.get(y).unwrap().root, 0);
+        assert!(
+            g.files()
+                .all(|f| f.path.starts_with(&g.roots()[f.root as usize]))
+        );
+        drop(g);
+        ix.reorder_roots(vec![a.clone()]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(index.read().roots(), std::slice::from_ref(&a));
+        assert!(
+            index.read().by_path(&a.join("x.md")).is_none(),
+            "not a reorder: full scan"
+        );
+    }
+
+    #[test]
     fn indexer_keeps_the_generation_when_nothing_linkable_changed() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().join("ws");
@@ -2812,6 +2979,154 @@ mod tests {
             assert_eq!(m.title.as_deref(), Some("Other"));
             assert_eq!(m.links.len(), 1);
         }
+    }
+
+    #[test]
+    fn a_big_subtree_is_published_in_sections_and_an_unchanged_one_not_at_all() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("vault");
+        write_notes(&root, 3);
+        let ix = Indexer::spawn(vec![root.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let generation = || ix.index().read().generation();
+        let change = |p: &Path| {
+            let before = generation();
+            ix.file_changed(p.to_path_buf());
+            assert!(ix.wait_idle(Duration::from_secs(10)));
+            generation() - before
+        };
+        let sub = root.join("big");
+        write_notes(&sub, 2 * SECTION + 10);
+        assert_eq!(change(&sub), 3, "one bump per section");
+        assert_eq!(ix.index().read().len(), 2 * SECTION + 13);
+        assert_eq!(change(&sub), 0, "nothing changed");
+        std::fs::remove_dir_all(&sub).unwrap();
+        assert_eq!(change(&sub), 3);
+        assert_eq!(ix.index().read().len(), 3);
+    }
+
+    #[test]
+    fn a_file_under_nested_roots_is_indexed_once_under_the_innermost_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(inner.join("sub")).unwrap();
+        std::fs::write(outer.join("a.md"), "# A\n").unwrap();
+        std::fs::write(inner.join("b.md"), "# B\n").unwrap();
+        std::fs::write(inner.join("sub/c.md"), "# C\n").unwrap();
+        let b = inner.join("b.md");
+        let cache = t.path().join("cache/idx.bin");
+        let roots = vec![outer.clone(), inner.clone()];
+        let ix = Indexer::spawn(roots.clone(), Some(cache.clone()), noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.read_count(), 3, "every note read once");
+        assert_eq!(ix.index().read().len(), 3);
+        assert_eq!(ix.index().read().file_count(), 3);
+        assert_eq!(ix.index().read().root_of(&b), Some(1));
+        assert_eq!(ix.index().read().searchable_paths().len(), 3);
+        for dir in [outer.clone(), inner.clone(), inner.join("sub")] {
+            ix.file_changed(dir);
+            assert!(ix.wait_idle(Duration::from_secs(10)));
+            assert_eq!(ix.index().read().len(), 3);
+            assert_eq!(ix.index().read().root_of(&b), Some(1));
+        }
+        drop(ix);
+
+        let ix = Indexer::spawn(roots, Some(cache), noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.read_count(), 0, "warm start reads nothing");
+        assert_eq!(ix.index().read().len(), 3);
+
+        ix.set_roots(vec![outer]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.index().read().len(), 3);
+        assert_eq!(ix.index().read().root_of(&b), Some(0));
+        ix.set_roots(vec![inner]);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        assert_eq!(ix.index().read().len(), 2);
+        assert_eq!(ix.index().read().root_of(&b), Some(0));
+    }
+
+    #[test]
+    fn a_path_link_from_the_outer_root_still_resolves_into_an_inner_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("Projects");
+        std::fs::create_dir_all(inner.join("img")).unwrap();
+        std::fs::create_dir_all(outer.join("Other/img")).unwrap();
+        std::fs::write(outer.join("Other/Tasks.md"), "# O\n").unwrap();
+        std::fs::write(outer.join("Other/img/p.png"), "y").unwrap();
+        std::fs::write(outer.join("a.md"), "[[Projects/Tasks]]\n").unwrap();
+        std::fs::write(inner.join("Tasks.md"), "# T\n").unwrap();
+        std::fs::write(inner.join("img/p.png"), "x").unwrap();
+        let ix = Indexer::spawn(vec![outer.clone(), inner.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let shared = ix.index();
+        let g = shared.read();
+        let tasks = g.by_path(&inner.join("Tasks.md"));
+        assert!(tasks.is_some());
+        assert_eq!(g.resolve("Projects/Tasks", None), tasks);
+        assert_eq!(
+            g.resolve("Other/Tasks", None),
+            g.by_path(&outer.join("Other/Tasks.md"))
+        );
+        assert_eq!(
+            g.resolve_file("Projects/img/p.png", None),
+            Some(inner.join("img/p.png"))
+        );
+    }
+
+    #[test]
+    fn a_burst_of_mixed_file_events_is_applied_as_one_batch() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().to_path_buf();
+        write_notes(&root, 6);
+        std::fs::write(root.join("old.png"), b"x").unwrap();
+        let ix = Indexer::spawn(vec![root.clone()], None, noop());
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let note = |i: usize| root.join(["", "sub"][i % 2]).join(format!("note{i}.md"));
+        ix.update_from_text(&note(0), "# Typed\n");
+        ix.update_from_text(&note(1), "# Typed\n");
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        std::fs::write(note(2), "# Changed outside\n").unwrap();
+        std::fs::remove_file(note(3)).unwrap();
+        std::fs::remove_file(root.join("old.png")).unwrap();
+        std::fs::write(root.join("new.png"), b"x").unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::write(root.join("dir/inner.md"), "# Inner\n").unwrap();
+        let held = ix.index();
+        let held = held.read();
+        ix.file_changed(note(5));
+        for p in [
+            note(0),
+            note(2),
+            note(2),
+            note(3),
+            root.join("old.png"),
+            root.join("new.png"),
+            root.join("dir"),
+            root.join("never.md"),
+        ] {
+            ix.file_changed(p);
+        }
+        ix.update_from_text(&note(2), "# Typed after the event\n");
+        drop(held);
+        assert!(ix.wait_idle(Duration::from_secs(10)));
+        let g = ix.index();
+        let g = g.read();
+        let title = |p: &Path| g.by_path(p).and_then(|id| g.get(id)?.title.clone());
+        assert_ne!(
+            title(&note(0)).as_deref(),
+            Some("Typed"),
+            "the file event undoes the buffer text"
+        );
+        assert_eq!(title(&note(1)).as_deref(), Some("Typed"), "no event for it");
+        assert_eq!(title(&note(2)).as_deref(), Some("Typed after the event"));
+        assert_eq!(g.by_path(&note(3)), None);
+        assert_eq!(title(&root.join("dir/inner.md")).as_deref(), Some("Inner"));
+        assert!(g.resolve_file("new.png", None).is_some());
+        assert!(g.resolve_file("old.png", None).is_none());
+        assert_eq!((g.len(), g.file_count()), (6, 8));
     }
 
     #[test]
@@ -3839,7 +4154,8 @@ mod tests {
         let g = idx.read();
         let mut got = g.paths_under(&root.join("a"));
         got.sort();
-        assert_eq!(got, vec![root.join("a/sub/y.md"), root.join("a/x.md")]);
+        let got: Vec<&Path> = got.iter().map(|p| &**p).collect();
+        assert_eq!(got, [root.join("a/sub/y.md"), root.join("a/x.md")]);
         assert_eq!(g.paths_under(&root).len(), 4);
         assert_eq!(g.paths_under(&root.join("a/")).len(), 2);
         assert!(g.paths_under(&root.join("nope")).is_empty());

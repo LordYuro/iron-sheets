@@ -14,6 +14,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use iron_sheets_core::config::{AppConfig, ViewMode};
 use iron_sheets_core::glob::ExcludeSet;
 use iron_sheets_core::index::Indexer;
+use iron_sheets_core::overrides::workspace_key;
 use iron_sheets_core::paths::AppDirs;
 use iron_sheets_core::tree::{TreeCacheSnapshot, TreeModel};
 use iron_sheets_core::watch::{FsEvent, Watcher};
@@ -194,6 +195,7 @@ pub struct RemovedRoot {
     pub workspace: String,
     pub idx: usize,
     pub path: PathBuf,
+    pub label: Option<String>,
     pub expanded: Vec<PathBuf>,
 }
 
@@ -228,6 +230,7 @@ pub struct AppState<U = ()> {
     pub waker: Arc<dyn Waker>,
     pub dirs: AppDirs,
     pub config: AppConfig,
+    pub config_global: AppConfig,
     pub store: WorkspaceStore,
     pub workspace: Workspace,
     pub docs: DocStore,
@@ -241,13 +244,16 @@ pub struct AppState<U = ()> {
     pub relink_rx: Receiver<crate::sidebar::moves::Done>,
     pub trash_tx: Sender<(PathBuf, std::io::Result<()>)>,
     pub trash_rx: Receiver<(PathBuf, std::io::Result<()>)>,
-    pub link_registration: Option<Receiver<Result<(), String>>>,
+    pub link_registration: Option<Receiver<crate::applink::LinkReply>>,
+    pub link_state: Option<Result<crate::applink::LinkState, String>>,
+    pub link_server: Option<std::io::Result<iron_sheets_core::handoff::LinkServer>>,
     pub pending_trash: usize,
     pub copies: crate::command::CopyJobs,
     pub journal: crate::change_history::Journal,
     #[cfg(feature = "calendar")]
     pub daily: crate::calendar::DailyJobs,
     pub pending_move: Option<crate::sidebar::moves::Pending>,
+    pub after_saves: Vec<Command>,
     pub commands: Vec<Command>,
     pub status: Status,
     pub notice: Option<Notice>,
@@ -268,6 +274,7 @@ pub struct AppState<U = ()> {
     pub reveal_request: Option<PathBuf>,
     pub runtime_gen: u64,
     pub quit_ok: bool,
+    pub restarting: bool,
     pub session_sig: u64,
     pub session_dirty_at: Option<Instant>,
     pub config_dirty_at: Option<Instant>,
@@ -355,7 +362,11 @@ impl Drop for PersistWorker {
 }
 
 fn save_workspace_if_needed(store: &WorkspaceStore, ws: &Workspace) -> std::io::Result<bool> {
-    if !ws.roots.is_empty() || !ws.session.tabs.is_empty() || store.list().contains(&ws.name) {
+    if !ws.roots.is_empty()
+        || !ws.session.tabs.is_empty()
+        || !ws.settings.is_empty()
+        || store.list().contains(&ws.name)
+    {
         store.save(ws)?;
         return Ok(true);
     }
@@ -544,7 +555,7 @@ pub(crate) fn globs_sig(globs: &[String]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |bytes: &[u8]| {
         for &b in bytes {
-            h ^= b as u64;
+            h ^= u64::from(b);
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
     };
@@ -558,6 +569,12 @@ pub(crate) fn globs_sig(globs: &[String]) -> u64 {
     h ^= h >> 27;
     h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
     h ^ (h >> 31)
+}
+
+fn effective_config(global: &AppConfig, ws: &mut Workspace) -> (AppConfig, Vec<String>) {
+    let (config, ignored) = global.with_overrides(&ws.settings, workspace_key);
+    ws.settings.retain(|k, _| !ignored.contains(k));
+    (config, ignored)
 }
 
 fn start_runtime(
@@ -609,6 +626,7 @@ pub(crate) struct CoreMut<'a> {
     pub(crate) waker: &'a mut Arc<dyn Waker>,
     pub(crate) dirs: &'a mut AppDirs,
     pub(crate) config: &'a mut AppConfig,
+    pub(crate) config_global: &'a mut AppConfig,
     pub(crate) store: &'a mut WorkspaceStore,
     pub(crate) workspace: &'a mut Workspace,
     pub(crate) docs: &'a mut DocStore,
@@ -627,6 +645,7 @@ pub(crate) struct CoreMut<'a> {
     #[cfg(feature = "calendar")]
     pub(crate) daily: &'a mut crate::calendar::DailyJobs,
     pub(crate) pending_move: &'a mut Option<crate::sidebar::moves::Pending>,
+    pub(crate) after_saves: &'a mut Vec<Command>,
     pub(crate) commands: &'a mut Vec<Command>,
     pub(crate) status: &'a mut Status,
     pub(crate) notice: &'a mut Option<Notice>,
@@ -684,17 +703,16 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         }
         let abs = std::path::absolute(&p).unwrap_or(p);
         if abs.is_dir() {
-            dirs_arg.push(abs)
+            dirs_arg.push(abs);
         } else {
-            files_arg.push(abs)
+            files_arg.push(abs);
         }
     }
     let ws = if !dirs_arg.is_empty() {
         let name = workspace.clone().unwrap_or_else(|| {
             dirs_arg[0]
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Default".into())
+                .map_or_else(|| "Default".into(), |n| n.to_string_lossy().into_owned())
         });
         let mut ws = store
             .load(&name)
@@ -716,8 +734,10 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
             .load("Default")
             .unwrap_or_else(|| Workspace::new("Default"))
     };
-    let mut config = config;
-    config.last_workspace = Some(ws.name.clone());
+    let mut config_global = config;
+    config_global.last_workspace = Some(ws.name.clone());
+    let mut ws = ws;
+    let (config, ignored) = effective_config(&config_global, &mut ws);
     let (tree, indexer, watcher, fs_rx) =
         start_runtime(&waker, &store, &ws, &config, index_start_timeout);
     let mut perf = Perf::new(start);
@@ -743,6 +763,7 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         waker,
         dirs,
         config,
+        config_global,
         store,
         workspace: ws,
         docs: DocStore::new(untitled_dir.clone()),
@@ -757,12 +778,15 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         trash_tx,
         trash_rx,
         link_registration: None,
+        link_state: None,
+        link_server: None,
         pending_trash: 0,
         copies: Default::default(),
         journal: crate::change_history::Journal::new(dirs_cache_history),
         #[cfg(feature = "calendar")]
         daily: Default::default(),
         pending_move: None,
+        after_saves: Vec::new(),
         commands: Vec::new(),
         status: Status::default(),
         notice: None,
@@ -786,6 +810,7 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         reveal_request: None,
         runtime_gen: 0,
         quit_ok: false,
+        restarting: false,
         session_sig: 0,
         session_dirty_at: None,
         config_dirty_at: None,
@@ -814,6 +839,7 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
         #[cfg(feature = "updater")]
         update: Default::default(),
     };
+    st.docs.set_waker(&st.waker.clone());
     st.restore_session();
     st.tabs.ensure_one();
     if files_arg.is_empty() {
@@ -827,6 +853,10 @@ fn new_unit(waker: Arc<dyn Waker>, opts: AppOptions) -> AppState<()> {
     st.sidebar_view = st.first_sidebar_view();
     if let Some(e) = config_error {
         st.status.error(e);
+    }
+    st.core_mut().report_ignored_overrides(&ignored);
+    if !ignored.is_empty() {
+        st.session_dirty_at = Some(Instant::now());
     }
     if !st.keymap.warnings.is_empty() {
         let w = st.keymap.warnings.join("; ");
@@ -853,6 +883,7 @@ impl AppState<()> {
             waker: self.waker,
             dirs: self.dirs,
             config: self.config,
+            config_global: self.config_global,
             store: self.store,
             workspace: self.workspace,
             docs: self.docs,
@@ -867,12 +898,15 @@ impl AppState<()> {
             trash_tx: self.trash_tx,
             trash_rx: self.trash_rx,
             link_registration: self.link_registration,
+            link_state: self.link_state,
+            link_server: self.link_server,
             pending_trash: self.pending_trash,
             copies: self.copies,
             journal: self.journal,
             #[cfg(feature = "calendar")]
             daily: self.daily,
             pending_move: self.pending_move,
+            after_saves: self.after_saves,
             commands: self.commands,
             status: self.status,
             notice: self.notice,
@@ -893,6 +927,7 @@ impl AppState<()> {
             reveal_request: self.reveal_request,
             runtime_gen: self.runtime_gen,
             quit_ok: self.quit_ok,
+            restarting: self.restarting,
             session_sig: self.session_sig,
             session_dirty_at: self.session_dirty_at,
             config_dirty_at: self.config_dirty_at,
@@ -934,7 +969,9 @@ fn is_blank_untitled_parts(tabs: &Tabs, docs: &DocStore, path: &Path) -> bool {
 }
 
 fn stored_parts(tabs: &Tabs, docs: &DocStore, t: &crate::tabs::Tab) -> bool {
-    t.web.is_some() || t.pane.is_some() || (!t.is_empty() && !is_blank_untitled_parts(tabs, docs, &t.path))
+    t.web.is_some()
+        || t.pane.is_some()
+        || (!t.is_empty() && !is_blank_untitled_parts(tabs, docs, &t.path))
 }
 
 fn session_parts(
@@ -1093,6 +1130,7 @@ impl CoreMut<'_> {
     }
 
     pub(crate) fn load_workspace(&mut self, ws: Workspace) {
+        self.route_config(false);
         self.flush_session();
         self.flush_tree_cache();
         self.invalidate_workspace_list();
@@ -1101,12 +1139,24 @@ impl CoreMut<'_> {
         let untitled_dir = self.tabs.untitled_dir.clone();
         let undo = self.docs.undo_dir().map(Path::to_path_buf);
         let gate = self.docs.undo_gate.clone();
+        self.docs.flush();
+        self.after_saves.clear();
+        *self.pending_move = None;
         *self.docs = DocStore::new(untitled_dir.clone());
         self.docs.undo_gate = gate;
         self.docs.set_undo_dir(undo, self.waker);
+        self.docs.set_waker(self.waker);
         *self.tabs = Tabs::new(untitled_dir);
         *self.workspace = ws;
+        self.config_global.last_workspace = Some(self.workspace.name.clone());
+        let (config, ignored) = effective_config(self.config_global, self.workspace);
+        *self.config = config;
+        self.report_ignored_overrides(&ignored);
+        if !ignored.is_empty() {
+            *self.session_dirty_at = Some(Instant::now());
+        }
         self.start_runtime();
+        crate::settings_model::apply_inner(self, false);
         self.restore_session();
         self.tabs.ensure_one();
         if let Some(active) = self.tabs.active_path().map(Path::to_path_buf) {
@@ -1183,6 +1233,7 @@ impl CoreMut<'_> {
             windows: Vec::new(),
             geoms: Vec::new(),
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         });
         self.tabs.recent = self
@@ -1368,9 +1419,33 @@ impl CoreMut<'_> {
         self.persist.wait_idle();
     }
 
+    pub(crate) fn route_config(&mut self, to_workspace: bool) -> bool {
+        let changed = self.config.route(
+            self.config_global,
+            &mut self.workspace.settings,
+            to_workspace,
+        );
+        if changed {
+            *self.session_dirty_at = Some(Instant::now());
+        }
+        changed
+    }
+
+    pub(crate) fn report_ignored_overrides(&mut self, ignored: &[String]) {
+        if !ignored.is_empty() {
+            self.status.error(fill(
+                tr("Ignored workspace settings: {list}"),
+                &[("list", &ignored.join(", "))],
+            ));
+        }
+    }
+
     pub(crate) fn save_config_now(&mut self) {
+        if self.route_config(false) {
+            self.flush_session();
+        }
         self.persist.drain_for_config();
-        if let Err(e) = self.config.save(self.dirs) {
+        if let Err(e) = self.config_global.save(self.dirs) {
             self.status.error(fill(
                 tr("Cannot save settings: {error}"),
                 &[("error", &e.to_string())],
@@ -1381,8 +1456,9 @@ impl CoreMut<'_> {
 
     pub(crate) fn save_config_async(&mut self) {
         *self.config_dirty_at = None;
+        self.route_config(false);
         self.persist
-            .enqueue_config(self.dirs.clone(), self.config.clone(), self.waker);
+            .enqueue_config(self.dirs.clone(), self.config_global.clone(), self.waker);
     }
 
     pub(crate) fn poll_persist(&mut self) {
@@ -1435,6 +1511,7 @@ impl<U> AppState<U> {
             waker: &mut self.waker,
             dirs: &mut self.dirs,
             config: &mut self.config,
+            config_global: &mut self.config_global,
             store: &mut self.store,
             workspace: &mut self.workspace,
             docs: &mut self.docs,
@@ -1453,6 +1530,7 @@ impl<U> AppState<U> {
             #[cfg(feature = "calendar")]
             daily: &mut self.daily,
             pending_move: &mut self.pending_move,
+            after_saves: &mut self.after_saves,
             commands: &mut self.commands,
             status: &mut self.status,
             notice: &mut self.notice,
@@ -1593,6 +1671,10 @@ impl<U> AppState<U> {
 
     pub fn save_config_now(&mut self) {
         self.core_mut().save_config_now();
+    }
+
+    pub fn route_config(&mut self, to_workspace: bool) -> bool {
+        self.core_mut().route_config(to_workspace)
     }
 
     pub fn save_config_async(&mut self) {
@@ -1753,6 +1835,7 @@ mod tests {
             windows: vec![leaf(vec![SidebarView::TREE_BASE])],
             geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            right: Some(leaf(vec![SidebarView::Links.tab_id()])),
             trees: vec![tree.clone()],
         });
         assert_ne!(
@@ -1772,8 +1855,13 @@ mod tests {
         };
         assert_eq!(saved.session.tabs.len(), 3);
         assert!(
-            saved.session.tabs.iter().all(|t| t.history.is_empty()),
-            "a tab without navigation saves no history"
+            saved.session.tabs.iter().all(|t| t
+                .history
+                .iter()
+                .filter(|p| !p.as_os_str().is_empty())
+                .count()
+                <= 1),
+            "a tab without navigation saves no note history"
         );
         assert_eq!(
             saved.session.dock.as_ref().map(|d| &d.main),
@@ -1790,6 +1878,7 @@ mod tests {
             windows: vec![leaf(vec![SidebarView::TREE_BASE])],
             geoms: vec![geom],
             sidebar: Some(leaf(vec![SidebarView::Outline.tab_id()])),
+            right: Some(leaf(vec![SidebarView::Links.tab_id()])),
             trees: vec![tree],
         });
         assert_eq!((&st.dock_restore, &st.dock_layout), (&want, &want));
@@ -1802,6 +1891,7 @@ mod tests {
                     windows: vec![],
                     geoms: vec![],
                     sidebar: None,
+                    right: None,
                     trees: Vec::new(),
                 }),
                 None
@@ -1831,13 +1921,19 @@ mod tests {
         st.tabs.tabs[i].pane = Some("chess/other".into());
         assert_ne!(st.compute_session_sig(), sig);
         st.tabs.tabs[i].pane = Some("chess/board".into());
-        st.tabs.open(&root.join("a.md"), false, false, ViewMode::Source);
+        st.tabs
+            .open(&root.join("a.md"), false, false, ViewMode::Source);
         assert_eq!(st.tabs.tabs[i].pane.as_deref(), Some("chess/board"));
         assert!(st.tabs.tabs[i].is_empty());
         st.flush_session();
         drop(st);
         let st = AppState::new(Arc::new(crate::test_support::NoopWaker), opts(), ());
-        let panes: Vec<_> = st.tabs.tabs.iter().filter_map(|t| t.pane.as_deref()).collect();
+        let panes: Vec<_> = st
+            .tabs
+            .tabs
+            .iter()
+            .filter_map(|t| t.pane.as_deref())
+            .collect();
         assert_eq!(panes, ["chess/board"]);
     }
 
@@ -1963,7 +2059,8 @@ mod tests {
         st.tabs.touch_recent();
         st.tabs.open(&b, false, true, ViewMode::Source);
         st.tabs.touch_recent();
-        assert_eq!(st.tabs.tabs[0].history, vec![a.clone(), b.clone()]);
+        let hist = vec![PathBuf::new(), a.clone(), b.clone()];
+        assert_eq!(st.tabs.tabs[0].history, hist);
         assert_eq!(
             st.tabs.recent,
             vec![b.clone(), a.clone()],
@@ -1975,7 +2072,7 @@ mod tests {
         let t = &st.tabs.tabs[0];
         assert_eq!(
             (t.path.clone(), t.history.clone(), t.hist_pos, t.can_back()),
-            (b.clone(), vec![a.clone(), b.clone()], 1, true)
+            (b.clone(), hist, 2, true)
         );
         assert_eq!(
             st.tabs.recent,

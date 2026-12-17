@@ -206,3 +206,77 @@ fn uxperf_file_tree_nested_idle_frame() {
         stats(v)
     );
 }
+
+fn st(h: &mut H) -> &mut iron_sheets::state::AppState {
+    &mut h.state_mut().app().state
+}
+
+fn hit_of(text: &str, needle: &str) -> (u32, u32) {
+    let at = text.find(needle).unwrap_or(0);
+    let line = text[..at].matches('\n').count() as u32;
+    let ls = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    (line, text[ls..at].chars().count() as u32)
+}
+
+#[test]
+fn uxperf_search_hit_pulse_100k_words() {
+    for mode in [ViewMode::Source, ViewMode::Split, ViewMode::Preview] {
+        let fx = Fx::new();
+        let p = fx.notes().join("Words100k.md");
+        let text = words_note();
+        std::fs::write(&p, &text).expect("write");
+        let (line, col) = hit_of(&text, "task 300\n");
+        let mut h = harness(fx.opts(vec![fx.notes()]));
+        h.state_mut()
+            .app()
+            .state
+            .indexer
+            .wait_idle(Duration::from_secs(10));
+        st(&mut h).commands.push(Command::OpenPath {
+            path: p.clone(),
+            new_tab: true,
+            line: None,
+        });
+        st(&mut h).commands.push(Command::SetViewMode(mode));
+        h.step();
+        h.step();
+        quiet(&mut h, 40);
+        st(&mut h).commands.push(Command::OpenPath {
+            path: p.clone(),
+            new_tab: false,
+            line: Some(line),
+        });
+        quiet(&mut h, 40);
+        let idle: Vec<_> = (0..60).map(|_| frame(&mut h, vec![])).collect();
+        eprintln!(
+            "UXPERF search hit, {mode:?}: idle frame after a line jump {}",
+            stats(idle)
+        );
+        st(&mut h).commands.push(Command::OpenHit {
+            path: p,
+            new_tab: false,
+            line,
+            col,
+            len: 8,
+        });
+        frame(&mut h, vec![]);
+        let pulse: Vec<_> = (0..45).map(|_| frame(&mut h, vec![])).collect();
+        assert!(
+            st(&mut h)
+                .tabs
+                .active_tab()
+                .is_some_and(|t| t.hit.is_some()),
+            "the hit is marked"
+        );
+        quiet(&mut h, 30);
+        let steady: Vec<_> = (0..60).map(|_| frame(&mut h, vec![])).collect();
+        eprintln!(
+            "UXPERF search hit, {mode:?}: frame while pulsing {}",
+            stats(pulse)
+        );
+        eprintln!(
+            "UXPERF search hit, {mode:?}: idle frame with the steady mark {}",
+            stats(steady)
+        );
+    }
+}

@@ -350,7 +350,9 @@ fn check_col(s: &str) -> Result<(), String> {
     if color_rgba(s).is_some() {
         Ok(())
     } else {
-        Err(format!("invalid colour {s:?}; expected #rrggbb or #rrggbbaa"))
+        Err(format!(
+            "invalid colour {s:?}; expected #rrggbb or #rrggbbaa"
+        ))
     }
 }
 
@@ -442,7 +444,9 @@ fn check_draw_cmd(cmd: &DrawCmd) -> Result<(), String> {
             check_f32s(&[*x1, *y1, *x2, *y2, *width])?;
             check_col(color)?;
         }
-        DrawCmd::Polyline { pts, color, width, .. } => {
+        DrawCmd::Polyline {
+            pts, color, width, ..
+        } => {
             if pts.len() > MAX_POLY_PTS {
                 return Err(format!("polyline exceeds {MAX_POLY_PTS} points"));
             }
@@ -573,10 +577,16 @@ pub fn check_status_items(items: &[StatusItem]) -> Result<(), String> {
 
 pub fn check_toolbar_buttons(items: &[ToolbarButton]) -> Result<(), String> {
     if items.len() > MAX_TOOLBAR_BUTTONS {
-        return Err(format!("toolbar_buttons exceed limit {MAX_TOOLBAR_BUTTONS}"));
+        return Err(format!(
+            "toolbar_buttons exceed limit {MAX_TOOLBAR_BUTTONS}"
+        ));
     }
     for it in items {
-        if it.id.is_empty() || it.id.len() > 64 || it.label.chars().count() > 64 || it.cmd.is_empty() {
+        if it.id.is_empty()
+            || it.id.len() > 64
+            || it.label.chars().count() > 64
+            || it.cmd.is_empty()
+        {
             return Err("invalid toolbar button".to_string());
         }
     }
@@ -588,7 +598,11 @@ pub fn check_context_menu(items: &[ContextMenuItem]) -> Result<(), String> {
         return Err(format!("context_menu exceeds limit {MAX_CTX_MENU_ITEMS}"));
     }
     for it in items {
-        if it.id.is_empty() || it.id.len() > 64 || it.label.chars().count() > 80 || it.cmd.is_empty() {
+        if it.id.is_empty()
+            || it.id.len() > 64
+            || it.label.chars().count() > 80
+            || it.cmd.is_empty()
+        {
             return Err("invalid context menu item".to_string());
         }
         if !matches!(it.target.as_str(), "" | "editor" | "all") {
@@ -618,7 +632,9 @@ pub fn check_huds(huds: &[HudWidget]) -> Result<(), String> {
 
 pub fn check_widgets(widgets: &[UiWidget], depth: usize, count: &mut usize) -> Result<(), String> {
     if depth > MAX_WIDGET_DEPTH {
-        return Err(format!("widget nesting exceeds max depth {MAX_WIDGET_DEPTH}"));
+        return Err(format!(
+            "widget nesting exceeds max depth {MAX_WIDGET_DEPTH}"
+        ));
     }
     for w in widgets {
         *count += 1;
@@ -682,7 +698,11 @@ pub fn check_widgets(widgets: &[UiWidget], depth: usize, count: &mut usize) -> R
                 check_col(value)?;
             }
             UiWidget::Progress { fraction, .. } => check_f32s(&[*fraction])?,
-            UiWidget::Sparkline { values, color, height } => {
+            UiWidget::Sparkline {
+                values,
+                color,
+                height,
+            } => {
                 if values.len() > MAX_SPARKLINE_PTS {
                     return Err("sparkline exceeds 512 points".to_string());
                 }

@@ -39,6 +39,7 @@ pub struct TreeRow {
     pub skeleton: bool,
     pub note: Option<RowNote>,
     pub folder_note: Option<PathBuf>,
+    pub empty: bool,
 }
 
 pub fn folder_note<'a>(dir_name: &str, children: &'a [TreeEntry]) -> Option<&'a Path> {
@@ -85,6 +86,7 @@ fn skeleton_row(depth: u16) -> TreeRow {
         skeleton: true,
         note: None,
         folder_note: None,
+        empty: false,
     }
 }
 
@@ -161,7 +163,7 @@ impl DetHasher {
 
     fn write_bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 ^= b as u64;
+            self.0 ^= u64::from(b);
             self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
         }
     }
@@ -238,7 +240,7 @@ fn entries_content_hash(entries: &[TreeEntry]) -> u64 {
     for e in entries {
         h.write_str(&e.name);
         h.write_path(&e.path);
-        h.write_u8(e.is_dir as u8);
+        h.write_u8(u8::from(e.is_dir));
         h.write_u8(kind_to_u8(e.kind));
     }
     h.finish()
@@ -331,8 +333,15 @@ pub fn read_dir_sorted_filtered(
     rel_base: &str,
     sort: TreeSort,
 ) -> io::Result<Vec<TreeEntry>> {
-    read_dir_with_meta(dir, (show_hidden, false), show_other, excludes, rel_base, sort)
-        .map(|(v, _)| v)
+    read_dir_with_meta(
+        dir,
+        (show_hidden, false),
+        show_other,
+        excludes,
+        rel_base,
+        sort,
+    )
+    .map(|(v, _)| v)
 }
 
 pub fn os_hidden_attrs(attrs: u32) -> bool {
@@ -368,9 +377,7 @@ fn read_dir_with_meta(
         .ok()
         .and_then(|m| m.modified().ok())
         .and_then(system_time_ms);
-    let mut has_symlinks = std::fs::symlink_metadata(dir)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false);
+    let mut has_symlinks = std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink());
     let mut v: Vec<(String, Option<SystemTime>, TreeEntry)> = Vec::new();
     let mut rel_buf = String::new();
     if !excludes.is_empty() && !rel_base.is_empty() {
@@ -402,7 +409,7 @@ fn read_dir_with_meta(
             Ok(t) if t.is_symlink() => {
                 has_symlinks = true;
                 let p = e.path();
-                let d = std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false);
+                let d = std::fs::metadata(&p).is_ok_and(|m| m.is_dir());
                 (d, Some(p))
             }
             _ => (false, None),
@@ -1017,15 +1024,15 @@ impl TreeModel {
 
     fn config_hash(&self) -> u64 {
         let mut h = DetHasher::new();
-        h.write_u8(self.show_hidden as u8);
-        h.write_u8(self.hide_os as u8);
-        h.write_u8(self.show_other as u8);
+        h.write_u8(u8::from(self.show_hidden));
+        h.write_u8(u8::from(self.hide_os));
+        h.write_u8(u8::from(self.show_other));
         h.write_u8(match self.sort.key {
             SortKey::Name => 0,
             SortKey::Modified => 1,
             SortKey::Created => 2,
         });
-        h.write_u8(self.sort.desc as u8);
+        h.write_u8(u8::from(self.sort.desc));
         h.write_u64(exclude_sig(&self.excludes));
         h.write_u64(self.filter_sig);
         h.finish()
@@ -1284,7 +1291,7 @@ impl TreeModel {
                 None => h.write_u8(0),
             }
             h.write_u64(d.content_hash);
-            h.write_u8(d.has_symlinks as u8);
+            h.write_u8(u8::from(d.has_symlinks));
         }
         (h.finish(), dirs)
     }
@@ -1713,6 +1720,12 @@ impl TreeModel {
         } else {
             None
         };
+        let empty = !expanded
+            && !self.errors.contains_key(&entry.path)
+            && self.children.get(&entry.path).is_some_and(|c| {
+                c.iter()
+                    .all(|e| self.folder_note_hide && folder_note.as_ref() == Some(&e.path))
+            });
         TreeRow {
             depth,
             entry,
@@ -1721,6 +1734,7 @@ impl TreeModel {
             skeleton: false,
             note: None,
             folder_note,
+            empty,
         }
     }
 
@@ -1729,10 +1743,10 @@ impl TreeModel {
     }
 
     fn root_entry(p: &Path) -> TreeEntry {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string());
+        let name = p.file_name().map_or_else(
+            || p.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         TreeEntry {
             name,
             path: p.to_path_buf(),
@@ -1864,6 +1878,7 @@ impl TreeModel {
                     skeleton: false,
                     note: None,
                     folder_note: None,
+                    empty: false,
                 });
                 if expanded {
                     if is_async {
@@ -1960,7 +1975,12 @@ impl TreeModel {
     pub fn session_expanded(&self) -> Vec<PathBuf> {
         let mut v = self.expanded();
         if let Some(saved) = &self.unfocused_expanded {
-            v.extend(saved.iter().filter(|p| !self.expanded.contains(*p)).cloned());
+            v.extend(
+                saved
+                    .iter()
+                    .filter(|p| !self.expanded.contains(*p))
+                    .cloned(),
+            );
             v.sort();
         }
         v
@@ -2121,12 +2141,22 @@ impl TreeModel {
             }
         }
         let rows = self.rows();
-        rows.iter()
-            .position(|r| !r.skeleton && r.entry.path == path)
-            .or_else(|| {
-                rows.iter()
-                    .position(|r| r.folder_note.as_deref() == Some(path))
-            })
+        let from = rows
+            .iter()
+            .position(|r| r.is_root && r.entry.path == root)
+            .unwrap_or(0);
+        let find = |from: usize| {
+            rows[from..]
+                .iter()
+                .position(|r| !r.skeleton && r.entry.path == path)
+                .or_else(|| {
+                    rows[from..]
+                        .iter()
+                        .position(|r| r.folder_note.as_deref() == Some(path))
+                })
+                .map(|i| i + from)
+        };
+        find(from).or_else(|| find(0))
     }
 }
 
@@ -2155,6 +2185,50 @@ mod tests {
         );
         assert_eq!(m.notes_in(&root.join("b")), None, "never read and no index");
         assert_eq!(m.dir_reads(), reads);
+    }
+
+    #[test]
+    fn a_closed_folder_is_empty_only_when_its_listing_is_known_and_empty() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("root");
+        let (empty, full, unread, noted) = (
+            root.join("empty"),
+            root.join("full"),
+            root.join("unread"),
+            root.join("noted"),
+        );
+        for d in [&empty, &full, &unread, &noted] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(full.join("x.md"), "").unwrap();
+        std::fs::write(noted.join("noted.md"), "").unwrap();
+        let mut m = TreeModel::new(vec![root.clone()], false);
+        m.set_expanded(&root, true);
+        for d in [&empty, &full, &noted] {
+            m.set_expanded(d, true);
+            m.rows();
+            m.set_expanded(d, false);
+        }
+        let reads = m.dir_reads();
+        let empty_of = |m: &mut TreeModel, p: &Path| {
+            m.rows().iter().find(|r| r.entry.path == p).map(|r| r.empty)
+        };
+        assert_eq!(empty_of(&mut m, &empty), Some(true));
+        assert_eq!(empty_of(&mut m, &full), Some(false));
+        assert_eq!(empty_of(&mut m, &unread), Some(false), "never listed");
+        assert_eq!(
+            empty_of(&mut m, &noted),
+            Some(true),
+            "only its hidden folder note"
+        );
+        assert_eq!(m.dir_reads(), reads, "no read for the mark");
+        std::fs::write(empty.join("new.md"), "").unwrap();
+        m.invalidate(&empty);
+        assert_eq!(
+            empty_of(&mut m, &empty),
+            Some(false),
+            "stale listing dropped"
+        );
     }
 
     fn synthetic_cache(n_dirs: usize, per_dir: usize) -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -2695,6 +2769,29 @@ mod tests {
         assert_eq!(m.reveal(&t.path().join("elsewhere.md")), None);
         m.invalidate_all();
         m.rows();
+    }
+
+    #[test]
+    fn a_nested_root_shows_twice_and_reveal_picks_the_innermost_root() {
+        let t = tempfile::tempdir().unwrap();
+        let outer = t.path().join("outer");
+        let inner = outer.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("x.md"), "").unwrap();
+        let mut m = TreeModel::new(vec![outer.clone(), inner.clone()], false);
+        m.set_expanded(&outer, true);
+        let idx = m.reveal(&inner.join("x.md")).unwrap();
+        assert_eq!(
+            names(m.rows()),
+            vec!["outer", " inner", "  x.md", "inner", " x.md"]
+        );
+        assert_eq!((idx, m.rows()[idx].depth), (4, 1));
+        std::fs::rename(inner.join("x.md"), inner.join("y.md")).unwrap();
+        m.invalidate(&inner);
+        assert_eq!(
+            names(m.rows()),
+            vec!["outer", " inner", "  y.md", "inner", " y.md"]
+        );
     }
 
     #[test]

@@ -1,3 +1,15 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 pub mod anim;
 pub mod app;
 pub mod aux_window;
@@ -9,6 +21,7 @@ pub mod dialogs;
 pub mod dock;
 pub mod editor;
 pub mod elide;
+pub mod file_check;
 #[cfg(feature = "git")]
 pub mod git_dialogs;
 #[cfg(feature = "git")]

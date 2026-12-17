@@ -201,7 +201,10 @@ fn code_files_open_highlighted_in_the_source_view() {
     for (name, text) in [
         ("conf.toml", "[package]\nname = \"x\" # c\nversion = 1\n"),
         ("run.py", "def f(x):\n    # c\n    return \"s\" + str(42)\n"),
-        ("tool", "#!/bin/sh\nif [ -n \"$X\" ]; then echo \"x\"; fi # c\n"),
+        (
+            "tool",
+            "#!/bin/sh\nif [ -n \"$X\" ]; then echo \"x\"; fi # c\n",
+        ),
     ] {
         let (_fx, mut h) = open_file(name, text, true, ViewMode::Live);
         let (_fx2, mut p) = open_file(name, text, false, ViewMode::Live);
@@ -275,7 +278,11 @@ fn an_edit_recolours_the_following_lines_of_its_block() {
     edit_and_wait(&mut h, RS.find("    let s").expect("let"), "/*");
     let after = unit_colors(&mut h, println + 2);
     shot(&mut h, "codehl-file-block-comment");
-    assert_eq!(after.len(), 1, "the line below is all comment now: {after:?}");
+    assert_eq!(
+        after.len(),
+        1,
+        "the line below is all comment now: {after:?}"
+    );
 }
 
 #[test]
@@ -287,4 +294,24 @@ fn adding_a_shebang_recolours_every_line() {
     edit_and_wait(&mut h, 0, "#!/bin/sh\n");
     let c = unit_colors(&mut h, line2 + "#!/bin/sh\n".len());
     assert!(c.len() > 2, "coloured after the shebang: {c:?}");
+}
+
+#[test]
+fn fences_in_lists_and_callouts_are_coloured_in_the_source_view() {
+    for (name, text) in [
+        (
+            "list",
+            "* bullet\n   * sub\n     ```json\n     { \"test\": \"test\", \"n\": 42, \"ok\": true }\n     ```\n",
+        ),
+        (
+            "callout",
+            "> [!note]\n> ```rust\n> fn main() { let s = \"hi\"; // greet\n> }\n> ```\n",
+        ),
+    ] {
+        let (_fx, mut on) = open_file(&format!("{name}.md"), text, true, ViewMode::Source);
+        let a = colors(&shot(&mut on, &format!("codehl-nested-{name}")));
+        let (_fx2, mut off) = open_file(&format!("{name}.md"), text, false, ViewMode::Source);
+        let b = colors(&shot(&mut off, &format!("codehl-nested-{name}-off")));
+        assert!(a > b + 20, "{name}: on {a} colours vs off {b}");
+    }
 }

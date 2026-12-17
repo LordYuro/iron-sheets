@@ -1,12 +1,27 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 pub mod applink;
 pub mod config;
+pub mod crash;
 pub mod fuzzy;
 pub mod glob;
 pub mod graph;
+pub mod handoff;
 pub mod index;
 pub mod kind;
 pub mod links;
 pub mod ops;
+pub mod overrides;
 pub mod paths;
 pub mod plugins;
 pub mod relink;
@@ -15,6 +30,7 @@ pub mod search;
 pub mod textio;
 pub mod themes;
 pub mod tree;
+pub mod typst_main;
 pub mod untitled;
 pub mod watch;
 pub mod workspace;

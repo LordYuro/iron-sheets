@@ -53,6 +53,26 @@ fn empty_and_tiny() {
 }
 
 #[test]
+fn setext_title_lines_are_headings() {
+    let m = marked("Title one\n===\n\nTitle *two*\n---\n\nplain\n\n- item\n---\n    code\n===\n");
+    assert!(m.contains(&("Title one\n", Tok::Heading(1))), "{m:?}");
+    assert!(m.contains(&("Title ", Tok::Heading(2))), "{m:?}");
+    assert!(m.contains(&("===\n", Tok::HeadingMark)), "{m:?}");
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("item") && matches!(t, Tok::Heading(_)))
+    );
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("code") && matches!(t, Tok::Heading(_)))
+    );
+    assert!(
+        !m.iter()
+            .any(|(s, t)| s.contains("plain") && matches!(t, Tok::Heading(_)))
+    );
+}
+
+#[test]
 fn headings() {
     let m = marked("# Title\n## Two ##\n###### Six\n####### seven\n#hashtag\n");
     assert!(m.contains(&("#", Tok::HeadingMark)));
@@ -383,7 +403,7 @@ fn closers_inside_code_spans_are_ignored() {
     let m = marked("~~a `b~~` c~~ d");
     assert!(
         m.contains(&("~~a `b~~` c~~", Tok::Strike))
-            || m.iter().any(|(s, t)| *t == Tok::Strike && s.ends_with("c")),
+            || m.iter().any(|(s, t)| *t == Tok::Strike && s.ends_with('c')),
         "{m:?}"
     );
     assert!(
@@ -467,4 +487,40 @@ fn unmatched_backtick_runs_do_not_rescan_the_line() {
             s.len()
         );
     }
+}
+
+#[test]
+fn fences_in_lists_and_callouts_are_code() {
+    for (t, body) in [
+        (
+            "* bullet\n   * sub\n```json\n{ \"a\": 1 }\n```\n",
+            "{ \"a\": 1 }\n",
+        ),
+        (
+            "* bullet\n   * sub\n     ```json\n     { \"a\": 1 }\n     ```\n",
+            "     { \"a\": 1 }\n",
+        ),
+        (
+            "> [!note]\n> ```json\n> { \"a\": 1 }\n> ```\n",
+            " { \"a\": 1 }\n",
+        ),
+    ] {
+        let m = marked(t);
+        assert!(
+            m.iter()
+                .any(|(s, k)| *k == Tok::CodeFence && s.starts_with("```json")),
+            "{t:?}: {m:?}"
+        );
+        assert!(m.contains(&(body, Tok::CodeBlock)), "{t:?}: {m:?}");
+    }
+}
+
+#[test]
+fn fence_info_skips_list_and_quote_prefixes() {
+    use iron_sheets_md::highlight::fence_info;
+    assert_eq!(fence_info("```rs\n"), Some((0, "rs")));
+    assert_eq!(fence_info("  > ~~~ json \n"), Some((4, "json")));
+    assert_eq!(fence_info("- ```\n"), Some((2, "")));
+    assert_eq!(fence_info("text ```\n"), None);
+    assert_eq!(fence_info("> ``x\n"), None);
 }

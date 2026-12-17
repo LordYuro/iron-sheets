@@ -21,14 +21,46 @@ const SKIP: &[&str] = &[
     "head", "script", "style", "title", "template", "noscript", "svg", "button", "select",
 ];
 const BLOCK: &[&str] = &[
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "pre",
-    "blockquote", "hr", "section", "article", "main", "header", "footer", "figure", "body",
-    "html", "dl", "dt", "dd", "nav", "aside", "details", "summary", "figcaption", "address",
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "pre",
+    "blockquote",
+    "hr",
+    "section",
+    "article",
+    "main",
+    "header",
+    "footer",
+    "figure",
+    "body",
+    "html",
+    "dl",
+    "dt",
+    "dd",
+    "nav",
+    "aside",
+    "details",
+    "summary",
+    "figcaption",
+    "address",
     "center",
 ];
 
 fn fragment(html: &str) -> &str {
-    if let (Some(a), Some(b)) = (html.find("<!--StartFragment-->"), html.find("<!--EndFragment-->")) {
+    if let (Some(a), Some(b)) = (
+        html.find("<!--StartFragment-->"),
+        html.find("<!--EndFragment-->"),
+    ) {
         if a < b {
             return &html[a + "<!--StartFragment-->".len()..b];
         }
@@ -45,14 +77,15 @@ fn closes(open: &str, new: &str) -> bool {
         "dt" | "dd" => matches!(open, "dt" | "dd"),
         "tr" => matches!(open, "tr" | "td" | "th"),
         "td" | "th" => matches!(open, "td" | "th"),
-        "thead" | "tbody" | "tfoot" => matches!(open, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"),
+        "thead" | "tbody" | "tfoot" => {
+            matches!(open, "thead" | "tbody" | "tfoot" | "tr" | "td" | "th")
+        }
         _ => open == "p" && BLOCK.contains(&new),
     }
 }
 
 fn parse(html: &str) -> Vec<Node> {
-    let mut stack: Vec<Open> =
-        vec![(String::new(), Vec::new(), Vec::new())];
+    let mut stack: Vec<Open> = vec![(String::new(), Vec::new(), Vec::new())];
     let mut rest = html;
     let mut skip: Option<String> = None;
     let mut next_gt = html.find('>');
@@ -158,14 +191,13 @@ fn crosses(stack: &[Open], new: &str) -> bool {
         "dt" | "dd" => &["dl"],
         _ => &[],
     };
-    stack
-        .last()
-        .is_some_and(|e| scope.contains(&e.0.as_str()))
+    stack.last().is_some_and(|e| scope.contains(&e.0.as_str()))
 }
 
 fn text(stack: &mut [Open], s: &str) {
     if let Some(top) = stack.last_mut() {
-        top.2.push(Node::Text(decode_entities(s).replace('\u{a0}', " ")));
+        top.2
+            .push(Node::Text(decode_entities(s).replace('\u{a0}', " ")));
     }
 }
 
@@ -217,7 +249,8 @@ fn style_has(attrs: &[(String, String)], key: &str, vals: &[&str]) -> bool {
     attr(attrs, "style").is_some_and(|s| {
         s.split(';').any(|d| {
             d.split_once(':').is_some_and(|(k, v)| {
-                k.trim().eq_ignore_ascii_case(key) && vals.contains(&v.trim().to_ascii_lowercase().as_str())
+                k.trim().eq_ignore_ascii_case(key)
+                    && vals.contains(&v.trim().to_ascii_lowercase().as_str())
             })
         })
     })
@@ -226,7 +259,7 @@ fn style_has(attrs: &[(String, String)], key: &str, vals: &[&str]) -> bool {
 fn inline(nodes: &[Node], out: &mut String) {
     for n in nodes {
         match n {
-            Node::Text(t) => out.push_str(&collapse(t)),
+            Node::Text(t) => escape(&collapse(t), out),
             Node::El { name, attrs, kids } => {
                 let inner = || {
                     let mut s = String::new();
@@ -259,19 +292,29 @@ fn inline(nodes: &[Node], out: &mut String) {
                         match attr(attrs, "href").map(str::trim).filter(|h| {
                             !h.is_empty()
                                 && !h.starts_with('#')
-                                && !h.get(..11).is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
+                                && !h
+                                    .get(..11)
+                                    .is_some_and(|p| p.eq_ignore_ascii_case("javascript:"))
                         }) {
                             Some(h) if !t.trim().is_empty() => {
                                 let lead = if t.starts_with(' ') { " " } else { "" };
                                 let trail = if t.ends_with(' ') { " " } else { "" };
-                                out.push_str(&format!("{lead}[{}]({}){trail}", t.trim(), target(h)));
+                                out.push_str(&format!(
+                                    "{lead}[{}]({}){trail}",
+                                    t.trim(),
+                                    target(h)
+                                ));
                             }
                             _ => out.push_str(&t),
                         }
                     }
                     _ => {
                         let s = inner();
-                        let bold = style_has(attrs, "font-weight", &["bold", "bolder", "600", "700", "800", "900"]);
+                        let bold = style_has(
+                            attrs,
+                            "font-weight",
+                            &["bold", "bolder", "600", "700", "800", "900"],
+                        );
                         let italic = style_has(attrs, "font-style", &["italic"]);
                         let s = if bold { wrap(s, "**") } else { s };
                         out.push_str(&if italic { wrap(s, "*") } else { s });
@@ -279,6 +322,47 @@ fn inline(nodes: &[Node], out: &mut String) {
                 }
             }
         }
+    }
+}
+
+fn escape(s: &str, out: &mut String) {
+    let mut prev = None;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        let special = match c {
+            '\\' | '*' | '`' | '[' | ']' | '<' | '$' | '~' => true,
+            '_' => !(word(prev) && word(it.peek().copied())),
+            _ => false,
+        };
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+}
+
+fn escape_line_start(l: &str) -> String {
+    let digits = l.len() - l.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let after = |i: usize| l[i..].chars().next();
+    let marker = match l.chars().next() {
+        Some('#') => {
+            let hashes = l.len() - l.trim_start_matches('#').len();
+            matches!(after(hashes), None | Some(' ' | '\t')).then_some(0)
+        }
+        Some('>') => Some(0),
+        Some('-' | '+' | '=') => (matches!(after(1), None | Some(' '))
+            || l.chars().all(|c| matches!(c, '-' | '=' | ' ')))
+        .then_some(0),
+        _ if digits > 0 && digits <= 9 => (matches!(after(digits), Some('.' | ')'))
+            && matches!(l[digits + 1..].chars().next(), None | Some(' ')))
+        .then_some(digits),
+        _ => None,
+    };
+    match marker {
+        Some(i) => format!("{}\\{}", &l[..i], &l[i..]),
+        None => l.to_string(),
     }
 }
 
@@ -307,6 +391,7 @@ fn line(s: &str) -> String {
     s.split('\n')
         .map(str::trim)
         .filter(|l| !l.is_empty())
+        .map(escape_line_start)
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -355,7 +440,13 @@ fn blocks(nodes: &[Node], out: &mut Vec<String>) {
                 if !q.is_empty() {
                     out.push(
                         q.lines()
-                            .map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") })
+                            .map(|l| {
+                                if l.is_empty() {
+                                    ">".to_string()
+                                } else {
+                                    format!("> {l}")
+                                }
+                            })
                             .collect::<Vec<_>>()
                             .join("\n"),
                     );
@@ -376,7 +467,10 @@ fn code_lang(attrs: &[(String, String)], kids: &[Node]) -> String {
     let class = |a: &[(String, String)]| {
         attr(a, "class").and_then(|c| {
             c.split_whitespace()
-                .find_map(|w| w.strip_prefix("language-").or_else(|| w.strip_prefix("lang-")))
+                .find_map(|w| {
+                    w.strip_prefix("language-")
+                        .or_else(|| w.strip_prefix("lang-"))
+                })
                 .map(str::to_string)
         })
     };
@@ -391,7 +485,9 @@ fn code_lang(attrs: &[(String, String)], kids: &[Node]) -> String {
 }
 
 fn list(ordered: bool, attrs: &[(String, String)], kids: &[Node]) -> String {
-    let mut n: usize = attr(attrs, "start").and_then(|s| s.trim().parse().ok()).unwrap_or(1);
+    let mut n: usize = attr(attrs, "start")
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(1);
     let mut items: Vec<String> = Vec::new();
     for k in kids {
         let Node::El { name, kids, .. } = k else {
@@ -424,50 +520,83 @@ fn list(ordered: bool, attrs: &[(String, String)], kids: &[Node]) -> String {
 
 fn indent(s: &str, pad: &str) -> String {
     s.lines()
-        .map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") })
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{pad}{l}")
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 fn table(kids: &[Node]) -> Option<String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
-    fn walk(nodes: &[Node], rows: &mut Vec<Vec<String>>) {
+    fn walk(nodes: &[Node], rows: &mut Vec<Vec<String>>, carry: &mut Vec<usize>) {
         for n in nodes {
             let Node::El { name, kids, .. } = n else {
                 continue;
             };
             match name.as_str() {
                 "tr" => {
-                    let cells = kids
-                        .iter()
-                        .filter_map(|c| match c {
-                            Node::El { name, kids, .. } if name == "td" || name == "th" => {
-                                let mut parts = Vec::new();
-                                blocks(kids, &mut parts);
-                                Some(
-                                    parts
-                                        .join("\n")
-                                        .lines()
-                                        .map(str::trim)
-                                        .filter(|l| !l.is_empty())
-                                        .collect::<Vec<_>>()
-                                        .join("<br>")
-                                        .replace('|', "\\|"),
-                                )
-                            }
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
+                    let mut cells = Vec::new();
+                    let fill = |cells: &mut Vec<String>, carry: &mut Vec<usize>| {
+                        while carry.get(cells.len()).is_some_and(|&c| c > 0) {
+                            carry[cells.len()] -= 1;
+                            cells.push(String::new());
+                        }
+                    };
+                    for c in kids {
+                        let Node::El { name, attrs, kids } = c else {
+                            continue;
+                        };
+                        if name != "td" && name != "th" {
+                            continue;
+                        }
+                        fill(&mut cells, carry);
+                        let span = |k: &str, max: usize| {
+                            attr(attrs, k)
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                .map_or(1, |v| v.clamp(1, max))
+                        };
+                        let (cols, down) = (span("colspan", 64), span("rowspan", 1000));
+                        let mut parts = Vec::new();
+                        blocks(kids, &mut parts);
+                        let at = cells.len();
+                        cells.push(
+                            parts
+                                .join("\n")
+                                .lines()
+                                .map(str::trim)
+                                .filter(|l| !l.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("<br>")
+                                .replace('|', "\\|"),
+                        );
+                        cells.resize(at + cols, String::new());
+                        if carry.len() < at + cols {
+                            carry.resize(at + cols, 0);
+                        }
+                        for c in &mut carry[at..at + cols] {
+                            *c = down - 1;
+                        }
+                    }
                     if !cells.is_empty() {
+                        while carry[cells.len()..].iter().any(|&c| c > 0) {
+                            let k = cells.len();
+                            carry[k] = carry[k].saturating_sub(1);
+                            cells.push(String::new());
+                        }
                         rows.push(cells);
                     }
                 }
                 "table" => {}
-                _ => walk(kids, rows),
+                _ => walk(kids, rows, carry),
             }
         }
     }
-    walk(kids, &mut rows);
+    walk(kids, &mut rows, &mut Vec::new());
     let n = rows.iter().map(Vec::len).max()?;
     let row = |r: &[String]| {
         let mut s = String::from("|");
@@ -484,8 +613,26 @@ fn table(kids: &[Node]) -> Option<String> {
 }
 
 const RICH: &[&str] = &[
-    "table", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "a", "b", "strong", "i", "em",
-    "blockquote", "img", "del", "s", "strike", "hr",
+    "table",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "a",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "blockquote",
+    "img",
+    "del",
+    "s",
+    "strike",
+    "hr",
 ];
 
 fn rich(nodes: &[Node]) -> bool {
@@ -493,7 +640,11 @@ fn rich(nodes: &[Node]) -> bool {
         Node::El { name, attrs, kids } => {
             RICH.contains(&name.as_str())
                 && !(name == "b" && style_has(attrs, "font-weight", &["normal", "400"]))
-                || style_has(attrs, "font-weight", &["bold", "bolder", "600", "700", "800", "900"])
+                || style_has(
+                    attrs,
+                    "font-weight",
+                    &["bold", "bolder", "600", "700", "800", "900"],
+                )
                 || style_has(attrs, "font-style", &["italic"])
                 || rich(kids)
         }
@@ -535,12 +686,17 @@ mod tests {
     #[test]
     fn headings_paragraphs_and_inline_styles() {
         assert_eq!(
-            md("<h1>Title</h1><p>Some <b>bold</b>, <em>it</em> and <a href=\"https://x.org\">a link</a>.</p><h3>Sub</h3>"),
+            md(
+                "<h1>Title</h1><p>Some <b>bold</b>, <em>it</em> and <a href=\"https://x.org\">a link</a>.</p><h3>Sub</h3>"
+            ),
             "# Title\n\nSome **bold**, *it* and [a link](https://x.org).\n\n### Sub"
         );
         assert_eq!(md("<p><b>plain</b> &amp; simple</p>"), "**plain** & simple");
         assert_eq!(md("<p><i>a</i><br>b</p>"), "*a*\nb");
-        assert_eq!(md("<p><code>x = 1</code> and <s>gone</s></p>"), "`x = 1` and ~~gone~~");
+        assert_eq!(
+            md("<p><code>x = 1</code> and <s>gone</s></p>"),
+            "`x = 1` and ~~gone~~"
+        );
     }
 
     #[test]
@@ -559,9 +715,48 @@ mod tests {
     }
 
     #[test]
+    fn spanned_cells_keep_their_columns() {
+        assert_eq!(
+            md(
+                "<table><tr><th colspan=\"2\">AB</th><th>C</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"
+            ),
+            "| AB |  | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |"
+        );
+        assert_eq!(
+            md(
+                "<table><tr><th>A</th><th>B</th></tr><tr><td rowspan=\"2\">x</td><td>1</td></tr><tr><td>2</td></tr></table>"
+            ),
+            "| A | B |\n| --- | --- |\n| x | 1 |\n|  | 2 |"
+        );
+    }
+
+    #[test]
+    fn copied_text_that_looks_like_markdown_stays_text() {
+        assert_eq!(
+            md(
+                "<p><b>Note</b>: a*b*c, _x_, `y`, [z](w), <span>&lt;tag&gt;</span>, $5 and back\\slash</p>"
+            ),
+            "**Note**: a\\*b\\*c, \\_x\\_, \\`y\\`, \\[z\\](w), \\<tag>, \\$5 and back\\\\slash"
+        );
+        assert_eq!(
+            md(
+                "<p><b>x</b></p><p># not a heading</p><p>1. not a list</p><p>- nor this</p><p>&gt; quote</p>"
+            ),
+            "**x**\n\n\\# not a heading\n\n1\\. not a list\n\n\\- nor this\n\n\\> quote"
+        );
+        assert_eq!(md("<p><b>snake_case</b> stays</p>"), "**snake_case** stays");
+        assert_eq!(
+            md("<p><b>x</b></p><p>#project and ## two</p><p>##</p>"),
+            "**x**\n\n#project and ## two\n\n\\##"
+        );
+    }
+
+    #[test]
     fn lists_nest_and_number() {
         assert_eq!(
-            md("<ul><li>one</li><li>two<ul><li>inner</li></ul></li></ul><ol start=\"3\"><li>c<li>d</ol>"),
+            md(
+                "<ul><li>one</li><li>two<ul><li>inner</li></ul></li></ul><ol start=\"3\"><li>c<li>d</ol>"
+            ),
             "- one\n- two\n  - inner\n\n3. c\n4. d"
         );
     }
@@ -590,10 +785,15 @@ mod tests {
     #[test]
     fn code_blocks_quotes_and_rules() {
         assert_eq!(
-            md("<h4>Code</h4><pre><code class=\"language-rust\">fn main() {\n    let a = 1 &lt; 2;\n}</code></pre>"),
+            md(
+                "<h4>Code</h4><pre><code class=\"language-rust\">fn main() {\n    let a = 1 &lt; 2;\n}</code></pre>"
+            ),
             "#### Code\n\n```rust\nfn main() {\n    let a = 1 < 2;\n}\n```"
         );
-        assert_eq!(md("<blockquote><p>q</p><p>r</p></blockquote><hr>"), "> q\n>\n> r\n\n---");
+        assert_eq!(
+            md("<blockquote><p>q</p><p>r</p></blockquote><hr>"),
+            "> q\n>\n> r\n\n---"
+        );
     }
 
     #[test]
@@ -616,7 +816,10 @@ mod tests {
 
     #[test]
     fn link_targets_are_filtered_and_wrapped() {
-        assert_eq!(md("<a href=\" JavaScript:alert(1)\">x</a> <b>y</b>"), "x **y**");
+        assert_eq!(
+            md("<a href=\" JavaScript:alert(1)\">x</a> <b>y</b>"),
+            "x **y**"
+        );
         assert_eq!(
             md("<a href=\"https://x.org/a b(c)\">x</a> <img src=\"my pic.png\" alt=\"p\">"),
             "[x](<https://x.org/a b(c)>) ![p](<my pic.png>)"
@@ -625,7 +828,8 @@ mod tests {
 
     #[test]
     fn the_visible_text_must_match_the_plain_paste() {
-        let html = "<h2>Title</h2><ul><li>one</li></ul><table><tr><td>a</td><td>b</td></tr></table>";
+        let html =
+            "<h2>Title</h2><ul><li>one</li></ul><table><tr><td>a</td><td>b</td></tr></table>";
         assert!(super::html_matches_text(html, "Title\n\n• one\na\tb\n"));
         assert!(super::html_matches_text(html, "Title one a b"));
         assert!(!super::html_matches_text(html, "something copied later"));

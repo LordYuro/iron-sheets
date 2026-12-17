@@ -1047,8 +1047,7 @@ impl PdfPreview {
         );
         let chosen_invert = tab_st.dark_invert;
         tab_st.dark_invert = chosen_invert && !professional;
-        self.dark_invert_by_path
-            .insert(path.clone(), chosen_invert);
+        self.dark_invert_by_path.insert(path.clone(), chosen_invert);
         ui.separator();
 
         if tab_st.find.open {
@@ -1182,16 +1181,14 @@ impl PdfPreview {
         }
 
         if copy_page_link || copy_sel_link {
-            let target = state
-                .indexer
-                .index()
-                .try_read()
-                .map(|ix| ix.wiki_target(&path))
-                .unwrap_or_else(|| {
+            let target = state.indexer.index().try_read().map_or_else(
+                || {
                     path.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default()
-                });
+                },
+                |ix| ix.wiki_target(&path),
+            );
             let target = match path.extension().and_then(|e| e.to_str()) {
                 Some(ext)
                     if iron_sheets_core::FileKind::from_path(&path)
@@ -1904,7 +1901,7 @@ fn draw_main_pages(
         d.insert_temp(crate::app::wheel_owner_id(), (pane_rect, frame_nr));
     });
     if ui.rect_contains_pointer(pane_rect) {
-        let z = ui.input(|i| i.zoom_delta());
+        let z = ui.input(egui::InputState::zoom_delta);
         if (z - 1.0).abs() > 1e-3 {
             let next = (tab_st.last_eff_zoom * z).clamp(MIN_ZOOM, MAX_ZOOM);
             tab_st.zoom = ZoomMode::Scale(next);
@@ -1934,7 +1931,7 @@ fn draw_main_pages(
                 tab_st.active_bucket = Some(b);
                 b
             } else {
-                ui.ctx().request_repaint_after(wait - el);
+                ui.ctx().request_repaint_after(wait.saturating_sub(el));
                 tab_st.active_bucket.unwrap_or(target_bucket)
             }
         }
@@ -2044,6 +2041,8 @@ fn draw_main_pages(
     if let Some(s) = extra.sync.as_deref_mut() {
         let key = (extra.doc_gen, eff_zoom.to_bits());
         if s.map_key != Some(key) {
+            let top = (s.map_key.is_some_and(|k| k.0 == key.0) && !s.scroll.map.is_empty())
+                .then(|| s.scroll.map.line_for_y(s.scroll.offset));
             s.map_key = Some(key);
             let mut pts = vec![(0.0, 0.0)];
             for &(line, page, y_pt) in &s.anchors {
@@ -2056,6 +2055,9 @@ fn draw_main_pages(
             let last = pts.last().map_or(0.0, |p| p.0);
             pts.push((s.lines.max(last + 1.0), layout.total_height));
             s.scroll.map = crate::scrollsync::ScrollMap::from_points(pts);
+            if let Some(line) = top.filter(|_| forced.is_none() && s.scroll.force.is_none()) {
+                forced = Some(s.scroll.map.y_for_line(line));
+            }
         }
     }
     let stale = extra.stale;
@@ -2110,7 +2112,7 @@ fn draw_main_pages(
 
         if ui.input(|i| i.pointer.primary_pressed())
             && bg.contains_pointer()
-            && let Some(id) = ui.memory(|m| m.focused())
+            && let Some(id) = ui.memory(egui::Memory::focused)
         {
             ui.memory_mut(|m| m.surrender_focus(id));
         }
@@ -2303,11 +2305,16 @@ fn draw_main_pages(
             for m in talk.marks.iter().filter(|m| m.page == i) {
                 let r = PageText::rect_to_screen(m.rect, page_rect, page_sizes[i]);
                 let c = crate::collab::color32(m.color);
-                ui.painter()
-                    .rect_filled(r, 1.0, c.gamma_multiply(if m.highlight { 0.35 } else { 0.2 }));
+                ui.painter().rect_filled(
+                    r,
+                    1.0,
+                    c.gamma_multiply(if m.highlight { 0.35 } else { 0.2 }),
+                );
                 if !m.highlight {
-                    ui.painter()
-                        .line_segment([r.left_bottom(), r.right_bottom()], egui::Stroke::new(1.5, c));
+                    ui.painter().line_segment(
+                        [r.left_bottom(), r.right_bottom()],
+                        egui::Stroke::new(1.5, c),
+                    );
                 }
                 if m.first
                     && crate::collab::margin_marker(
@@ -2423,7 +2430,7 @@ fn draw_main_pages(
                 force_x,
                 |ui| {
                     let vp = ui.clip_rect().translate(-ui.min_rect().min.to_vec2());
-                    body(ui, vp)
+                    body(ui, vp);
                 },
             );
             s.click = click;

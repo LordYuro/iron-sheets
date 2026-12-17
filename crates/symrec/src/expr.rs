@@ -109,7 +109,11 @@ fn typst_text(t: &str) -> String {
 
 fn latex_text(t: &str) -> String {
     if OPERATORS.contains(&t) {
-        return if t == "mod" { "\\bmod".into() } else { format!("\\{t}") };
+        return if t == "mod" {
+            "\\bmod".into()
+        } else {
+            format!("\\{t}")
+        };
     }
     let mut out = String::from("\\text{");
     for c in t.chars() {
@@ -485,7 +489,7 @@ const MAX_GROUP: usize = 4;
 
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let k = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
+        .map_or(1, std::num::NonZero::get)
         .min(8)
         .min(items.len());
     if k <= 1 {
@@ -527,13 +531,23 @@ fn median(it: impl Iterator<Item = f32>) -> f32 {
 pub fn bbox_of<'a>(strokes: impl IntoIterator<Item = &'a Stroke>) -> BBox {
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for p in strokes.into_iter().flatten() {
-        b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
     }
     if b[0] > b[2] { [0.0; 4] } else { b }
 }
 
 fn union(a: BBox, b: BBox) -> BBox {
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 fn gap(a: BBox, b: BBox) -> f32 {
@@ -623,7 +637,11 @@ fn merge_bars(symbols: &mut Vec<Symbol>) {
             i += 1;
             continue;
         };
-        let c = if symbols[j].label() == Some('<') { '\u{2264}' } else { '\u{2265}' };
+        let c = if symbols[j].label() == Some('<') {
+            '\u{2264}'
+        } else {
+            '\u{2265}'
+        };
         let bar = symbols.remove(i);
         let j = if j > i { j - 1 } else { j };
         let h = &mut symbols[j];
@@ -785,7 +803,9 @@ fn row(syms: &[Symbol], mut ids: Vec<usize>, scale: f32, depth: usize) -> Vec<No
             continue;
         }
         let wide = |v: &[usize]| {
-            let u = v.iter().fold(syms[v[0]].bbox, |u, &i| union(u, syms[i].bbox));
+            let u = v
+                .iter()
+                .fold(syms[v[0]].bbox, |u, &i| union(u, syms[i].bbox));
             u[2] - u[0]
         };
         if wide(&num).max(wide(&den)) > 1.5 * s.w() {
@@ -797,7 +817,10 @@ fn row(syms: &[Symbol], mut ids: Vec<usize>, scale: f32, depth: usize) -> Vec<No
         }
         ids.retain(|i| *i != bar && !num.contains(i) && !den.contains(i));
         toks.push(Tok {
-            node: Node::Frac(row(syms, num, scale, depth + 1), row(syms, den, scale, depth + 1)),
+            node: Node::Frac(
+                row(syms, num, scale, depth + 1),
+                row(syms, den, scale, depth + 1),
+            ),
             b,
             mid: s.cy(),
             xh: 0.6 * scale,
@@ -924,9 +947,9 @@ fn baseline(mut toks: Vec<Tok>, scale: f32, depth: usize) -> Vec<Node> {
     let mut out = Vec::new();
     let mut it = toks.into_iter().peekable();
     while let Some(base) = it.next() {
-        let scriptable = base.label.is_none_or(|c| {
-            matches!(class(c), Class::Operand | Class::Close | Class::BigOp)
-        });
+        let scriptable = base
+            .label
+            .is_none_or(|c| matches!(class(c), Class::Operand | Class::Close | Class::BigOp));
         let (mut sup, mut sub) = (Vec::new(), Vec::new());
         let mut right = base.b[2];
         while scriptable && let Some(t) = it.peek() {
@@ -1131,7 +1154,10 @@ fn emit_node(syms: &[Symbol], n: &Node, latex: bool, args: bool) -> String {
             }
         }
         Node::Frac(a, b) => {
-            let (a, b) = (emit_row(syms, a, latex, true), emit_row(syms, b, latex, true));
+            let (a, b) = (
+                emit_row(syms, a, latex, true),
+                emit_row(syms, b, latex, true),
+            );
             if latex {
                 format!("\\frac{{{a}}}{{{b}}}")
             } else {
@@ -1160,7 +1186,15 @@ fn emit_node(syms: &[Symbol], n: &Node, latex: bool, args: bool) -> String {
                 ),
                 b @ Node::Scripts { .. } => {
                     let t = emit_node(syms, b, latex, args);
-                    (if latex { format!("{{{t}}}") } else { format!("({t})") }, sub, sup)
+                    (
+                        if latex {
+                            format!("{{{t}}}")
+                        } else {
+                            format!("({t})")
+                        },
+                        sub,
+                        sup,
+                    )
                 }
                 b => (emit_node(syms, b, latex, args), sub, sup),
             };

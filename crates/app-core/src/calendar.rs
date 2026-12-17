@@ -94,8 +94,20 @@ pub fn week_starts_sunday(cfg: &AppConfig, lang: crate::i18n::Lang) -> bool {
     }
 }
 
+pub fn lang(cfg: &AppConfig) -> crate::i18n::Lang {
+    crate::i18n::Lang::from_id(&cfg.calendar_language).unwrap_or_else(crate::i18n::current)
+}
+
+pub fn month_name(lang: crate::i18n::Lang, m: u32) -> &'static str {
+    locale(lang).months[(m.clamp(1, 12) - 1) as usize]
+}
+
+pub fn weekday_min(lang: crate::i18n::Lang, from_sunday: usize) -> &'static str {
+    locale(lang).weekdays_min[from_sunday % 7]
+}
+
 pub fn column(d: Ymd, sunday_first: bool) -> u32 {
-    (d.weekday() + sunday_first as u32) % 7
+    (d.weekday() + u32::from(sunday_first)) % 7
 }
 
 const TOKENS: [&str; 33] = [
@@ -1063,5 +1075,24 @@ mod tests {
         assert_eq!((column(sun, false), column(sun, true)), (6, 0));
         let mon = ymd(2026, 11, 2);
         assert_eq!((column(mon, false), column(mon, true)), (0, 1));
+    }
+
+    #[test]
+    fn the_calendar_language_follows_the_app_unless_set() {
+        use crate::i18n::Lang;
+        let mut cfg = AppConfig::default();
+        assert_eq!(lang(&cfg), crate::i18n::current());
+        cfg.calendar_language = "de".into();
+        assert_eq!(lang(&cfg), Lang::De);
+        assert_eq!(month_name(lang(&cfg), 3), "März");
+        assert_eq!(weekday_min(lang(&cfg), 1), "Mo");
+        assert_eq!(weekday_min(lang(&cfg), 3), "Mi");
+        assert!(!week_starts_sunday(&cfg, lang(&cfg)));
+        cfg.calendar_language = "en".into();
+        assert_eq!(
+            (month_name(lang(&cfg), 12), weekday_min(lang(&cfg), 0)),
+            ("December", "Su")
+        );
+        assert!(week_starts_sunday(&cfg, lang(&cfg)));
     }
 }

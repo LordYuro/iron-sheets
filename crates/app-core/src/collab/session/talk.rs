@@ -137,7 +137,11 @@ impl Session {
     }
 
     pub fn may_resolve(&self, id: u64, who: u64) -> bool {
-        self.host || self.comments.iter().any(|c| c.id == id && c.author() == who)
+        self.host
+            || self
+                .comments
+                .iter()
+                .any(|c| c.id == id && c.author() == who)
     }
 
     fn check_comment(&self, op: &CommentOp) -> Result<(), &'static str> {
@@ -240,7 +244,7 @@ impl Session {
         }
     }
 
-    fn known(&self, id: u64) -> (String, [u8; 3]) {
+    pub(super) fn known(&self, id: u64) -> (String, [u8; 3]) {
         self.inbox
             .iter()
             .find(|p| p.id == id)
@@ -295,21 +299,30 @@ impl Session {
     }
 
     fn may_resolve_as_guest(&self, id: u64, who: u64) -> bool {
-        self.comments.iter().any(|c| c.id == id && c.author() == who)
+        self.comments
+            .iter()
+            .any(|c| c.id == id && c.author() == who)
     }
 
     pub(super) fn claim(&mut self, link: u64, id: Option<u64>) -> bool {
         let Some(id) = id else {
             return self.remote(link).is_some();
         };
-        if self.remotes.iter().any(|r| r.link != link && r.id == Some(id)) {
+        if self
+            .remotes
+            .iter()
+            .any(|r| r.link != link && r.id == Some(id))
+        {
             return false;
         }
-        let Some(r) = self.remote(link) else { return false };
-        if r.id.is_some_and(|x| x != id) {
+        let Some(r) = self.remotes.iter_mut().find(|r| r.link == link) else {
+            return false;
+        };
+        if r.id.is_some_and(|x| x != id) || self.owners.get(&id).is_some_and(|w| *w != r.who) {
             return false;
         }
         r.id = Some(id);
+        self.owners.insert(id, r.who);
         true
     }
 
@@ -362,7 +375,7 @@ impl Session {
     }
 }
 
-fn allow(t: &mut (Instant, usize), now: Instant) -> bool {
+pub(super) fn allow(t: &mut (Instant, usize), now: Instant) -> bool {
     if now.saturating_duration_since(t.0) >= Duration::from_secs(1) {
         *t = (now, 0);
     }
@@ -404,9 +417,9 @@ pub(super) fn start_comment<U>(st: &mut AppState<U>) {
     };
     let path = t.path.clone();
     let Some(s) = super::session_of(&st.collab, &path) else {
-        return st
-            .status
-            .error(tr("Comments need a shared note: share it or join a share first"));
+        return st.status.error(tr(
+            "Comments need a shared note: share it or join a share first",
+        ));
     };
     let (sid, item) = (s.id, s.item_of(&path).map(|i| i.id));
     let range = st
@@ -414,17 +427,17 @@ pub(super) fn start_comment<U>(st: &mut AppState<U>) {
         .get(&path)
         .and_then(|d| d.map_selections(t.sel_version, &t.sel))
         .map(|s| s.primary().range());
-    let anchor = item.zip(range.filter(|r| !r.is_empty())).and_then(|(i, r)| {
-        let d = st.docs.get(&path)?;
-        Some((
-            Anchor::Text(i, d.collab_sticky(r.start)?, d.collab_sticky(r.end)?),
-            d.text.get(r)?.chars().take(120).collect(),
-        ))
-    });
+    let anchor = item
+        .zip(range.filter(|r| !r.is_empty()))
+        .and_then(|(i, r)| {
+            let d = st.docs.get(&path)?;
+            Some((
+                Anchor::Text(i, d.collab_sticky(r.start)?, d.collab_sticky(r.end)?),
+                d.text.get(r)?.chars().take(120).collect(),
+            ))
+        });
     let Some((anchor, quote)) = anchor else {
-        return st
-            .status
-            .error(tr("Select the text to comment on first"));
+        return st.status.error(tr("Select the text to comment on first"));
     };
     draft(st, sid, anchor, quote);
 }

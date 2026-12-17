@@ -347,6 +347,7 @@ pub(super) fn find_nested_repos(
         );
     }
     found.sort();
+    found.dedup();
     found.truncate(MAX_NESTED);
     found
 }
@@ -671,6 +672,16 @@ mod tests {
         assert!(!f.may_descend(&b.join("proj").join("vendor")));
         let ex = RepoFilter::new(&roots, &[], &[a.to_string_lossy().into_owned()]);
         assert!(!ex.allows(&a.join("r")) && !ex.may_descend(&a) && ex.allows(&b));
+    }
+
+    #[test]
+    fn a_repo_under_nested_roots_is_found_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        dirs_with_git(&root, &["keep/r"]);
+        let roots = [root.clone(), root.join("keep")];
+        let found = find_nested_repos(&roots, &ExcludeSet::default(), &RepoFilter::default());
+        assert_eq!(found, [root.join("keep/r")]);
     }
 
     #[test]

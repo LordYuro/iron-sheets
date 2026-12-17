@@ -6,7 +6,9 @@ use super::images::{ImageCache, ImgInfo};
 use super::mermaid;
 #[cfg(feature = "pdf-view")]
 use crate::pdf::{PdfEmbedStatus, PdfPreview};
-use crate::services::{CodeHighlighter, CodeHl, CodeRun, MathBitmap, MathRenderer, MathResult};
+use crate::services::{
+    CodeHighlighter, CodeHl, CodeRun, MATH_SOURCE_LIMIT, MathBitmap, MathRenderer, MathResult,
+};
 use crate::theme::{PreviewLigatureMode, PreviewStyle, families};
 use egui::epaint::text::Galley;
 use egui::text::{LayoutJob, TextFormat};
@@ -40,6 +42,7 @@ pub struct Env<'a> {
     pub mermaid_hold: bool,
     pub mermaid_ordinal: u32,
     pub block_index: usize,
+    pub blocks: &'a [Block],
     pub nbsp_ratio: f32,
     pub ppp: f32,
     pub embeds: &'a mut EmbedCache,
@@ -251,8 +254,12 @@ pub struct DiagramBody {
 pub const ERROR_RED: Color32 = Color32::from_rgb(220, 70, 70);
 
 fn math_slot(env: &Env, nth: usize) -> u64 {
+    math_slot_at(env, env.block_index, nth)
+}
+
+fn math_slot_at(env: &Env, block: usize, nth: usize) -> u64 {
     use std::hash::BuildHasher;
-    rustc_hash::FxBuildHasher.hash_one(("md-math", env.note, env.stack.len(), env.block_index, nth))
+    rustc_hash::FxBuildHasher.hash_one(("md-math", env.note, env.stack.len(), block, nth))
 }
 
 pub struct DiagramEdge {
@@ -296,6 +303,18 @@ pub struct BlockLayout {
 }
 
 impl BlockLayout {
+    pub fn text_bytes(&self) -> usize {
+        let g = |g: &Galley| g.job.text.len();
+        self.titles.iter().map(|t| g(&t.1)).sum::<usize>()
+            + match &self.body {
+                Body::Text { tb, .. } => g(&tb.galley),
+                Body::Code { galley, .. } => g(galley),
+                Body::Table(t) => t.cells.iter().map(|c| g(&c.galley)).sum(),
+                Body::Embed(e) => e.items.iter().map(|(_, _, l)| l.text_bytes()).sum(),
+                _ => 0,
+            }
+    }
+
     pub fn diagrams_current(&self, images: &ImageCache) -> bool {
         match &self.body {
             Body::Diagram(d) => images.slot_key(d.slot) == Some(d.key.as_path()),
@@ -434,9 +453,10 @@ pub struct TextOpts {
     pub width: f32,
     pub objects: bool,
     pub line: f32,
+    pub first: f32,
 }
 
-pub fn line_factor(b: &Block, spacing: [f32; 3]) -> f32 {
+pub fn line_factor(b: &Block, spacing: [f32; 3]) -> (f32, f32) {
     use iron_sheets_md::LineKind;
     let kind = match &b.kind {
         BlockKind::Heading { .. } => LineKind::Heading,
@@ -448,9 +468,12 @@ pub fn line_factor(b: &Block, spacing: [f32; 3]) -> f32 {
             LineKind::List
         }
         BlockKind::Paragraph(_) => LineKind::Other,
-        _ => return 1.0,
+        _ => return (1.0, 1.0),
     };
-    crate::theme::spacing_for(spacing, kind)
+    (
+        spacing[0],
+        crate::theme::spacing_for(spacing, kind) / spacing[0],
+    )
 }
 
 fn family(bold: bool, italic: bool) -> FontFamily {
@@ -725,10 +748,11 @@ fn span_format(
     }
     f.italics = italic && !crate::theme::has_italic_face(style.contains(Style::CODE));
     if let Some((t, unresolved)) = link {
-        color = st.link;
-        if unresolved && matches!(t, LinkTarget::Wiki { .. }) {
-            f.italics = true;
-        }
+        color = if unresolved && matches!(t, LinkTarget::Wiki { .. }) {
+            st.text.gamma_multiply(0.5)
+        } else {
+            st.link
+        };
         f.underline = Stroke::new(1.0, color);
     }
     f.color = color;
@@ -932,6 +956,16 @@ fn build_text_with(
                     &fmt,
                     o,
                     pending,
+                    &|s: &str| {
+                        (1..)
+                            .zip(&inl.objects)
+                            .filter(|&(k, x)| {
+                                k != oi
+                                    && matches!(&x.kind, ObjectKind::Math { source } if source == s)
+                            })
+                            .map(|(k, _)| math_slot(env, k))
+                            .collect()
+                    },
                 ),
                 ObjectKind::Image {
                     src,
@@ -1020,6 +1054,7 @@ fn build_text_with(
         .map(|(_, c)| (c, fill, border))
         .collect();
     crate::theme::stretch_rows(env.ctx, &mut job.sections, o.line);
+    job.first_row_min_height = crate::theme::first_row_height(env.ctx, &job.sections, o.first);
     let galley = layout_job(env.ctx, job);
     let kbds = kbd_boxes(&galley, &runs);
     TextBox {
@@ -1163,6 +1198,7 @@ fn push_math(
     fmt: &TextFormat,
     o: &TextOpts,
     pending: &mut bool,
+    copies: &dyn Fn(&str) -> Vec<u64>,
 ) {
     let pt = o.size * 0.75;
     let held = env.math.math_in_slot(
@@ -1172,6 +1208,7 @@ fn push_math(
         pt,
         color_rgba(fmt.color),
         env.ppp * 4.0 / 3.0,
+        copies,
     );
     *pending |= held.pending;
     match held.result {
@@ -1444,6 +1481,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     width: w,
                     objects: false,
                     line: 1.0,
+                    first: 1.0,
                 },
             );
             head_h += tb.galley.size().y + 4.0;
@@ -1459,6 +1497,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         width: w,
         objects: true,
         line: 1.0,
+        first: 1.0,
     };
     if fold.is_some() {
         return BlockLayout {
@@ -1479,7 +1518,8 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
     let (body, body_h) = match &b.kind {
         BlockKind::Paragraph(inl) => {
             let o = TextOpts {
-                line: line_factor(b, st.spacing),
+                line: line_factor(b, st.spacing).0,
+                first: line_factor(b, st.spacing).1,
                 ..base
             };
             let tb = build_text(env, inl, &o, &mut pending);
@@ -1498,7 +1538,8 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 size: size * heading_scale(*level),
                 bold: true,
                 color: st.heading,
-                line: line_factor(b, st.spacing),
+                line: line_factor(b, st.spacing).0,
+                first: line_factor(b, st.spacing).1,
                 ..base
             };
             let tb = build_text(env, content, &o, &mut pending);
@@ -1528,6 +1569,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                     width: w,
                     objects: false,
                     line: 1.0,
+                    first: 1.0,
                 };
                 let g = plain_text(env, &note, &o).galley;
                 head_h += g.size().y + 4.0;
@@ -1550,6 +1592,17 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 pt,
                 color_rgba(st.text),
                 env.ppp * 4.0 / 3.0,
+                &|s: &str| {
+                    env.blocks
+                        .iter()
+                        .enumerate()
+                        .filter(|&(j, x)| {
+                            j != env.block_index
+                                && matches!(&x.kind, BlockKind::Math { source } if source == s)
+                        })
+                        .map(|(j, _)| math_slot_at(env, j, usize::MAX))
+                        .collect()
+                },
             );
             pending |= held.pending;
             match held.result {
@@ -1567,7 +1620,15 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         MathErr { line, full }
                     });
                     let eh = err.as_ref().map_or(0.0, |e| e.line.size().y + 4.0);
-                    (Body::Math { bm, w: mw, h: mh, err }, mh + 8.0 + eh)
+                    (
+                        Body::Math {
+                            bm,
+                            w: mw,
+                            h: mh,
+                            err,
+                        },
+                        mh + 8.0 + eh,
+                    )
                 }
                 MathResult::Error(e) => {
                     let o = TextOpts {
@@ -1575,8 +1636,19 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         ..base
                     };
                     let msg = mermaid::short(&e);
-                    let text = format!("{source}\n{msg}");
-                    let cut = source.len() as u32 + 1;
+                    let long = source.len() > MATH_SOURCE_LIMIT;
+                    let end = if long {
+                        source
+                            .match_indices('\n')
+                            .nth(7)
+                            .map_or(MATH_SOURCE_LIMIT, |(i, _)| i.min(MATH_SOURCE_LIMIT))
+                    } else {
+                        source.len()
+                    };
+                    let shown = &source[..source.floor_char_boundary(end)];
+                    let more = if long { "\n…" } else { "" };
+                    let text = format!("{shown}{more}\n{msg}");
+                    let cut = (shown.len() + more.len()) as u32 + 1;
                     let spans = vec![
                         Span {
                             range: 0..cut,
@@ -1603,7 +1675,7 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                         PreviewLigatureMode::Off,
                     );
                     tb.links.push(LinkSpan {
-                        chars: 0..source.chars().count(),
+                        chars: 0..shown.chars().count(),
                         action: LinkAction::Tip,
                         tip: e.to_string(),
                     });
@@ -1912,7 +1984,7 @@ fn table_body(
 ) -> (Body, f32) {
     let ncols = rows
         .iter()
-        .map(|r| r.len())
+        .map(std::vec::Vec::len)
         .chain([header.len(), aligns.len()])
         .max()
         .unwrap_or(0)
@@ -1935,14 +2007,12 @@ fn table_body(
         size: base.size,
         ..*base
     };
-    let mut natural: Vec<f32> = Vec::with_capacity(all.len());
     for (i, (inl, bold)) in all.iter().enumerate() {
         let tb = build_text(env, inl, &o_nowrap(*bold), pending);
         let w = tb.size().x + 2.0 * TABLE_PAD_X;
-        natural.push(w);
         cols[i % ncols] = cols[i % ncols].max(w);
     }
-    for c in cols.iter_mut() {
+    for c in &mut cols {
         *c = c.min(TABLE_COL_CAP + 2.0 * TABLE_PAD_X).ceil();
     }
     let mut cells = Vec::with_capacity(all.len());
@@ -2106,8 +2176,7 @@ fn excalidraw_body(
     let slot_key = env
         .images
         .slot_key(slot)
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| key.clone());
+        .map_or_else(|| key.clone(), Path::to_path_buf);
     let err_galley = |msg: &str| {
         let f = FontId::new(env.style.body_size * 0.9, families().preview);
         let mut job = LayoutJob::single_section(
@@ -2623,9 +2692,14 @@ fn embed_body(
             note: &path,
             images: &mut *env.images,
             mermaid: env.mermaid,
-            mermaid_hold: env.embeds.on_save && env.open.get(&path).is_some_and(|d| d.is_dirty()),
+            mermaid_hold: env.embeds.on_save
+                && env
+                    .open
+                    .get(&path)
+                    .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty),
             mermaid_ordinal: 0,
             block_index: 0,
+            blocks: &edoc.blocks,
             nbsp_ratio: env.nbsp_ratio,
             ppp: env.ppp,
             embeds: &mut *env.embeds,

@@ -2,7 +2,7 @@ use crate::common::*;
 use egui::Event;
 use egui_kittest::Harness;
 use iron_sheets::command::Command;
-use iron_sheets_core::config::ViewMode;
+use iron_sheets_core::config::{MathSyntax, ViewMode};
 use std::time::{Duration, Instant};
 
 type H = Harness<'static, Slot>;
@@ -452,16 +452,20 @@ fn many_lines_note(lines: usize) -> String {
 }
 
 fn typing_many_lines(lines: usize, pos: u8) {
-    typing_spaced(lines, pos, 1.0);
+    typing_spaced(lines, pos, [1.0; 3]);
 }
 
-fn typing_spaced(lines: usize, pos: u8, spacing: f32) {
+fn typing_spaced(lines: usize, pos: u8, spacing: [f32; 3]) {
     let fx = Fx::new();
     let text = many_lines_note(lines);
     let p = fx.notes().join("Many.md");
     std::fs::write(&p, &text).expect("write");
     let mut o = fx.opts(vec![fx.notes()]);
-    o.config.line_spacing = spacing;
+    [
+        o.config.line_spacing,
+        o.config.heading_spacing,
+        o.config.list_spacing,
+    ] = spacing;
     let mut h = harness(o);
     h.state_mut()
         .app()
@@ -512,7 +516,7 @@ fn typing_spaced(lines: usize, pos: u8, spacing: f32) {
         std::thread::sleep(Duration::from_millis(20));
     }
     eprintln!(
-        "[{lines} lines, pos {pos}, spacing {spacing}] key frame {}; next frame {}",
+        "[{lines} lines, pos {pos}, spacing {spacing:?}] key frame {}; next frame {}",
         med(typed),
         med(after)
     );
@@ -528,7 +532,7 @@ fn editor_100k_lines_typing_end() {
 }
 #[test]
 fn editor_line_spacing_typing() {
-    for spacing in [1.0, 1.5] {
+    for spacing in [[1.0; 3], [1.5, 1.0, 1.0], [1.5, 1.5, 1.5]] {
         typing_spaced(2_000, 1, spacing);
         typing_spaced(100_000, 2, spacing);
     }
@@ -896,6 +900,125 @@ fn typing_in_math(view: ViewMode, complete: bool) -> (String, String) {
         std::thread::sleep(Duration::from_millis(20));
     }
     (med(typed), med(after))
+}
+
+fn typing_in_display_math(
+    lines: usize,
+    syntax: MathSyntax,
+    view: ViewMode,
+    closed: bool,
+) -> (String, String, f64, f64) {
+    let fx = Fx::new();
+    let mut text = String::from("# Open block\n\n$$\n");
+    for i in 0..lines {
+        text.push_str(&format!("x_{i} + sin alpha + frac(a, {i})\n"));
+    }
+    if closed {
+        text.push_str("$$\n\nAfter the block.\n");
+    }
+    let p = fx.notes().join("open.md");
+    std::fs::write(&p, &text).expect("write");
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.minimap = true;
+    o.config.math_syntax = syntax;
+    let mut h = harness(o);
+    h.state_mut()
+        .app()
+        .state
+        .indexer
+        .wait_idle(Duration::from_secs(10));
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: p,
+        new_tab: true,
+        line: None,
+    });
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(view));
+    for _ in 0..60 {
+        frame(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mid = if closed {
+        text.find("x_3 +").map_or(0, |i| i - 1)
+    } else {
+        text[text.len() / 2..]
+            .find('\n')
+            .map_or(text.len() / 2, |i| text.len() / 2 + i)
+    };
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(mid..mid);
+    for _ in 0..20 {
+        frame(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (mut typed, mut after) = (Vec::new(), Vec::new());
+    let (mut settled, mut peak) = (0.0, 0.0f64);
+    for i in 0..40 {
+        let c = ["a", "l", "p", " "][i % 4];
+        typed.push(frame(&mut h, vec![Event::Text(c.into())]));
+        after.push(frame(&mut h, vec![]));
+        std::thread::sleep(Duration::from_millis(20));
+        peak = peak.max(rss_mb());
+        if i == 10 {
+            settled = rss_mb();
+        }
+    }
+    (med(typed), med(after), settled, peak)
+}
+
+fn rss_mb() -> f64 {
+    let s = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+    let pages = s
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.parse::<f64>().ok());
+    pages.unwrap_or(0.0) * 4096.0 / 1_048_576.0
+}
+
+#[test]
+fn math_typing_after_an_unclosed_display_block() {
+    for lines in [2_000, 100_000] {
+        for syntax in [MathSyntax::Auto, MathSyntax::Typst] {
+            let (key, next, ..) = typing_in_display_math(lines, syntax, ViewMode::Source, false);
+            eprintln!(
+                "[unclosed $$, {lines} lines below, minimap on, {syntax:?}] key frame {key}; next frame {next}"
+            );
+        }
+    }
+}
+
+#[test]
+fn math_typing_in_the_head_of_a_long_closed_display_block() {
+    for lines in [3_000, 20_000] {
+        for syntax in [MathSyntax::Auto, MathSyntax::Typst] {
+            let (key, next, ..) = typing_in_display_math(lines, syntax, ViewMode::Source, true);
+            eprintln!(
+                "[closed $$ of {lines} lines, typing in its first 8 KiB, minimap on, {syntax:?}] key frame {key}; next frame {next}"
+            );
+        }
+    }
+}
+
+#[test]
+fn math_typing_after_an_unclosed_display_block_in_split_view() {
+    let lines = 20_000;
+    let (key, next, settled, peak) =
+        typing_in_display_math(lines, MathSyntax::Auto, ViewMode::Split, false);
+    eprintln!(
+        "[unclosed $$, {lines} lines below, Split] key frame {key}; next frame {next}; rss after 10 keys {settled:.0} MB, peak {peak:.0} MB"
+    );
+    assert!(
+        peak - settled < 100.0,
+        "memory keeps growing while typing: {settled:.0} MB after 10 keys, {peak:.0} MB peak"
+    );
 }
 
 #[test]

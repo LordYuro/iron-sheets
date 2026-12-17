@@ -11,7 +11,7 @@ pub struct PdfTarget {
     pub selection: Option<(usize, usize)>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Web {
     pub url: String,
     pub title: String,
@@ -32,6 +32,8 @@ pub struct Tab {
     pub resync: bool,
     pub pending_cursor: Option<Range<usize>>,
     pub pending_line: Option<u32>,
+    pub pending_hit: Option<(u32, u32)>,
+    pub hit: Option<HitMark>,
     #[cfg(feature = "pdf-view")]
     pub pending_pdf: Option<PdfTarget>,
     pub replaced: Option<(PathBuf, ViewMode)>,
@@ -69,25 +71,41 @@ pub struct Restore {
 
 pub const RESTORE_FRAMES: u16 = 120;
 
-fn clock() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitMark {
+    pub range: Range<usize>,
+    pub caret: Range<usize>,
+    pub version: u64,
+    pub since: Option<f64>,
+}
+
+pub fn hit_range(text: &str, line: u32, col: u32, len: u32) -> Range<usize> {
+    let ls = crate::command::nth_line_start(text, line);
+    let le = text[ls..].find('\n').map_or(text.len(), |i| ls + i);
+    let s = text[ls..le]
+        .char_indices()
+        .nth(col as usize)
+        .map_or(le, |(i, _)| ls + i);
+    s..crate::editor::floor_boundary(text, (s + len as usize).min(le))
+}
+
+fn seed_for(id: u64) -> u64 {
+    static SALT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let salt = SALT.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64)
+    });
+    mix(id ^ salt)
 }
 
 pub fn pick(seed: u64, domain: u64, len: usize) -> Option<usize> {
     (len > 0).then(|| (mix(seed ^ domain) % len as u64) as usize)
 }
 
-pub fn choose<T>(
-    list: &[T],
-    fixed: &str,
-    key: impl Fn(&T) -> String,
-    seed: u64,
-    domain: u64,
-) -> Option<usize> {
+pub fn choose<T>(list: &[T], fixed: impl Fn(&T) -> bool, seed: u64, domain: u64) -> Option<usize> {
     list.iter()
-        .position(|x| !fixed.is_empty() && key(x) == fixed)
+        .position(fixed)
         .or_else(|| pick(seed, domain, list.len()))
 }
 
@@ -123,6 +141,8 @@ impl Tab {
             resync: false,
             pending_cursor: None,
             pending_line: None,
+            pending_hit: None,
+            hit: None,
             #[cfg(feature = "pdf-view")]
             pending_pdf: None,
             replaced: None,
@@ -137,12 +157,26 @@ impl Tab {
             pane: None,
             restore: None,
             pdf: None,
-            seed: mix(id ^ clock()),
+            seed: seed_for(id),
         }
     }
 
     pub fn pick(&self, domain: u64, len: usize) -> Option<usize> {
         pick(self.seed, domain, len)
+    }
+
+    pub fn live_hit(&mut self, version: u64) -> Option<&mut HitMark> {
+        let keep = self.hit.as_ref().is_some_and(|h| {
+            h.version == version
+                && match &self.pending_cursor {
+                    Some(p) => *p == h.caret,
+                    None => self.sel.primary_range() == h.caret,
+                }
+        });
+        if !keep {
+            self.hit = None;
+        }
+        self.hit.as_mut()
     }
 
     pub fn set_sel(&mut self, sel: Selections) {
@@ -199,6 +233,8 @@ impl Tab {
         self.preview_scroll = PaneScroll::default();
         self.pending_cursor = None;
         self.pending_line = None;
+        self.pending_hit = None;
+        self.hit = None;
         #[cfg(feature = "pdf-view")]
         {
             self.pending_pdf = None;
@@ -353,6 +389,22 @@ pub struct Opened {
 }
 
 impl Tabs {
+    pub fn mark_hit(&mut self, i: usize, range: Range<usize>, caret: Range<usize>, version: u64) {
+        for t in &mut self.tabs {
+            t.hit = None;
+            t.pending_hit = None;
+        }
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.pending_cursor = Some(caret.clone());
+            t.hit = Some(HitMark {
+                range,
+                caret,
+                version,
+                since: None,
+            });
+        }
+    }
+
     pub fn new(untitled_dir: PathBuf) -> Tabs {
         Tabs {
             untitled_dir,
@@ -445,6 +497,10 @@ impl Tabs {
         self.tabs.iter().any(|t| t.path == path)
     }
 
+    pub fn next_seed(&self) -> u64 {
+        seed_for(self.next_id + 1)
+    }
+
     pub fn push_tab(&mut self, path: PathBuf, view: ViewMode, at_end: bool) -> usize {
         self.next_id += 1;
         let mut t = Tab::new(self.next_id, path);
@@ -492,9 +548,14 @@ impl Tabs {
             Some(a) if a < self.tabs.len() && self.tabs[a].is_blank() => {
                 let t = &mut self.tabs[a];
                 t.path = path.to_path_buf();
-                t.history = vec![path.to_path_buf()];
-                t.hist_state = vec![None];
-                t.hist_pos = 0;
+                if t.history.is_empty() {
+                    t.history.push(PathBuf::new());
+                }
+                t.history.truncate(t.hist_pos + 1);
+                t.hist_state.resize(t.hist_pos + 1, None);
+                t.history.push(path.to_path_buf());
+                t.hist_state.push(None);
+                t.hist_pos = t.history.len() - 1;
                 t.view = view;
                 t.reset_panes();
                 self.recall(a);
@@ -641,8 +702,12 @@ impl Tabs {
 
     pub fn rename_path(&mut self, from: &Path, to: &Path) {
         let moved = |h: &mut PathBuf| {
-            if h.starts_with(from) {
-                *h = to.join(h.strip_prefix(from).unwrap_or(Path::new("")));
+            if let Ok(rest) = h.strip_prefix(from) {
+                *h = if rest.as_os_str().is_empty() {
+                    to.to_path_buf()
+                } else {
+                    to.join(rest)
+                };
             }
         };
         self.recent.iter_mut().for_each(moved);
@@ -658,14 +723,8 @@ impl Tabs {
             c.history.iter_mut().for_each(moved);
         });
         for t in &mut self.tabs {
-            for h in t.history.iter_mut() {
-                if h.starts_with(from) {
-                    *h = to.join(h.strip_prefix(from).unwrap_or(Path::new("")));
-                }
-            }
-            if t.path.starts_with(from) {
-                t.path = to.join(t.path.strip_prefix(from).unwrap_or(Path::new("")));
-            }
+            t.history.iter_mut().for_each(moved);
+            moved(&mut t.path);
         }
     }
 }
@@ -677,16 +736,16 @@ mod tests {
     #[test]
     fn a_chosen_entry_wins_over_the_random_pick() {
         let list = ["a", "b", "c"];
-        let key = |s: &&str| s.to_string();
-        let random = choose(&list, "", key, 7, 1);
+        let is = |f: &'static str| move |s: &&str| *s == f;
+        let random = choose(&list, |_| false, 7, 1);
         assert_eq!(random, pick(7, 1, 3));
-        assert_eq!(choose(&list, "c", key, 7, 1), Some(2));
+        assert_eq!(choose(&list, is("c"), 7, 1), Some(2));
         assert_eq!(
-            choose(&list, "gone", key, 7, 1),
+            choose(&list, is("gone"), 7, 1),
             random,
             "a stale choice falls back"
         );
-        assert_eq!(choose::<&str>(&[], "a", key, 7, 1), None);
+        assert_eq!(choose::<&str>(&[], is("a"), 7, 1), None);
     }
 
     #[test]
@@ -715,6 +774,17 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_no_trailing_separator() {
+        let mut t = Tabs::default();
+        t.open(Path::new("/n/a.md"), false, true, ViewMode::Source);
+        t.touch_recent();
+        t.rename_path(Path::new("/n/a.md"), Path::new("/n/b.md"));
+        assert_eq!(t.tabs[0].path.as_os_str(), "/n/b.md");
+        assert_eq!(t.tabs[0].history[0].as_os_str(), "/n/b.md");
+        assert_eq!(t.recent[0].as_os_str(), "/n/b.md");
     }
 
     #[test]
@@ -790,7 +860,10 @@ mod tests {
         assert!(t.active_is_empty() && t.active_path().is_none() && t.tabs[0].history.is_empty());
         let o = t.open(&p("a"), true, false, ViewMode::Source);
         assert_eq!((o.index, o.created, t.tabs.len()), (0, false, 1));
-        assert_eq!(t.tabs[0].history, vec![p("a")]);
+        assert_eq!(t.tabs[0].history, vec![p(""), p("a")]);
+        assert_eq!(t.go_history(true).map(|(_, _, new)| new), Some(p("")));
+        assert!(t.active_is_empty() && t.tabs[0].can_forward());
+        t.open(&p("a"), true, false, ViewMode::Source);
         t.open(&p("b"), true, true, ViewMode::Split);
         t.active = Some(0);
         assert_eq!(t.new_empty(), 1);
@@ -868,20 +941,19 @@ mod tests {
         t.open(&p("y"), false, true, ViewMode::Split);
         let a = t.tabs.iter().position(|x| x.path == p("y")).unwrap();
         assert_eq!(t.tabs[a].seed, seed, "navigating keeps the tab's seed");
-        let seeds: std::collections::HashSet<u64> =
-            (0..20)
-                .map(|_| {
-                    let i = t.new_empty();
-                    t.tabs[i].seed
-                })
-                .collect();
-        assert!(seeds.len() > 15, "new tabs get different seeds");
-        assert_eq!(t.tabs[a].pick(0, 0), None);
-        let picks: std::collections::HashSet<usize> = t
-            .tabs
-            .iter()
-            .filter_map(|x| x.pick(1, 10))
+        let seeds: std::collections::HashSet<u64> = (0..20)
+            .map(|_| {
+                let i = t.new_empty();
+                t.tabs[i].seed
+            })
             .collect();
+        assert!(seeds.len() > 15, "new tabs get different seeds");
+        let next = t.next_seed();
+        let i = t.new_empty();
+        assert_eq!(t.tabs[i].seed, next, "the next tab's seed is known ahead");
+        assert_eq!(t.tabs[a].pick(0, 0), None);
+        let picks: std::collections::HashSet<usize> =
+            t.tabs.iter().filter_map(|x| x.pick(1, 10)).collect();
         assert!(picks.len() > 3 && picks.iter().all(|&i| i < 10));
         assert_eq!(t.tabs[a].pick(1, 10), t.tabs[a].pick(1, 10));
     }

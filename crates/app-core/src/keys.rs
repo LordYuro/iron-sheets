@@ -221,10 +221,10 @@ impl Mods {
     pub fn bits(self) -> u8 {
         let mac = cfg!(target_os = "macos");
         let cmd = self.command || (!mac && self.ctrl);
-        (self.alt as u8 * ALT)
-            | (self.shift as u8 * SHIFT)
-            | (cmd as u8 * CMD)
-            | ((mac && self.ctrl) as u8 * CTRL)
+        (u8::from(self.alt) * ALT)
+            | (u8::from(self.shift) * SHIFT)
+            | (u8::from(cmd) * CMD)
+            | (u8::from(mac && self.ctrl) * CTRL)
     }
 
     pub fn from_bits(b: u8) -> Mods {
@@ -300,7 +300,7 @@ pub fn parse_shortcut(s: &str) -> Result<Shortcut, String> {
                 .next()
                 .map(|f| {
                     f.to_uppercase()
-                        .chain(c.flat_map(|x| x.to_lowercase()))
+                        .chain(c.flat_map(char::to_lowercase))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -451,7 +451,13 @@ pub fn system_layout() -> Option<String> {
         };
         for line in text.lines() {
             if let Some(v) = line.trim().strip_prefix(key) {
-                let v = v.trim().trim_matches('"').split(',').next().unwrap_or("").trim();
+                let v = v
+                    .trim()
+                    .trim_matches('"')
+                    .split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
                 if !v.is_empty() {
                     return Some(v.to_string());
                 }
@@ -507,7 +513,11 @@ mod tests {
         assert_eq!(shortcut_label(&semi), "Ctrl+Semicolon");
         set_key_labels(layout_labels("de"));
         assert_eq!(shortcut_label(&semi), "Ctrl+Ö");
-        assert_eq!(format_shortcut(&semi), "Ctrl+Semicolon", "stored form unchanged");
+        assert_eq!(
+            format_shortcut(&semi),
+            "Ctrl+Semicolon",
+            "stored form unchanged"
+        );
         assert_eq!(
             shortcut_label(&Shortcut::new(Mods::COMMAND, Key::Slash)),
             "Ctrl+Slash"
@@ -517,9 +527,15 @@ mod tests {
         set_key_labels(Vec::new());
         assert!(!learn_key_label(Key::Semicolon, ";"), "US key: no label");
         set_key_labels(layout_labels("de"));
-        assert!(learn_key_label(Key::Semicolon, ";"), "a US key drops a wrong guess");
+        assert!(
+            learn_key_label(Key::Semicolon, ";"),
+            "a US key drops a wrong guess"
+        );
         assert_eq!(key_label(Key::Semicolon), "Semicolon");
-        assert!(!learn_key_label(Key::Minus, "ß"), "the table already says ß");
+        assert!(
+            !learn_key_label(Key::Minus, "ß"),
+            "the table already says ß"
+        );
         set_key_labels(Vec::new());
         assert!(learn_key_label(Key::Minus, "ß"));
         assert_eq!(key_label(Key::Minus), "ß", "not SS");

@@ -223,12 +223,16 @@ pub fn on_tab_width(
     }
     let mut lines: Vec<L> = Vec::new();
     let mut out = String::with_capacity(region.len() + 16);
+    let mut first_ordered = None;
     let mut ls = first;
     loop {
         let le = line_end(text, ls).min(last_le);
         let line = &text[ls..le];
         let parsed = parse_line(text, ls, le);
         let is_item = parsed.marker.is_some();
+        if first_ordered.is_none() && matches!(parsed.marker, Some(Marker::Ordered { .. })) {
+            first_ordered = Some(first + out.len());
+        }
         let width = if !spaces {
             1
         } else if matches!(parsed.marker, Some(Marker::Ordered { .. })) {
@@ -302,11 +306,177 @@ pub fn on_tab_width(
         pos
     };
     let select = map(s, true)..map(e, false);
-    Some(EditOp {
+    let op = EditOp {
         range: first..last_le,
         insert: out,
         select,
+    };
+    Some(match first_ordered {
+        Some(from) => renumber_op(text, op, from),
+        None => op,
     })
+}
+
+fn renumber_op(text: &str, op: EditOp, from: usize) -> EditOp {
+    let mut start = op.range.start;
+    while start > 0 && list_member(text, line_start(text, start - 1), start - 1) {
+        start = line_start(text, start - 1);
+    }
+    let mut end = op.range.end;
+    while end < text.len() && list_member(text, end + 1, line_end(text, end + 1)) {
+        end = line_end(text, end + 1);
+    }
+    let old = &text[start..end];
+    let new = [
+        &text[start..op.range.start],
+        &op.insert,
+        &text[op.range.end..end],
+    ]
+    .concat();
+    let lines_to = |s: &str, at: usize| s[..at].bytes().filter(|&b| b == b'\n').count();
+    let moved = lines_to(old, op.range.start - start)..lines_to(old, op.range.end - start) + 1;
+    let was_cont: Vec<bool> = {
+        let mut w = Walk::default();
+        line_spans(old)
+            .map(|(ls, le)| w.step(old, ls, le).is_some_and(|i| i.1.is_some()))
+            .collect()
+    };
+    let from_line = lines_to(&new, from - start);
+    let mut w = Walk::default();
+    let mut reps: Vec<(Range<usize>, String, usize)> = Vec::new();
+    for (i, (ls, le)) in line_spans(&new).enumerate() {
+        let Some((p, next)) = w.step(&new, ls, le) else {
+            continue;
+        };
+        let Some(Marker::Ordered { num, .. }) = p.marker else {
+            continue;
+        };
+        let want = match next {
+            _ if i < from_line => num,
+            Some(n) => n,
+            None if moved.contains(&i) || was_cont.get(i) == Some(&true) => 1,
+            None => num,
+        };
+        if want != num {
+            reps.push((p.marker_start..p.marker_end - 1, want.to_string(), i));
+        }
+        w.set_next(want.saturating_add(1));
+    }
+    let Some(&(_, _, last)) = reps.last() else {
+        return op;
+    };
+    let old_end = if last < moved.end {
+        op.range.end
+    } else {
+        start + line_spans(old).nth(last).map_or(old.len(), |l| l.1)
+    };
+    let mut out = String::with_capacity(new.len());
+    let mut at = 0;
+    for (r, num, _) in &reps {
+        out.push_str(&new[at..r.start]);
+        out.push_str(num);
+        at = r.end;
+    }
+    out.push_str(&new[at..]);
+    let shift = |pos: usize| {
+        let pos = pos - start;
+        start
+            + reps.iter().fold(pos, |p, (r, num, _)| {
+                if pos >= r.end {
+                    p + num.len() - r.len()
+                } else if pos > r.start {
+                    p - (pos - r.start) + (pos - r.start).min(num.len())
+                } else {
+                    p
+                }
+            })
+    };
+    let new_end = old_end - start + out.len() - old.len();
+    EditOp {
+        range: op.range.start..old_end,
+        insert: out[op.range.start - start..new_end].to_owned(),
+        select: shift(op.select.start)..shift(op.select.end),
+    }
+}
+
+fn line_spans(s: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut ls = 0;
+    std::iter::from_fn(move || {
+        if ls > s.len() {
+            return None;
+        }
+        let le = line_end(s, ls);
+        let span = (ls, le);
+        ls = le + 1;
+        Some(span)
+    })
+}
+
+fn list_member(text: &str, ls: usize, le: usize) -> bool {
+    let p = parse_line(text, ls, le);
+    let rest = &text[p.quote_end.min(le)..le];
+    p.marker.is_some() || rest.trim().is_empty() || rest.starts_with([' ', '\t'])
+}
+
+#[derive(Default)]
+struct Walk {
+    stack: Vec<(usize, usize, Option<u8>, u64)>,
+    fence: Option<(u8, usize)>,
+}
+
+impl Walk {
+    fn step(&mut self, text: &str, ls: usize, le: usize) -> Option<(Parsed, Option<u64>)> {
+        let p = parse_line(text, ls, le);
+        let lead = &text.as_bytes()[p.marker_start..le];
+        let run = |c: u8| lead.iter().take_while(|&&b| b == c).count();
+        let fence = (*b"`~").into_iter().map(|c| (c, run(c))).find(|f| f.1 >= 3);
+        match (self.fence, fence) {
+            (Some((c, n)), Some((d, m))) if c == d && m >= n => {
+                self.fence = None;
+                return None;
+            }
+            (Some(_), _) => return None,
+            (None, Some(f)) => {
+                self.fence = Some(f);
+                return None;
+            }
+            (None, None) => {}
+        }
+        let m = p.marker?;
+        let indent = p.marker_start - p.quote_end;
+        if indent >= self.stack.last().map_or(0, |t| t.1) + 4 {
+            return None;
+        }
+        while self.stack.last().is_some_and(|t| t.0 > indent) {
+            self.stack.pop();
+        }
+        let delim = match m {
+            Marker::Ordered { delim, .. } => Some(delim),
+            Marker::Bullet(_) => None,
+        };
+        let content = p.content - p.quote_end;
+        let next = match self.stack.last_mut() {
+            Some(t) if t.0 == indent && t.2 == delim => {
+                t.1 = content;
+                Some(t.3)
+            }
+            Some(t) if t.0 == indent => {
+                self.stack.pop();
+                None
+            }
+            _ => None,
+        };
+        if next.is_none() {
+            self.stack.push((indent, content, delim, 1));
+        }
+        Some((p, next))
+    }
+
+    fn set_next(&mut self, n: u64) {
+        if let Some(t) = self.stack.last_mut() {
+            t.3 = n;
+        }
+    }
 }
 
 fn is_word(c: char) -> bool {
@@ -533,7 +703,9 @@ fn table_start(paste: &str) -> bool {
 fn block_end(paste: &str) -> bool {
     let last = paste.lines().last().unwrap_or("").trim();
     !paste.ends_with('\n')
-        && (last.starts_with('|') && last.ends_with('|') && table_start(paste)
+        && (last.starts_with('|')
+            && last.ends_with('|')
+            && table_start(paste.rsplit("\n\n").next().unwrap_or(paste))
             || block_start(paste) && (last.starts_with("```") || last.starts_with("~~~"))
             || paste.lines().count() == 1 && block_start(paste))
 }
@@ -886,17 +1058,6 @@ pub enum LineKind {
     Other,
 }
 
-pub fn line_kind(line: &str) -> LineKind {
-    let le = line.trim_end_matches(['\n', '\r']).len();
-    if heading_prefix(line, 0, le).is_some() {
-        LineKind::Heading
-    } else if parse_line(line, 0, le).marker.is_some() {
-        LineKind::List
-    } else {
-        LineKind::Other
-    }
-}
-
 pub fn heading_line(text: &str, cursor: usize) -> Option<u8> {
     let cursor = clamp(text, cursor);
     let (ls, le) = (line_start(text, cursor), line_end(text, cursor));
@@ -1002,7 +1163,7 @@ mod math_auto_bench {
         let mut n = 0;
         for _ in 0..200_000 {
             for f in &fs {
-                n += super::looks_like_latex(std::hint::black_box(f)) as usize;
+                n += usize::from(super::looks_like_latex(std::hint::black_box(f)));
             }
         }
         eprintln!(

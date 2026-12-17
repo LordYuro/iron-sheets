@@ -6,15 +6,19 @@ use iron_sheets_app_core::editor::find_model::Match;
 use iron_sheets_app_core::i18n::tr;
 use iron_sheets_core::FileKind;
 use std::hash::BuildHasher;
+use std::ops::Range;
+use std::sync::Arc;
 
-pub const ROW_H: f32 = 2.0;
+const ROW_H: f32 = 2.0;
 const COL_W: f32 = 1.0;
+const RULER_W: f32 = 3.0;
+const BOX_COLS: usize = 40;
 const PAD: f32 = 4.0;
 const MIN_SLIDER: f32 = 6.0;
 
 const SETTLE: f64 = 0.4;
 
-type Key = (u64, usize, usize, u64, u64, u8, bool, u16, usize);
+type Key = (u64, usize, usize, u64, u64, u8, bool, u16, usize, u64);
 
 type Run = (u32, u16, u16, Color32);
 
@@ -41,7 +45,8 @@ pub enum Reuse {
 pub fn reuse_of(old: Option<Key>, key: Key, pending: bool, settled: bool) -> Reuse {
     match old {
         Some(k)
-            if (k.3, k.4, k.5, k.6, k.7, k.8) == (key.3, key.4, key.5, key.6, key.7, key.8)
+            if (k.3, k.4, k.5, k.6, k.7, k.8, k.9)
+                == (key.3, key.4, key.5, key.6, key.7, key.8, key.9)
                 && !settled =>
         {
             if k.0 != key.0 || pending {
@@ -59,8 +64,8 @@ pub fn width(state: &AppState, avail: f32) -> Option<f32> {
     (state.config.minimap && avail >= 3.0 * w).then_some(w)
 }
 
-pub fn scroll_of(units: usize, strip_h: f32, offset: f32, max_offset: f32) -> f32 {
-    let total = units as f32 * ROW_H;
+pub fn scroll_of(rows: usize, row_h: f32, strip_h: f32, offset: f32, max_offset: f32) -> f32 {
+    let total = rows as f32 * row_h;
     if total <= strip_h || max_offset <= 0.0 {
         0.0
     } else {
@@ -103,14 +108,17 @@ pub fn summarize(
             break;
         }
         let w = if c == '\t' { tab - col % tab } else { 1 };
+        while secs.get(k).is_some_and(|s| s.byte_range.end.0 <= b) {
+            k += 1;
+        }
+        let color = secs
+            .get(k)
+            .filter(|s| s.byte_range.start.0 <= b)
+            .map_or(plain, |s| s.format.color);
+        if color == Color32::TRANSPARENT {
+            continue;
+        }
         if !c.is_whitespace() {
-            while secs.get(k).is_some_and(|s| s.byte_range.end.0 <= b) {
-                k += 1;
-            }
-            let color = secs
-                .get(k)
-                .filter(|s| s.byte_range.start.0 <= b)
-                .map_or(plain, |s| s.format.color);
             if blocks {
                 match &mut run {
                     Some((_, e, rc)) if *e == col && *rc == color => *e = col + 1,
@@ -144,6 +152,40 @@ pub fn summarize(
     }
 }
 
+struct Rows {
+    units: Option<Arc<[u32]>>,
+    n: usize,
+}
+
+impl Rows {
+    fn row_count(&self) -> usize {
+        self.units.as_ref().map_or(self.n, |u| u.len())
+    }
+
+    fn unit(&self, r: usize) -> usize {
+        self.units
+            .as_ref()
+            .map_or(r, |v| v.get(r).map_or(self.n, |&u| u as usize))
+    }
+
+    fn row(&self, u: usize) -> usize {
+        self.units.as_ref().map_or(u, |v| {
+            v.partition_point(|&x| x as usize <= u).saturating_sub(1)
+        })
+    }
+
+    fn row_f(&self, u: f32) -> f32 {
+        let i = u.max(0.0) as usize;
+        let r = self.row(i);
+        r as f32 + if self.unit(r) == i { u - i as f32 } else { 0.0 }
+    }
+
+    fn unit_f(&self, r: f32) -> f32 {
+        let i = (r.max(0.0) as usize).min(self.row_count().saturating_sub(1));
+        self.unit(i) as f32 + (r - i as f32).clamp(0.0, 1.0)
+    }
+}
+
 struct Marks<'a> {
     hits: Option<(&'a [Match], usize)>,
     diff: &'a [super::gutter::DiffMark],
@@ -165,6 +207,8 @@ pub fn show(
     #[cfg(not(feature = "codehl"))]
     let code: Option<std::sync::Arc<crate::preview::markdown::codehl::SyntectHighlighter>> = None;
     let blocks = state.config.minimap_blocks;
+    let zoom = state.config.minimap_zoom.clamp(0.5, 4.0);
+    let (row_h, col_w) = (ROW_H * zoom, COL_W * zoom);
     let tab_w = state.config.tab_width.max(1) as usize;
     let AppState {
         tabs,
@@ -218,10 +262,20 @@ pub fn show(
     }
     let ys = lines.ys();
     let end = lines.content_height();
-    let mm = scroll_of(n, strip.height(), s.offset, s.max_offset());
-    let first = (mm / ROW_H) as usize;
-    let count = ((strip.height() / ROW_H) as usize + 2).min(n - first.min(n));
-    let cols = ((strip.width() - 2.0 * PAD) / COL_W).max(1.0) as u16;
+    let units = lines.row_units();
+    let units_hash = units.as_ref().map_or(0, |u| u.1);
+    let rows = Rows {
+        units: units.map(|u| u.0),
+        n,
+    };
+    let nr = rows.row_count();
+    let mm = scroll_of(nr, row_h, strip.height(), s.offset, s.max_offset());
+    let first = (mm / row_h) as usize;
+    let count = ((strip.height() / row_h) as usize + 2).min(nr - first.min(nr));
+    let ruler = nr as f32 * row_h > strip.height();
+    let text_w = strip.width() - 2.0 * PAD - if ruler { RULER_W } else { 0.0 };
+    let cols = (text_w / col_w).max(1.0) as u16;
+    let fold_key = units_hash;
     let current = entry.ver.is_some_and(|v| v.1 == doc.version);
     let coloured = doc.kind == FileKind::Markdown || entry.lang.is_some();
     let code = code.as_deref().filter(|_| coloured && entry.path != 1);
@@ -235,6 +289,7 @@ pub fn show(
         blocks,
         cols,
         tab_w,
+        fold_key ^ u64::from(row_h.to_bits()),
     );
     let now = ui.input(|i| i.time);
     let settled = entry.mini.reused.is_some_and(|t| now - t >= SETTLE);
@@ -247,7 +302,7 @@ pub fn show(
             style,
             code_hl,
             None,
-            None,
+            entry.live.as_ref(),
             (entry.lang.as_deref(), Some(&entry.chunks)),
         );
         let edited = entry.mini.key.is_some_and(|k| k.0 != key.0);
@@ -255,7 +310,7 @@ pub fn show(
         let mini = &mut entry.mini;
         let any = fill(
             mini,
-            lines,
+            (lines, &rows),
             &doc.text,
             src.as_ref().map(|s| s as &dyn Sections),
             first..first + count,
@@ -278,15 +333,19 @@ pub fn show(
     }
     let top = strip.top() - mm;
     let x0 = strip.left() + PAD;
-    let place = (entry.mini.generation, top.to_bits(), x0.to_bits());
+    let place = (
+        entry.mini.generation,
+        top.to_bits(),
+        x0.to_bits() ^ col_w.to_bits().rotate_left(16),
+    );
     if entry.mini.mesh.as_ref().is_none_or(|m| m.0 != place) {
         let mut mesh = Mesh::default();
         for &(row, a, b, c) in &entry.mini.runs {
-            let y = top + row as f32 * ROW_H;
+            let y = top + row as f32 * row_h;
             mesh.add_colored_rect(
                 Rect::from_min_max(
-                    pos2(x0 + a as f32 * COL_W, y),
-                    pos2(x0 + b as f32 * COL_W, y + ROW_H * 0.75),
+                    pos2(x0 + f32::from(a) * col_w, y),
+                    pos2(x0 + f32::from(b) * col_w, y + row_h * 0.75),
                 ),
                 c.gamma_multiply(0.85),
             );
@@ -300,19 +359,22 @@ pub fn show(
     paint_marks(
         &mut mesh,
         &marks,
-        lines,
-        (strip, top),
+        (lines, &rows),
+        (strip, top, row_h),
         first..first + count,
         ui,
     );
+    if ruler {
+        paint_ruler(&mut mesh, &marks, (lines, &rows), strip, ui);
+    }
     if !mesh.is_empty() {
         painter.add(egui::Shape::mesh(mesh));
     }
-    let t = unit_at(&ys, end, s.offset);
-    let b = unit_at(&ys, end, s.offset + s.viewport_h);
-    let h = ((b - t) * ROW_H).max(MIN_SLIDER);
+    let t = rows.row_f(unit_at(&ys, end, s.offset));
+    let b = rows.row_f(unit_at(&ys, end, s.offset + s.viewport_h));
+    let h = ((b - t) * row_h).max(MIN_SLIDER);
     let h = h.min(strip.height());
-    let y = (top + t * ROW_H).min(strip.bottom() - h).max(strip.top());
+    let y = (top + t * row_h).min(strip.bottom() - h).max(strip.top());
     let slider = Rect::from_min_size(pos2(strip.left(), y), vec2(strip.width(), h));
     let a = if resp.dragged() {
         0.28
@@ -322,16 +384,17 @@ pub fn show(
         0.12
     };
     painter.rect_filled(slider, 0.0, ui.visuals().text_color().gamma_multiply(a));
-    let jump_to = |y: f32| {
-        let u = (y - top) / ROW_H;
-        y_at(&ys, end, u) - s.viewport_h / 2.0
-    };
-    let short = n as f32 * ROW_H <= strip.height();
+    let jump_to = |y: f32| y_at(&ys, end, rows.unit_f((y - top) / row_h)) - s.viewport_h / 2.0;
+    let short = !ruler;
     let track = strip.height() - h;
     let scale = s.max_offset() / track.max(1.0);
     let dragged_to = |base: f32, dy: f32| {
         if short {
-            y_at(&ys, end, unit_at(&ys, end, base) + dy / ROW_H)
+            y_at(
+                &ys,
+                end,
+                rows.unit_f(rows.row_f(unit_at(&ys, end, base)) + dy / row_h),
+            )
         } else {
             base + dy * scale
         }
@@ -380,7 +443,7 @@ pub fn show(
 #[allow(clippy::too_many_arguments)]
 fn fill(
     mini: &mut Mini,
-    lines: &LineCache,
+    (lines, map): (&LineCache, &Rows),
     text: &str,
     src: Option<&dyn Sections>,
     rows: std::ops::Range<usize>,
@@ -394,36 +457,47 @@ fn fill(
         Reuse::Unit => mini
             .rows
             .iter()
-            .map(|&(_, u, a, b)| (u as u64, (a, b)))
+            .map(|&(_, u, a, b)| (u64::from(u), (a, b)))
             .collect(),
         Reuse::Text => mini.rows.iter().map(|&(h, _, a, b)| (h, (a, b))).collect(),
     };
     mini.rows.clear();
     let (out, mut secs, mut any) = (&mut mini.runs, Vec::new(), false);
-    for i in rows {
+    for row in rows {
+        let i = map.unit(row);
         let Some(r) = lines.range(i) else {
             continue;
         };
         let end = text.floor_char_boundary(r.end.min(r.start + 4 * cols.0).min(text.len()));
         let start = r.start.min(end);
         let line = &text[start..end];
-        let h = rustc_hash::FxBuildHasher.hash_one(line);
+        let h = rustc_hash::FxBuildHasher.hash_one((
+            line,
+            src.map(|s| (s.context(text, r.start, r.end), s.state(r.start, r.end))),
+        ));
         let at = out.len() as u32;
         let probe = if reuse == Reuse::Unit { i as u64 } else { h };
         if let Some(&(a, b)) = old.get(&probe) {
             out.extend(
                 old_runs[a as usize..b as usize]
                     .iter()
-                    .map(|&(_, x, y, c)| (i as u32, x, y, c)),
+                    .map(|&(_, x, y, c)| (row as u32, x, y, c)),
             );
             any |= reuse == Reuse::Text;
+        } else if src.is_some_and(|s| s.replaced(r.start, r.end).is_some()) {
+            out.push((
+                row as u32,
+                0,
+                cols.0.min(BOX_COLS) as u16,
+                plain.gamma_multiply(0.4),
+            ));
         } else {
             secs.clear();
             if let Some(src) = src {
                 src.sections(text, start, end, &mut secs);
             }
             summarize(line, &secs, cols, blocks, plain, |a, b, c| {
-                out.push((i as u32, a, b, c))
+                out.push((row as u32, a, b, c));
             });
         }
         mini.rows.push((h, i as u32, at, out.len() as u32));
@@ -431,25 +505,42 @@ fn fill(
     any
 }
 
+fn mark_colour(current: bool) -> Color32 {
+    if current {
+        Color32::from_rgba_unmultiplied(255, 140, 0, 200)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 210, 0, 140)
+    }
+}
+
+#[cfg(feature = "git")]
+fn diff_colour(kind: super::gutter::DiffKind, ui: &Ui) -> Color32 {
+    match kind {
+        super::gutter::DiffKind::Added => crate::theme::git_green(ui.visuals()),
+        super::gutter::DiffKind::Modified => ui.visuals().warn_fg_color,
+        super::gutter::DiffKind::Deleted => ui.visuals().error_fg_color,
+    }
+}
+
 fn paint_marks(
     mesh: &mut Mesh,
     m: &Marks<'_>,
-    lines: &LineCache,
-    (strip, top): (Rect, f32),
+    (lines, map): (&LineCache, &Rows),
+    (strip, top, row_h): (Rect, f32, f32),
     rows: std::ops::Range<usize>,
     ui: &Ui,
 ) {
-    let row_y = |u: usize| top + u as f32 * ROW_H;
     let band = |mesh: &mut Mesh, u: usize, x: (f32, f32), c: Color32| {
-        if rows.contains(&u) {
-            let y = row_y(u);
-            mesh.add_colored_rect(Rect::from_min_max(pos2(x.0, y), pos2(x.1, y + ROW_H)), c);
+        let r = map.row(u);
+        if rows.contains(&r) {
+            let y = top + r as f32 * row_h;
+            mesh.add_colored_rect(Rect::from_min_max(pos2(x.0, y), pos2(x.1, y + row_h)), c);
         }
     };
     if let Some((hits, cur)) = m.hits
         && let (Some(a), Some(b)) = (
-            lines.range(rows.start),
-            lines.range(rows.end.saturating_sub(1)),
+            lines.range(map.unit(rows.start)),
+            lines.range(map.unit(rows.end.saturating_sub(1))),
         )
     {
         let from = hits.partition_point(|h| h.b.end <= a.start);
@@ -457,32 +548,27 @@ fn paint_marks(
             if h.b.start > b.end {
                 break;
             }
-            let c = if k == cur {
-                Color32::from_rgba_unmultiplied(255, 140, 0, 200)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 210, 0, 140)
-            };
             band(
                 mesh,
                 lines.unit_of_byte(h.b.start),
                 (strip.left(), strip.right()),
-                c,
+                mark_colour(k == cur),
             );
         }
     }
     #[cfg(feature = "git")]
     if !m.diff.is_empty() {
-        let green = crate::theme::git_green(ui.visuals());
-        for u in rows.clone() {
+        for r in rows.clone() {
+            let u = map.unit(r);
             let Some(d) = mark_at(m.diff, lines.line_of_unit(u) as u32) else {
                 continue;
             };
-            let c = match d.kind {
-                super::gutter::DiffKind::Added => green,
-                super::gutter::DiffKind::Modified => ui.visuals().warn_fg_color,
-                super::gutter::DiffKind::Deleted => ui.visuals().error_fg_color,
-            };
-            band(mesh, u, (strip.left(), strip.left() + 2.0), c);
+            band(
+                mesh,
+                u,
+                (strip.left(), strip.left() + 2.0),
+                diff_colour(d.kind, ui),
+            );
         }
     }
     #[cfg(not(feature = "git"))]
@@ -494,6 +580,66 @@ fn paint_marks(
             (strip.left(), strip.right()),
             c,
         );
+    }
+}
+
+fn paint_ruler(
+    mesh: &mut Mesh,
+    m: &Marks<'_>,
+    (lines, map): (&LineCache, &Rows),
+    strip: Rect,
+    ui: &Ui,
+) {
+    let n = map.row_count().max(1);
+    let x = (strip.right() - RULER_W, strip.right());
+    let mark = |mesh: &mut Mesh, r: Range<usize>, c: Color32| {
+        let y0 = strip.top() + r.start as f32 / n as f32 * strip.height();
+        let y1 = (strip.top() + r.end as f32 / n as f32 * strip.height()).max(y0 + 2.0);
+        mesh.add_colored_rect(Rect::from_min_max(pos2(x.0, y0), pos2(x.1, y1)), c);
+    };
+    if let Some((hits, cur)) = m.hits.filter(|h| !h.0.is_empty()) {
+        let px = strip.height().max(1.0) as usize;
+        for p in 0..px {
+            let (r0, r1) = (p * n / px, ((p + 1) * n / px).max(p * n / px + 1).min(n));
+            let (Some(a), Some(b)) = (lines.range(map.unit(r0)), lines.range(map.unit(r1 - 1)))
+            else {
+                continue;
+            };
+            let k = hits.partition_point(|h| h.b.end <= a.start);
+            if hits.get(k).is_some_and(|h| h.b.start <= b.end) {
+                mark(mesh, r0..r0 + 1, mark_colour(false));
+            }
+        }
+        if let Some(h) = hits.get(cur) {
+            let r = map.row(lines.unit_of_byte(h.b.start));
+            mark(mesh, r..r + 1, mark_colour(true));
+        }
+    }
+    #[cfg(feature = "git")]
+    for d in m.diff {
+        let row_of_line = |l: u32| {
+            let (mut lo, mut hi) = (0, n);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if (lines.line_of_unit(map.unit(mid)) as u32) < l {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo.min(n - 1)
+        };
+        let (a, b) = (
+            row_of_line(d.start),
+            row_of_line(d.end.max(d.start + 1) - 1),
+        );
+        mark(mesh, a..b.max(a) + 1, diff_colour(d.kind, ui));
+    }
+    #[cfg(not(feature = "git"))]
+    let _ = ui;
+    for &(b, c) in &m.peers {
+        let r = map.row(lines.unit_of_byte(b));
+        mark(mesh, r..r + 1, c);
     }
 }
 
@@ -540,7 +686,7 @@ mod tests {
     ) -> Vec<(u16, u16, Color32)> {
         let mut v = Vec::new();
         summarize(line, secs, (cols, 4), blocks, Color32::GRAY, |a, b, c| {
-            v.push((a, b, c))
+            v.push((a, b, c));
         });
         v
     }
@@ -559,6 +705,16 @@ mod tests {
     }
 
     #[test]
+    fn concealed_markup_takes_no_columns() {
+        let (r, t) = (Color32::RED, Color32::TRANSPARENT);
+        let secs = [sec(0, 2, t), sec(2, 4, r), sec(4, 6, t), sec(6, 8, r)];
+        assert_eq!(
+            runs("**ab** c", &secs, 100, true),
+            vec![(0, 2, r), (3, 4, r)]
+        );
+    }
+
+    #[test]
     fn lines_mode_is_one_bar_in_the_dominant_colour() {
         let (r, g) = (Color32::RED, Color32::GREEN);
         let secs = [sec(0, 3, r), sec(3, 20, g)];
@@ -570,15 +726,16 @@ mod tests {
 
     #[test]
     fn minimap_scrolls_proportionally_only_when_taller_than_the_strip() {
-        assert_eq!(scroll_of(100, 400.0, 50.0, 100.0), 0.0);
-        assert_eq!(scroll_of(1000, 400.0, 0.0, 100.0), 0.0);
-        assert_eq!(scroll_of(1000, 400.0, 100.0, 100.0), 1600.0);
-        assert_eq!(scroll_of(1000, 400.0, 50.0, 100.0), 800.0);
+        assert_eq!(scroll_of(100, 2.0, 400.0, 50.0, 100.0), 0.0);
+        assert_eq!(scroll_of(1000, 2.0, 400.0, 0.0, 100.0), 0.0);
+        assert_eq!(scroll_of(1000, 2.0, 400.0, 100.0, 100.0), 1600.0);
+        assert_eq!(scroll_of(1000, 2.0, 400.0, 50.0, 100.0), 800.0);
+        assert_eq!(scroll_of(1000, 1.0, 400.0, 50.0, 100.0), 300.0);
     }
 
     #[test]
     fn rows_are_reused_by_text_only_for_an_edit_or_a_pending_recolour() {
-        let k = |v: u64, first: usize| (v, first, 300, 1, 1, 3, true, 76, 4);
+        let k = |v: u64, first: usize| (v, first, 300, 1, 1, 3, true, 76, 4, 0);
         assert_eq!(
             reuse_of(Some(k(1, 0)), k(2, 0), false, false),
             Reuse::Text,
@@ -640,6 +797,25 @@ mod tests {
         assert_eq!(at(10), None);
         let top = [m(0, 0, DiffKind::Deleted)];
         assert_eq!(mark_at(&top, 0).map(|d| d.kind), Some(DiffKind::Deleted));
+    }
+
+    #[test]
+    fn rows_skip_folded_and_continuation_units() {
+        let r = Rows {
+            units: Some(Arc::from([0, 1, 4, 5])),
+            n: 7,
+        };
+        assert_eq!(r.row_count(), 4);
+        assert_eq!((r.unit(2), r.unit(9)), (4, 7));
+        assert_eq!((r.row(3), r.row(4), r.row(6)), (1, 2, 3));
+        assert_eq!(r.row_f(1.5), 1.5);
+        assert_eq!(r.row_f(2.5), 1.0);
+        assert_eq!(r.unit_f(2.25), 4.25);
+        let plain = Rows { units: None, n: 7 };
+        assert_eq!(
+            (plain.row_count(), plain.row(3), plain.unit_f(2.5)),
+            (7, 3, 2.5)
+        );
     }
 
     #[test]

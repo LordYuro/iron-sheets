@@ -3,6 +3,7 @@ use crate::dialogs::{self, Pick};
 use crate::state::{AppOptions, AppState};
 use crate::{menu, sidebar, statusbar, theme};
 use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_app_core::layout::Area;
 use iron_sheets_core::config::WindowGeom;
 use iron_sheets_core::watch::FsEvent;
 use std::path::PathBuf;
@@ -126,10 +127,11 @@ fn capture_anchor(st: &AppState) -> Option<ScrollAnchor> {
 }
 
 pub const MIN_CENTRAL_WIDTH: f32 = 300.0;
+const MIN_SIDEBAR_WIDTH: f32 = 140.0;
 
 pub fn sidebar_width_range(window_w: f32) -> (f32, f32) {
     let max = (window_w - MIN_CENTRAL_WIDTH).max(80.0);
-    (140.0_f32.min(max), max)
+    (MIN_SIDEBAR_WIDTH.min(max), max)
 }
 
 pub(crate) const ATLAS_SIDE: usize = 4096;
@@ -152,6 +154,7 @@ impl App {
     pub fn new(ctx: &egui::Context, opts: AppOptions) -> App {
         ctx.add_plugin(AtlasSide);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        iron_sheets_app_core::setting_cmds::set_lilex_available(cfg!(feature = "font-lilex"));
         let mut state =
             crate::state::new_state(Arc::new(crate::platform_egui::EguiWaker(ctx.clone())), opts);
         let saved_window = state.config.window;
@@ -194,6 +197,12 @@ impl App {
 
     fn handle_fs(state: &mut AppState, evs: Vec<FsEvent>) {
         state.modules.on_fs_event(&evs);
+        for ev in &evs {
+            state.ui.newtab.fs_changed(match ev {
+                FsEvent::Changed(p) | FsEvent::Removed(p) => Some(p),
+                FsEvent::Rescan => None,
+            });
+        }
         iron_sheets_app_core::change_history::on_fs(state, &evs);
         for ev in evs {
             match &ev {
@@ -215,28 +224,27 @@ impl App {
                         state.tree.invalidate(parent);
                     }
                     state.tree.invalidate(&p);
-                    let mut dirty = false;
+                    let open = state.docs.get(&p).is_some();
+                    let gone = (removed || open) && !p.exists();
                     if let Some(d) = state.docs.get_mut(&p) {
-                        d.deleted = !p.exists();
+                        d.deleted = gone;
                     }
-                    if removed && !p.exists() {
+                    if removed && gone {
                         state.tabs.forget(&p);
                     }
                     #[cfg(feature = "collab")]
                     if !removed {
                         iron_sheets_app_core::collab::session::fs_changed(state, &p);
                     }
-                    if !removed && state.docs.changed_on_disk(&p) {
-                        if let Some(d) = state.docs.get_mut(&p).filter(|d| d.is_dirty()) {
-                            d.external_change = true;
-                            dirty = true;
-                        } else {
-                            state.docs.reload_async(&p, state.waker.clone());
-                        }
-                    } else if state.docs.get(&p).is_some_and(|d| d.is_dirty()) {
-                        dirty = true;
+                    if !removed && open {
+                        state.docs.set_waker(&state.waker);
+                        state.docs.verify(&p);
                     }
-                    if !dirty {
+                    if !state
+                        .docs
+                        .get(&p)
+                        .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty)
+                    {
                         state.indexer.file_changed(p);
                     }
                 }
@@ -247,7 +255,7 @@ impl App {
     fn tick_timers(&mut self, ctx: &egui::Context) {
         let st = &mut self.state;
         let now = Instant::now();
-        let delay = Duration::from_millis(st.config.autosave_delay_ms as u64);
+        let delay = Duration::from_millis(u64::from(st.config.autosave_delay_ms));
         let idx_delay = Duration::from_millis(300);
         let mut to_save = Vec::new();
         let mut to_index = Vec::new();
@@ -262,11 +270,11 @@ impl App {
                 let backoff = Duration::from_secs(5);
                 let since_fail = d.last_save_fail.map(|t| now.saturating_duration_since(t));
                 if let Some(sf) = since_fail.filter(|sf| *sf < backoff) {
-                    soonest(backoff - sf);
+                    soonest(backoff.saturating_sub(sf));
                 } else if el >= delay {
-                    to_save.push(d.path.clone())
+                    to_save.push(d.path.clone());
                 } else {
-                    soonest(delay - el)
+                    soonest(delay.saturating_sub(el));
                 }
             }
             if d.indexed_version != d.version
@@ -278,16 +286,16 @@ impl App {
                 )
             {
                 if el >= idx_delay {
-                    to_index.push(d.path.clone())
+                    to_index.push(d.path.clone());
                 } else {
-                    soonest(idx_delay - el)
+                    soonest(idx_delay.saturating_sub(el));
                 }
             }
         }
         for p in to_index {
             if let Some(d) = st.docs.get_mut(&p) {
                 d.indexed_version = d.version;
-                st.indexer.update_from_text(&p, &d.text);
+                st.indexer.update_from_text(&p, d.shared_text());
             }
         }
         for p in to_save {
@@ -309,9 +317,9 @@ impl App {
         }
         if let Some(t) = st.config_dirty_at {
             if now.saturating_duration_since(t) >= Duration::from_millis(500) {
-                st.save_config_async()
+                st.save_config_async();
             } else {
-                soonest(Duration::from_millis(500))
+                soonest(Duration::from_millis(500));
             }
         }
         #[cfg(feature = "plugins")]
@@ -335,8 +343,11 @@ impl App {
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
+        crate::settings::reclaim(&mut self.state);
         self.frames += 1;
-        if ctx.input(|i| crate::keys_egui::learn_labels(&i.events)) {
+        if ctx.input(|i| {
+            !i.keys_down.contains(&egui::Key::AltRight) && crate::keys_egui::learn_labels(&i.events)
+        }) {
             self.state.keymap.relabel();
         }
         ctx.input_mut(|i| crate::keys_egui::typing_presses(&mut i.events));
@@ -347,9 +358,14 @@ impl App {
         self.run_commands(&ctx);
         self.update_title(&ctx);
         self.panels(ui, &ctx, root_focused);
+        #[cfg(feature = "spell")]
+        {
+            self.state.ui.editor_features.spell_fix.requested = false;
+        }
         self.tick_timers(&ctx);
         self.after_panels(&ctx);
         self.finish_frame(&ctx, t0);
+        crate::settings::lend(&ctx, &mut self.state);
     }
 
     fn refresh_theme(&mut self, ctx: &egui::Context) {
@@ -370,12 +386,12 @@ impl App {
         );
         #[cfg(feature = "plugins")]
         {
-            let host = st
-                .modules
-                .get::<iron_sheets_app_core::plugins::PluginHost>(
-                    iron_sheets_app_core::modules::PLUGINS,
-                );
-            st.ui.theme.refresh_with_plugins(ctx, eff, st.settings_gen, host);
+            let host = st.modules.get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            );
+            st.ui
+                .theme
+                .refresh_with_plugins(ctx, eff, st.settings_gen, host);
         }
         #[cfg(not(feature = "plugins"))]
         st.ui.theme.refresh(ctx, eff, st.settings_gen);
@@ -394,6 +410,7 @@ impl App {
             st.start_runtime();
         }
         st.poll_persist();
+        iron_sheets_app_core::settings_model::poll_transfer(st);
         iron_sheets_app_core::sidebar::moves::poll(st);
         command::poll_trash(st);
         command::poll_copies(st);
@@ -410,6 +427,7 @@ impl App {
         iron_sheets_app_core::terminal::poll(st);
         #[cfg(feature = "updater")]
         iron_sheets_app_core::update::poll(st);
+        iron_sheets_app_core::restart::poll(st);
         #[cfg(feature = "collab")]
         if let Some(d) = iron_sheets_app_core::collab::session::poll(st) {
             ctx.request_repaint_after(d);
@@ -423,6 +441,10 @@ impl App {
         crate::sidebar::trees::poll(st);
         while let Ok(evs) = st.fs_rx.try_recv() {
             Self::handle_fs(st, evs);
+        }
+        let stale = st.docs.prefetch.take_stale();
+        if !stale.is_empty() {
+            Self::handle_fs(st, stale.into_iter().map(FsEvent::Changed).collect());
         }
         while let Ok(p) = st.dialogs.rx.try_recv() {
             st.dialogs.picking = false;
@@ -496,26 +518,26 @@ impl App {
             st.commands.push(edit);
             dropped.retain(|p| !linked.contains(p));
         }
+        let (dirs, dropped): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| p.is_dir());
+        if !dirs.is_empty() {
+            st.commands.push(Command::DropFolders(dirs));
+        }
         for p in dropped {
-            if p.is_dir() {
-                st.commands.push(Command::AddRoot(p));
-            } else {
-                #[cfg(feature = "plugins")]
-                if is_plugin_drop(&p) {
-                    install_dropped_plugin(st, &p);
-                    continue;
-                }
-                st.commands.push(Command::OpenPath {
-                    path: p,
-                    new_tab: true,
-                    line: None,
-                });
+            #[cfg(feature = "plugins")]
+            if is_plugin_drop(&p) {
+                install_dropped_plugin(st, &p);
+                continue;
             }
+            st.commands.push(Command::OpenPath {
+                path: p,
+                new_tab: true,
+                line: None,
+            });
         }
         if !st.config.middle_click_paste {
             ctx.input_mut(|i| {
                 i.events
-                    .retain(|e| !matches!(e, egui::Event::MiddleClickPaste { .. }))
+                    .retain(|e| !matches!(e, egui::Event::MiddleClickPaste { .. }));
             });
         }
         #[cfg(all(feature = "excalidraw", feature = "typst"))]
@@ -544,7 +566,9 @@ impl App {
 
     fn poll_modules(st: &mut AppState, ctx: &egui::Context) {
         crate::preview::typst::poll(st, ctx);
-        iron_sheets_app_core::applink::poll(st);
+        if iron_sheets_app_core::applink::poll(st) {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
         #[cfg(feature = "pdf-view")]
         {
             st.ui.pdf_preview.professional = st.config.professional;
@@ -605,10 +629,9 @@ impl App {
                 let mut assets = std::mem::take(&mut st.ui.plugin_assets);
                 assets.sync(
                     ctx,
-                    st.modules
-                        .get::<iron_sheets_app_core::plugins::PluginHost>(
-                            iron_sheets_app_core::modules::PLUGINS,
-                        ),
+                    st.modules.get::<iron_sheets_app_core::plugins::PluginHost>(
+                        iron_sheets_app_core::modules::PLUGINS,
+                    ),
                 );
                 for err in std::mem::take(&mut assets.errors) {
                     st.status.error(err);
@@ -616,11 +639,9 @@ impl App {
                 st.ui.plugin_assets = assets;
                 let shader_errs = st.ui.plugin_gpu.lock().take_errors();
                 if !shader_errs.is_empty()
-                    && let Some(host) = st
-                        .modules
-                        .get::<iron_sheets_app_core::plugins::PluginHost>(
-                            iron_sheets_app_core::modules::PLUGINS,
-                        )
+                    && let Some(host) = st.modules.get::<iron_sheets_app_core::plugins::PluginHost>(
+                        iron_sheets_app_core::modules::PLUGINS,
+                    )
                 {
                     for (plugin, shader, err) in shader_errs {
                         host.report_shader_error(&plugin, &shader, &err);
@@ -650,7 +671,9 @@ impl App {
             }
             let mut platform = crate::platform_egui::EguiPlatform::new(ctx, st.waker.clone());
             for c in std::mem::take(&mut st.commands) {
-                if matches!(c, Command::OpenSettings) && st.settings.open {
+                if matches!(c, Command::OpenSettings | Command::OpenSettingsAt(_))
+                    && st.settings.open
+                {
                     st.settings.focus_request = true;
                 }
                 command::execute(st, &mut platform, c);
@@ -730,12 +753,9 @@ impl App {
         let chrome = egui::Frame::side_top_panel(ui.style())
             .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast));
         #[cfg(feature = "plugins")]
-        if let Some(host) = st
-            .modules
-            .get::<iron_sheets_app_core::plugins::PluginHost>(
-                iron_sheets_app_core::modules::PLUGINS,
-            )
-        {
+        if let Some(host) = st.modules.get::<iron_sheets_app_core::plugins::PluginHost>(
+            iron_sheets_app_core::modules::PLUGINS,
+        ) {
             let bg = ctx.layer_painter(egui::LayerId::background());
             let rect = ctx.content_rect();
             let target = iron_sheets_app_core::plugins::LayerTarget::WindowBg;
@@ -758,7 +778,8 @@ impl App {
             egui::Panel::bottom("status_bar")
                 .frame(chrome)
                 .show(ui, |ui| statusbar::show(ui, st));
-            Self::sidebar(ui, ctx, st);
+            Self::sidebar(ui, ctx, st, Area::Left);
+            Self::sidebar(ui, ctx, st, Area::Right);
         }
         egui::CentralPanel::default().show(ui, |ui| {
             crate::dock::show(ui, st);
@@ -793,6 +814,9 @@ impl App {
                 st.perf.milestone("settings window built");
             }
         }
+        if self.frames > 3 {
+            crate::newtab::prefetch(ctx, st);
+        }
         let mut pal = std::mem::take(&mut st.ui.palette);
         pal.show(ctx, st);
         st.ui.palette = pal;
@@ -804,12 +828,9 @@ impl App {
         #[cfg(feature = "plugins")]
         {
             crate::plugin_draw::show_huds(ctx, st);
-            if let Some(host) = st
-                .modules
-                .get::<iron_sheets_app_core::plugins::PluginHost>(
-                    iron_sheets_app_core::modules::PLUGINS,
-                )
-            {
+            if let Some(host) = st.modules.get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            ) {
                 let fg = ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Foreground,
                     egui::Id::NULL.with("plugin_window_overlay"),
@@ -828,41 +849,72 @@ impl App {
         }
     }
 
-    fn sidebar(ui: &mut egui::Ui, ctx: &egui::Context, st: &mut AppState) {
+    fn sidebar(ui: &mut egui::Ui, ctx: &egui::Context, st: &mut AppState, area: Area) {
+        let left = area == Area::Left;
+        let right_visible =
+            st.config.right_sidebar_visible && st.ui.dock.layout.root(Area::Right).is_some();
+        let (name, visible, w0, room) = if left {
+            let room = ctx.content_rect().width();
+            let other = if right_visible {
+                MIN_SIDEBAR_WIDTH
+            } else {
+                0.0
+            };
+            (
+                "sidebar",
+                st.config.sidebar_visible,
+                st.config.sidebar_width,
+                room - other,
+            )
+        } else {
+            (
+                "right_sidebar",
+                right_visible,
+                st.config.right_sidebar_width,
+                ui.available_width(),
+            )
+        };
         let slide = crate::anim::bool_t(
             ui,
-            egui::Id::NULL.with("sidebar_slide_t"),
-            st.config.sidebar_visible,
+            egui::Id::NULL.with((name, "slide_t")),
+            visible,
             crate::anim::Group::Slide,
         );
-        if slide > 0.0 {
-            let w0 = st.config.sidebar_width;
-            let (min_w, max_w) = sidebar_width_range(ctx.content_rect().width());
-            let handle = ui.scope_id().with("sidebar").with("__resize");
-            let dragging = ui
-                .read_response(handle)
-                .is_some_and(|r| r.dragged() || r.drag_stopped());
-            let full = w0.clamp(min_w, max_w);
-            let shift = full * (1.0 - slide);
-            let panel = egui::Panel::left("sidebar")
-                .frame(
-                    egui::Frame::side_top_panel(ui.style())
-                        .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast)),
-                )
-                .resizable(shift == 0.0);
-            let panel = if dragging {
-                panel.default_size(full).size_range(min_w..=max_w)
-            } else {
-                panel.exact_size(full - shift)
-            };
-            let r = panel.show(ui, |ui| sidebar::show(ui, st, shift));
-            let w = r.response.rect.width();
-            if dragging && (w - w0).abs() > 0.5 {
+        if slide <= 0.0 {
+            return;
+        }
+        let (min_w, max_w) = sidebar_width_range(room);
+        let handle = ui.scope_id().with(name).with("__resize");
+        let dragging = ui
+            .read_response(handle)
+            .is_some_and(|r| r.dragged() || r.drag_stopped());
+        let full = w0.clamp(min_w, max_w);
+        let shift = full * (1.0 - slide);
+        let panel = if left {
+            egui::Panel::left(name)
+        } else {
+            egui::Panel::right(name)
+        };
+        let panel = panel
+            .frame(
+                egui::Frame::side_top_panel(ui.style())
+                    .fill(theme::chrome_fill(ui.visuals(), st.ui.theme.high_contrast)),
+            )
+            .resizable(shift == 0.0);
+        let panel = if dragging {
+            panel.default_size(full).size_range(min_w..=max_w)
+        } else {
+            panel.exact_size(full - shift)
+        };
+        let r = panel.show(ui, |ui| sidebar::show(ui, st, area, shift));
+        let w = r.response.rect.width();
+        if dragging && (w - w0).abs() > 0.5 {
+            if left {
                 st.config.sidebar_width = w;
-                st.touch_config();
+            } else {
+                st.config.right_sidebar_width = w;
             }
-        } else if !st.ui.dock.in_main(crate::state::SidebarView::Files) {
-            sidebar::files::finish_close(st);
+            st.touch_config();
         }
     }
 
@@ -957,7 +1009,7 @@ impl App {
         if !st.commands.is_empty() || !missing.is_empty() {
             ctx.request_repaint();
         }
-        if st.tree.has_pending_loads()
+        if (st.tree.has_pending_loads() || st.ui.trees.has_pending_loads())
             && crate::anim::enabled(crate::anim::Group::Tree)
             && ctx.global_style().animation_time > 0.0
         {
@@ -998,13 +1050,17 @@ impl App {
         let vis = ctx.global_style().visuals.clone();
         let scroll_off = st.tabs.active_tab().map_or(0.0, |t| t.editor_scroll.offset);
         st.ui.gpu_frame = crate::plugin_gpu::GpuFrameInfo {
-            time_s: now.saturating_duration_since(st.ui.plugin_rt.app_start).as_secs_f64(),
+            time_s: now
+                .saturating_duration_since(st.ui.plugin_rt.app_start)
+                .as_secs_f64(),
             dt_s,
             frame: st.ui.plugin_rt.frame_count,
             pointer,
             pointer_down,
             scroll: [scroll_off, scroll_delta[1]],
-            idle_s: now.saturating_duration_since(st.ui.plugin_rt.last_activity).as_secs_f32(),
+            idle_s: now
+                .saturating_duration_since(st.ui.plugin_rt.last_activity)
+                .as_secs_f32(),
             dark: st.ui.theme.dark,
             caret_rect: st.ui.editor.plugin_snap.as_ref().and_then(|s| s.caret_rect),
             theme_bg: c4(vis.extreme_bg_color),
@@ -1045,7 +1101,7 @@ impl App {
         let wants_input = st
             .modules
             .get::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
-            .is_some_and(|h| h.wants_input());
+            .is_some_and(PluginHost::wants_input);
         if !wants_input && tab_changed.is_none() && focus_changed.is_none() {
             return;
         }
@@ -1095,11 +1151,9 @@ impl App {
                         }
                         egui::Event::PointerMoved(pos) => {
                             activity = true;
-                            let allow_move = st
-                                .ui
-                                .plugin_rt
-                                .last_pointer_sent
-                                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(16));
+                            let allow_move = st.ui.plugin_rt.last_pointer_sent.is_none_or(|t| {
+                                now.saturating_duration_since(t) >= Duration::from_millis(16)
+                            });
                             if allow_move {
                                 st.ui.plugin_rt.last_pointer_sent = Some(now);
                                 events.push(Event::Pointer {
@@ -1174,7 +1228,9 @@ impl App {
         });
         let esnap = st.ui.editor.plugin_snap.clone();
         let tick = wants_input.then(|| TickData {
-            time_s: now.saturating_duration_since(st.ui.plugin_rt.app_start).as_secs_f64(),
+            time_s: now
+                .saturating_duration_since(st.ui.plugin_rt.app_start)
+                .as_secs_f64(),
             dt_s,
             frame: st.ui.plugin_rt.frame_count,
             viewport: vp_size,
@@ -1184,7 +1240,7 @@ impl App {
             idle_ms: now
                 .saturating_duration_since(st.ui.plugin_rt.last_activity)
                 .as_millis()
-                .min(u64::MAX as u128) as u64,
+                .min(u128::from(u64::MAX)) as u64,
             focused: st.had_focus,
             caret: esnap.as_ref().and_then(|s| s.caret_rect),
         });
@@ -1196,12 +1252,12 @@ impl App {
                 .iter()
                 .enumerate()
                 .map(|(idx, t)| {
-                    let path = (!t.is_empty() && !t.path.as_os_str().is_empty())
-                        .then(|| t.path.clone());
+                    let path =
+                        (!t.is_empty() && !t.path.as_os_str().is_empty()).then(|| t.path.clone());
                     let dirty = path
                         .as_ref()
                         .and_then(|p| st.docs.get(p))
-                        .is_some_and(|d| d.is_dirty());
+                        .is_some_and(iron_sheets_app_core::docs::Doc::is_dirty);
                     TabSnapshot {
                         id: t.id,
                         path,
@@ -1225,29 +1281,29 @@ impl App {
                 .map(|t| t.sel.ranges().iter().map(|s| [s.anchor, s.head]).collect())
                 .unwrap_or_default();
             let view_mode = active
-                .map(|t| match t.view {
+                .map_or("", |t| match t.view {
                     iron_sheets_core::config::ViewMode::Source => "source",
                     iron_sheets_core::config::ViewMode::Live => "live",
                     iron_sheets_core::config::ViewMode::Split => "split",
                     iron_sheets_core::config::ViewMode::Preview => "preview",
                 })
-                .unwrap_or("")
                 .to_string();
             EditorSnapshot {
                 active_tab_id: active.map(|t| t.id),
                 path: active_path,
                 version: doc.map(|d| d.version),
                 view_mode,
-                dirty: doc.is_some_and(|d| d.is_dirty()),
+                dirty: doc.is_some_and(iron_sheets_app_core::docs::Doc::is_dirty),
                 read_only: doc.is_some_and(|d| d.read_only),
                 selection: sel,
                 carets,
                 caret_rect: esnap.as_ref().and_then(|s| s.caret_rect),
                 editor_rect: esnap.as_ref().map(|s| s.editor_rect),
                 window_size: vp_size,
-                scroll_offset: esnap
-                    .as_ref()
-                    .map_or_else(|| active.map_or(0.0, |t| t.editor_scroll.offset), |s| s.scroll_offset),
+                scroll_offset: esnap.as_ref().map_or_else(
+                    || active.map_or(0.0, |t| t.editor_scroll.offset),
+                    |s| s.scroll_offset,
+                ),
                 scroll_delta,
                 viewport_h: esnap.as_ref().map_or(0.0, |s| s.viewport_h),
                 content_h: esnap.as_ref().map_or(0.0, |s| s.content_h),
@@ -1332,7 +1388,11 @@ impl App {
                 let done = self.shot_done.clone();
                 ctx.request_screenshot(move |img| {
                     let [w, h] = img.resolution();
-                    let bytes: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    let bytes: Vec<u8> = img
+                        .pixels()
+                        .iter()
+                        .flat_map(egui::Color32::to_array)
+                        .collect();
                     match image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
                         Some(i) => match i.save(&path) {
                             Ok(()) => eprintln!("screenshot saved: {}", path.display()),
@@ -1361,8 +1421,10 @@ impl App {
         let conds = [
             queryable || !scanning,
             !scanning,
-            !st.tree.has_pending_loads(),
-            st.watcher.as_ref().is_none_or(|w| w.registered()),
+            !st.tree.has_pending_loads() && !st.ui.trees.has_pending_loads(),
+            st.watcher
+                .as_ref()
+                .is_none_or(iron_sheets_core::watch::Watcher::registered),
             !scanning && st.indexer.wait_idle(Duration::from_millis(1)),
         ];
         for (i, name) in [
@@ -1391,10 +1453,13 @@ impl App {
     }
 
     pub fn on_quit(&mut self) {
+        crate::settings::reclaim(&mut self.state);
         let st = &mut self.state;
+        crate::settings::commit_text_edits(st);
         if st.config.autosave {
             command::save_all(st);
         }
+        st.docs.flush();
         st.flush_session();
         st.flush_tree_cache();
         if let Some(g) = self.geom {
@@ -1414,7 +1479,9 @@ impl eframe::App for App {
         crate::aux_window::activate(ui.ctx(), frame);
         self.frame(ui);
         #[cfg(all(feature = "webview", windows))]
-        crate::webtab_win::end_frame(frame, ui.ctx(), &mut self.state);
+        crate::settings::with_lent(&mut self.state, |st| {
+            crate::webtab_win::end_frame(frame, ui.ctx(), st)
+        });
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -1559,7 +1626,10 @@ mod atlas_tests {
         });
         out.textures_delta.clear();
         assert_eq!(
-            ctx.fonts(|f| f.font_image_resolution())[0],
+            ctx.fonts(|f| {
+                let [width, _] = f.font_image_resolution();
+                width
+            }),
             super::ATLAS_SIDE
         );
         assert_eq!(ctx.input(|i| i.max_texture_side), super::ATLAS_SIDE);

@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ThemeFile {
     pub id: String,
     pub name: String,
@@ -67,11 +67,12 @@ fn toml_to_json(v: toml::Value) -> serde_json::Value {
         toml::Value::String(s) => serde_json::Value::String(s),
         toml::Value::Integer(i) => serde_json::Value::Number(i.into()),
         toml::Value::Float(f) => serde_json::Number::from_f64(f)
-            .map(serde_json::Value::Number)
-            .unwrap_or(serde_json::Value::Null),
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
         toml::Value::Boolean(b) => serde_json::Value::Bool(b),
         toml::Value::Datetime(dt) => serde_json::Value::String(dt.to_string()),
-        toml::Value::Array(a) => serde_json::Value::Array(a.into_iter().map(toml_to_json).collect()),
+        toml::Value::Array(a) => {
+            serde_json::Value::Array(a.into_iter().map(toml_to_json).collect())
+        }
         toml::Value::Table(t) => {
             let mut m = serde_json::Map::new();
             for (k, val) in t {
@@ -230,7 +231,11 @@ pub fn flip_lightness(hex: &str, to_dark: bool, bg: bool) -> Option<String> {
     };
     let byte = |i: usize| u8::from_str_radix(wide.get(i..i + 2)?, 16).ok();
     let [r, g, b] = [byte(0)?, byte(2)?, byte(4)?].map(|v| f32::from(v) / 255.0);
-    let alpha = if wide.len() == 8 { Some(byte(6)?) } else { None };
+    let alpha = if wide.len() == 8 {
+        Some(byte(6)?)
+    } else {
+        None
+    };
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let l = (max + min) / 2.0;
     let d = max - min;
@@ -491,7 +496,11 @@ mod tests {
         .unwrap();
         assert!(!t.both && !t.dark);
         assert_eq!(t.theme_layers(false)[1]["link"], "#000000");
-        assert_eq!(t.layers(true)[0]["editor_bg"], "#ffffff", "snippets never derive");
+        assert_eq!(
+            t.layers(true)[0]["editor_bg"],
+            "#ffffff",
+            "snippets never derive"
+        );
         let [derived, rest] = t.theme_layers(true);
         assert!(rest.is_empty());
         assert_eq!(
@@ -502,8 +511,11 @@ mod tests {
             ),
             ("#000000", "#ffffff", "warm")
         );
-        let both = parse("b", "[colors.dark]\nlink = \"#111111\"\n[colors.light]\nlink = \"#eeeeee\"\n")
-            .unwrap();
+        let both = parse(
+            "b",
+            "[colors.dark]\nlink = \"#111111\"\n[colors.light]\nlink = \"#eeeeee\"\n",
+        )
+        .unwrap();
         assert!(both.derived.is_empty() && both.theme_layers(false)[1]["link"] == "#eeeeee");
     }
 
@@ -539,7 +551,10 @@ mod tests {
         .unwrap();
         assert_eq!(rose.extra["glow"], serde_json::json!(true));
         assert_eq!(rose.extra["glow_color"], serde_json::json!("#7300ff"));
-        assert_eq!(rose.extra["circadian"]["night"], serde_json::json!("#7300ff"));
+        assert_eq!(
+            rose.extra["circadian"]["night"],
+            serde_json::json!("#7300ff")
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let dirs = AppDirs::at(tmp.path());

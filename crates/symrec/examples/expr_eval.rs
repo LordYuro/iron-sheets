@@ -29,7 +29,13 @@ fn load_fixtures() -> Vec<(String, Input)> {
                 );
             }
         }
-        out.push((want, Input { strokes, texts: Vec::new() }));
+        out.push((
+            want,
+            Input {
+                strokes,
+                texts: Vec::new(),
+            },
+        ));
     }
     out
 }

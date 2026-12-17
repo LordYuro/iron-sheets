@@ -16,6 +16,26 @@ fn st(h: &mut H) -> &mut AppState {
     &mut h.state_mut().app().state
 }
 
+fn word_menu(h: &mut H, word: &str) -> WordMenu {
+    let st = &*st(h);
+    let text = st
+        .tabs
+        .active_path()
+        .and_then(|p| st.docs.get(p))
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
+    let free = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    let m = spell(h);
+    text.match_indices(word)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            free(text[..i].chars().next_back()) && free(text[i + word.len()..].chars().next())
+        })
+        .map(|i| m.word_menu(&text, i..i + word.len()))
+        .find(|r| *r != WordMenu::Fine)
+        .unwrap_or(WordMenu::Fine)
+}
+
 fn spell(h: &mut H) -> &mut SpellModule {
     st(h)
         .modules
@@ -36,7 +56,7 @@ fn until(h: &mut H, what: &str, done: impl Fn(&mut H) -> bool) {
 }
 
 fn flagged(h: &mut H, word: &str) -> bool {
-    spell(h).word_menu(word) != WordMenu::Fine
+    word_menu(h, word) != WordMenu::Fine
 }
 
 fn checked_again(h: &mut H, what: &str) {
@@ -196,4 +216,22 @@ fn the_personal_word_list_is_shown_and_edited_in_settings() {
     until(&mut h, "quikc flagged again", |h| flagged(h, "quikc"));
     settle(&mut h);
     shot(&mut h, "spell_words_removed");
+}
+
+#[test]
+fn a_dictionary_folder_without_a_dictionary_says_so_next_to_it() {
+    let (fx, mut h, _) = setup("the fox\n");
+    let empty = fx.dir.path().join("empty-dicts");
+    std::fs::create_dir_all(&empty).expect("dir");
+    let mut dirs = st(&mut h).config.spell_dirs.clone();
+    dirs.push(empty.to_string_lossy().into_owned());
+    st(&mut h).config.spell_dirs = dirs;
+    iron_sheets_app_core::settings_model::apply(st(&mut h), true);
+    open_spell_settings(&mut h);
+    until(&mut h, "the folder hint", |h| {
+        h.query_all_by_label("no dictionary used from this folder")
+            .count()
+            == 1
+    });
+    shot(&mut h, "spell-folder-without-dictionary");
 }

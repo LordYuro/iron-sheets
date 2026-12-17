@@ -225,11 +225,23 @@ fn ink_extent(frame: &Frame, ts: Transform, r: &mut [f64; 4]) {
             }
             FrameItem::Shape(shape, _) => {
                 let b = shape.bbox(true);
-                grow(r, ts, b.min.x.to_pt(), b.min.y.to_pt(), b.max.x.to_pt(), b.max.y.to_pt());
+                grow(
+                    r,
+                    ts,
+                    b.min.x.to_pt(),
+                    b.min.y.to_pt(),
+                    b.max.x.to_pt(),
+                    b.max.y.to_pt(),
+                );
             }
             FrameItem::Image(_, size, _) => grow(r, ts, 0.0, 0.0, size.x.to_pt(), size.y.to_pt()),
             FrameItem::Text(t) => text_glyphs(t, ts, &mut |_, _, g| {
-                *r = [r[0].min(g[0]), r[1].min(g[1]), r[2].max(g[2]), r[3].max(g[3])];
+                *r = [
+                    r[0].min(g[0]),
+                    r[1].min(g[1]),
+                    r[2].max(g[2]),
+                    r[3].max(g[3]),
+                ];
             }),
             FrameItem::Link(..) | FrameItem::Tag(_) => {}
         }
@@ -329,7 +341,10 @@ fn render_page(
     ink_extent(&src.frame, Transform::identity(), &mut ext);
     let over = |d: f64| if d > 0.0 { d.ceil() + 1.0 } else { 0.0 };
     let (left, top) = (over(-ext[0]), over(-ext[1]));
-    let (right, bottom) = (over(ext[2] - logical.x.to_pt()), over(ext[3] - logical.y.to_pt()));
+    let (right, bottom) = (
+        over(ext[2] - logical.x.to_pt()),
+        over(ext[3] - logical.y.to_pt()),
+    );
     let grown;
     let page = if left + top + right + bottom > 0.0 {
         let mut p = src.clone();
@@ -432,6 +447,59 @@ fn render_one_typst(shared: &Arc<Shared>, job: &MathJob, key: u64) -> Result<Mat
         Err(errors) => Err(describe(&errors)),
     }));
     result.unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))))
+}
+
+pub fn check_equations(shared: &Arc<Shared>, eqs: &[&str]) -> Vec<bool> {
+    let mut ok: Vec<bool> = eqs
+        .iter()
+        .map(|e| !typst::syntax::parse(e).diagnosis().errors)
+        .collect();
+    let mut todo: Vec<usize> = (0..eqs.len()).filter(|&i| ok[i]).collect();
+    while !todo.is_empty() {
+        let mut text = String::new();
+        let mut ranges = Vec::with_capacity(todo.len());
+        for &i in &todo {
+            let start = text.len();
+            text.push_str(eqs[i]);
+            ranges.push(start..text.len());
+            text.push_str("\n\n");
+        }
+        let world = MathWorld::new(shared.clone(), text);
+        let failed: Vec<usize> = match catch_unwind(AssertUnwindSafe(|| compile_world(&world))) {
+            Ok(Ok(_)) => break,
+            Ok(Err(errors)) => errors
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .filter_map(|d| world.range(d.span))
+                .filter_map(|r| {
+                    ranges
+                        .iter()
+                        .position(|x| x.start <= r.start && r.start < x.end)
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        if failed.is_empty() {
+            if todo.len() == 1 {
+                ok[todo[0]] = false;
+                break;
+            }
+            for i in std::mem::take(&mut todo) {
+                ok[i] = check_equations(shared, &[eqs[i]])[0];
+            }
+            break;
+        }
+        for &p in &failed {
+            ok[todo[p]] = false;
+        }
+        todo = todo
+            .iter()
+            .enumerate()
+            .filter(|(p, _)| !failed.contains(p))
+            .map(|(_, &i)| i)
+            .collect();
+    }
+    ok
 }
 
 pub fn render_batch(

@@ -68,7 +68,9 @@ pub fn is_inserted(id: &str) -> bool {
 }
 
 pub fn strokes_only(elems: &[Elem]) -> Vec<usize> {
-    (0..elems.len()).filter(|&i| elems[i].text.is_none()).collect()
+    (0..elems.len())
+        .filter(|&i| elems[i].text.is_none())
+        .collect()
 }
 
 fn inside(poly: &[[f32; 2]], p: [f32; 2]) -> bool {
@@ -106,8 +108,15 @@ pub fn select_in(elems: &[Elem], contains: impl Fn([f32; 2]) -> bool) -> Vec<usi
 }
 
 pub fn select_rect(elems: &[Elem], r: BBox) -> Vec<usize> {
-    let r = [r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])];
-    select_in(elems, |p| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3])
+    let r = [
+        r[0].min(r[2]),
+        r[1].min(r[3]),
+        r[0].max(r[2]),
+        r[1].max(r[3]),
+    ];
+    select_in(elems, |p| {
+        p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+    })
 }
 
 pub fn select_lasso(elems: &[Elem], poly: &[[f32; 2]]) -> Vec<usize> {
@@ -171,7 +180,10 @@ pub fn input(elems: &[Elem], sel: &[usize]) -> Input {
 pub fn fixture(typst: &str, inp: &Input) -> String {
     let mut out = format!("# expect: {typst}\n");
     for s in &inp.strokes {
-        let pts: Vec<String> = s.iter().map(|p| format!("{:.1},{:.1}", p[0], p[1])).collect();
+        let pts: Vec<String> = s
+            .iter()
+            .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
+            .collect();
         out.push_str(&pts.join(" "));
         out.push('\n');
     }
@@ -277,7 +289,9 @@ fn minimal_edit(old: &str, new: &str) -> (std::ops::Range<usize>, String) {
         .map_or(old.len().min(new.len()), |((i, _), _)| i);
     let mut suf = 0;
     let (ob, nb) = (old.as_bytes(), new.as_bytes());
-    while suf < ob.len() - pre && suf < nb.len() - pre && ob[ob.len() - 1 - suf] == nb[nb.len() - 1 - suf]
+    while suf < ob.len() - pre
+        && suf < nb.len() - pre
+        && ob[ob.len() - 1 - suf] == nb[nb.len() - 1 - suf]
     {
         suf += 1;
     }
@@ -438,7 +452,14 @@ impl ToMath {
             .iter()
             .filter_map(|&i| elems.get(i))
             .map(|e| e.bbox)
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
             .unwrap_or([0.0; 4]);
         self.open = true;
         self.pick = None;
@@ -495,7 +516,10 @@ impl ToMath {
                 Err(TryRecvError::Disconnected) => {
                     self.parse_rx = None;
                     self.parse_error = Some(tr("the drawing reader stopped").into());
-                    self.parsed = state.docs.get(self.path.as_deref().unwrap_or(Path::new(""))).map(|d| d.version);
+                    self.parsed = state
+                        .docs
+                        .get(self.path.as_deref().unwrap_or(Path::new("")))
+                        .map(|d| d.version);
                 }
                 Err(TryRecvError::Empty) => {}
             }
@@ -534,7 +558,9 @@ impl ToMath {
                                 insert,
                                 select: None,
                             });
-                            state.status.info(tr("Inserted the formula into the drawing"));
+                            state
+                                .status
+                                .info(tr("Inserted the formula into the drawing"));
                         }
                         _ => state
                             .status
@@ -609,9 +635,9 @@ impl ToMath {
             return;
         };
         let Some(doc) = state.docs.get(&path) else {
-            state
-                .status
-                .error(tr("The drawing is closed; open it again to insert the formula"));
+            state.status.error(tr(
+                "The drawing is closed; open it again to insert the formula",
+            ));
             return;
         };
         let (text, version) = (doc.text.clone(), doc.version);
@@ -630,8 +656,8 @@ impl ToMath {
                 let nt = NewText {
                     id: &id,
                     text: &src,
-                    x: b[0] as f64,
-                    y: b[3] as f64 + 16.0,
+                    x: f64::from(b[0]),
+                    y: f64::from(b[3]) + 16.0,
                     font_size: 20.0,
                     seed: (now.as_nanos() as u64) ^ 0x9e37_79b9,
                     updated_ms: now.as_millis() as u64,
@@ -675,7 +701,7 @@ impl ToMath {
 
 pub fn keys(ctx: &egui::Context, state: &mut AppState) {
     let tm = &mut state.ui.to_math;
-    let focus_ok = ctx.memory(|m| m.focused()).is_none_or(|id| {
+    let focus_ok = ctx.memory(egui::Memory::focused).is_none_or(|id| {
         Some(id) != tm.note_field
             && ctx
                 .read_response(id)
@@ -718,111 +744,119 @@ fn dialog(ctx: &egui::Context, state: &mut AppState, tm: &mut ToMath) {
         .show(ctx, |ui| {
             tm.layer = Some(ui.layer_id());
             match &mut tm.status {
-            Status::Idle | Status::Working => {
-                ui.label(tr("Recognising..."));
-                let (r, _) = ui.allocate_exact_size(Vec2::new(440.0, 60.0), Sense::hover());
-                let fill = crate::skeleton::fill(ui, false);
-                ui.painter().rect_filled(r, 4.0, fill);
-            }
-            Status::Nothing => {
-                ui.strong(tr("Nothing recognised"));
-                ui.label(tr(
-                    "Select handwritten strokes or text in the drawing, then convert again.",
-                ));
-                ui.horizontal(|ui| {
-                    reselect = ui.button(tr("Select again")).clicked();
-                    close = ui.button(tr("Close")).clicked();
-                });
-            }
-            Status::Failed(e) => {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    fill(tr("Recognition failed: {error}"), &[("error", e.as_str())]),
-                );
-                ui.horizontal(|ui| {
-                    retry = ui.button(tr("Recognise again")).clicked();
-                    close = ui.button(tr("Close")).clicked();
-                });
-            }
-            Status::Ready(f) => {
-                let (typ, tex) = (f.typst(), f.latex());
-                rendered(ui, state, &mut tm.tex, &typ, &tex);
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(!latex, "Typst").clicked() {
-                        tm.latex = Some(false);
-                    }
-                    if ui.selectable_label(latex, "LaTeX").clicked() {
-                        tm.latex = Some(true);
-                    }
-                });
-                egui::Grid::new("to_math_sources").num_columns(2).show(ui, |ui| {
-                    ui.label("Typst:");
-                    ui.add(egui::Label::new(egui::RichText::new(&typ).monospace()).selectable(true));
-                    ui.end_row();
-                    ui.label("LaTeX:");
-                    ui.add(egui::Label::new(egui::RichText::new(&tex).monospace()).selectable(true));
-                    ui.end_row();
-                });
-                ui.separator();
-                ui.label(egui::RichText::new(tr("Click a symbol to correct it:")).weak());
-                ui.horizontal_wrapped(|ui| {
-                    for i in f.order() {
-                        let s = &f.symbols[i];
-                        let label = s
-                            .text
-                            .clone()
-                            .or_else(|| s.label().map(String::from))
-                            .unwrap_or_default();
-                        let r = ui.selectable_label(tm.pick == Some(i), label);
-                        if r.hovered() {
-                            hover = Some(s.bbox);
+                Status::Idle | Status::Working => {
+                    ui.label(tr("Recognising..."));
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(440.0, 60.0), Sense::hover());
+                    let fill = crate::skeleton::fill(ui, false);
+                    ui.painter().rect_filled(r, 4.0, fill);
+                }
+                Status::Nothing => {
+                    ui.strong(tr("Nothing recognised"));
+                    ui.label(tr(
+                        "Select handwritten strokes or text in the drawing, then convert again.",
+                    ));
+                    ui.horizontal(|ui| {
+                        reselect = ui.button(tr("Select again")).clicked();
+                        close = ui.button(tr("Close")).clicked();
+                    });
+                }
+                Status::Failed(e) => {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        fill(tr("Recognition failed: {error}"), &[("error", e.as_str())]),
+                    );
+                    ui.horizontal(|ui| {
+                        retry = ui.button(tr("Recognise again")).clicked();
+                        close = ui.button(tr("Close")).clicked();
+                    });
+                }
+                Status::Ready(f) => {
+                    let (typ, tex) = (f.typst(), f.latex());
+                    rendered(ui, state, &mut tm.tex, &typ, &tex);
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(!latex, "Typst").clicked() {
+                            tm.latex = Some(false);
                         }
-                        if r.clicked() {
-                            tm.pick = if tm.pick == Some(i) { None } else { Some(i) };
+                        if ui.selectable_label(latex, "LaTeX").clicked() {
+                            tm.latex = Some(true);
                         }
-                    }
-                });
-                if let Some(i) = tm.pick
-                    && let Some(s) = f.symbols.get(i)
-                {
-                    hover = hover.or(Some(s.bbox));
-                    let mut choose = None;
+                    });
+                    egui::Grid::new("to_math_sources")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            ui.label("Typst:");
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&typ).monospace())
+                                    .selectable(true),
+                            );
+                            ui.end_row();
+                            ui.label("LaTeX:");
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&tex).monospace())
+                                    .selectable(true),
+                            );
+                            ui.end_row();
+                        });
+                    ui.separator();
+                    ui.label(egui::RichText::new(tr("Click a symbol to correct it:")).weak());
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr("Alternatives:"));
-                        for (k, (c, sc)) in s.alts.iter().enumerate() {
-                            let t = format!("{c}  {:.0}%", sc * 100.0);
-                            if ui.selectable_label(k == s.pick, t).clicked() {
-                                choose = Some(k);
+                        for i in f.order() {
+                            let s = &f.symbols[i];
+                            let label = s
+                                .text
+                                .clone()
+                                .or_else(|| s.label().map(String::from))
+                                .unwrap_or_default();
+                            let r = ui.selectable_label(tm.pick == Some(i), label);
+                            if r.hovered() {
+                                hover = Some(s.bbox);
+                            }
+                            if r.clicked() {
+                                tm.pick = if tm.pick == Some(i) { None } else { Some(i) };
                             }
                         }
                     });
-                    if let Some(k) = choose {
-                        f.choose(i, k);
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    copy = ui
-                        .button(tr("Copy"))
-                        .on_hover_text(tr("Copy only the math, without $ (Enter)"))
-                        .clicked();
-                    to_drawing = ui.button(tr("Insert into drawing")).clicked();
-                    let rr = ui.button(tr("Insert into note..."));
-                                        if rr.clicked() {
-                        tm.note_open = !tm.note_open;
-                    }
-                });
-                if tm.note_open {
-                    to_note = note_picker(ui, state, tm);
-                }
-                ui.collapsing(tr("Recognition data"), |ui| {
-                    if ui.button(tr("Copy strokes as a test fixture")).clicked()
-                        && let Some(inp) = &tm.input
+                    if let Some(i) = tm.pick
+                        && let Some(s) = f.symbols.get(i)
                     {
-                        ui.ctx().copy_text(fixture(&typ, inp));
+                        hover = hover.or(Some(s.bbox));
+                        let mut choose = None;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Alternatives:"));
+                            for (k, (c, sc)) in s.alts.iter().enumerate() {
+                                let t = format!("{c}  {:.0}%", sc * 100.0);
+                                if ui.selectable_label(k == s.pick, t).clicked() {
+                                    choose = Some(k);
+                                }
+                            }
+                        });
+                        if let Some(k) = choose {
+                            f.choose(i, k);
+                        }
                     }
-                });
-            }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        copy = ui
+                            .button(tr("Copy"))
+                            .on_hover_text(tr("Copy only the math, without $ (Enter)"))
+                            .clicked();
+                        to_drawing = ui.button(tr("Insert into drawing")).clicked();
+                        let rr = ui.button(tr("Insert into note..."));
+                        if rr.clicked() {
+                            tm.note_open = !tm.note_open;
+                        }
+                    });
+                    if tm.note_open {
+                        to_note = note_picker(ui, state, tm);
+                    }
+                    ui.collapsing(tr("Recognition data"), |ui| {
+                        if ui.button(tr("Copy strokes as a test fixture")).clicked()
+                            && let Some(inp) = &tm.input
+                        {
+                            ui.ctx().copy_text(fixture(&typ, inp));
+                        }
+                    });
+                }
             }
         });
     tm.hover = hover;
@@ -906,7 +940,11 @@ fn rendered(
             if let Some((_, t)) = tex {
                 let size = Vec2::new(bm.size_pt[0], bm.size_pt[1]);
                 let max = 440.0;
-                let size = if size.x > max { size * (max / size.x) } else { size };
+                let size = if size.x > max {
+                    size * (max / size.x)
+                } else {
+                    size
+                };
                 ui.add(egui::Image::new((t.id(), size)));
             }
         }
@@ -936,12 +974,13 @@ fn note_picker(
     let mut out = None;
     ui.horizontal(|ui| {
         let l = ui.label(tr("Note:"));
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut tm.note_query)
-                .hint_text(tr("Type a note name"))
-                .desired_width(260.0),
-        )
-        .labelled_by(l.id);
+        let r = ui
+            .add(
+                egui::TextEdit::singleline(&mut tm.note_query)
+                    .hint_text(tr("Type a note name"))
+                    .desired_width(260.0),
+            )
+            .labelled_by(l.id);
         tm.note_field = Some(r.id);
         if r.changed() {
             tm.note = None;
@@ -979,7 +1018,7 @@ fn note_picker(
             .map(|m| m.headings.iter().map(|h| h.text.clone()).collect())
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.label(tr("Under heading:"));
+            let label = ui.label(tr("Under heading:"));
             let end = tr("(end of the note)").to_string();
             egui::ComboBox::from_id_salt("to_math_heading")
                 .selected_text(tm.heading.clone().unwrap_or_else(|| end.clone()))
@@ -988,7 +1027,9 @@ fn note_picker(
                     for h in heads {
                         ui.selectable_value(&mut tm.heading, Some(h.clone()), h);
                     }
-                });
+                })
+                .response
+                .labelled_by(label.id);
             if ui.button(tr("Insert")).clicked() {
                 out = Some((note.clone(), tm.heading.clone()));
             }
@@ -1011,7 +1052,13 @@ pub fn toolbar_button(ui: &mut egui::Ui, tm: &mut ToMath, path: &Path) {
     }
 }
 
-pub fn mode_bar(ui: &mut egui::Ui, ctx: &egui::Context, state: &AppState, tm: &mut ToMath, path: &Path) {
+pub fn mode_bar(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    state: &AppState,
+    tm: &mut ToMath,
+    path: &Path,
+) {
     let Some(mode) = tm.picking(path) else {
         return;
     };
@@ -1059,7 +1106,9 @@ pub fn mode_bar(ui: &mut egui::Ui, ctx: &egui::Context, state: &AppState, tm: &m
             ui.colored_label(ui.visuals().error_fg_color, e.as_str());
         }
     });
-    if !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if !ctx.text_edit_focused()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
         tm.cancel();
     }
     if run {
@@ -1124,8 +1173,16 @@ pub fn overlay(
     tm.frame = Some(*fr);
     let painter = ui.painter().with_clip_rect(bg.rect);
     let accent = ui.visuals().selection.bg_fill;
-    if let Some(b) = tm.hover.filter(|_| tm.open && tm.path.as_deref() == Some(path)) {
-        painter.rect_stroke(fr.rect(b).expand(3.0), 2.0, PaintStroke::new(2.0, accent), egui::StrokeKind::Outside);
+    if let Some(b) = tm
+        .hover
+        .filter(|_| tm.open && tm.path.as_deref() == Some(path))
+    {
+        painter.rect_stroke(
+            fr.rect(b).expand(3.0),
+            2.0,
+            PaintStroke::new(2.0, accent),
+            egui::StrokeKind::Outside,
+        );
     }
     let Some(mode) = tm.picking(path) else {
         return;

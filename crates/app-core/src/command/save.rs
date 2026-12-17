@@ -34,6 +34,10 @@ pub fn save_path<U>(state: &mut AppState<U>, path: &Path, announce: bool) -> boo
 }
 
 pub(super) fn save_path_inner(state: &mut CoreMut<'_>, path: &Path, announce: bool) -> bool {
+    if state.docs.is_saving(path) {
+        state.docs.save_async(path, true, announce, state.waker);
+        return true;
+    }
     match state.docs.save(path) {
         Ok(true) => {
             after_save_parts(state.docs, state.indexer, state.modules, path);
@@ -109,7 +113,11 @@ pub fn autosave_path<U>(state: &mut AppState<U>, path: &Path) -> bool {
 }
 
 pub(super) fn autosave_path_inner(state: &mut CoreMut<'_>, path: &Path) -> bool {
-    if state.docs.get(path).is_some_and(|d| d.autosave_blocked()) {
+    if state
+        .docs
+        .get(path)
+        .is_some_and(super::super::docs::Doc::autosave_blocked)
+    {
         return true;
     }
     save_path_inner(state, path, false)
@@ -120,7 +128,10 @@ pub fn autosave_async<U>(state: &mut AppState<U>, path: &Path) {
 }
 
 pub(super) fn autosave_async_parts(docs: &mut DocStore, waker: &Arc<dyn Waker>, path: &Path) {
-    if !docs.get(path).is_some_and(|d| d.autosave_blocked()) {
+    if !docs
+        .get(path)
+        .is_some_and(super::super::docs::Doc::autosave_blocked)
+    {
         docs.save_async(path, false, false, waker);
     }
 }
@@ -140,7 +151,11 @@ pub fn poll_saves<U>(state: &mut AppState<U>) {
 }
 
 pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
-    for f in state.docs.poll_saves() {
+    let finished = state.docs.poll_saves();
+    if !finished.is_empty() || !state.docs.any_saving() {
+        state.commands.append(state.after_saves);
+    }
+    for f in finished {
         if let Some(e) = &f.hist_error {
             state.status.error(fill(
                 tr("Cannot store the undo history: {error}"),
@@ -149,19 +164,38 @@ pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
         }
         match f.error {
             None => {
-                if f.reloaded {
-                    fix_cursors_parts(state.docs, state.tabs, &f.path);
-                }
-                if !state.docs.get(&f.path).is_some_and(|d| d.is_dirty()) {
+                if !state
+                    .docs
+                    .get(&f.path)
+                    .is_some_and(super::super::docs::Doc::is_dirty)
+                {
                     after_save_parts(state.docs, state.indexer, state.modules, &f.path);
                 }
                 if f.announce {
                     state.status.info(tr("Saved"));
                 }
             }
-            Some(e) => state.status.error(cannot_save(&f.path, &e)),
+            Some(e) => {
+                state.status.error(cannot_save(&f.path, &e));
+                if f.reopen {
+                    state.commands.push(Command::OpenPath {
+                        path: f.path,
+                        new_tab: true,
+                        line: None,
+                    });
+                }
+            }
         }
     }
+}
+
+pub(crate) fn wait_for_saves(state: &mut CoreMut<'_>, path: &Path, cmd: Command) -> bool {
+    if !state.docs.saving_under(path) {
+        return false;
+    }
+    state.after_saves.push(cmd);
+    state.status.info(tr("Waiting for a save to finish..."));
+    true
 }
 
 pub fn save_all<U>(state: &mut AppState<U>) {
@@ -249,6 +283,14 @@ pub(super) fn save_target(dir: &Path, value: &str) -> Result<PathBuf, String> {
 
 pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, after: AfterSave) {
     if !state.tabs.is_untitled(from) {
+        return;
+    }
+    let deferred = Command::SaveAsTo {
+        from: from.to_path_buf(),
+        to: to.to_path_buf(),
+        after,
+    };
+    if state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
         return;
     }
     if std::fs::symlink_metadata(to).is_ok() {
@@ -381,12 +423,15 @@ pub(super) fn prompt_save_as(
     let dir = dirs.get(sel).map(|d| d.1.clone()).unwrap_or_default();
     state.dialogs.prompt_in_folders(
         tr("Save note as"),
-        tr("Name (add .typ for a Typst note)"),
-        &name,
+        tr("Name"),
+        "",
         PromptAction::SaveUntitled { path, dir, after },
         dirs,
         sel,
     );
+    state
+        .dialogs
+        .set_hint(&name, Some((vec!["md".into(), "typ".into()], 0)));
 }
 
 pub(super) fn save_folders<'a>(
@@ -442,15 +487,7 @@ pub(super) fn save_as_dirs(cwd: std::io::Result<PathBuf>) -> Vec<(String, PathBu
 }
 
 pub(super) fn reload(state: &mut CoreMut<'_>, p: PathBuf) {
-    if let Err(e) = state.docs.reload(&p) {
-        state.status.error(fill(
-            tr("Cannot reload: {error}"),
-            &[("error", &e.to_string())],
-        ));
-    } else {
-        fix_cursors_parts(state.docs, state.tabs, &p);
-        state.indexer.file_changed(p);
-    }
+    state.docs.reload_discarding(&p, state.waker.clone());
 }
 
 pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
@@ -462,7 +499,7 @@ pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
                     iron_sheets_core::FileKind::Image | iron_sheets_core::FileKind::Pdf
                 ) =>
         {
-            state.status.error(tr("This file cannot be written back"))
+            state.status.error(tr("This file cannot be written back"));
         }
         Some(d) => {
             d.mark_unsaved_if_clean();
@@ -473,6 +510,7 @@ pub(super) fn save_again(state: &mut CoreMut<'_>, p: &Path) {
 }
 
 pub(super) fn keep_mine(state: &mut CoreMut<'_>, p: &Path) {
+    state.docs.cancel_reload(p);
     if let Some(d) = state.docs.get_mut(p) {
         d.external_change = false;
         d.disk_mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -483,6 +521,7 @@ pub(super) fn quit(state: &mut CoreMut<'_>) {
     if state.config.autosave {
         save_all_inner(state);
     }
+    state.docs.flush();
     let keep_untitled = state.config.restore_session;
     let at_risk = if keep_untitled {
         Vec::new()
@@ -534,6 +573,8 @@ pub(super) fn quit_now(state: &mut CoreMut<'_>, platform: &mut dyn Platform) {
             do_close(state, i, true);
         }
     }
+    state.docs.drop_chains();
+    state.docs.flush();
     *state.quit_ok = true;
     platform.close_window();
 }

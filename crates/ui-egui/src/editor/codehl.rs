@@ -13,43 +13,104 @@ pub fn spans(
         let (start, tok) = (at, toks[i].1);
         at += toks[i].0 as usize;
         i += 1;
-        if tok != Tok::CodeFence
-            || (start > 0 && text.as_bytes()[start - 1] != b'\n')
-            || !text[start..].starts_with(['`', '~'])
-        {
+        if tok != Tok::CodeFence || !text[start..].starts_with(['`', '~']) {
             continue;
         }
-        let info = text[start..at].trim_start_matches(['`', '~']).trim();
         let body_start = at;
-        while i < toks.len() && toks[i].1 == Tok::CodeBlock {
+        while i < toks.len() && matches!(toks[i].1, Tok::CodeBlock | Tok::QuoteMark) {
             at += toks[i].0 as usize;
             i += 1;
         }
-        let body = &text[body_start..at];
+        let mut body_end = at;
         let closed = i < toks.len() && toks[i].1 == Tok::CodeFence;
         if closed {
+            body_end = line_start(text, at).max(body_start);
             at += toks[i].0 as usize;
             i += 1;
         }
         if !closed && i < toks.len() {
             continue;
         }
-        let body = body.strip_suffix('\n').unwrap_or(body);
-        if body.is_empty() {
-            continue;
-        }
-        tile(
-            body_start,
-            body,
-            &if info.is_empty() {
-                CodeHl::Plain
-            } else {
-                super::highlight::math_fence(info, body).unwrap_or_else(|| get(info, body))
-            },
+        let ls = line_start(text, start);
+        fenced(
+            text,
+            ls..body_start,
+            body_start..body_end,
+            &mut get,
             &mut out,
         );
     }
     out
+}
+
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |p| p + 1)
+}
+
+fn fenced(
+    text: &str,
+    opener: Range<usize>,
+    body: Range<usize>,
+    get: impl FnOnce(&str, &str) -> CodeHl,
+    out: &mut Vec<(usize, usize, Option<CodeClass>)>,
+) {
+    let Some((fence, info)) = iron_sheets_md::highlight::fence_info(&text[opener.clone()]) else {
+        return;
+    };
+    let hl = |b: &str| {
+        if info.is_empty() {
+            CodeHl::Plain
+        } else {
+            super::highlight::math_fence(info, b).unwrap_or_else(|| get(info, b))
+        }
+    };
+    let prefix = &text[opener.start..opener.start + fence];
+    if prefix.is_empty() {
+        let b = &text[body.clone()];
+        let b = b.strip_suffix('\n').unwrap_or(b);
+        if !b.is_empty() {
+            tile(body.start, b, &hl(b), out);
+        }
+        return;
+    }
+    let quotes = prefix.matches('>').count();
+    let tail = prefix.len() - prefix.rfind('>').map_or(0, |p| p + 1);
+    let mut stripped = String::new();
+    let mut map = Vec::new();
+    let mut at = body.start;
+    for line in text[body].split_inclusive('\n') {
+        let cut = strip_len(line.as_bytes(), quotes, tail);
+        map.push((stripped.len(), at + cut));
+        stripped.push_str(&line[cut..]);
+        at += line.len();
+    }
+    let b = stripped.strip_suffix('\n').unwrap_or(&stripped);
+    if b.is_empty() {
+        return;
+    }
+    let mut rel = Vec::new();
+    tile(0, b, &hl(b), &mut rel);
+    for (mut a, b, class) in rel {
+        while a < b {
+            let k = map.partition_point(|m| m.0 <= a) - 1;
+            let e = b.min(map.get(k + 1).map_or(b, |m| m.0));
+            out.push((map[k].1 + a - map[k].0, map[k].1 + e - map[k].0, class));
+            a = e;
+        }
+    }
+}
+
+fn strip_len(line: &[u8], quotes: usize, tail: usize) -> usize {
+    let ws = |c: &&u8| matches!(c, b' ' | b'\t');
+    let mut i = 0;
+    for _ in 0..quotes {
+        let j = i + line[i..].iter().take_while(ws).count();
+        if line.get(j) != Some(&b'>') {
+            break;
+        }
+        i = j + 1;
+    }
+    i + line[i..].iter().take(tail).take_while(ws).count()
 }
 
 fn tile(
@@ -84,22 +145,8 @@ pub fn block_spans(
     body: Range<usize>,
     get: impl FnOnce(&str, &str) -> CodeHl,
 ) -> Vec<(usize, usize, Option<CodeClass>)> {
-    let info = text[opener].trim_start_matches(['`', '~']).trim();
-    let b = &text[body.clone()];
-    let b = b.strip_suffix('\n').unwrap_or(b);
     let mut out = Vec::new();
-    if !b.is_empty() {
-        tile(
-            body.start,
-            b,
-            &if info.is_empty() {
-                CodeHl::Plain
-            } else {
-                super::highlight::math_fence(info, b).unwrap_or_else(|| get(info, b))
-            },
-            &mut out,
-        );
-    }
+    fenced(text, opener, body, get, &mut out);
     out
 }
 
@@ -181,19 +228,27 @@ mod tests {
     fn code_files_split_into_chunks_at_top_level_items() {
         let t = "use a;\n\nfn b() {\n\n    x\n}\n\n// c\nfn d() {}\n";
         let s = chunk_starts(t);
-        let parts: Vec<&str> = s
-            .iter()
-            .map(|&a| &t[chunk_at(&s, t.len(), a)])
-            .collect();
-        assert_eq!(parts, ["use a;\n\n", "fn b() {\n\n    x\n}\n\n", "// c\nfn d() {}\n"]);
+        let parts: Vec<&str> = s.iter().map(|&a| &t[chunk_at(&s, t.len(), a)]).collect();
+        assert_eq!(
+            parts,
+            [
+                "use a;\n\n",
+                "fn b() {\n\n    x\n}\n\n",
+                "// c\nfn d() {}\n"
+            ]
+        );
         assert_eq!(chunk_at(&s, t.len(), t.find('x').unwrap()), s[1]..s[2]);
         assert_eq!(chunk_at(&s, t.len(), t.len()), s[2]..t.len());
         let long = "a\n".repeat(CHUNK_LINES * 2 + 1);
         assert_eq!(chunk_starts(&long), [0, CHUNK_LINES * 2, CHUNK_LINES * 4]);
         assert_eq!(chunk_starts(""), [0]);
-        let edited = t.replace("x", "x + 1");
+        let edited = t.replace('x', "x + 1");
         let e = chunk_starts(&edited);
-        assert_eq!(&edited[e[2]..], &t[s[2]..], "an edit keeps the other chunks");
+        assert_eq!(
+            &edited[e[2]..],
+            &t[s[2]..],
+            "an edit keeps the other chunks"
+        );
     }
 
     #[test]
@@ -224,12 +279,32 @@ mod tests {
             texts(t, &spans(t, &toks(t), kw_first_word)),
             ["let", " ", "a"]
         );
+        let t = "```rs\n```\n";
+        assert!(spans(t, &toks(t), kw_first_word).is_empty(), "{t:?}");
+    }
+
+    #[test]
+    fn fences_in_lists_and_quotes_highlight_without_their_prefix() {
         for t in [
-            "> ```rs\n> let a\n> ```\n",
-            "- x\n  ```rs\n  let a\n  ```\n",
-            "```rs\n```\n",
+            "> ```rs\n> let a\n>   b c\n> ```\n",
+            "- x\n  ```rs\n  let a\n    b c\n  ```\n",
+            "* x\n   * y\n     ```rs\n     let a\n       b c\n     ```\n",
+            "> [!note]\n> - x\n>   ```rs\n>   let a\n>     b c\n>   ```\n",
         ] {
-            assert!(spans(t, &toks(t), kw_first_word).is_empty(), "{t:?}");
+            let mut seen = Vec::new();
+            let sp = spans(t, &toks(t), |_, b| {
+                seen.push(b.to_string());
+                kw_first_word("rs", b)
+            });
+            assert_eq!(seen, ["let a\n  b c"], "{t:?}");
+            assert_eq!(texts(t, &sp), ["let", " ", "a\n", "  b c"], "{t:?}");
+            let op = t.find("```rs").unwrap();
+            let ls = t[..op].rfind('\n').map_or(0, |p| p + 1);
+            let body = t.find("let").unwrap();
+            let end = t.rfind("```").unwrap();
+            let end = t[..end].rfind('\n').unwrap() + 1;
+            let bs = block_spans(t, ls..body, body..end, |_, b| kw_first_word("rs", b));
+            assert_eq!(bs, sp, "{t:?}");
         }
     }
 
@@ -238,7 +313,7 @@ mod tests {
         let t = "  ```rs\n  x\n  ```\n```rs\nfn a\n```\n";
         assert_eq!(
             texts(t, &spans(t, &toks(t), kw_first_word)),
-            ["fn", " ", "a"]
+            ["x", "fn", " ", "a"]
         );
     }
 

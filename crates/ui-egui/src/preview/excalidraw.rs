@@ -98,7 +98,7 @@ fn sniff_mime(path: &Path, bytes: &[u8]) -> Option<EmbedMime> {
     match path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
         .as_deref()
     {
         Some("png") => Some(EmbedMime::Png),
@@ -344,8 +344,17 @@ fn raster_tree(
     })
 }
 
+fn has_text(svg: &str) -> bool {
+    svg.contains("<text") || svg.contains(":text")
+}
+
 pub(crate) fn rasterise_job(job: &RasterJob) -> Result<Rasterized, RenderError> {
-    let fonts = crate::preview::markdown::svgfonts::fonts();
+    let textless = job.svg && job.source.as_deref().is_some_and(|s| !has_text(s));
+    let fonts = if textless {
+        Arc::default()
+    } else {
+        crate::preview::markdown::svgfonts::fonts()
+    };
     let job = job.clone();
     guarded(move || rasterise_now(&job, fonts))
 }
@@ -516,7 +525,11 @@ impl ExcalidrawPreview {
 
 impl Drawing {
     fn in_flight(&self) -> usize {
-        usize::from(self.rx.as_ref().is_some_and(|r| r.is_empty()))
+        usize::from(
+            self.rx
+                .as_ref()
+                .is_some_and(crossbeam_channel::Receiver::is_empty),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -678,7 +691,8 @@ fn show_drawing(
                 index.clone(),
             );
         } else {
-            ui.ctx().request_repaint_after(DEBOUNCE - since);
+            ui.ctx()
+                .request_repaint_after(DEBOUNCE.saturating_sub(since));
         }
     }
     d.poll(ui.ctx());
@@ -1045,7 +1059,8 @@ impl DrawingView {
                             svg,
                         );
                     } else {
-                        ui.ctx().request_repaint_after(ZOOM_DEBOUNCE - el);
+                        ui.ctx()
+                            .request_repaint_after(ZOOM_DEBOUNCE.saturating_sub(el));
                     }
                 }
             } else {
@@ -1084,6 +1099,13 @@ fn source(state: &AppState, path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_elements_with_a_namespace_prefix_count_as_text() {
+        assert!(super::has_text("<svg><text>a</text></svg>"));
+        assert!(super::has_text("<s:svg><s:text>a</s:text></s:svg>"));
+        assert!(!super::has_text("<svg><rect/></svg>"));
+    }
+
     use super::*;
 
     #[test]
@@ -1287,7 +1309,7 @@ mod tests {
         src.push_str("</svg>");
         match rasterise_job(&svg_job(&src, None)) {
             Err(RenderError::Failed { message, .. }) => {
-                assert!(message.contains("too large"), "{message}")
+                assert!(message.contains("too large"), "{message}");
             }
             _ => panic!("an oversized source must fail"),
         }

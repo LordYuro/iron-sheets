@@ -70,6 +70,7 @@ fn active_tab_is_strong_inactive_grey() {
 fn active_file_and_folders_are_strong_in_tree() {
     let fx = Fx::new();
     let mut h = ready(&fx, ThemePref::Dark, 1.0);
+    h.state_mut().app().state.config.tree_follow_active = true;
     open(&mut h, fx.notes().join("Projects/Plan.md"));
     settle(&mut h);
     let v = visuals(&h);

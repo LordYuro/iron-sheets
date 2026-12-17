@@ -64,8 +64,8 @@ pub(super) fn panel_keys(ui: &mut egui::Ui, id: egui::Id) -> PanelNav {
         );
     });
     ui.input_mut(|i| {
-        let step = i.consume_key(Modifiers::NONE, Key::ArrowDown) as isize
-            - i.consume_key(Modifiers::NONE, Key::ArrowUp) as isize;
+        let step = isize::from(i.consume_key(Modifiers::NONE, Key::ArrowDown))
+            - isize::from(i.consume_key(Modifiers::NONE, Key::ArrowUp));
         let jump = if i.consume_key(Modifiers::NONE, Key::Home) {
             Some(Jump::Home)
         } else if i.consume_key(Modifiers::NONE, Key::End) {
@@ -238,7 +238,7 @@ impl OutlinePanel {
                     },
                     resp.hovered(),
                 );
-                let x = rect.left() + 6.0 + (h.level.saturating_sub(1)) as f32 * 12.0;
+                let x = rect.left() + 6.0 + f32::from(h.level.saturating_sub(1)) * 12.0;
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 ui.painter().with_clip_rect(rect).text(
                     pos2(x, rect.center().y),

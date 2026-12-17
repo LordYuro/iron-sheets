@@ -231,7 +231,7 @@ pub enum ShaderOp {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedShader {
     pub id: String,
     pub vert: Option<String>,
@@ -239,7 +239,7 @@ pub struct LoadedShader {
     pub rev: u64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedBuffer {
     pub id: String,
     pub kind: BufferKind,
@@ -404,7 +404,10 @@ pub fn check_shader_ops(ops: &[ShaderOp]) -> Result<(), String> {
                         return Err(format!("invalid output_target id {rt:?}"));
                     }
                     if *feedback {
-                        return Err("output_target and feedback cannot both be enabled on the same pass".to_string());
+                        return Err(
+                            "output_target and feedback cannot both be enabled on the same pass"
+                                .to_string(),
+                        );
                     }
                 }
                 if !resolution_scale.is_finite() || !(0.125..=1.0).contains(resolution_scale) {
@@ -420,7 +423,9 @@ pub fn check_shader_ops(ops: &[ShaderOp]) -> Result<(), String> {
                     check_uniform(val)?;
                 }
                 if textures.len() > 6 {
-                    return Err("shader pass supports at most 6 plugin texture units (0..=5)".to_string());
+                    return Err(
+                        "shader pass supports at most 6 plugin texture units (0..=5)".to_string(),
+                    );
                 }
                 for t in textures {
                     if t.unit > 5 || t.tex.is_empty() || t.tex.len() > 128 {

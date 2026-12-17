@@ -81,7 +81,12 @@ pub fn trash(path: &Path) -> io::Result<()> {
 
 #[cfg(any(
     windows,
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
 ))]
 pub fn restore_from_trash(path: &Path) -> io::Result<()> {
     if path.exists() {
@@ -101,7 +106,12 @@ pub fn restore_from_trash(path: &Path) -> io::Result<()> {
 
 #[cfg(not(any(
     windows,
-    all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android"))
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
 )))]
 pub fn restore_from_trash(_: &Path) -> io::Result<()> {
     Err(io::Error::new(
@@ -185,10 +195,10 @@ fn copy_tree(from: &Path, to: &Path, top: &Path, progress: &mut dyn FnMut(u64)) 
 
 pub fn copy_size(path: &Path) -> u64 {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(path)
-            .map(|rd| rd.flatten().map(|e| copy_size(&e.path())).sum())
-            .unwrap_or(0),
-        Ok(_) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        Ok(m) if m.is_dir() => {
+            std::fs::read_dir(path).map_or(0, |rd| rd.flatten().map(|e| copy_size(&e.path())).sum())
+        }
+        Ok(_) => std::fs::metadata(path).map_or(0, |m| m.len()),
         Err(_) => 0,
     }
 }

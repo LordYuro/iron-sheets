@@ -61,7 +61,7 @@ fn bench_md(c: &mut Criterion) {
         ("no_footnotes", &plain_a, &plain_b),
     ] {
         parse_group.bench_function(format!("parse_96kb_{name}"), |b| {
-            b.iter(|| black_box(parse(black_box(a))))
+            b.iter(|| black_box(parse(black_box(a))));
         });
         let mut inc = IncrementalParser::new();
         inc.parse(a);
@@ -71,7 +71,7 @@ fn bench_md(c: &mut Criterion) {
                 let next = if flip { b2 } else { a };
                 flip = !flip;
                 black_box(inc.parse(black_box(next)))
-            })
+            });
         });
     }
     parse_group.finish();
@@ -85,7 +85,7 @@ fn bench_md(c: &mut Criterion) {
         b.iter(|| {
             highlight(black_box(&text_a), &mut spans);
             black_box(spans.len())
-        })
+        });
     });
 
     let mut inc = IncrementalHighlighter::new();
@@ -97,7 +97,7 @@ fn bench_md(c: &mut Criterion) {
             flip = !flip;
             inc.update(black_box(next));
             black_box(inc.tokens().len())
-        })
+        });
     });
 
     let mut win = WindowHighlighter::new();
@@ -112,7 +112,7 @@ fn bench_md(c: &mut Criterion) {
             };
             wflip = !wflip;
             black_box(win.update(Some(old.as_str()), black_box(new)))
-        })
+        });
     });
     hl_group.finish();
 
@@ -128,7 +128,7 @@ fn bench_md(c: &mut Criterion) {
         b.iter(|| {
             win.tokens(black_box(&text_a), ls, le, &mut toks);
             black_box(toks.len())
-        })
+        });
     });
     para_group.finish();
 }

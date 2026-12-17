@@ -165,8 +165,7 @@ mod tests {
             .unwrap();
         assert!(
             elapsed.as_millis() < 500,
-            "5000-element render took {:?}",
-            elapsed
+            "5000-element render took {elapsed:?}"
         );
     }
 }

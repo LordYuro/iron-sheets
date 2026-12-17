@@ -421,7 +421,7 @@ fn measure() {
     let inst_big = time(20, || drop(Plugin::new(&big, Box::new(NoHost)).unwrap()));
     let mut p = Plugin::new(&small, Box::new(NoHost)).unwrap();
     let empty = time(2000, || {
-        drop(p.call(&Event::IndexChanged { generation: 1 }).unwrap())
+        drop(p.call(&Event::IndexChanged { generation: 1 }).unwrap());
     });
     let mut e = Plugin::new(&echo(), Box::new(NoHost)).unwrap();
     let kb = Event::Command {
@@ -434,7 +434,7 @@ fn measure() {
     let batch = items(&[para; 50]);
     let mut d = Plugin::new(&decorate(), Box::new(NoHost)).unwrap();
     let deco = time(500, || {
-        assert_eq!(d.call(&batch).unwrap().decorations.len(), 50)
+        assert_eq!(d.call(&batch).unwrap().decorations.len(), 50);
     });
     let spin = module("", &[], "(loop $l (br $l)) (i32.const 0)");
     let fuel = time(5, || drop(run(&spin, &cmd()).unwrap_err()));
@@ -632,7 +632,10 @@ mod running {
         let snapshots = worker::Snapshots::default();
         let sp = Spawn {
             dir: dir.clone(),
-            grants: grants.iter().map(|(k, g)| (k.to_string(), g.clone())).collect(),
+            grants: grants
+                .iter()
+                .map(|(k, g)| (k.to_string(), g.clone()))
+                .collect(),
             roots: vec![t.path().join("root")],
             index: None,
             wakes: Arc::new(AtomicUsize::new(0)),
@@ -650,10 +653,7 @@ mod running {
             dir,
             _t: t,
         };
-        assert!(matches!(
-            w.msgs.recv_timeout(DEADLINE),
-            Ok(Msg::Listed(_))
-        ));
+        assert!(matches!(w.msgs.recv_timeout(DEADLINE), Ok(Msg::Listed(_))));
         w
     }
 
@@ -675,7 +675,11 @@ mod running {
         let t = Instant::now();
         while !done(&out) {
             let left = DEADLINE.saturating_sub(t.elapsed());
-            out.push(w.msgs.recv_timeout(left).expect("message before the deadline"));
+            out.push(
+                w.msgs
+                    .recv_timeout(left)
+                    .expect("message before the deadline"),
+            );
         }
         w.jobs.send(Job::Ping).unwrap();
         loop {
@@ -844,10 +848,7 @@ mod running {
             "{msg:?}"
         );
         w.jobs.send(command("spin")).unwrap();
-        assert!(
-            collect(&w).is_empty(),
-            "no retry by itself"
-        );
+        assert!(collect(&w).is_empty(), "no retry by itself");
         std::fs::write(w.dir.join("spin").join("plugin.wasm"), recorder()).unwrap();
         w.jobs.send(Job::Retry("spin".into())).unwrap();
         w.jobs.send(command("spin")).unwrap();
@@ -914,7 +915,10 @@ mod running {
         assert!(!h.running(), "no thread before the folder is known");
         h.configure(
             dir.to_path_buf(),
-            grants.iter().map(|(k, g)| (k.to_string(), g.clone())).collect(),
+            grants
+                .iter()
+                .map(|(k, g)| (k.to_string(), g.clone()))
+                .collect(),
         );
         assert!(h.running());
         let t = Instant::now();
@@ -1456,10 +1460,7 @@ mod running {
         let t = Instant::now();
         while h.in_flight() > 0 {
             h.poll();
-            assert!(
-                t.elapsed() < DEADLINE,
-                "decorations answered"
-            );
+            assert!(t.elapsed() < DEADLINE, "decorations answered");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -1832,8 +1833,8 @@ mod running {
 
     #[test]
     fn pane_replies_become_grid_models_and_undeclared_panes_are_dropped() {
-        use super::super::module::GridCell;
         use super::super::abi::Mark;
+        use super::super::module::GridCell;
         const GRID: &str = r##"{"pane":{"id":"board","title":"White to move","cols":2,"cells":[{"text":"♞","fg":"#000000","bg":"#B58863","mark":"dot"},{}],"rows":[{"text":"New game"}]}}"##;
         const OTHER: &str = r#"{"pane":{"id":"other","title":"x"}}"#;
         let w = worker(
@@ -1847,12 +1848,19 @@ mod running {
         w.jobs.send(command("o")).unwrap();
         let msgs = collect(&w);
         let panel = msgs.iter().find_map(|m| match m {
-            Msg::Panel { plugin, pane, panel } if plugin == "g" => Some((pane.clone(), panel.clone())),
+            Msg::Panel {
+                plugin,
+                pane,
+                panel,
+            } if plugin == "g" => Some((pane.clone(), panel.clone())),
             _ => None,
         });
         let (pane, panel) = panel.expect("a pane model");
         assert_eq!(pane.as_deref(), Some("board"));
-        assert_eq!((panel.title.as_str(), panel.cols, panel.rows.len()), ("White to move", 2, 1));
+        assert_eq!(
+            (panel.title.as_str(), panel.cols, panel.rows.len()),
+            ("White to move", 2, 1)
+        );
         assert_eq!(
             panel.cells,
             [
@@ -1874,10 +1882,18 @@ mod running {
             logs(&msgs, "o"),
             ["pane \"other\" dropped: the plugin does not declare it"]
         );
-        assert!(!msgs.iter().any(|m| matches!(m, Msg::Panel { plugin, .. } if plugin == "o")));
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Panel { plugin, .. } if plugin == "o"))
+        );
         w.jobs.send(command("g")).unwrap();
         let again = collect(&w);
-        assert!(again.iter().any(|m| matches!(m, Msg::Panel { panel: p, .. } if p.seq > panel.seq)));
+        assert!(
+            again
+                .iter()
+                .any(|m| matches!(m, Msg::Panel { panel: p, .. } if p.seq > panel.seq))
+        );
         for seq in [panel.seq, panel.seq + 100] {
             w.jobs
                 .send(Job::PanelCell {
@@ -1899,7 +1915,10 @@ mod running {
         let msgs = collect(&w);
         assert_eq!(
             logs(&msgs, "g"),
-            ["panel cell dropped: the panel changed", "panel row dropped: the panel changed"],
+            [
+                "panel cell dropped: the panel changed",
+                "panel row dropped: the panel changed"
+            ],
             "a cell click on an older grid of the same shape still counts, one on an unknown grid does not; \
              a row click needs the newest panel"
         );
@@ -1973,8 +1992,14 @@ mod running {
             })
             .unwrap();
         let msgs = collect(&w);
-        assert!(toasts(&msgs).is_empty(), "a click on an older grid is dropped");
-        assert_eq!(logs(&msgs, "rec"), ["panel cell dropped: the panel changed"]);
+        assert!(
+            toasts(&msgs).is_empty(),
+            "a click on an older grid is dropped"
+        );
+        assert_eq!(
+            logs(&msgs, "rec"),
+            ["panel cell dropped: the panel changed"]
+        );
     }
 
     #[test]
@@ -1982,7 +2007,9 @@ mod running {
         let rw = format!(
             "[permissions]\nread = true\nwrite = true\n[events]\ndoc_changed = true\ndoc_changed_ms = 50\n{CMD}"
         );
-        let edit = |v: u64| format!(r#"{{"edits":[{{"path":"a.md","version":{v},"range":[0,0],"text":"X"}}]}}"#);
+        let edit = |v: u64| {
+            format!(r#"{{"edits":[{{"path":"a.md","version":{v},"range":[0,0],"text":"X"}}]}}"#)
+        };
         let live = r#"{"type":"read_note","path":"a.md","live":true}"#;
         let saved = r#"{"type":"read_note","path":"a.md"}"#;
         let grant = PluginGrant {
@@ -1996,14 +2023,21 @@ mod running {
                 ("stale", &rw, host_then_reply(live, &edit(6))),
                 ("saved", &rw, host_then_reply(saved, &edit(7))),
             ],
-            &[("live", grant.clone()), ("stale", grant.clone()), ("saved", grant)],
+            &[
+                ("live", grant.clone()),
+                ("stale", grant.clone()),
+                ("saved", grant),
+            ],
         );
         let root = w.dir.parent().unwrap().join("root");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.md"), "on disk").unwrap();
         let a = root.join("a.md");
         w.live(&a, Some((6, "first", false)));
-        assert!(collect(&w).is_empty(), "the first snapshot of a note is no change");
+        assert!(
+            collect(&w).is_empty(),
+            "the first snapshot of a note is no change"
+        );
         w.live(&a, Some((7, "unsaved", true)));
         w.live(&a, Some((7, "unsaved", true)));
         for p in ["live", "stale", "saved"] {
@@ -2015,7 +2049,9 @@ mod running {
                 .count()
         };
         let msgs = collect_until(&w, |m| {
-            ["live", "stale", "saved"].iter().all(|p| edits_of(m, p) >= 3)
+            ["live", "stale", "saved"]
+                .iter()
+                .all(|p| edits_of(m, p) >= 3)
         });
         let edits: Vec<(String, u64, bool)> = msgs
             .iter()
@@ -2060,13 +2096,19 @@ mod running {
             }),
             "a note that is not open answers its saved text without a version"
         );
-        assert_eq!(super::super::worker::read_live(&mut env, "../x.md"), Err(HostError::Denied));
+        assert_eq!(
+            super::super::worker::read_live(&mut env, "../x.md"),
+            Err(HostError::Denied)
+        );
     }
 
     #[test]
     fn a_fast_doc_changed_plugin_gets_events_after_its_own_debounce() {
         let ev = "[permissions]\nread = true\n[events]\ndoc_changed = true\ndoc_changed_ms = 50\n";
-        let w = worker(&[("rec", ev, recorder())], &[("rec", PluginGrant { read: true, ..ON })]);
+        let w = worker(
+            &[("rec", ev, recorder())],
+            &[("rec", PluginGrant { read: true, ..ON })],
+        );
         w.jobs.send(Job::Retry("rec".into())).unwrap();
         w.live(&PathBuf::from("b.md"), Some((1, "x", false)));
         let _ = collect(&w);
@@ -2091,7 +2133,10 @@ mod running {
         }
         assert!(t0.elapsed() >= Duration::from_millis(50));
         assert!(toasts(&collect(&w)).is_empty());
-        w.live(&PathBuf::from("c.md"), Some((5, "edited right after opening", true)));
+        w.live(
+            &PathBuf::from("c.md"),
+            Some((5, "edited right after opening", true)),
+        );
         let t = toasts(&collect_until(&w, |m| !toasts(m).is_empty()));
         assert_eq!(
             t[0].1, "{'type':'doc_changed','path':'c.md','version':5}",
@@ -2099,8 +2144,15 @@ mod running {
         );
         let ms = Duration::from_millis;
         assert_eq!(worker::debounce([Some(50), None].into_iter()), ms(50));
-        assert_eq!(worker::debounce([Some(10)].into_iter()), ms(50), "at least 50 ms");
-        assert_eq!(worker::debounce([None, Some(900)].into_iter()), worker::DOC_DEBOUNCE);
+        assert_eq!(
+            worker::debounce([Some(10)].into_iter()),
+            ms(50),
+            "at least 50 ms"
+        );
+        assert_eq!(
+            worker::debounce([None, Some(900)].into_iter()),
+            worker::DOC_DEBOUNCE
+        );
     }
 
     #[test]
@@ -2143,7 +2195,10 @@ mod running {
         };
         host(&mut state).acts.push(edit(false));
         super::super::report(&mut state);
-        assert!(state.commands.is_empty(), "a saved-text edit on an unsaved note is dropped");
+        assert!(
+            state.commands.is_empty(),
+            "a saved-text edit on an unsaved note is dropped"
+        );
         host(&mut state).acts.push(edit(true));
         super::super::report(&mut state);
         for c in std::mem::take(&mut state.commands) {
@@ -2172,18 +2227,26 @@ mod running {
         fn host(s: &mut crate::state::AppState) -> &mut PluginHost {
             s.modules.get_mut::<PluginHost>(PLUGINS).unwrap()
         }
-        let pump = |state: &mut crate::state::AppState, f: &dyn Fn(&mut crate::state::AppState) -> bool| {
+        let pump = |state: &mut crate::state::AppState,
+                    f: &dyn Fn(&mut crate::state::AppState) -> bool| {
             let t = Instant::now();
             while !f(state) {
                 state.modules.frame(None);
                 super::super::report(state);
-                assert!(t.elapsed() < DEADLINE, "{:?}", state.notice.as_ref().map(|n| &n.text));
+                assert!(
+                    t.elapsed() < DEADLINE,
+                    "{:?}",
+                    state.notice.as_ref().map(|n| &n.text)
+                );
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
         pump(&mut state, &|s| host(s).plugins().is_some());
         super::super::report(&mut state);
-        assert!(host(&mut state).live_sent.is_empty(), "no snapshots without a live plugin");
+        assert!(
+            host(&mut state).live_sent.is_empty(),
+            "no snapshots without a live plugin"
+        );
         state
             .config
             .plugins
@@ -2208,7 +2271,10 @@ mod running {
         h.snapshot([(p.clone(), Some((91, "b".into(), true)))]);
         let inbox = h.snapshots.lock();
         assert!(
-            inbox.len() <= 1 && inbox.get(&p).is_none_or(|d| d.as_ref().is_some_and(|d| d.0 == 91)),
+            inbox.len() <= 1
+                && inbox
+                    .get(&p)
+                    .is_none_or(|d| d.as_ref().is_some_and(|d| d.0 == 91)),
             "a queued snapshot is replaced by the newer one"
         );
     }
@@ -2223,8 +2289,18 @@ mod running {
         let a = state.vault_path("a.md");
         state.docs.open(&a).unwrap();
         let dir = iron_sheets_core::plugins::plugins_dir(&state.dirs);
-        put(&dir, "g", PANE, &module("", &[(0, GRID)], &reply_const(0, GRID)));
-        put(&dir, "rec", &format!("[permissions]\nread = true\n{PANE}"), &recorder());
+        put(
+            &dir,
+            "g",
+            PANE,
+            &module("", &[(0, GRID)], &reply_const(0, GRID)),
+        );
+        put(
+            &dir,
+            "rec",
+            &format!("[permissions]\nread = true\n{PANE}"),
+            &recorder(),
+        );
         state.config.plugins.insert("g".into(), ON);
         state
             .config
@@ -2238,7 +2314,8 @@ mod running {
         fn host(s: &mut crate::state::AppState) -> &mut PluginHost {
             s.modules.get_mut::<PluginHost>(PLUGINS).unwrap()
         }
-        let pump = |state: &mut crate::state::AppState, f: &dyn Fn(&mut crate::state::AppState) -> bool| {
+        let pump = |state: &mut crate::state::AppState,
+                    f: &dyn Fn(&mut crate::state::AppState) -> bool| {
             let t = Instant::now();
             while !f(state) {
                 state.modules.frame(None);
@@ -2253,14 +2330,18 @@ mod running {
                         "{:?} {:?} {:?}",
                         n,
                         h.commands(),
-                        h.plugins().map(|l| l.iter().map(|p| (p.id(), h.state(p))).collect::<Vec<_>>())
+                        h.plugins()
+                            .map(|l| l.iter().map(|p| (p.id(), h.state(p))).collect::<Vec<_>>())
                     );
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
         pump(&mut state, &|s| {
-            host(s).commands().iter().any(|c| &*c.id == "rec/@pane/board")
+            host(s)
+                .commands()
+                .iter()
+                .any(|c| &*c.id == "rec/@pane/board")
         });
         assert_eq!(host(&mut state).pane("g", "nope"), PaneState::Missing);
         assert_eq!(host(&mut state).pane("g", "board"), PaneState::Waiting);
@@ -2270,16 +2351,27 @@ mod running {
         };
         let _ = execute(&mut state, &mut P, open.clone());
         pump(&mut state, &|s| {
-            s.notice
-                .as_ref()
-                .is_some_and(|n| n.text.contains("'type':'pane_open','pane':'board','active':{'path':"))
+            s.notice.as_ref().is_some_and(|n| {
+                n.text
+                    .contains("'type':'pane_open','pane':'board','active':{'path':")
+            })
         });
         let _ = execute(&mut state, &mut P, open);
-        let panes: Vec<_> = state.tabs.tabs.iter().filter_map(|t| t.pane.clone()).collect();
+        let panes: Vec<_> = state
+            .tabs
+            .tabs
+            .iter()
+            .filter_map(|t| t.pane.clone())
+            .collect();
         assert_eq!(panes, ["rec/board"], "one tab per pane");
-        assert_eq!(state.tabs.active_tab().and_then(|t| t.pane.as_deref()), Some("rec/board"));
+        assert_eq!(
+            state.tabs.active_tab().and_then(|t| t.pane.as_deref()),
+            Some("rec/board")
+        );
         host(&mut state).ensure_pane("g", "board");
-        pump(&mut state, &|s| matches!(host(s).pane("g", "board"), PaneState::Ready(_)));
+        pump(&mut state, &|s| {
+            matches!(host(s).pane("g", "board"), PaneState::Ready(_))
+        });
         let PaneState::Ready(m) = host(&mut state).pane("g", "board") else {
             unreachable!()
         };
@@ -2294,10 +2386,20 @@ mod running {
             matches!(h.pane_row_command("g", "board", 0), Some(Command::Plugin { id, arg }) if &*id == "g/@row" && arg == format!("0 {seq} board"))
         );
         let _ = execute(&mut state, &mut P, cell);
-        pump(&mut state, &|s| {
-            matches!(host(s).pane("g", "board"), PaneState::Ready(m) if m.seq > seq)
-        });
-        assert!(!state.status.msgs.iter().any(|m| m.error), "{:?}", state.status.msgs.iter().map(|m| &m.text).collect::<Vec<_>>());
+        pump(
+            &mut state,
+            &|s| matches!(host(s).pane("g", "board"), PaneState::Ready(m) if m.seq > seq),
+        );
+        assert!(
+            !state.status.msgs.iter().any(|m| m.error),
+            "{:?}",
+            state
+                .status
+                .msgs
+                .iter()
+                .map(|m| &m.text)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -2328,7 +2430,10 @@ mod running {
             rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
             started_at: Instant::now(),
         };
-        assert_eq!(b.request(HostReq::LoadState), Ok(Answer::Text(String::new())));
+        assert_eq!(
+            b.request(HostReq::LoadState),
+            Ok(Answer::Text(String::new()))
+        );
         assert_eq!(
             b.request(HostReq::SaveState {
                 data: "{\"ok\":1}".into()
@@ -2412,7 +2517,9 @@ mod running {
         let w = worker(&[("boot", startup_toml, wasm)], &[("boot", ON)]);
         let msgs = collect(&w);
         assert!(
-            toasts(&msgs).iter().any(|(p, t)| p == "boot" && t == "started"),
+            toasts(&msgs)
+                .iter()
+                .any(|(p, t)| p == "boot" && t == "started"),
             "{msgs:?}"
         );
         assert!(msgs.iter().any(|m| matches!(m, Msg::Settings { plugin, controls } if plugin == "boot" && controls.len() == 2)));
@@ -2421,7 +2528,11 @@ mod running {
     #[test]
     fn network_url_validation_and_rate_limiter() {
         use crate::plugins::network::{MAX_REQS_PER_MIN, RateLimiter, validate_url};
-        let allow = vec!["api.open-meteo.com".to_string(), "*.github.com".to_string(), "127.0.0.1".to_string()];
+        let allow = vec![
+            "api.open-meteo.com".to_string(),
+            "*.github.com".to_string(),
+            "127.0.0.1".to_string(),
+        ];
         assert!(validate_url("https://api.open-meteo.com/v1/forecast", &allow).is_ok());
         assert!(validate_url("https://raw.github.com/a/b", &allow).is_ok());
         assert!(validate_url("http://127.0.0.1:8080/ok", &allow).is_ok());
@@ -2469,9 +2580,11 @@ mod running {
         let url = format!("http://127.0.0.1:{}/wx", addr.port());
         let dir = tempfile::tempdir().unwrap();
         let (tx, _rx) = unbounded();
-        let mut perms = iron_sheets_core::plugins::Permissions::default();
-        perms.network = true;
-        perms.network_domains = vec!["127.0.0.1".into()];
+        let perms = iron_sheets_core::plugins::Permissions {
+            network: true,
+            network_domains: vec!["127.0.0.1".into()],
+            ..Default::default()
+        };
         let mut b = Bridge {
             id: "syncp".into(),
             plugin_dir: dir.path().to_path_buf(),
@@ -2493,19 +2606,19 @@ mod running {
                 timeout_ms: Some(2000),
             }))
             .unwrap();
-        assert!(matches!(ans, Answer::HttpResponse { status: 200, body, .. } if body == r#"{"temp":21}"#));
-
-        let net_toml = format!(
-            "[permissions]\nnetwork = true\nnetwork_domains = [\"127.0.0.1\"]\n{CMD}"
+        assert!(
+            matches!(ans, Answer::HttpResponse { status: 200, body, .. } if body == r#"{"temp":21}"#)
         );
+
+        let net_toml =
+            format!("[permissions]\nnetwork = true\nnetwork_domains = [\"127.0.0.1\"]\n{CMD}");
         let grant = PluginGrant {
             network: true,
             network_domains: vec!["127.0.0.1".into()],
             ..ON
         };
-        let async_reply = format!(
-            r#"{{"http_requests":[{{"id":"wx1","method":"GET","url":"{url}"}}]}}"#
-        );
+        let async_reply =
+            format!(r#"{{"http_requests":[{{"id":"wx1","method":"GET","url":"{url}"}}]}}"#);
         let wasm_body = format!(
             r#"(local $i i32) (local $c i32) (local $n i32)
     (call $args (i32.const 4096))
@@ -2526,7 +2639,11 @@ mod running {
     (i32.const 0)"#,
             async_reply.len()
         );
-        let wasm = module("", &[(0, r#"{"toast":""#), (65536, &async_reply)], &wasm_body);
+        let wasm = module(
+            "",
+            &[(0, r#"{"toast":""#), (65536, &async_reply)],
+            &wasm_body,
+        );
         let w = worker(&[("asyncp", &net_toml, wasm)], &[("asyncp", grant)]);
         w.jobs.send(command("asyncp")).unwrap();
 
@@ -2536,7 +2653,11 @@ mod running {
         while Instant::now() < deadline && !saw_async {
             while let Ok(m) = w.msgs.try_recv() {
                 if let Msg::Toast { plugin, text } = &m {
-                    if plugin == "asyncp" && text.contains("http_response") && text.contains("wx1") && text.contains("200") {
+                    if plugin == "asyncp"
+                        && text.contains("http_response")
+                        && text.contains("wx1")
+                        && text.contains("200")
+                    {
                         saw_async = true;
                     }
                 }
@@ -2547,7 +2668,10 @@ mod running {
             }
         }
         let _ = srv.join();
-        assert!(saw_async, "async HTTP response event should reach plugin: {seen:?}");
+        assert!(
+            saw_async,
+            "async HTTP response event should reach plugin: {seen:?}"
+        );
     }
 
     #[test]
@@ -2575,10 +2699,19 @@ mod running {
         };
         w.jobs.send(Job::ThemeChanged(snap)).unwrap();
         let msgs = collect(&w);
-        assert!(msgs.iter().any(|m| matches!(m, Msg::ThemeOverride { plugin, .. } if plugin == "thm")));
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::ThemeOverride { plugin, .. } if plugin == "thm"))
+        );
         assert!(msgs.iter().any(|m| matches!(m, Msg::EditorStyle { plugin, patch } if plugin == "thm" && patch.hide_chrome == Some(true))));
-        assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterFont(f) if f.plugin == "thm" && f.id == "f1")));
-        assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterTexture(t) if t.plugin == "thm" && t.id == "t1")));
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::RegisterFont(f) if f.plugin == "thm" && f.id == "f1"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::RegisterTexture(t) if t.plugin == "thm" && t.id == "t1"))
+        );
     }
 
     #[test]
@@ -2597,7 +2730,10 @@ mod running {
         assert_eq!(span.glow_radius, Some(6.0));
         assert!(span.bold && span.italic && span.strikethrough);
         assert_eq!(span.glyph_replace.as_deref(), Some("★"));
-        assert_eq!(span.inline_before.as_ref().unwrap().cmd.as_deref(), Some("act"));
+        assert_eq!(
+            span.inline_before.as_ref().unwrap().cmd.as_deref(),
+            Some("act")
+        );
 
         let bad_cases = [
             r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"fg":"nothex"}]}]}"##,
@@ -2633,9 +2769,11 @@ mod running {
             .update_from_text(&b_path, "# Beta\n\nBack home #wiki\n");
         assert!(state.indexer.wait_idle(Duration::from_secs(5)));
 
-        let mut snap = crate::plugins::abi::EditorSnapshot::default();
-        snap.path = Some(a_path.clone());
-        snap.visible_lines = [1, 3];
+        let snap = crate::plugins::abi::EditorSnapshot {
+            path: Some(a_path.clone()),
+            visible_lines: [1, 3],
+            ..Default::default()
+        };
 
         let env = Arc::new(Mutex::new(Env {
             roots: state.workspace.roots.clone(),
@@ -2647,8 +2785,10 @@ mod running {
 
         let dir = tempfile::tempdir().unwrap();
         let (tx, _rx) = unbounded();
-        let mut perms_read = iron_sheets_core::plugins::Permissions::default();
-        perms_read.read = true;
+        let perms_read = iron_sheets_core::plugins::Permissions {
+            read: true,
+            ..Default::default()
+        };
         let mut b_read = Bridge {
             id: "r".into(),
             plugin_dir: dir.path().to_path_buf(),
@@ -2674,8 +2814,8 @@ mod running {
         let tags = b_read.request(HostReq::QueryTags).unwrap();
         match tags {
             Answer::Tags(map) => {
-                assert_eq!(map.get("rust").unwrap(), &vec![a_path.clone()]);
-                assert_eq!(map.get("wiki").unwrap(), &vec![b_path.clone()]);
+                assert_eq!(map.get("rust").unwrap(), &vec![a_path]);
+                assert_eq!(map.get("wiki").unwrap(), &vec![b_path]);
             }
             other => panic!("unexpected tags: {other:?}"),
         }
@@ -2700,7 +2840,10 @@ mod running {
             rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
             started_at: Instant::now(),
         };
-        assert_eq!(b_blind.request(HostReq::EditorState), Err(HostError::Denied));
+        assert_eq!(
+            b_blind.request(HostReq::EditorState),
+            Err(HostError::Denied)
+        );
         assert_eq!(
             b_blind.request(HostReq::WorkspaceGraph),
             Err(HostError::Denied)
@@ -2810,10 +2953,7 @@ mod running {
 
         let mut h = live_host(
             t.path(),
-            &[
-                ("vis", PluginGrant { visual: true, ..ON }),
-                ("blind", ON),
-            ],
+            &[("vis", PluginGrant { visual: true, ..ON }), ("blind", ON)],
         );
         let deadline = Instant::now() + DEADLINE;
         while h.status_items().is_empty() {
@@ -2824,21 +2964,29 @@ mod running {
         settle(&mut h);
 
         assert_eq!(
-            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg).len(),
+            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
             1
         );
         assert_eq!(h.status_items().len(), 1);
         assert_eq!(
-            h.toolbar_buttons(crate::plugins::ToolbarLocation::TabBar).len(),
+            h.toolbar_buttons(crate::plugins::ToolbarLocation::TabBar)
+                .len(),
             1
         );
         assert_eq!(h.context_menu_items().len(), 1);
         assert_eq!(h.huds().len(), 1);
         assert!(h.commands().iter().any(|c| &*c.id == "vis/@view/galaxy"));
-        assert_eq!(h.pane_title("vis", "galaxy").as_deref(), Some("Galaxy View"));
+        assert_eq!(
+            h.pane_title("vis", "galaxy").as_deref(),
+            Some("Galaxy View")
+        );
 
         h.retry("vis");
-        assert!(h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg).is_empty());
+        assert!(
+            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg)
+                .is_empty()
+        );
         assert!(h.status_items().is_empty());
         assert!(h.huds().is_empty());
     }
@@ -2860,10 +3008,7 @@ mod running {
 
         let mut h = live_host(
             t.path(),
-            &[
-                ("vis", PluginGrant { visual: true, ..ON }),
-                ("blind", ON),
-            ],
+            &[("vis", PluginGrant { visual: true, ..ON }), ("blind", ON)],
         );
         let deadline = Instant::now() + DEADLINE;
         while h.any_animated_fps() == 0 {
@@ -2876,7 +3021,8 @@ mod running {
         assert!(h.gpu_shader("vis", "s1").is_some());
         assert!(h.gpu_buffer("vis", "vb").is_some());
         assert_eq!(
-            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg).len(),
+            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
             1
         );
         assert!(h.gpu_shader("blind", "s1").is_none());
@@ -2895,9 +3041,9 @@ mod running {
             .unwrap();
         let msgs = collect(&w);
         assert!(
-            toasts(&msgs)
-                .iter()
-                .any(|(p, t)| p == "rec" && t.contains("shader_error") && t.contains("syntax error")),
+            toasts(&msgs).iter().any(|(p, t)| p == "rec"
+                && t.contains("shader_error")
+                && t.contains("syntax error")),
             "{msgs:?}"
         );
     }
@@ -2919,9 +3065,12 @@ mod running {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg).len(), 1);
+        assert_eq!(
+            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
+            1
+        );
 
-        // Overwrite with v2 that no longer registers s1/p1 and triggers @reload
         put(t.path(), "vis", toml, &wasm2);
         h.reload();
         let deadline = Instant::now() + DEADLINE;
@@ -2930,7 +3079,10 @@ mod running {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(h.gpu_shader("vis", "s1").is_none(), "stale shader must be cleared on @reload");
+        assert!(
+            h.gpu_shader("vis", "s1").is_none(),
+            "stale shader must be cleared on @reload"
+        );
         let passes = h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg);
         assert_eq!(passes.len(), 1);
         assert_eq!(passes[0].1.id, "p2");
@@ -2939,7 +3091,8 @@ mod running {
     #[test]
     fn failure_clears_plugin_settings_and_disables_commands() {
         let toml = "[events]\nstartup = true\n[[commands]]\nid = \"ok\"\ntitle = \"Ok\"\n";
-        let set_reply = r#"{"settings":[{"group":"G","label":"Ok","cmd":"ok","kind":"button","text":"Go"}]}"#;
+        let set_reply =
+            r#"{"settings":[{"group":"G","label":"Ok","cmd":"ok","kind":"button","text":"Go"}]}"#;
         let extra = "(global $calls (mut i32) (i32.const 0))";
         let body = format!(
             "(if (i32.eqz (global.get $calls)) (then (global.set $calls (i32.const 1)) (call $reply (i32.const 0) (i32.const {})) (return (i32.const 0)))) (i32.const 1)",

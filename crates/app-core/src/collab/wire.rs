@@ -1,12 +1,12 @@
-use super::{CollabError, MAX_UPDATE_BYTES, decode_update};
+use super::{MAX_UPDATE_BYTES, decode_update};
 use crate::i18n::tr;
 use std::fmt::Write as _;
 use yrs::StickyIndex;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 
-pub const VERSION: u8 = 5;
-pub const MAX_FRAME: usize = MAX_UPDATE_BYTES + 64;
+pub const VERSION: u8 = 7;
+pub const MAX_FRAME: usize = MAX_UPDATE_BYTES + 512;
 const TICKET_PREFIX: &str = "iron-sheets-share-2-";
 const OLD_TICKET_PREFIX: &str = "iron-sheets-share-1-";
 
@@ -20,6 +20,9 @@ const FILES: u8 = 7;
 const ENDED: u8 = 8;
 const CHAT: u8 = 9;
 const COMMENT: u8 = 10;
+const REVERTED: u8 = 11;
+pub const MAX_WHAT: usize = 200;
+pub const MAX_TARGETS: usize = 32;
 pub const MAX_TEXT: usize = 2000;
 pub const MAX_RECTS: usize = 64;
 const MAX_COORD: f32 = 100_000.0;
@@ -37,6 +40,7 @@ pub struct Presence {
     pub item: Option<u32>,
     pub top: Option<u32>,
     pub sel: Option<(StickyIndex, StickyIndex)>,
+    pub host: bool,
 }
 
 fn hidden(c: char) -> bool {
@@ -45,7 +49,13 @@ fn hidden(c: char) -> bool {
 
 pub fn clean(text: &str) -> String {
     text.chars()
-        .map(|c| if matches!(c, '\u{2028}' | '\u{2029}') { '\n' } else { c })
+        .map(|c| {
+            if matches!(c, '\u{2028}' | '\u{2029}') {
+                '\n'
+            } else {
+                c
+            }
+        })
         .filter(|&c| {
             (c == '\n' || !c.is_control())
                 && c != '\u{061C}'
@@ -130,7 +140,7 @@ pub enum Frame {
         proof: [u8; 32],
     },
     Sv(u32, Vec<u8>),
-    Update(u32, Vec<u8>),
+    Update(u32, u64, Vec<u8>),
     Files(Vec<(u32, String)>),
     Refused(String),
     Presence(Presence),
@@ -138,6 +148,16 @@ pub enum Frame {
     Ended(Option<u32>),
     Chat(Note),
     Comment(CommentOp),
+    Reverted(Reverted<Vec<u8>>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reverted<U> {
+    pub item: u32,
+    pub by: u64,
+    pub targets: Vec<u64>,
+    pub what: String,
+    pub update: U,
 }
 
 #[derive(Debug)]
@@ -148,7 +168,7 @@ pub enum Incoming {
         token: [u8; 16],
     },
     Sv(u32, Vec<u8>),
-    Update(u32, yrs::Update),
+    Update(u32, u64, yrs::Update),
     Files(Vec<(u32, String)>),
     Refused(String),
     Presence(Presence),
@@ -156,6 +176,7 @@ pub enum Incoming {
     Ended(Option<u32>),
     Chat(Note),
     Comment(CommentOp),
+    Reverted(Reverted<yrs::Update>),
 }
 
 fn with_item(item: u32, b: &[u8]) -> std::borrow::Cow<'static, [u8]> {
@@ -172,7 +193,12 @@ impl Frame {
                 proof,
             } => (HELLO, [&[*version][..], note, token, proof].concat().into()),
             Frame::Sv(i, b) => (SV, with_item(*i, b)),
-            Frame::Update(i, b) => (UPDATE, with_item(*i, b)),
+            Frame::Update(i, from, b) => (
+                UPDATE,
+                [&i.to_le_bytes()[..], &from.to_le_bytes(), b]
+                    .concat()
+                    .into(),
+            ),
             Frame::Files(f) => (FILES, encode_files(f).into()),
             Frame::Refused(r) => (REFUSED, r.as_bytes().into()),
             Frame::Presence(p) => (PRESENCE, encode_presence(p).into()),
@@ -181,6 +207,26 @@ impl Frame {
             Frame::Ended(Some(i)) => (ENDED, i.to_le_bytes().to_vec().into()),
             Frame::Chat(n) => (CHAT, encode_note(n).into()),
             Frame::Comment(op) => (COMMENT, encode_comment(op).into()),
+            Frame::Reverted(r) => {
+                let what = short_what(&r.what);
+                let what = what.as_bytes();
+                let targets = &r.targets[..r.targets.len().min(MAX_TARGETS)];
+                let ids: Vec<u8> = targets.iter().flat_map(|t| t.to_le_bytes()).collect();
+                (
+                    REVERTED,
+                    [
+                        &r.item.to_le_bytes()[..],
+                        &r.by.to_le_bytes(),
+                        &[targets.len() as u8],
+                        &ids,
+                        &(what.len() as u16).to_le_bytes(),
+                        what,
+                        &r.update,
+                    ]
+                    .concat()
+                    .into(),
+                )
+            }
         };
         let mut out = Vec::with_capacity(5 + payload.len());
         out.extend_from_slice(&(payload.len() as u32 + 1).to_le_bytes());
@@ -225,8 +271,37 @@ pub fn decode(body: &[u8]) -> Result<Incoming, String> {
             Incoming::Sv(i, b.to_vec())
         }
         UPDATE => {
-            let (i, b) = split_item(p)?;
-            Incoming::Update(i, decode_update(b).map_err(|e: CollabError| e.to_string())?)
+            let mut p = p;
+            let i = u32::from_le_bytes(take_n(&mut p)?);
+            let from = u64::from_le_bytes(take_n(&mut p)?);
+            Incoming::Update(i, from, decode_update(p).map_err(|e| e.to_string())?)
+        }
+        REVERTED => {
+            let mut p = p;
+            let item = u32::from_le_bytes(take_n(&mut p)?);
+            let by = u64::from_le_bytes(take_n(&mut p)?);
+            let k = take_n::<1>(&mut p)?[0] as usize;
+            if k == 0 || k > MAX_TARGETS {
+                return Err(format!("undo notice for {k} authors"));
+            }
+            let targets = take(&mut p, k * 8)?
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_le_bytes(*c))
+                .collect();
+            let n = u16::from_le_bytes(take_n(&mut p)?) as usize;
+            if n > MAX_WHAT {
+                return Err(format!("undo notice of {n} bytes"));
+            }
+            let what = short_what(&String::from_utf8_lossy(take(&mut p, n)?));
+            Incoming::Reverted(Reverted {
+                item,
+                by,
+                targets,
+                what,
+                update: decode_update(p).map_err(|e| e.to_string())?,
+            })
         }
         FILES => Incoming::Files(decode_files(p)?),
         REFUSED => Incoming::Refused(
@@ -255,6 +330,18 @@ pub fn decode(body: &[u8]) -> Result<Incoming, String> {
         COMMENT => Incoming::Comment(decode_comment(p)?),
         k => return Err(format!("unknown frame kind {k}")),
     })
+}
+
+pub fn short_what(what: &str) -> String {
+    let mut t = clean(what).replace('\n', " ");
+    if t.len() > MAX_WHAT {
+        let mut n = MAX_WHAT;
+        while !t.is_char_boundary(n) {
+            n -= 1;
+        }
+        t.truncate(n);
+    }
+    t
 }
 
 fn encode_files(f: &[(u32, String)]) -> Vec<u8> {
@@ -292,6 +379,7 @@ fn encode_presence(p: &Presence) -> Vec<u8> {
     out.extend_from_slice(&p.color);
     out.extend_from_slice(&p.item.unwrap_or(NO_ITEM).to_le_bytes());
     out.extend_from_slice(&p.top.unwrap_or(NO_ITEM).to_le_bytes());
+    out.push(u8::from(p.host));
     out.push(name.len() as u8);
     out.extend_from_slice(name.as_bytes());
     if let Some((a, h)) = &p.sel {
@@ -315,6 +403,7 @@ fn decode_presence(p: &[u8]) -> Result<Presence, String> {
     let (color, p) = p.split_first_chunk::<3>().ok_or_else(bad)?;
     let (item, p) = p.split_first_chunk::<4>().ok_or_else(bad)?;
     let (top, p) = p.split_first_chunk::<4>().ok_or_else(bad)?;
+    let (&flags, p) = p.split_first().filter(|f| *f.0 <= 1).ok_or_else(bad)?;
     let (&n, rest) = p.split_first().ok_or_else(bad)?;
     let name = clean_name(&String::from_utf8_lossy(
         rest.get(..n as usize).ok_or_else(bad)?,
@@ -336,6 +425,7 @@ fn decode_presence(p: &[u8]) -> Result<Presence, String> {
         item,
         top: Some(u32::from_le_bytes(*top)).filter(|&t| t != NO_ITEM && item.is_some()),
         sel: sel.filter(|_| item.is_some()),
+        host: flags == 1,
     })
 }
 
@@ -358,7 +448,9 @@ fn done(p: &[u8], what: &str) -> Result<(), String> {
 }
 
 fn take<'a>(p: &mut &'a [u8], n: usize) -> Result<&'a [u8], String> {
-    let b = p.get(..n).ok_or_else(|| format!("cut frame: {n} bytes wanted"))?;
+    let b = p
+        .get(..n)
+        .ok_or_else(|| format!("cut frame: {n} bytes wanted"))?;
     *p = &p[n..];
     Ok(b)
 }
@@ -512,7 +604,9 @@ pub fn ticket_text(s: &str) -> &str {
     let s = s.trim();
     let n = JOIN_LINK.len();
     match s.get(..n) {
-        Some(head) if head.eq_ignore_ascii_case(JOIN_LINK) => s[n..].split(['&', '#']).next().unwrap_or("").trim(),
+        Some(head) if head.eq_ignore_ascii_case(JOIN_LINK) => {
+            s[n..].split(['&', '#']).next().unwrap_or("").trim()
+        }
         _ => s,
     }
 }
@@ -768,7 +862,10 @@ impl Auth {
         Admit {
             note: self.note,
             token: self.token,
-            key: self.password.as_deref().map(|p| password_key(p, &self.note)),
+            key: self
+                .password
+                .as_deref()
+                .map(|p| password_key(p, &self.note)),
         }
     }
 }
@@ -941,6 +1038,11 @@ mod tests {
             &[HELLO, 1],
             &[SV, 1, 2],
             &[UPDATE, 0, 0, 0, 0, 0xff, 0xff, 0xff],
+            &[UPDATE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff],
+            &[REVERTED, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+            &[
+                REVERTED, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff,
+            ],
             &[LEFT, 1, 2, 3],
             &[ENDED, 1, 2],
             &[FILES, 0, 0, 0, 0, 5, 0, b'a'],
@@ -948,6 +1050,41 @@ mod tests {
             &[FILES, 0, 0],
         ] {
             assert!(decode(body).is_err(), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn updates_name_their_author_and_undo_notices_round_trip_cleaned() {
+        let mut d = crate::docs::Doc::scratch("");
+        d.share().expect("share");
+        d.apply_edit(0..0, "hi");
+        let u = d.collab_take_updates().concat();
+        let b = Frame::Update(3, 42, u.clone()).encode();
+        assert!(matches!(decode(&b[4..]), Ok(Incoming::Update(3, 42, _))));
+        let r = Reverted {
+            item: 3,
+            by: 7,
+            targets: vec![42, 43],
+            what: format!("\u{202e}line\nnext {}", "é".repeat(MAX_WHAT)),
+            update: u.clone(),
+        };
+        let b = Frame::Reverted(r).encode();
+        assert!(b.len() < u.len() + MAX_WHAT + 48);
+        let Ok(Incoming::Reverted(got)) = decode(&b[4..]) else {
+            panic!("reverted")
+        };
+        assert_eq!((got.item, got.by, &got.targets[..]), (3, 7, &[42, 43][..]));
+        assert!(got.what.starts_with("line next éé") && got.what.len() <= MAX_WHAT);
+        let mut long = b[4..].to_vec();
+        long[30..32].copy_from_slice(&(MAX_WHAT as u16 + 1).to_le_bytes());
+        assert!(decode(&long).is_err(), "a notice text over the cap");
+        let mut many = b[4..].to_vec();
+        many[13] = MAX_TARGETS as u8 + 1;
+        assert!(decode(&many).is_err(), "too many authors");
+        many[13] = 0;
+        assert!(decode(&many).is_err(), "no author");
+        for cut in 1..=31 {
+            assert!(decode(&b[4..4 + cut]).is_err(), "cut at {cut}");
         }
     }
 
@@ -966,6 +1103,7 @@ mod tests {
             item: Some(3),
             top: Some(12),
             sel: Some((a, h)),
+            host: true,
         };
         let b = Frame::Presence(p.clone()).encode();
         let Ok(Incoming::Presence(q)) = decode(&b[4..]) else {
@@ -985,27 +1123,28 @@ mod tests {
             item: None,
             top: Some(4),
             sel: None,
+            host: false,
         })
         .encode();
         let Ok(Incoming::Presence(q)) = decode(&none[4..]) else {
             panic!("presence")
         };
         assert_eq!(
-            (q.name.chars().count(), q.item, q.top, q.sel),
-            (MAX_NAME, None, None, None),
+            (q.name.chars().count(), q.item, q.top, q.sel, q.host),
+            (MAX_NAME, None, None, None, false),
             "names are cut; no line without a note"
         );
         assert_eq!(clean_name(" \u{1b}\n "), "Guest");
         assert_eq!(clean_name("\u{202E}evE\u{200B}\u{FEFF}\u{2066}"), "evE");
         assert_eq!(clean_name("\u{200F}\u{2060}"), "Guest");
         let mut big = vec![PRESENCE];
-        big.extend([0; 19]);
+        big.extend([0; 20]);
         big.push(0);
         big.extend(vec![0; MAX_PRESENCE]);
         let mut trailing = b[4..].to_vec();
         trailing.push(0);
         let mut garbage = vec![PRESENCE];
-        garbage.extend([0; 19]);
+        garbage.extend([0; 20]);
         garbage.extend([0, 5, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 0]);
         for body in [
             &big[..],
@@ -1013,6 +1152,7 @@ mod tests {
             &garbage,
             &b[4..12],
             &[PRESENCE, 0, 0, 0, 0, 0, 0, 0, 0, 9],
+            &[[PRESENCE].as_slice(), &[0; 19], &[2, 0]].concat(),
         ] {
             assert!(decode(body).is_err(), "{body:?}");
         }
@@ -1034,7 +1174,11 @@ mod tests {
         let Ok(Incoming::Chat(n)) = decode(&b[4..]) else {
             panic!("chat")
         };
-        assert_eq!(n, note("hi\nthere x"), "controls and bidi overrides go, newlines stay");
+        assert_eq!(
+            n,
+            note("hi\nthere x"),
+            "controls and bidi overrides go, newlines stay"
+        );
         assert_eq!(
             clean_text(" a\u{200D}b\u{200C}c\u{061C}d\u{2028}e\u{2029}f\u{200B} "),
             "a\u{200D}b\u{200C}cd\ne\nf",
@@ -1044,10 +1188,16 @@ mod tests {
         let Ok(Incoming::Chat(n)) = decode(&long[4..]) else {
             panic!("long chat")
         };
-        assert!(n.text.len() <= MAX_TEXT && n.text.len() >= MAX_TEXT - 1, "cut on a char boundary");
+        assert!(
+            n.text.len() <= MAX_TEXT && n.text.len() >= MAX_TEXT - 1,
+            "cut on a char boundary"
+        );
         let mut d = crate::docs::Doc::scratch("hello world");
         d.share().expect("share");
-        let (a, z) = (d.collab_sticky(0).expect("a"), d.collab_sticky(5).expect("z"));
+        let (a, z) = (
+            d.collab_sticky(0).expect("a"),
+            d.collab_sticky(5).expect("z"),
+        );
         let ops = [
             CommentOp::New(9, Anchor::Text(3, a, z), note("look")),
             CommentOp::New(
@@ -1135,7 +1285,10 @@ mod tests {
             );
         }
         assert_eq!(ticket_text("iron-sheets://join?ticket=abc&x=1"), "abc");
-        assert_eq!(ticket_text("iron-sheets://open?path=a.md"), "iron-sheets://open?path=a.md");
+        assert_eq!(
+            ticket_text("iron-sheets://open?path=a.md"),
+            "iron-sheets://open?path=a.md"
+        );
         let s = t.encode();
         for bad in [
             "",
@@ -1181,13 +1334,20 @@ mod tests {
         v3.extend([1; 16]);
         v3.extend([2; 16]);
         assert_eq!(v3.len(), OLD_HELLO_FRAME);
-        assert_eq!(check_hello(&v3, &open, &ekm), Err(OLD_PEER), "a clear reason for old guests");
+        assert_eq!(
+            check_hello(&v3, &open, &ekm),
+            Err(OLD_PEER),
+            "a clear reason for old guests"
+        );
         assert_eq!(
             check_hello(&hello(4, 1, 2), &open, &ekm),
             Err(OLD_PEER),
             "wire 4 (no chat or comments) is told to update too"
         );
-        assert_eq!(hello_len(v3[..4].try_into().expect("head")), Some(OLD_HELLO_FRAME));
+        assert_eq!(
+            hello_len(v3[..4].try_into().expect("head")),
+            Some(OLD_HELLO_FRAME)
+        );
         assert_eq!(hello_len([9, 0, 0, 0]), None);
         let mut sv = Frame::Sv(0, vec![0; 61]).encode();
         assert_eq!(check_hello(&sv, &open, &ekm), Err(NOT_A_HELLO));
@@ -1217,7 +1377,10 @@ mod tests {
             "a proof recorded in another session is useless"
         );
         let wrong = auth(Some("correct hors")).admit();
-        assert_eq!(check_hello(&enc(wrong.hello(&ekm)), &host, &ekm), Err(WRONG_PASSWORD));
+        assert_eq!(
+            check_hello(&enc(wrong.hello(&ekm)), &host, &ekm),
+            Err(WRONG_PASSWORD)
+        );
         assert_eq!(
             check_hello(&enc(auth(None).admit().hello(&ekm)), &host, &ekm),
             Err(WRONG_PASSWORD)
@@ -1253,20 +1416,29 @@ mod tests {
             }
         };
         flood(&mut all, now);
-        assert!(all.blocked(b"new", now), "a flood of new endpoint ids is capped too");
+        assert!(
+            all.blocked(b"new", now),
+            "a flood of new endpoint ids is capped too"
+        );
         let s = std::time::Duration::from_secs;
         assert!(all.blocked(b"new", now + s(59)));
         let later = now + s(61);
         assert!(!all.blocked(b"new", later), "one minute the first time");
         flood(&mut all, later);
         assert!(all.blocked(b"new", later));
-        assert!(all.blocked(b"new", later + s(119)), "two minutes the second time");
+        assert!(
+            all.blocked(b"new", later + s(119)),
+            "two minutes the second time"
+        );
         let after = later + s(121);
         assert!(!all.blocked(b"new", after));
         all.ok();
         flood(&mut all, after);
         assert!(all.blocked(b"new", after));
-        assert!(!all.blocked(b"new", after + s(61)), "a guest let in resets the back-off");
+        assert!(
+            !all.blocked(b"new", after + s(61)),
+            "a guest let in resets the back-off"
+        );
     }
 
     #[test]

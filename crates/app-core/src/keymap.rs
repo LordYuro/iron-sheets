@@ -254,7 +254,7 @@ impl Keymap {
                     for s in list {
                         match parse_shortcut(s).and_then(|k| {
                             bindable(&k)
-                                .map(|_| k)
+                                .map(|()| k)
                                 .map_err(|m| crate::i18n::tr(m).to_string())
                         }) {
                             Ok(k) if !v.contains(&k) => v.push(k),

@@ -4,6 +4,7 @@ use crate::state::AppState;
 use crate::theme::{ControlStyle, focus_ring, tokens};
 use egui::{Color32, Id, Rect, Sense, Stroke, UiBuilder, WidgetInfo, pos2, vec2};
 use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_app_core::layout::is_view;
 use iron_sheets_core::FileKind;
 use iron_sheets_core::config::ViewMode;
 
@@ -29,7 +30,7 @@ pub(crate) fn tip_with_key(keymap: &crate::keymap::Keymap, title: &str, id: &str
 
 pub(crate) const SYNC_GAP: f32 = 2.0;
 
-pub(crate) fn hide_menu(r: &egui::Response) -> bool {
+pub(crate) fn hide_menu(r: &egui::Response, more: impl FnOnce(&mut egui::Ui)) -> bool {
     let mut hide = false;
     let close = if r.secondary_clicked() {
         egui::PopupCloseBehavior::IgnoreClicks
@@ -44,12 +45,13 @@ pub(crate) fn hide_menu(r: &egui::Response) -> bool {
                 hide = true;
                 ui.close();
             }
+            more(ui);
         });
     hide
 }
 
 pub(crate) fn hide_button_menu(r: &egui::Response, label: &'static str, out: &mut Vec<Command>) {
-    if hide_menu(r) {
+    if hide_menu(r, |_| {}) {
         out.push(Command::HideButton(label));
     }
 }
@@ -59,7 +61,11 @@ pub fn shown_title<'a>(
     t: &'a iron_sheets_app_core::tabs::Tab,
 ) -> std::borrow::Cow<'a, str> {
     #[cfg(feature = "plugins")]
-    if let Some(title) = t.pane.as_deref().and_then(|k| crate::plugin_pane::title(state, k)) {
+    if let Some(title) = t
+        .pane
+        .as_deref()
+        .and_then(|k| crate::plugin_pane::title(state, k))
+    {
         return title.into();
     }
     tab_title(&state.tabs, t)
@@ -155,9 +161,8 @@ pub(crate) fn view_controls(
     };
     let show_modes = state.config.toolbar_view_buttons;
     let kind = FileKind::from_path(&t.path);
-    let show_sync =
-        state.config.toolbar_sync_button
-            && !matches!(kind, FileKind::Excalidraw | FileKind::Typst | FileKind::Svg);
+    let show_sync = state.config.toolbar_sync_button
+        && !matches!(kind, FileKind::Excalidraw | FileKind::Typst | FileKind::Svg);
     if !matches!(
         kind,
         FileKind::Markdown | FileKind::Typst | FileKind::Excalidraw | FileKind::Svg
@@ -250,7 +255,7 @@ pub(crate) fn view_controls(
                 }
             },
         );
-        if hide_menu(&vm) {
+        if hide_menu(&vm, |_| {}) {
             if show_modes {
                 out.push(Command::HideButton("Toolbar: view mode buttons"));
             }
@@ -290,30 +295,32 @@ pub(crate) fn tab_menu(
     ui: &mut egui::Ui,
     state: &AppState,
     i: usize,
-    right: bool,
+    group: &[u64],
+    closing: &mut Vec<u64>,
     out: &mut Vec<Command>,
 ) {
     let Some(t) = state.tabs.tabs.get(i) else {
         return;
     };
+    let at = group.iter().position(|id| *id == t.id).unwrap_or(0);
+    let (before, after) = (&group[..at], group.get(at + 1..).unwrap_or_default());
     if ui.button(tr("Close")).clicked() {
         out.push(Command::CloseTab(i));
         ui.close();
     }
-    if ui.button(tr("Close others")).clicked() {
-        out.push(Command::CloseOtherTabs(i));
-        ui.close();
-    }
-    if ui
-        .add_enabled(right, egui::Button::new(tr("Close tabs to the right")))
-        .clicked()
-    {
-        out.push(Command::CloseTabsToRight(i));
-        ui.close();
-    }
-    if ui.button(tr("Close all")).clicked() {
-        out.push(Command::CloseAllTabs);
-        ui.close();
+    for (label, left, own, right) in [
+        (tr("Close others"), before, false, after),
+        (tr("Close tabs to the right"), &[][..], false, after),
+        (tr("Close all"), before, true, after),
+    ] {
+        let any = own || !left.is_empty() || !right.is_empty();
+        if ui.add_enabled(any, egui::Button::new(label)).clicked() {
+            let ids = left.iter().chain(own.then_some(&t.id)).chain(right);
+            let (views, notes) = ids.copied().partition(|id| is_view(*id));
+            *closing = views;
+            out.push(Command::CloseTabs(notes));
+            ui.close();
+        }
     }
     if !t.is_empty() && !state.tabs.is_untitled(&t.path) {
         if ui.button(tr("Copy path")).clicked() {
@@ -337,32 +344,27 @@ pub(crate) fn tab_menu(
     }
 }
 
-pub fn open_tabs_menu(
+pub(crate) fn open_tabs_menu<'a>(
     ui: &mut egui::Ui,
-    state: &AppState,
-    tabs: impl Iterator<Item = usize>,
-    out: &mut Vec<Command>,
-) {
+    tabs: impl Iterator<Item = (u64, &'a str)>,
+    shown: Option<u64>,
+) -> Option<u64> {
     let color = ui.visuals().text_color();
     let icon = egui::Atom::paint(vec2(12.0, 12.0), move |ui, args| {
-        crate::icons::paint(ui.painter(), args.rect, crate::icons::Icon::Down, color)
+        crate::icons::paint(ui.painter(), args.rect, crate::icons::Icon::Down, color);
     });
+    let mut picked = None;
     let (mr, _) = egui::containers::menu::MenuButton::new(icon).ui(ui, |ui| {
-        for i in tabs {
-            if ui
-                .selectable_label(
-                    state.tabs.active == Some(i),
-                    shown_title(state, &state.tabs.tabs[i]),
-                )
-                .clicked()
-            {
-                out.push(Command::ActivateTab(i));
+        for (id, title) in tabs {
+            if ui.selectable_label(shown == Some(id), title).clicked() {
+                picked = Some(id);
                 ui.close();
             }
         }
     });
     mr.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, tr("Open tabs")));
     mr.on_hover_text(tr("Open tabs"));
+    picked
 }
 
 fn nav_button(
@@ -507,7 +509,7 @@ fn typed_text(ctx: &egui::Context) -> Option<String> {
                 false
             }
             _ => true,
-        })
+        });
     });
     (!text.trim().is_empty()).then_some(text)
 }
@@ -545,50 +547,26 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let no_roots = state.workspace.roots.is_empty();
     let take_focus = std::mem::take(&mut state.focus_empty_page);
-    let mut rows: Vec<(&str, &str, Command)> = vec![
-        (
-            tr("New note..."),
-            hint_of(state, "file.new_note"),
-            Command::NewNote { dir: None },
-        ),
-        (
-            tr("Empty note (start typing)"),
-            "",
-            Command::StartUntitled {
-                text: String::new(),
-            },
-        ),
-        (
-            tr("Open note"),
-            hint_of(state, "file.quick_open"),
-            Command::QuickOpen,
-        ),
-        (
-            tr("Open random note"),
-            hint_of(state, "file.random_note"),
-            Command::OpenRandomNote,
-        ),
-        (
-            tr("Command palette"),
-            hint_of(state, "edit.palette"),
-            Command::CommandPalette,
-        ),
-    ];
-    if !state.config.newtab_random_note || no_roots {
-        rows.retain(|r| !matches!(r.2, Command::OpenRandomNote));
-    }
-    #[cfg(feature = "webview")]
-    rows.push((
-        tr("Browser tab"),
-        "",
-        Command::OpenWeb {
-            url: String::new(),
-            new_tab: false,
-        },
-    ));
+    let mut rows: Vec<(String, &str, Command)> = state
+        .config
+        .newtab_buttons
+        .iter()
+        .filter(|id| {
+            !iron_sheets_app_core::command::hidden(&state.config, id)
+                && !(no_roots && *id == "file.random_note")
+        })
+        .filter_map(|id| {
+            let (label, cmd) = iron_sheets_app_core::setting_cmds::newtab_button(id, &state.tabs)?;
+            Some((label, hint_of(state, id), cmd))
+        })
+        .collect();
     if no_roots {
-        rows.push((tr("Add folder"), "", Command::AddRootDialog));
-        rows.push((tr("Add folder by path..."), "", Command::AddRootByPath));
+        rows.push((tr("Add folder").into(), "", Command::AddRootDialog));
+        rows.push((
+            tr("Add folder by path...").into(),
+            "",
+            Command::AddRootByPath,
+        ));
     }
     ui.vertical_centered(|ui| {
         ui.set_max_width(420.0);
@@ -940,9 +918,9 @@ fn split(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
             if let Some(m) = half_switch(ui, state, i, half_rect, k, kind) {
                 let t = &mut state.tabs.tabs[i];
                 if k == 0 {
-                    t.split_modes.0 = m
+                    t.split_modes.0 = m;
                 } else {
-                    t.split_modes.1 = m
+                    t.split_modes.1 = m;
                 }
             }
         }
@@ -998,12 +976,14 @@ fn editor_and_preview(
         && FileKind::from_path(&state.tabs.tabs[i].path) != FileKind::Typst;
     let sync_align = state.config.sync_align;
     let show_editor = |ui: &mut egui::Ui, state: &mut AppState| {
-        half(ui, editor_rect, |ui| show_mode(ui, state, i, editor_mode))
+        state.ui.editor.beside_preview = true;
+        half(ui, editor_rect, |ui| show_mode(ui, state, i, editor_mode));
+        state.ui.editor.beside_preview = false;
     };
     let show_preview = |ui: &mut egui::Ui, state: &mut AppState| {
         half(ui, preview_rect.shrink2(vec2(4.0, 0.0)), |ui| {
-            preview_pane(ui, state, i)
-        })
+            preview_pane(ui, state, i);
+        });
     };
     if preview_first {
         show_preview(ui, state);
@@ -1132,7 +1112,7 @@ pub fn show_passive(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
     match state.tabs.tabs[i].view {
         _ if preview_only => preview_pane(ui, state, i),
         ViewMode::Source | ViewMode::Live if state.config.unfocused_keep_mode => {
-            crate::editor::show(ui, state, i)
+            crate::editor::show(ui, state, i);
         }
         ViewMode::Split if state.config.unfocused_keep_mode => split(ui, state, i),
         _ => preview_pane(ui, state, i),

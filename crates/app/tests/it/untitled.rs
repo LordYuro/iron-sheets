@@ -52,7 +52,7 @@ fn untitled_dir(fx: &Fx) -> PathBuf {
 fn untitled_files(fx: &Fx) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(untitled_dir(fx))
         .map(|rd| {
-            rd.filter_map(|e| e.ok())
+            rd.filter_map(std::result::Result::ok)
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect()
         })

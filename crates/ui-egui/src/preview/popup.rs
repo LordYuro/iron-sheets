@@ -16,7 +16,7 @@ const DELAY: Duration = Duration::from_millis(350);
 const POLL: Duration = Duration::from_millis(60);
 const GIVE_UP: Duration = Duration::from_secs(3);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkHover {
     pub note: String,
     pub heading: Option<String>,
@@ -68,6 +68,7 @@ struct Cur {
 
 #[derive(Default)]
 pub struct PagePopup {
+    pub tree_hover: Option<(LinkHover, u64)>,
     offered: Option<LinkHover>,
     cur: Option<Cur>,
     dismissed: Option<LinkHover>,
@@ -226,7 +227,7 @@ impl PagePopup {
             return false;
         };
         if c.since.elapsed() < c.delay {
-            ctx.request_repaint_after(c.delay - c.since.elapsed());
+            ctx.request_repaint_after(c.delay.saturating_sub(c.since.elapsed()));
             self.cur = Some(c);
             return false;
         }
@@ -278,7 +279,7 @@ impl PagePopup {
             }
             if c.polled.is_none_or(|t| t.elapsed() >= POLL) {
                 c.polled = Some(Instant::now());
-                if let Some(l) = state.docs.prefetch.take(path) {
+                if let Some(l) = state.docs.prefetch.take_checked(path, &state.waker) {
                     let v = iron_sheets_app_core::prefetch::text_hash(&l.text);
                     c.text = Some((shown(&l.text), v));
                     return;

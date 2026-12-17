@@ -423,7 +423,7 @@ fn trash_asks_unless_disabled() {
     assert!(matches!(
         state.dialogs.current,
         Some(crate::dialogs::Dialog::Confirm {
-            dont_ask: Some((false, _)),
+            dont_ask: Some((false, ..)),
             ..
         })
     ));
@@ -442,6 +442,40 @@ fn trash_asks_unless_disabled() {
         .drain(..)
         .any(|c| matches!(c, Command::TrashConfirmed(_)));
     assert!(queued, "goes straight to the trash");
+}
+
+#[test]
+fn trash_many_asks_once_for_all() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "hello")]);
+    let ps = vec![state.vault_path("x.md"), state.vault_path("y.md")];
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashMany(ps.clone()),
+    );
+    let Some(crate::dialogs::Dialog::Confirm { message, on_ok, .. }) = &state.dialogs.current
+    else {
+        panic!("one confirmation");
+    };
+    assert!(message.contains('2'), "{message}");
+    let confirmed: Vec<_> = on_ok
+        .iter()
+        .filter_map(|c| match c {
+            Command::TrashConfirmed(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(confirmed, ps);
+    state.dialogs.current = None;
+    state.config.confirm_trash = false;
+    let _ = execute(&mut state, &mut TestPlatform, Command::TrashMany(ps));
+    assert!(state.dialogs.current.is_none());
+    let queued = state
+        .commands
+        .drain(..)
+        .filter(|c| matches!(c, Command::TrashConfirmed(_)))
+        .count();
+    assert_eq!(queued, 2);
 }
 
 #[test]
@@ -489,7 +523,11 @@ fn trashing_an_open_note_keeps_its_tab_as_an_empty_tab_when_set() {
     state.tabs.recent.push(a.clone());
     let (n, id) = (state.tabs.tabs.len(), state.tabs.tabs[1].id);
     assert!(state.config.keep_tab_on_delete);
-    let _ = execute(&mut state, &mut TestPlatform, Command::TrashConfirmed(a.clone()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(a.clone()),
+    );
     assert_eq!(state.tabs.tabs.len(), n, "no tab closes");
     assert_eq!(state.tabs.tabs[1].id, id, "the same tab stays");
     assert!(state.tabs.tabs[1].is_blank() && !state.tabs.is_open(&a));
@@ -560,7 +598,7 @@ fn copy_into_copies_in_background_and_offers_retry_on_failure() {
 
 fn wait_saves(state: &mut crate::state::AppState, p: &Path) {
     let t0 = std::time::Instant::now();
-    while state.docs.is_saving(p) {
+    while state.docs.is_saving(p) || state.docs.checks_pending() > 0 {
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(30),
             "save worker timeout"
@@ -615,9 +653,59 @@ fn explicit_save_announces_when_done() {
 fn watcher_event_during_a_write_is_not_an_external_change() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
-    assert!(!state.docs.changed_on_disk(&p));
+    state.docs.verify(&p);
     wait_saves(&mut state, &p);
+    let d = state.docs.get(&p).unwrap();
+    assert!(!d.external_change && !d.is_dirty());
+    assert_eq!(state.docs.reloading(), 0);
     assert!(!state.docs.changed_on_disk(&p));
+}
+
+#[test]
+fn a_file_event_is_checked_on_the_worker_then_reloads_or_flags() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&p, "outside").unwrap();
+    state.docs.verify(&p);
+    assert!(!state.docs.get(&p).unwrap().external_change, "no stat here");
+    wait_saves(&mut state, &p);
+    assert!(
+        state.docs.get(&p).unwrap().external_change,
+        "dirty: flagged"
+    );
+    let (_d, mut state, p) = dirty_doc(&[("b.md", "hello")], "b.md", "X");
+    save_path(&mut state, &p, false);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&p, "outside").unwrap();
+    state.docs.verify(&p);
+    wait_saves(&mut state, &p);
+    assert_eq!(
+        state.docs.reloading(),
+        1,
+        "clean: reloads in the background"
+    );
+}
+
+#[test]
+fn trash_and_close_wait_for_a_save_in_flight_without_blocking() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(p.clone()),
+    );
+    assert!(p.exists(), "not trashed while the write is in flight");
+    assert!(matches!(&state.after_saves[..], [Command::TrashConfirmed(q)] if *q == p));
+    wait_saves(&mut state, &p);
+    assert!(matches!(&state.commands[..], [Command::TrashConfirmed(_)]));
+    let (_d, mut state, p) = dirty_doc(&[("b.md", "hello")], "b.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.remove(&p);
+    assert!(state.docs.get(&p).is_some(), "kept until the write is done");
+    wait_saves(&mut state, &p);
+    assert!(state.docs.get(&p).is_none());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
 }
 
 #[test]
@@ -643,12 +731,13 @@ fn edit_during_a_write_without_a_follow_up_request_stays_dirty() {
 }
 
 #[test]
-fn sync_save_waits_for_the_write_in_flight() {
+fn sync_save_during_a_write_is_chained_not_waited_for() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
     state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
     assert!(save_path(&mut state, &p, false));
-    assert!(!state.docs.is_saving(&p));
+    assert!(state.docs.is_saving(&p), "returns at once");
+    wait_saves(&mut state, &p);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
     assert!(!state.docs.get(&p).unwrap().is_dirty());
 }
@@ -716,7 +805,6 @@ fn undo_to_the_old_text_during_a_write_leaves_the_note_dirty() {
 fn external_write_landing_during_a_flight_is_detected_after_it() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
-    assert!(!state.docs.changed_on_disk(&p));
     let t0 = std::time::Instant::now();
     while std::fs::read_to_string(&p).unwrap() != "Xhello" {
         assert!(t0.elapsed() < std::time::Duration::from_secs(30));
@@ -731,6 +819,7 @@ fn external_write_landing_during_a_flight_is_detected_after_it() {
         .unwrap()
         .set_modified(later)
         .unwrap();
+    state.docs.verify(&p);
     state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
     wait_saves(&mut state, &p);
     assert!(state.docs.get(&p).unwrap().external_change);
@@ -742,11 +831,12 @@ fn external_write_landing_during_a_flight_is_detected_after_it() {
 }
 
 #[test]
-fn removing_a_doc_waits_for_its_write() {
+fn removing_a_doc_lets_its_write_finish_then_drops_it() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
     state.docs.remove(&p);
-    assert!(!state.docs.is_saving(&p));
+    wait_saves(&mut state, &p);
+    assert!(state.docs.get(&p).is_none());
     std::fs::remove_file(&p).unwrap();
     poll_saves(&mut state);
     assert!(!p.exists(), "no write after the delete");
@@ -871,6 +961,173 @@ fn an_external_change_reloads_in_the_background() {
         runs,
         "the word count came from the background read"
     );
+}
+
+#[test]
+fn the_reload_command_discards_edits_without_reading_on_the_ui_thread() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "alpha\nbeta")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let edit = |state: &mut AppState, insert: &str| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::ApplyEdit {
+                path: a.clone(),
+                range: 0..0,
+                insert: insert.into(),
+                select: None,
+            },
+        );
+    };
+    let reload = |state: &mut AppState, meanwhile: &str| {
+        state.docs.prefetch.set_open_paused(true);
+        let _ = execute(state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+        let d = state.docs.get(&a).expect("doc");
+        assert!(d.text.ends_with("alpha\nbeta") && d.autosave_blocked());
+        if !meanwhile.is_empty() {
+            edit(state, meanwhile);
+        }
+        state.docs.prefetch.set_open_paused(false);
+        let t0 = std::time::Instant::now();
+        while state.docs.reloading() > 0 {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    edit(&mut state, "mine ");
+    reload(&mut state, "");
+    let d = state.docs.get(&a).expect("doc");
+    assert_eq!(d.text, "alpha\nbeta", "also when the file did not change");
+    assert!(!d.is_dirty() && !d.external_change);
+    edit(&mut state, "mine ");
+    reload(&mut state, "later ");
+    let d = state.docs.get(&a).expect("doc");
+    assert_eq!(d.text, "later mine alpha\nbeta", "typed after the command");
+    assert!(d.is_dirty() && d.external_change);
+}
+
+#[test]
+fn keeping_or_saving_the_edits_cancels_a_reload_still_being_read() {
+    for (cmd, autosave) in [("keep", false), ("save", false), ("save first", false)] {
+        let (_d, mut state) = crate::test_support::state_with(&[("a.md", "disk")]);
+        state.config.autosave = autosave;
+        let a = state.vault_path("a.md");
+        open_and_wait(&mut state, &a);
+        let run = |state: &mut AppState, c: Command| {
+            let _ = execute(state, &mut TestPlatform, c);
+        };
+        run(
+            &mut state,
+            Command::ApplyEdit {
+                path: a.clone(),
+                range: 0..0,
+                insert: "mine ".into(),
+                select: None,
+            },
+        );
+        if cmd == "save first" {
+            save_path_async(&mut state, &a, false);
+        }
+        run(&mut state, Command::ReloadDoc(a.clone()));
+        let t0 = std::time::Instant::now();
+        while state.docs.prefetch.has_pending_open(&a) {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            std::thread::yield_now();
+        }
+        match cmd {
+            "keep" => run(&mut state, Command::KeepMine(a.clone())),
+            "save" => save_path_async(&mut state, &a, true),
+            _ => {}
+        }
+        while state.docs.reloading() > 0 || state.docs.is_saving(&a) {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(&mut state);
+            poll_saves(&mut state);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let d = state.docs.get(&a).expect("doc");
+        assert_eq!(d.text, "mine disk", "{cmd}");
+        assert!(!d.external_change, "{cmd}");
+        assert_eq!(d.is_dirty(), cmd == "keep", "{cmd}");
+        let disk = std::fs::read_to_string(&a).expect("read");
+        assert_eq!(disk == "mine disk", cmd != "keep", "{cmd}");
+    }
+}
+
+#[test]
+fn autosave_does_not_write_text_a_reload_is_discarding() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "disk")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let edit = Command::ApplyEdit {
+        path: a.clone(),
+        range: 0..0,
+        insert: "mine ".into(),
+        select: None,
+    };
+    let _ = execute(&mut state, &mut TestPlatform, edit);
+    let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+    state.docs.get_mut(&a).expect("doc").external_change = false;
+    autosave_async(&mut state, &a);
+    let t0 = std::time::Instant::now();
+    while state.docs.reloading() > 0 || state.docs.is_saving(&a) {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        poll_open(&mut state);
+        poll_saves(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(state.docs.get(&a).expect("doc").text, "disk");
+    assert_eq!(std::fs::read_to_string(&a).expect("read"), "disk");
+}
+
+#[test]
+fn the_index_holds_the_disk_text_after_a_reload() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "# Disk\n")]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    state.docs.prefetch.set_open_paused(true);
+    let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+    state.indexer.update_from_text(&a, "# Discarded\n");
+    state.docs.prefetch.set_open_paused(false);
+    let t0 = std::time::Instant::now();
+    while state.docs.reloading() > 0 {
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        poll_open(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(state.indexer.wait_idle(std::time::Duration::from_secs(10)));
+    let ix = state.indexer.index();
+    let ix = ix.read();
+    let note = ix.by_path(&a).and_then(|id| ix.get(id)).expect("note");
+    assert_eq!(note.headings[0].text, "Disk");
+}
+
+#[test]
+#[ignore = "perf measurement"]
+fn ui_thread_time_of_the_reload_command_at_5mb() {
+    let text = "A paragraph with some words in it and a bit more text.\n\n".repeat(93_000);
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", text.as_str())]);
+    let a = state.vault_path("a.md");
+    open_and_wait(&mut state, &a);
+    let worst = [(); 5].map(|()| {
+        let t = std::time::Instant::now();
+        let _ = execute(&mut state, &mut TestPlatform, Command::ReloadDoc(a.clone()));
+        state.docs.get_mut(&a).expect("doc").line_index();
+        let _ = state.docs.get(&a).expect("doc").counts();
+        let mut worst = t.elapsed();
+        while state.docs.reloading() > 0 {
+            let t = std::time::Instant::now();
+            poll_open(&mut state);
+            state.docs.get_mut(&a).expect("doc").line_index();
+            let _ = state.docs.get(&a).expect("doc").counts();
+            worst = worst.max(t.elapsed());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        worst.as_secs_f64() * 1000.0
+    });
+    println!("PERF reload command, 5 MB note: longest UI thread step {worst:.2?} ms");
 }
 
 #[test]
@@ -1015,7 +1272,7 @@ fn typing_pause_at_50k_notes_keeps_the_index_generation_and_the_palette_cache() 
         },
     );
     let text = state.docs.get(&path).map(|d| d.text.clone()).expect("doc");
-    state.indexer.update_from_text(&path, &text);
+    state.indexer.update_from_text(&path, text.as_str());
     assert!(state.indexer.wait_idle(std::time::Duration::from_secs(30)));
     let after_typing = generation() - g0;
     save_one(&mut state, &path);
@@ -1704,7 +1961,11 @@ fn new_note_prompt_starts_empty_with_a_hint_and_the_last_extension() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "a")]);
     state.config.note_exts = vec!["md".into(), "txt".into()];
     state.config.note_ext = "txt".into();
-    let _ = execute(&mut state, &mut TestPlatform, Command::NewNote { dir: None });
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::NewNote { dir: None },
+    );
     let Some(Dialog::Prompt {
         value, hint, ext, ..
     }) = &state.dialogs.current
@@ -1714,7 +1975,10 @@ fn new_note_prompt_starts_empty_with_a_hint_and_the_last_extension() {
     assert!(value.is_empty());
     assert_eq!(hint, "Untitled");
     let ext = ext.as_ref().expect("an extension picker");
-    assert_eq!((ext.list.clone(), ext.sel), (vec!["md".into(), "txt".into()], 1));
+    assert_eq!(
+        (ext.list.clone(), ext.sel),
+        (vec!["md".into(), "txt".into()], 1)
+    );
 }
 
 #[test]
@@ -1732,20 +1996,38 @@ fn notes_are_created_with_the_chosen_extension_which_is_remembered() {
     submit(&mut state, "txt", "Untitled");
     assert!(state.vault_path("Untitled.txt").exists());
     assert_eq!(state.config.note_ext, "txt");
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt(".log".into()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt(".log".into()),
+    );
     submit(&mut state, ".log", "x");
     assert!(state.vault_path("x.log").exists());
     assert_eq!(state.config.note_ext, "log");
     assert_eq!(state.config.note_exts, ["md", "typ", "txt", "log"]);
     submit(&mut state, "txt", "y.typ");
-    assert!(state.vault_path("y.typ").exists(), "a typed known extension wins");
+    assert!(
+        state.vault_path("y.typ").exists(),
+        "a typed known extension wins"
+    );
     submit(&mut state, "md", "v1.2");
     assert!(state.vault_path("v1.2.md").exists());
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt("csv".into()));
-    assert_eq!(state.config.note_exts.last().map(String::as_str), Some("csv"));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt("csv".into()),
+    );
+    assert_eq!(
+        state.config.note_exts.last().map(String::as_str),
+        Some("csv")
+    );
     assert_eq!(state.config.note_ext, "md", "adding does not choose");
     let before = state.config.note_exts.clone();
-    let _ = execute(&mut state, &mut TestPlatform, Command::AddNoteExt(" a/b ".into()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::AddNoteExt(" a/b ".into()),
+    );
     assert_eq!(state.config.note_exts, before, "a bad extension is refused");
     assert!(state.status.current().is_some_and(|m| m.error));
 }
@@ -1763,11 +2045,18 @@ fn an_extension_removed_from_the_list_does_not_come_back() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "a")]);
     state.config.note_exts = vec!["typ".into(), "txt".into()];
     state.config.note_ext = "md".into();
-    let _ = execute(&mut state, &mut TestPlatform, Command::NewNote { dir: None });
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::NewNote { dir: None },
+    );
     let Some(Dialog::Prompt { ext: Some(x), .. }) = &state.dialogs.current else {
         panic!("a prompt with an extension picker");
     };
-    assert_eq!((x.list.clone(), x.sel), (vec!["typ".into(), "txt".into()], 0));
+    assert_eq!(
+        (x.list.clone(), x.sel),
+        (vec!["typ".into(), "txt".into()], 0)
+    );
 }
 
 #[test]
@@ -1778,7 +2067,10 @@ fn a_typed_extension_does_not_hide_folder_parts_in_the_name() {
     let _ = execute(
         &mut state,
         &mut TestPlatform,
-        Command::PromptSubmit(PromptAction::NewNote { dir: dir.clone() }, "sub/x.md".into()),
+        Command::PromptSubmit(
+            PromptAction::NewNote { dir: dir.clone() },
+            "sub/x.md".into(),
+        ),
     );
     assert!(!dir.join("x.md").exists() && !dir.join("sub").join("x.md").exists());
     assert!(state.status.current().is_some_and(|m| m.error));
@@ -1800,20 +2092,26 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
     let wait_launch = |dir: &std::path::Path| {
         let t0 = std::time::Instant::now();
         loop {
-            if super::view::LAUNCHED
+            if crate::opener::LAUNCHED
                 .lock()
                 .is_ok_and(|l| l.iter().any(|p| std::path::Path::new(p) == dir))
             {
                 return;
             }
-            assert!(t0.elapsed() < std::time::Duration::from_secs(30), "opener never ran");
+            assert!(
+                t0.elapsed() < std::time::Duration::from_secs(30),
+                "opener never ran"
+            );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     };
     let snippets = iron_sheets_core::themes::snippets_dir(&state.dirs);
     assert!(!snippets.exists());
     let _ = execute(&mut state, &mut TestPlatform, Command::OpenSnippetsFolder);
-    assert!(snippets.is_dir(), "the folder is created before it is opened");
+    assert!(
+        snippets.is_dir(),
+        "the folder is created before it is opened"
+    );
     wait_launch(&snippets);
     assert!(state.status.current().is_none());
 
@@ -1823,7 +2121,10 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
     wait_launch(&bad);
     let t0 = std::time::Instant::now();
     while state.status.current().is_none() {
-        assert!(t0.elapsed() < std::time::Duration::from_secs(30), "no error shown");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(30),
+            "no error shown"
+        );
         poll_trash(&mut state);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -1833,4 +2134,657 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
             .current()
             .is_some_and(|m| m.error && m.text.contains("no opener"))
     );
+}
+
+#[test]
+fn a_link_is_launched_through_the_switch_that_is_off_in_tests() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let url = "https://example.invalid/never-opened";
+    let _ = execute(&mut state, &mut TestPlatform, Command::OpenUrl(url.into()));
+    assert!(!crate::opener::allowed());
+    let launched = crate::opener::LAUNCHED.lock().expect("log");
+    assert!(launched.iter().any(|u| u == url));
+}
+
+#[test]
+fn name_problems_mark_each_bad_character() {
+    assert_eq!(name_problem("Plan 2026", false), None);
+    assert_eq!(name_problem("", false), None, "empty takes the hint");
+    let (msg, at) = name_problem("a:b?c:", false).expect("bad");
+    assert_eq!(at, [1..2, 3..4, 5..6]);
+    assert!(msg.ends_with(": ?"), "each character once: {msg}");
+    let (_, at) = name_problem("ä/b", false).expect("slash in a plain name");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(2..3)));
+    assert_eq!(name_problem("sub/b", true), None, "a save path may nest");
+    let (_, at) = name_problem("sub//b", true).expect("empty part");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(4..5)));
+    assert!(name_problem("..", false).is_some());
+    let (_, at) = name_problem("x.", false).expect("trailing dot");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(1..2)));
+    let (_, at) = name_problem("con", false).expect("reserved on Windows");
+    assert_eq!(at.as_slice(), std::slice::from_ref(&(0..3)));
+    assert_eq!(name_problem("console", false), None);
+    assert!(name_problem("com1.md", false).is_some());
+}
+
+#[test]
+fn a_spacing_change_keeps_the_top_line_of_both_panes() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    crate::settings_model::apply(&mut state, true);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 400.0;
+    crate::settings_model::apply(&mut state, false);
+    let t = state.tabs.active_tab().expect("tab");
+    assert_eq!(t.editor_scroll.restore_line, None, "no change, no restore");
+    for set in [
+        |c: &mut iron_sheets_core::config::AppConfig| c.line_spacing = 1.5,
+        |c: &mut iron_sheets_core::config::AppConfig| c.heading_spacing = 2.0,
+        |c: &mut iron_sheets_core::config::AppConfig| c.list_spacing = 2.0,
+    ] {
+        set(&mut state.config);
+        crate::settings_model::apply(&mut state, false);
+        let t = state.tabs.active_tab().expect("tab");
+        assert_eq!(
+            (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+            (Some(25.0), Some(10.0))
+        );
+    }
+}
+
+#[test]
+fn zooming_keeps_the_top_line_of_both_panes() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 400.0;
+    for cmd in [Command::FontZoom(1), Command::ZoomIn, Command::ZoomReset] {
+        let _ = execute(&mut state, &mut TestPlatform, cmd);
+        let t = state.tabs.active_tab().expect("tab");
+        assert_eq!(
+            (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+            (Some(25.0), Some(10.0))
+        );
+    }
+}
+
+fn drain(state: &mut crate::state::AppState) {
+    let t0 = std::time::Instant::now();
+    loop {
+        for c in std::mem::take(&mut state.commands) {
+            let _ = execute(state, &mut TestPlatform, c);
+        }
+        poll_copies(state);
+        if !state.has_pending_copies() && state.commands.is_empty() {
+            break;
+        }
+        assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn dropped_folders_ask_first_unless_turned_off() {
+    let (d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let extra = d.path().join("extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::DropFolders(vec![extra.clone()]),
+    );
+    let Some(Dialog::Confirm {
+        on_ok,
+        dont_ask: Some((false, remember, _)),
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("asks first");
+    };
+    assert!(matches!(on_ok.as_slice(), [Command::AddRoot(p)] if *p == extra));
+    assert!(matches!(
+        remember.as_slice(),
+        [Command::SetConfirmDropFolder(false)]
+    ));
+    assert_eq!(state.workspace.roots.len(), 1, "nothing added before OK");
+    state.dialogs.current = None;
+    state.config.confirm_drop_folder = false;
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::DropFolders(vec![extra.clone()]),
+    );
+    drain(&mut state);
+    assert!(state.workspace.roots.contains(&extra));
+}
+
+#[test]
+fn an_external_file_dropped_into_a_note_is_copied_or_linked() {
+    use iron_sheets_core::config::DropExternal;
+    let (d, mut state) = crate::test_support::state_with(&[("n.md", "ab")]);
+    let note = state.vault_path("n.md");
+    state.docs.open(&note).unwrap();
+    let pic = d.path().join("outside").join("pic.png");
+    std::fs::create_dir_all(pic.parent().unwrap()).unwrap();
+    std::fs::write(&pic, b"png").unwrap();
+    let drop = |copy| Command::DropExternal {
+        doc: note.clone(),
+        at: 1,
+        paths: vec![pic.clone()],
+        copy,
+    };
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    let Some(Dialog::Confirm {
+        on_ok,
+        alt: Some((_, alt)),
+        dont_ask: Some((_, ok_remember, alt_remember)),
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("asks by default");
+    };
+    assert!(matches!(
+        on_ok.as_slice(),
+        [Command::DropExternal {
+            copy: Some(true),
+            ..
+        }]
+    ));
+    assert!(matches!(
+        alt.as_slice(),
+        [Command::DropExternal {
+            copy: Some(false),
+            ..
+        }]
+    ));
+    assert!(matches!(
+        ok_remember.as_slice(),
+        [Command::SetDropExternal(DropExternal::Copy)]
+    ));
+    assert!(matches!(
+        alt_remember.as_slice(),
+        [Command::SetDropExternal(DropExternal::Link)]
+    ));
+    state.dialogs.current = None;
+
+    state.config.drop_external = DropExternal::Copy;
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    drain(&mut state);
+    assert!(
+        state.vault_path("assets/pic.png").exists(),
+        "copied to the attachment location"
+    );
+    assert_eq!(state.docs.get(&note).unwrap().text, "a![[pic.png]]b");
+
+    state.config.drop_external = DropExternal::Link;
+    let _ = execute(&mut state, &mut TestPlatform, drop(None));
+    let url = pic.display().to_string().replace('\\', "/");
+    assert_eq!(
+        state.docs.get(&note).unwrap().text,
+        format!("a![pic.png](<{url}>)![[pic.png]]b")
+    );
+}
+
+#[test]
+fn a_search_hit_jump_marks_the_match_until_the_caret_moves_or_the_text_changes() {
+    let (_d, mut state) =
+        crate::test_support::state_with(&[("a.md", "one\nsé alpha beta\n"), ("b.md", "x\n")]);
+    let (a, b) = (state.vault_path("a.md"), state.vault_path("b.md"));
+    let hit = |state: &mut AppState<()>, path: &std::path::Path| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::OpenHit {
+                path: path.to_path_buf(),
+                new_tab: false,
+                line: 1,
+                col: 3,
+                len: 5,
+            },
+        );
+        let t0 = std::time::Instant::now();
+        while state.is_active_tab_loading() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(30));
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    hit(&mut state, &a);
+    let text = state.docs.get(&a).expect("doc").text.clone();
+    let version = state.docs.get(&a).expect("doc").version;
+    let t = state.tabs.active_tab_mut().expect("tab");
+    let r = t.live_hit(version).expect("marked").range.clone();
+    assert_eq!(&text[r.clone()], "alpha", "the match, not the line");
+    assert_eq!(t.pending_cursor, Some(r.start..r.start), "caret at the hit");
+    t.pending_cursor = None;
+    t.set_sel(Selections::caret(r.start));
+    assert!(
+        t.live_hit(version).is_some(),
+        "the jump's own caret keeps it"
+    );
+    assert!(t.live_hit(version + 1).is_none(), "an edit clears it");
+    t.hit = Some(crate::tabs::HitMark {
+        range: r.clone(),
+        caret: r.start..r.start,
+        version,
+        since: None,
+    });
+    t.set_sel(Selections::caret(r.start + 1));
+    assert!(t.live_hit(version).is_none(), "a caret move clears it");
+    hit(&mut state, &a);
+    assert!(state.tabs.active_tab().is_some_and(|t| t.hit.is_some()));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::OpenPath {
+            path: b.clone(),
+            new_tab: true,
+            line: None,
+        },
+    );
+    hit(&mut state, &b);
+    assert!(
+        state
+            .tabs
+            .tabs
+            .iter()
+            .any(|t| t.path == b && t.hit.is_some()),
+        "b is marked"
+    );
+    state.tabs.active = state.tabs.tabs.iter().position(|t| t.path == a);
+    hit(&mut state, &a);
+    let marked: Vec<_> = state
+        .tabs
+        .tabs
+        .iter()
+        .filter(|t| t.hit.is_some())
+        .map(|t| t.path.clone())
+        .collect();
+    assert_eq!(marked, [a], "another jump replaces the mark");
+}
+
+#[test]
+fn rename_root_prompt_sets_a_label_that_persists_and_empty_resets_it() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    let run = |state: &mut crate::state::AppState, c| {
+        let _ = execute(state, &mut TestPlatform, c);
+    };
+    run(&mut state, Command::RenameRoot(1));
+    let Some(Dialog::Prompt {
+        value,
+        hint,
+        action,
+        ..
+    }) = &state.dialogs.current
+    else {
+        panic!("prompt");
+    };
+    assert_eq!((value.as_str(), hint.as_str()), ("home", "home"));
+    let action = action.clone();
+    state.dialogs.current = None;
+    run(
+        &mut state,
+        Command::PromptSubmit(action.clone(), "Private".into()),
+    );
+    assert_eq!(state.workspace.root_label(1), "Private");
+    state.wait_persist_idle();
+    let saved = state.store.load("test").expect("saved");
+    assert_eq!(saved.root_label(1), "Private");
+    run(&mut state, Command::RenameRoot(1));
+    assert!(
+        matches!(&state.dialogs.current, Some(Dialog::Prompt { value, .. }) if value == "Private")
+    );
+    state.dialogs.current = None;
+    run(&mut state, Command::PromptSubmit(action, "home".into()));
+    assert!(state.workspace.labels.is_empty());
+}
+
+#[test]
+fn move_root_reorders_tree_and_workspace_file() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    let (work, home) = (
+        state.workspace.roots[0].clone(),
+        state.workspace.roots[1].clone(),
+    );
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::MoveRoot { from: 0, to: 1 },
+    );
+    assert_eq!(state.workspace.roots, [home.clone(), work.clone()]);
+    let top: Vec<_> = state
+        .tree
+        .rows()
+        .iter()
+        .filter(|r| r.depth == 0)
+        .map(|r| r.entry.path.clone())
+        .collect();
+    assert_eq!(top, [home.clone(), work.clone()]);
+    state.wait_persist_idle();
+    assert_eq!(
+        state.store.load("test").expect("saved").roots,
+        [home.clone(), work.clone()]
+    );
+    assert!(state.indexer.wait_idle(std::time::Duration::from_secs(10)));
+    assert_eq!(
+        state.indexer.index().read().roots(),
+        [home.clone(), work.clone()]
+    );
+    let undo = state
+        .notice
+        .as_ref()
+        .and_then(|n| n.action.clone())
+        .expect("undo")
+        .1;
+    let _ = execute(&mut state, &mut TestPlatform, undo);
+    assert_eq!(state.workspace.roots, [work, home]);
+}
+
+#[test]
+fn remove_root_drops_its_label_and_undo_restores_it() {
+    let (_d, mut state) = crate::test_support::state_with_roots(&["work", "home"], &[]);
+    state.workspace.set_root_label(1, "Private");
+    let _ = execute(&mut state, &mut TestPlatform, Command::RemoveRoot(1));
+    assert!(state.workspace.labels.is_empty());
+    let _ = execute(&mut state, &mut TestPlatform, Command::UndoRemoveRoot);
+    assert_eq!(state.workspace.root_label(1), "Private");
+}
+
+fn run_queued(state: &mut crate::state::AppState) {
+    for c in std::mem::take(&mut state.commands) {
+        let _ = execute(state, &mut TestPlatform, c);
+    }
+}
+
+fn saved_msgs(state: &crate::state::AppState) -> usize {
+    state
+        .status
+        .msgs
+        .iter()
+        .filter(|m| m.text == "Saved")
+        .count()
+}
+
+#[test]
+fn quitting_with_a_write_in_flight_writes_the_chained_edits() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.config.autosave = true;
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    let _ = execute(&mut state, &mut TestPlatform, Command::Quit);
+    assert!(
+        state.dialogs.current.is_none(),
+        "a note whose write is in flight is not unsaved"
+    );
+    let _ = execute(&mut state, &mut TestPlatform, Command::QuitNow);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_while_quitting_asks_before_closing() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.config.autosave = true;
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    let dir = p.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _ = execute(&mut state, &mut TestPlatform, Command::Quit);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(state.dialogs.current, Some(Dialog::Unsaved { .. })),
+        "a failed write leaves the note unsaved, so quitting asks"
+    );
+}
+
+#[test]
+fn a_discarded_untitled_note_leaves_no_file_behind_its_write() {
+    let (_d, mut state) = crate::test_support::state_with(&[]);
+    let u = iron_sheets_core::untitled::path_for(&state.tabs.untitled_dir, 1);
+    state.tabs.new_untitled(u.clone(), ViewMode::Source);
+    state.docs.open(&u).unwrap().apply_edit(0..0, "secret");
+    autosave_async(&mut state, &u);
+    state.tabs.tabs.clear();
+    drop_untitled(&mut state.core_mut(), &u);
+    state.docs.flush();
+    assert!(
+        !u.exists(),
+        "the write in flight must not leave the discarded text on disk"
+    );
+}
+
+#[test]
+fn dont_save_on_quit_does_not_write_a_queued_save() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    assert!(
+        state.docs.save(&p).unwrap(),
+        "queued behind the write in flight"
+    );
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Z");
+    let _ = execute(&mut state, &mut TestPlatform, Command::QuitNow);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+}
+
+#[test]
+fn save_as_of_an_untitled_note_with_a_write_in_flight_waits_for_it() {
+    let (_d, mut state) = crate::test_support::state_with(&[]);
+    let u = iron_sheets_core::untitled::path_for(&state.tabs.untitled_dir, 1);
+    state.tabs.new_untitled(u.clone(), ViewMode::Source);
+    state.docs.open(&u).unwrap().apply_edit(0..0, "one");
+    autosave_async(&mut state, &u);
+    state.docs.get_mut(&u).unwrap().apply_edit(3..3, " two");
+    let to = state.vault_path("n.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::SaveAsTo {
+            from: u.clone(),
+            to: to.clone(),
+            after: AfterSave::Nothing,
+        },
+    );
+    assert!(!to.exists(), "not moved while the write is in flight");
+    wait_saves(&mut state, &u);
+    run_queued(&mut state);
+    wait_saves(&mut state, &to);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "one two");
+    assert!(!u.exists(), "no ghost untitled file");
+    assert!(!state.docs.get(&to).unwrap().is_dirty());
+}
+
+#[test]
+fn a_note_closed_without_saving_is_not_written_by_a_later_save_all() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    state.docs.remove(&p);
+    assert!(state.docs.dirty_paths().is_empty());
+    save_all_force(&mut state);
+    save_all_async(&mut state);
+    wait_saves(&mut state, &p);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+    assert!(state.docs.get(&p).is_none());
+}
+
+#[test]
+fn deferred_commands_run_once_no_save_is_in_flight_and_die_with_the_workspace() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.after_saves.push(Command::TrashConfirmed(p.clone()));
+    poll_saves(&mut state);
+    assert!(
+        matches!(&state.commands[..], [Command::TrashConfirmed(_)]),
+        "nothing in flight (e.g. after the save thread died): run them"
+    );
+    state.commands.clear();
+    autosave_async(&mut state, &p);
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::TrashConfirmed(p.clone()),
+    );
+    assert_eq!(state.after_saves.len(), 1);
+    let ws = state.workspace.clone();
+    state.load_workspace(ws);
+    assert!(state.after_saves.is_empty() && state.pending_move.is_none());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+}
+
+#[test]
+fn a_chained_explicit_save_announces_once_its_write_is_back_and_survives_a_move() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    autosave_async(&mut state, &p);
+    state.docs.get_mut(&p).unwrap().apply_edit(0..0, "Y");
+    assert!(save_path(&mut state, &p, true));
+    assert_eq!(saved_msgs(&state), 0, "not saved yet");
+    assert!(state.docs.saving_under(p.parent().unwrap()));
+    wait_saves(&mut state, &p);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "YXhello");
+    assert_eq!(saved_msgs(&state), 1);
+}
+
+#[test]
+fn the_empty_tab_is_a_back_forward_history_entry() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "alpha"), ("b.md", "beta")]);
+    let a = state.vault_path("a.md");
+    let b = state.vault_path("b.md");
+    let open = |state: &mut crate::state::AppState, path: &PathBuf| {
+        let _ = execute(
+            state,
+            &mut TestPlatform,
+            Command::OpenPath {
+                path: path.clone(),
+                new_tab: false,
+                line: None,
+            },
+        );
+        while state.is_active_tab_loading() {
+            poll_open(state);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let _ = execute(&mut state, &mut TestPlatform, Command::NewTab);
+    let i = state.tabs.active.expect("active");
+    open(&mut state, &a);
+    assert_eq!(state.tabs.active, Some(i));
+    assert!(state.tabs.tabs[i].can_back());
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryBack);
+    assert!(
+        state.tabs.active_is_empty(),
+        "back returns to the empty tab"
+    );
+    assert!(state.tabs.tabs[i].can_forward());
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryForward);
+    while state.is_active_tab_loading() {
+        poll_open(&mut state);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(state.tabs.active_path(), Some(a.as_path()));
+    let _ = execute(&mut state, &mut TestPlatform, Command::HistoryBack);
+    open(&mut state, &b);
+    assert_eq!(
+        state.tabs.tabs[i].history,
+        vec![PathBuf::new(), b],
+        "opening from the empty entry drops the forward entries"
+    );
+}
+
+#[test]
+fn a_setting_toggled_from_the_palette_goes_global_unless_the_workspace_overrides_it() {
+    use crate::setting_cmds::{entry_command, entry_title, setting_cmds};
+    let cmd = |id: &str| match setting_cmds().iter().find(|c| c.id == id) {
+        Some(c) => c.command(),
+        None => panic!("no {id}"),
+    };
+    let (_d, mut st) = crate::test_support::state_with(&[]);
+    let before = st.config.show_line_numbers;
+    let _ = execute(&mut st, &mut TestPlatform, cmd("setting:Show line numbers"));
+    assert_eq!(st.config.show_line_numbers, !before);
+    assert_eq!(st.config_global.show_line_numbers, !before);
+    assert!(st.workspace.settings.is_empty());
+
+    st.workspace
+        .settings
+        .insert("editor_wrap".into(), true.into());
+    st.config.editor_wrap = true;
+    let _ = execute(&mut st, &mut TestPlatform, cmd("setting:Wrap long lines"));
+    assert!(!st.config.editor_wrap);
+    assert_eq!(
+        st.workspace.settings.get("editor_wrap"),
+        Some(&false.into()),
+        "the workspace override takes the change"
+    );
+    assert!(st.config_global.editor_wrap, "global stays");
+
+    let _ = execute(
+        &mut st,
+        &mut TestPlatform,
+        cmd("setting:Synchronized scroll alignment=bottom"),
+    );
+    assert_eq!(
+        st.config_global.sync_align,
+        iron_sheets_core::config::SyncAlign::Bottom
+    );
+
+    let _ = execute(&mut st, &mut TestPlatform, cmd("settings.page:Editor"));
+    assert!(st.settings.open);
+    assert_eq!(st.settings.section, crate::settings_model::Section::Editor);
+    assert!(matches!(
+        entry_command("setting:Show line numbers", &st.tabs),
+        Some(Command::SetSetting { value: None, .. })
+    ));
+    assert_eq!(entry_title("file.new_note").as_deref(), Some("New note"));
+}
+
+#[test]
+fn a_palette_setting_that_does_not_show_at_once_says_why() {
+    use crate::setting_cmds::{Target, setting_cmds};
+    let restart = setting_cmds()
+        .iter()
+        .find(|c| matches!(c.target, Target::Toggle(it) if it.restart))
+        .expect("a restart-only toggle");
+    assert!(restart.title().ends_with("(applies after restart)"));
+    let (_d, mut st) = crate::test_support::state_with(&[]);
+    let _ = execute(&mut st, &mut TestPlatform, restart.command());
+    let last = |st: &AppState| st.status.msgs.last().map(|m| m.text.clone());
+    assert_eq!(last(&st), Some(restart.title()));
+
+    let trail = setting_cmds()
+        .iter()
+        .find(|c| c.id == "setting:Caret trail")
+        .expect("caret trail");
+    st.status.msgs.clear();
+    let _ = execute(&mut st, &mut TestPlatform, trail.command());
+    assert_eq!(last(&st), None, "shows at once without professional mode");
+    st.config.professional = true;
+    let _ = execute(&mut st, &mut TestPlatform, trail.command());
+    assert!(
+        last(&st).is_some_and(|t| t.starts_with("Professional mode is on")),
+        "{:?}",
+        last(&st)
+    );
+}
+
+#[test]
+fn show_only_folder_focuses_the_tree_on_it_and_shows_the_files_view() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a/sub/x.md", "x")]);
+    state.sidebar_view = SidebarView::Outline;
+    let dir = state.vault_path("a/sub");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::ShowOnlyFolder(dir.clone()),
+    );
+    assert_eq!(state.tree.focuses(), [dir]);
+    assert_eq!(state.sidebar_view, SidebarView::Files);
 }

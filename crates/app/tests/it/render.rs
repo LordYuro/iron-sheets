@@ -29,7 +29,7 @@ fn ready(fx: &Fx, theme: ThemePref, zoom: f32) -> H {
 }
 
 fn open_split(h: &mut H, p: PathBuf) {
-    open_split_wait(h, p, 20)
+    open_split_wait(h, p, 20);
 }
 
 fn open_split_wait(h: &mut H, p: PathBuf, wait: usize) {
@@ -60,7 +60,7 @@ fn diff_fraction(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
             let (p, q) = (a.get_pixel(x, y).0, b.get_pixel(x, y).0);
             if p.iter()
                 .zip(q.iter())
-                .any(|(u, v)| (*u as i32 - *v as i32).abs() > 24)
+                .any(|(u, v)| (i32::from(*u) - i32::from(*v)).abs() > 24)
             {
                 n += 1;
             }
@@ -550,7 +550,7 @@ fn typing_sync_report() {
         let (e0, e1) = (t.frames[0].0, t.frames[t.driven - 1].0);
         let n = t.frames.len();
         let ((lmax, lmean), rest) = match align {
-            SyncAlign::Top => (lag(&t, true), rest_error(&t, true)),
+            SyncAlign::Top | SyncAlign::Bottom => (lag(&t, true), rest_error(&t, true)),
             SyncAlign::Caret => (
                 caret_error(&t, &carets, 3..t.driven),
                 caret_error(&t, &carets, n - 1..n).0,

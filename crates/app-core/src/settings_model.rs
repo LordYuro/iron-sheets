@@ -6,10 +6,11 @@ use crate::state::{AppState, CoreMut, SidebarView};
 pub use iron_sheets_core::config::SymbolInsertMode as InsertMode;
 use iron_sheets_core::config::{AppConfig, ChoiceId, MathSyntax, SyncAlign};
 use iron_sheets_core::glob::ExcludeSet;
+use iron_sheets_core::overrides::workspace_key;
 use iron_sheets_core::workspace::Workspace;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Section {
     #[default]
     General,
@@ -91,12 +92,15 @@ pub enum Kind {
     Color(&'static str),
     NewtabQuote,
     NewtabImage,
+    NewtabButtons,
+    AppLinks,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum PathKind {
     File,
     Folder,
+    FileOrFolder,
     WsFile,
     WsFolder,
 }
@@ -186,6 +190,19 @@ pub const ATTACHMENT_MODES: &[(&str, &str)] = &[
     ("folder", crate::tr_noop!("Specific folder")),
 ];
 
+pub const TREE_HOVER_LINK: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Editor and preview")),
+    ("source", crate::tr_noop!("Editor")),
+    ("preview", crate::tr_noop!("Preview")),
+    ("off", crate::tr_noop!("Off")),
+];
+
+pub const DROP_EXTERNAL: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Ask")),
+    ("copy", crate::tr_noop!("Copy into the attachment location")),
+    ("link", crate::tr_noop!("Link the original file")),
+];
+
 pub const SOURCE_CODE_BG: &[(&str, &str)] = &[
     ("", crate::tr_noop!("Behind the text only")),
     ("line", crate::tr_noop!("Whole line")),
@@ -203,6 +220,7 @@ pub const SEARCH_ENGINES: &[(&str, &str)] = &[
 pub const SYNC_ALIGN: &[(&str, &str)] = &[
     ("top", crate::tr_noop!("Top of viewport")),
     ("caret", crate::tr_noop!("Caret position")),
+    ("bottom", crate::tr_noop!("Bottom of viewport")),
 ];
 
 #[cfg(feature = "updater")]
@@ -222,9 +240,15 @@ pub const COLLAB_ON_END: &[(&str, &str)] = &[
 ];
 
 pub const WEEK_STARTS: &[(&str, &str)] = &[
-    ("", crate::tr_noop!("Follow the app language")),
+    ("", crate::tr_noop!("Follow the calendar language")),
     ("monday", crate::tr_noop!("Monday")),
     ("sunday", crate::tr_noop!("Sunday")),
+];
+
+pub const CALENDAR_LANGUAGES: &[(&str, &str)] = &[
+    ("", crate::tr_noop!("Follow the app language")),
+    ("en", "English"),
+    ("de", "Deutsch"),
 ];
 
 pub const UNTITLED_VIEWS: &[(&str, &str)] = &[
@@ -278,6 +302,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Autosave",
                     "Autosave delay (ms)",
                     "Confirm before moving to trash",
+                    "Confirm before adding a dropped folder",
                     "Keep the tab of a deleted note",
                 ],
             ),
@@ -315,6 +340,10 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             ),
             (crate::tr_noop!("Terminal"), &["Terminal shell"]),
             (crate::tr_noop!("Updates"), &["Automatic updates"]),
+            (
+                crate::tr_noop!("Import & export"),
+                &["Export settings", "Import settings"],
+            ),
         ],
     ),
     (
@@ -372,6 +401,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Animations: file tree",
                     "Animations: zoom",
                     "Animations: caret",
+                    "Pulse search hits when jumping",
                     "Caret glide (ms)",
                     "Caret trail",
                     "Trail length (ms)",
@@ -382,6 +412,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             (
                 crate::tr_noop!("New-tab page"),
                 &[
+                    "New-tab buttons",
                     "New-tab quotes",
                     "Quotes file",
                     "    New-tab quote",
@@ -409,6 +440,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Indent guides",
                     "Minimap",
                     "    Minimap width",
+                    "    Minimap zoom",
                     "    Render characters as blocks",
                     "End space (fraction of viewport)",
                     "Top space (fraction of viewport)",
@@ -535,12 +567,10 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Toolbar: sync button",
                     "Toolbar: new tab button",
                     "Toolbar: back and forward buttons",
+                    "Toolbar: sidebar button",
                 ],
             ),
-            (
-                crate::tr_noop!("Title bar"),
-                &["Custom title bar", "Menu bar: sidebar button"],
-            ),
+            (crate::tr_noop!("Title bar"), &["Custom title bar"]),
             (crate::tr_noop!("Sidebar"), &["Sidebar views"]),
             (
                 crate::tr_noop!("Status bar"),
@@ -561,6 +591,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Files"),
                 &[
                     "Show hidden files",
+                    "Reveal the opened note in the file tree",
                     "Hide files hidden by the OS",
                     "Show non-note files",
                     "Exclude patterns",
@@ -575,6 +606,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("File tree"),
                 &[
                     "Highlight the link target in the tree",
+                    "Highlight the target of a hovered link in the tree",
                     "List notes in folder tooltips",
                     "Hide extensions in file tree",
                     "Ellipsis position (%)",
@@ -589,6 +621,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Attachment location",
                     "Attachment subfolder name",
                     "Attachment specific folder",
+                    "Files dropped into a note from outside the workspace",
                 ],
             ),
         ],
@@ -651,6 +684,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "    Daily notes workspace folder",
                     "    Daily note name",
                     "    Daily note template",
+                    "    Calendar language",
                     "    First day of the week",
                     "    Daily notes in subfolders",
                 ],
@@ -846,8 +880,17 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::General,
+        crate::tr_noop!("Confirm before adding a dropped folder"),
+        crate::tr_noop!("Ask before a folder dropped on the window becomes a workspace folder"),
+        false,
+        Kind::Bool(|c| &mut c.confirm_drop_folder),
+    ),
+    item(
+        S::General,
         crate::tr_noop!("Keep the tab of a deleted note"),
-        crate::tr_noop!("A note deleted while open leaves its tab showing the new-tab page instead of closing it"),
+        crate::tr_noop!(
+            "A note deleted while open leaves its tab showing the new-tab page instead of closing it"
+        ),
         false,
         Kind::Bool(|c| &mut c.keep_tab_on_delete),
     ),
@@ -906,7 +949,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("Synchronized scroll alignment"),
         crate::tr_noop!(
-            "Which point in split view stays aligned: the top of the pane or the caret line"
+            "Which point in split view stays aligned: the top of the pane, the caret line or the bottom of the pane"
         ),
         false,
         Kind::Choice(|c| &mut c.sync_align, SYNC_ALIGN),
@@ -967,14 +1010,34 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::General,
-        crate::tr_noop!("iron-sheets links"),
+        crate::tr_noop!("Export settings"),
         crate::tr_noop!(
-            "Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\\Software\\Classes\\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press the button"
+            "Writes your settings, shortcuts included, and the settings of this workspace to a JSON file. Window positions and recent lists are left out"
         ),
         false,
-        Kind::Action(crate::tr_noop!("Register iron-sheets links"), || {
-            crate::command::Command::RegisterAppLinks
+        Kind::Action(crate::tr_noop!("Export settings..."), || {
+            crate::command::Command::ExportSettings
         }),
+    ),
+    item(
+        S::General,
+        crate::tr_noop!("Import settings"),
+        crate::tr_noop!(
+            "Replaces your settings with the ones from an exported file (or a config.json); a workspace part replaces the settings of this workspace. Window positions stay; keys that cannot be used are listed in the status bar"
+        ),
+        false,
+        Kind::Action(crate::tr_noop!("Import settings..."), || {
+            crate::command::Command::ImportSettings
+        }),
+    ),
+    item(
+        S::General,
+        crate::tr_noop!("iron-sheets links"),
+        crate::tr_noop!(
+            "Lets the system open links like iron-sheets://open?root=Notes&path=a.md in this program. Windows: writes HKCU\\Software\\Classes\\iron-sheets; Linux: writes ~/.local/share/applications/iron-sheets-links.desktop and runs xdg-mime. Nothing is written until you press Register; Unregister removes it again. The line below says where such links open now"
+        ),
+        false,
+        Kind::AppLinks,
     ),
     #[cfg(feature = "collab")]
     item(
@@ -1069,7 +1132,7 @@ pub static ITEMS: &[Item] = &[
             "Images shown dimmed behind an empty tab; each new tab picks one at random and keeps it"
         ),
         false,
-        Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::File)),
+        Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::FileOrFolder)),
     ),
     item(
         S::Appearance,
@@ -1079,6 +1142,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::NewtabImage,
+    ),
+    item(
+        S::Appearance,
+        crate::tr_noop!("New-tab buttons"),
+        crate::tr_noop!(
+            "Buttons on an empty tab, from all palette commands; the arrows or dragging a name reorder them"
+        ),
+        false,
+        Kind::NewtabButtons,
     ),
     item(
         S::Appearance,
@@ -1144,6 +1216,15 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("The text caret gliding to its new place and fading as it blinks"),
         false,
         Kind::Bool(|c| &mut c.anim_caret),
+    ),
+    item(
+        S::Appearance,
+        crate::tr_noop!("Pulse search hits when jumping"),
+        crate::tr_noop!(
+            "A search hit you jump to pulses briefly; off keeps the same highlight without the pulse"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.anim_search_hit),
     ),
     item(
         S::Editor,
@@ -1306,9 +1387,9 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Menu bar: sidebar button"),
+        crate::tr_noop!("Toolbar: sidebar button"),
         crate::tr_noop!(
-            "Shows and hides the sidebar, left of the File menu; Ctrl+B and the View menu stay"
+            "Shows and hides the sidebar, left of the back and forward buttons of the main area; Ctrl+B and the View menu stay"
         ),
         false,
         Kind::Bool(|c| &mut c.status_sidebar_button),
@@ -1431,6 +1512,15 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Width of the minimap in points"),
         false,
         Kind::F32(|c| &mut c.minimap_width, 40.0, 200.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Minimap zoom"),
+        crate::tr_noop!(
+            "Size of the minimap rows and columns: 1 draws a line 2 points high and a character 1 point wide"
+        ),
+        false,
+        Kind::F32(|c| &mut c.minimap_zoom, 0.5, 4.0),
     ),
     item(
         S::Editor,
@@ -1943,6 +2033,15 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Files,
+        crate::tr_noop!("Files dropped into a note from outside the workspace"),
+        crate::tr_noop!(
+            "Copy them to the attachment location, link the original, or ask each time"
+        ),
+        false,
+        Kind::Choice(|c| &mut c.drop_external, DROP_EXTERNAL),
+    ),
+    item(
+        S::Files,
         crate::tr_noop!("Attachment subfolder name"),
         crate::tr_noop!("Used by \"Subfolder of the note's folder\"; default assets"),
         false,
@@ -1957,6 +2056,15 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Files,
+        crate::tr_noop!("Reveal the opened note in the file tree"),
+        crate::tr_noop!(
+            "Off: the tree stays where it is; \"Reveal active note in file tree\" (Ctrl+Shift+R) shows the note on demand"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.tree_follow_active),
+    ),
+    item(
+        S::Files,
         crate::tr_noop!("Show hidden files"),
         crate::tr_noop!("Dot files and folders in the tree"),
         false,
@@ -1966,7 +2074,9 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Hide files hidden by the OS"),
-        crate::tr_noop!("Files and folders with the hidden or system attribute, such as desktop.ini"),
+        crate::tr_noop!(
+            "Files and folders with the hidden or system attribute, such as desktop.ini"
+        ),
         false,
         Kind::Bool(|c| &mut c.hide_os_hidden_files),
     ),
@@ -1999,6 +2109,15 @@ pub static ITEMS: &[Item] = &[
         ),
         false,
         Kind::Bool(|c| &mut c.tree_highlight_link),
+    ),
+    item(
+        S::Files,
+        crate::tr_noop!("Highlight the target of a hovered link in the tree"),
+        crate::tr_noop!(
+            "Outline the file of the wiki link under the mouse pointer, in the editor, the preview or both"
+        ),
+        false,
+        Kind::Choice(|c| &mut c.tree_hover_link, TREE_HOVER_LINK),
     ),
     item(
         S::Files,
@@ -2398,10 +2517,16 @@ pub static ITEMS: &[Item] = &[
     #[cfg(feature = "calendar")]
     item(
         S::Extensions,
+        crate::tr_noop!("    Calendar language"),
+        crate::tr_noop!("Calendar: language of the month and weekday names"),
+        false,
+        Kind::Choice(|c| &mut c.calendar_language, CALENDAR_LANGUAGES),
+    ),
+    #[cfg(feature = "calendar")]
+    item(
+        S::Extensions,
         crate::tr_noop!("    First day of the week"),
-        crate::tr_noop!(
-            "Calendar: the column the weeks start with; the weekday names follow the app language"
-        ),
+        crate::tr_noop!("Calendar: the column the weeks start with"),
         false,
         Kind::Choice(|c| &mut c.calendar_week_start, WEEK_STARTS),
     ),
@@ -2666,6 +2791,19 @@ pub struct SettingsUi {
     pub editing: Option<LineEdit>,
     pub edits_done: Vec<LineEdit>,
     pub defaults: Option<Box<AppConfig>>,
+    pub scope_workspace: bool,
+    pub row_keys: std::collections::HashMap<&'static str, Vec<String>>,
+    pub text_edits: std::collections::HashMap<&'static str, String>,
+    pub routed_gen: u64,
+    pub transfer: Option<crossbeam_channel::Receiver<Transfer>>,
+}
+
+pub enum Transfer {
+    Exported(PathBuf),
+    Imported(iron_sheets_core::overrides::SettingsFile),
+    Failed(String),
+    Unavailable,
+    Cancelled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2835,8 +2973,12 @@ pub fn path_state(
     let is = |p: &Path| match kind {
         PathKind::File | PathKind::WsFile => p.is_file(),
         PathKind::Folder | PathKind::WsFolder => p.is_dir(),
+        PathKind::FileOrFolder => p.exists(),
     };
-    if matches!(kind, PathKind::File | PathKind::Folder) {
+    if matches!(
+        kind,
+        PathKind::File | PathKind::Folder | PathKind::FileOrFolder
+    ) {
         return if is(&base.join(expand_home(entry))) {
             PathState::Ok
         } else {
@@ -3015,6 +3157,9 @@ pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
     if !force && old == now {
         return;
     }
+    if !force && old.spacing != now.spacing {
+        crate::command::keep_top_lines(state.tabs);
+    }
     if !force && (old.theme_file != now.theme_file || old.dark != now.dark) {
         state.config.themes_rev = 1;
     }
@@ -3187,17 +3332,26 @@ pub fn set_bindings<U>(state: &mut AppState<U>, entry: usize, bindings: &[Shortc
 }
 
 fn set_bindings_inner(state: &mut CoreMut<'_>, entry: usize, bindings: &[Shortcut]) {
-    let id = state.keymap.entries[entry].id;
-    if bindings == state.keymap.entries[entry].default.as_slice() {
-        state.config.keybindings.remove(id);
+    set_bindings_of(state.config, state.keymap, entry, bindings);
+    state.touch_config();
+}
+
+pub fn set_bindings_of(
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    entry: usize,
+    bindings: &[Shortcut],
+) {
+    let id = keymap.entries[entry].id;
+    if bindings == keymap.entries[entry].default.as_slice() {
+        config.keybindings.remove(id);
     } else {
-        state.config.keybindings.insert(
+        config.keybindings.insert(
             id.to_string(),
             bindings.iter().map(format_shortcut).collect(),
         );
     }
-    *state.keymap = Keymap::build(&state.config.keybindings);
-    state.touch_config();
+    *keymap = Keymap::build(&config.keybindings);
 }
 
 pub fn reset_all_bindings<U>(state: &mut AppState<U>) {
@@ -3205,9 +3359,13 @@ pub fn reset_all_bindings<U>(state: &mut AppState<U>) {
 }
 
 fn reset_all_bindings_inner(state: &mut CoreMut<'_>) {
-    state.config.keybindings.clear();
-    *state.keymap = Keymap::build(&state.config.keybindings);
+    reset_all_bindings_of(state.config, state.keymap);
     state.touch_config();
+}
+
+pub fn reset_all_bindings_of(config: &mut AppConfig, keymap: &mut Keymap) {
+    config.keybindings.clear();
+    *keymap = Keymap::build(&config.keybindings);
 }
 
 pub fn sidebar_layout(list: &[String]) -> Vec<(SidebarView, bool)> {
@@ -3248,6 +3406,18 @@ pub fn move_sidebar_view(list: &mut Vec<String>, v: SidebarView, delta: isize) {
         if let Some(j) = i.checked_add_signed(delta).filter(|&j| j < l.len()) {
             l.swap(i, j);
         }
+    }
+    *list = store_layout(&l);
+}
+
+pub fn place_sidebar_view(list: &mut Vec<String>, v: SidebarView, at: SidebarView) {
+    let mut l = sidebar_layout(list);
+    if let (Some(i), Some(j)) = (
+        l.iter().position(|o| o.0 == v),
+        l.iter().position(|o| o.0 == at),
+    ) {
+        let o = l.remove(i);
+        l.insert(j, o);
     }
     *list = store_layout(&l);
 }
@@ -3329,6 +3499,7 @@ pub fn reset_item(
         Kind::SidebarViews => one(&mut cfg.sidebar_views, &def.sidebar_views, apply),
         Kind::NewtabQuote => one(&mut cfg.newtab_quote, &def.newtab_quote, apply),
         Kind::NewtabImage => one(&mut cfg.newtab_image_pick, &def.newtab_image_pick, apply),
+        Kind::NewtabButtons => one(&mut cfg.newtab_buttons, &def.newtab_buttons, apply),
         #[cfg(feature = "spell")]
         Kind::SpellLangs => one(&mut cfg.spell_langs_off, &def.spell_langs_off, apply),
         Kind::Choice(f, _) => {
@@ -3340,10 +3511,19 @@ pub fn reset_item(
             differs
         }
         Kind::Color(key) => {
-            let differs = cfg.colors_dark.contains_key(*key) || cfg.colors_light.contains_key(*key);
-            if apply {
-                cfg.colors_dark.remove(*key);
-                cfg.colors_light.remove(*key);
+            let k = *key;
+            let mut differs = false;
+            for (c, d) in [
+                (&mut cfg.colors_dark, &def.colors_dark),
+                (&mut cfg.colors_light, &def.colors_light),
+            ] {
+                differs |= c.get(k) != d.get(k);
+                if apply {
+                    match d.get(k) {
+                        Some(v) => c.insert(k.into(), v.clone()),
+                        None => c.remove(k),
+                    };
+                }
             }
             differs
         }
@@ -3356,19 +3536,147 @@ pub fn reset_all<U>(state: &mut AppState<U>) {
 }
 
 fn reset_all_inner(state: &mut CoreMut<'_>) {
+    if reset_all_of(
+        state.config,
+        state.config_global,
+        &mut state.workspace.settings,
+        state.keymap,
+    ) {
+        *state.session_dirty_at = Some(std::time::Instant::now());
+    }
+    state.touch_config();
+}
+
+pub fn reset_all_of(
+    config: &mut AppConfig,
+    config_global: &mut AppConfig,
+    ws_settings: &mut iron_sheets_core::overrides::Overrides,
+    keymap: &mut Keymap,
+) -> bool {
     let keep = AppConfig {
-        last_workspace: state.config.last_workspace.clone(),
-        window: state.config.window,
-        settings_window: state.config.settings_window,
-        collab_window: state.config.collab_window,
-        panel_windows: state.config.panel_windows.clone(),
-        sidebar_visible: state.config.sidebar_visible,
-        sidebar_width: state.config.sidebar_width,
+        last_workspace: config.last_workspace.clone(),
+        window: config.window,
+        settings_window: config.settings_window,
+        collab_window: config.collab_window,
+        panel_windows: config.panel_windows.clone(),
+        sidebar_visible: config.sidebar_visible,
+        sidebar_width: config.sidebar_width,
+        right_sidebar_visible: config.right_sidebar_visible,
+        right_sidebar_width: config.right_sidebar_width,
         ..Default::default()
     };
-    *state.config = keep;
-    *state.keymap = Keymap::build(&state.config.keybindings);
+    *config = keep;
+    *config_global = config.clone();
+    *keymap = Keymap::build(&config.keybindings);
+    let pinned = !ws_settings.is_empty();
+    ws_settings.clear();
+    pinned
+}
+
+pub fn row_scope(kind: &Kind) -> Option<bool> {
+    keys_scope(&row_keys(kind))
+}
+
+pub fn keys_scope(keys: &[String]) -> Option<bool> {
+    (!keys.is_empty()).then(|| keys.iter().all(|k| workspace_key(k)))
+}
+
+pub fn row_keys(kind: &Kind) -> Vec<String> {
+    fn other<T: PartialEq + Copy>(v: &mut T, lo: T, hi: T) {
+        *v = if *v == hi { lo } else { hi };
+    }
+    let def = AppConfig::default();
+    let mut c = def.clone();
+    match kind {
+        Kind::Bool(f) => *f(&mut c) ^= true,
+        Kind::F32(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::U32(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::Slider(f, lo, hi) => other(f(&mut c), *lo, *hi),
+        Kind::Lines(f, _) => f(&mut c).push("x".into()),
+        Kind::Path(f, _) | Kind::Text(f) | Kind::Rgb(f) => f(&mut c).push('x'),
+        Kind::Choice(f, opts) => {
+            let v = f(&mut c);
+            if let Some((id, _)) = opts.iter().find(|o| o.0 != v.id()) {
+                v.set_id(id);
+            }
+        }
+        Kind::DailyRoot => c.daily_root.push('x'),
+        Kind::Theme => c.theme_file.push('x'),
+        Kind::Snippets => c.snippets.push("x".into()),
+        Kind::View => other(
+            &mut c.default_view,
+            iron_sheets_core::config::ViewMode::Source,
+            iron_sheets_core::config::ViewMode::Preview,
+        ),
+        Kind::MathSyntax => other(&mut c.math_syntax, MathSyntax::Auto, MathSyntax::Typst),
+        Kind::SidebarViews => c.sidebar_views.push("x".into()),
+        Kind::NewtabQuote => c.newtab_quote.push('x'),
+        Kind::NewtabImage => c.newtab_image_pick.push('x'),
+        Kind::NewtabButtons => c.newtab_buttons.push("x".into()),
+        #[cfg(feature = "spell")]
+        Kind::SpellLangs => c.spell_langs_off.push("x".into()),
+        Kind::Color(key) => {
+            c.colors_dark.insert((*key).into(), "#000000".into());
+            c.colors_light.insert((*key).into(), "#000000".into());
+        }
+        _ => return Vec::new(),
+    }
+    c.diff(&def)
+        .map(|m| m.into_iter().map(|(k, _)| k).collect())
+        .unwrap_or_default()
+}
+
+pub fn export_bytes<U>(state: &mut AppState<U>) -> Result<Vec<u8>, String> {
+    state.route_config(false);
+    iron_sheets_core::overrides::export(&state.config_global, &state.workspace.settings)
+        .map_err(|e| e.to_string())
+}
+
+pub fn poll_transfer<U>(state: &mut AppState<U>) {
+    let Some(rx) = &state.settings.transfer else {
+        return;
+    };
+    let t = match rx.try_recv() {
+        Ok(t) => t,
+        Err(crossbeam_channel::TryRecvError::Empty) => return,
+        Err(crossbeam_channel::TryRecvError::Disconnected) => Transfer::Cancelled,
+    };
+    state.settings.transfer = None;
+    match t {
+        Transfer::Exported(p) => state.status.info(fill(
+            tr("Settings exported to {path}"),
+            &[("path", &p.display().to_string())],
+        )),
+        Transfer::Imported(file) => import_file(state, file),
+        Transfer::Failed(e) => state.status.error(e),
+        Transfer::Unavailable => state.status.error(tr("No native file dialog available")),
+        Transfer::Cancelled => {}
+    }
+}
+
+pub fn import_file<U>(state: &mut AppState<U>, file: iron_sheets_core::overrides::SettingsFile) {
+    state.route_config(false);
+    let imp = iron_sheets_core::overrides::import(file, &state.config_global);
+    state.config_global = imp.global;
+    if let Some(w) = imp.workspace {
+        state.workspace.settings = w;
+    }
+    state.session_dirty_at = Some(std::time::Instant::now());
+    let (config, _) = state
+        .config_global
+        .with_overrides(&state.workspace.settings, workspace_key);
+    state.config = config;
+    state.keymap = Keymap::build(&state.config.keybindings);
     state.touch_config();
+    apply(state, false);
+    if imp.ignored.is_empty() {
+        state.status.info(tr("Settings imported"));
+    } else {
+        state.status.error(fill(
+            tr("Settings imported; ignored: {list}"),
+            &[("list", &imp.ignored.join(", "))],
+        ));
+    }
 }
 
 pub fn handle_captured<U>(state: &mut AppState<U>, captured: Captured) -> bool {
@@ -3376,60 +3684,74 @@ pub fn handle_captured<U>(state: &mut AppState<U>, captured: Captured) -> bool {
 }
 
 fn handle_captured_inner(state: &mut CoreMut<'_>, captured: Captured) -> bool {
-    let Some(entry) = state.settings.recording else {
-        return false;
+    let (handled, changed) = capture_into(state.settings, state.config, state.keymap, captured);
+    if changed {
+        state.touch_config();
+    }
+    handled
+}
+
+pub fn capture_into(
+    settings: &mut SettingsUi,
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    captured: Captured,
+) -> (bool, bool) {
+    let Some(entry) = settings.recording else {
+        return (false, false);
     };
     match captured {
         Captured::Nothing => {}
         Captured::Cancelled => {
-            state.settings.recording = None;
-            state.settings.record_replaces = false;
-            state.settings.note = tr("Recording cancelled").into();
+            settings.recording = None;
+            settings.record_replaces = false;
+            settings.note = tr("Recording cancelled").into();
         }
         Captured::Key(sc) => {
-            state.settings.recording = None;
-            let replace = std::mem::take(&mut state.settings.record_replaces);
+            settings.recording = None;
+            let replace = std::mem::take(&mut settings.record_replaces);
             match bindable(&sc) {
                 Err(m) => {
-                    state.settings.note = fill(
+                    settings.note = fill(
                         tr("{shortcut} not set: {reason}"),
                         &[("shortcut", &shortcut_label(&sc)), ("reason", tr(m))],
-                    )
+                    );
                 }
                 Ok(()) => {
-                    let mut v = state.keymap.bindings[entry].clone();
+                    let mut v = keymap.bindings[entry].clone();
                     if replace {
                         v.clear();
                     }
                     if !v.contains(&sc) {
                         v.push(sc);
                     }
-                    let others = state.keymap.others_with(&sc, entry);
+                    let others = keymap.others_with(&sc, entry);
                     let text = shortcut_label(&sc);
-                    set_bindings_inner(state, entry, &v);
-                    state.settings.note = if others.is_empty() {
+                    set_bindings_of(config, keymap, entry, &v);
+                    settings.note = if others.is_empty() {
                         fill(
                             tr("{shortcut} set for {command}"),
                             &[
                                 ("shortcut", &text),
-                                ("command", tr(state.keymap.entries[entry].title)),
+                                ("command", tr(keymap.entries[entry].title)),
                             ],
                         )
                     } else {
                         let names: Vec<&str> = others
                             .iter()
-                            .map(|&i| tr(state.keymap.entries[i].title))
+                            .map(|&i| tr(keymap.entries[i].title))
                             .collect();
                         fill(
                             tr("Conflict: {shortcut} is also used by {commands}"),
                             &[("shortcut", &text), ("commands", &names.join(", "))],
                         )
                     };
+                    return (true, true);
                 }
             }
         }
     }
-    true
+    (true, false)
 }
 
 pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
@@ -3441,12 +3763,10 @@ pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
                 || e.title.to_lowercase().contains(&q)
                 || tr(e.title).to_lowercase().contains(&q)
                 || e.id.contains(&q)
-                || keymap.bindings[i]
-                    .iter()
-                    .any(|b| {
-                        format_shortcut(b).to_lowercase().contains(&q)
-                            || shortcut_label(b).to_lowercase().contains(&q)
-                    })
+                || keymap.bindings[i].iter().any(|b| {
+                    format_shortcut(b).to_lowercase().contains(&q)
+                        || shortcut_label(b).to_lowercase().contains(&q)
+                })
         })
         .collect()
 }
@@ -3529,11 +3849,21 @@ pub fn remove_binding<U>(state: &mut AppState<U>, entry: usize, binding: usize) 
 }
 
 fn remove_binding_inner(state: &mut CoreMut<'_>, entry: usize, binding: usize) {
-    let mut v = state.keymap.bindings[entry].clone();
+    remove_binding_of(state.config, state.keymap, entry, binding);
+    state.touch_config();
+}
+
+pub fn remove_binding_of(
+    config: &mut AppConfig,
+    keymap: &mut Keymap,
+    entry: usize,
+    binding: usize,
+) {
+    let mut v = keymap.bindings[entry].clone();
     if binding < v.len() {
         v.remove(binding);
     }
-    set_bindings_inner(state, entry, &v);
+    set_bindings_of(config, keymap, entry, &v);
 }
 
 pub fn reset_binding<U>(state: &mut AppState<U>, entry: usize) {
@@ -3541,8 +3871,13 @@ pub fn reset_binding<U>(state: &mut AppState<U>, entry: usize) {
 }
 
 fn reset_binding_inner(state: &mut CoreMut<'_>, entry: usize) {
-    let d: Vec<Shortcut> = state.keymap.entries[entry].default.into_iter().collect();
-    set_bindings_inner(state, entry, &d);
+    reset_binding_of(state.config, state.keymap, entry);
+    state.touch_config();
+}
+
+pub fn reset_binding_of(config: &mut AppConfig, keymap: &mut Keymap, entry: usize) {
+    let d: Vec<Shortcut> = keymap.entries[entry].default.into_iter().collect();
+    set_bindings_of(config, keymap, entry, &d);
 }
 
 pub fn toggle_recording(ui: &mut SettingsUi, entry: usize) {
@@ -3555,23 +3890,20 @@ pub fn toggle_recording(ui: &mut SettingsUi, entry: usize) {
     ui.note.clear();
 }
 
-pub fn example(label: &str, cfg: &AppConfig) -> Option<String> {
+pub fn example(label: &str, cfg: &AppConfig) -> Option<Result<String, String>> {
     #[cfg(feature = "calendar")]
     if matches!(label.trim(), "Daily note name" | "Daily notes folder") {
         let today = crate::calendar::Ymd::today();
-        let name = crate::calendar::format_name(&cfg.daily_format, today);
-        let folder = cfg.daily_folder.trim().trim_matches(['/', '\\']);
-        let p = if folder.is_empty() {
-            format!("{name}.md")
-        } else {
-            format!("{folder}/{name}.md")
+        let p = match crate::calendar::daily_path(cfg, Path::new(""), today) {
+            Ok(p) => p.to_string_lossy().replace('\\', "/"),
+            Err(e) => return Some(Err(e)),
         };
         let note = if !crate::calendar::format_pins_one_day(&cfg.daily_format) {
             tr("Today: {path} (the name does not pin down one day, so the default is used)")
         } else {
             tr("Today: {path}")
         };
-        return Some(fill(note, &[("path", &p)]));
+        return Some(Ok(fill(note, &[("path", &p)])));
     }
     let _ = (label, cfg);
     None
@@ -3579,25 +3911,210 @@ pub fn example(label: &str, cfg: &AppConfig) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_of_the_per_workspace_sections_map_to_workspace_keys_and_others_stay_global() {
+        use iron_sheets_core::overrides::WORKSPACE_KEYS;
+        const FEATURE_ROWS: [&str; 10] = [
+            "newtab_quotes",
+            "newtab_quotes_file",
+            "newtab_quote",
+            "page_embed_width",
+            "page_embed_height",
+            "render_mermaid",
+            "mermaid_render",
+            "md_preview_engine",
+            "typst_embed",
+            "hide_os_hidden_files",
+        ];
+        let mut reached = std::collections::BTreeSet::new();
+        for it in ITEMS {
+            let keys = row_keys(&it.kind);
+            let scope = row_scope(&it.kind);
+            match it.section {
+                Section::General | Section::Toolbars | Section::Extensions | Section::Keyboard => {
+                    assert_ne!(scope, Some(true), "{} is global only", it.label);
+                }
+                _ => {}
+            }
+            if matches!(
+                it.label,
+                "Language"
+                    | "Keep undo history after closing"
+                    | "Use system fonts"
+                    | "Custom title bar"
+            ) {
+                assert_eq!(scope, Some(false), "{}", it.label);
+            }
+            if scope == Some(true) {
+                reached.extend(keys);
+            }
+        }
+        let missing: Vec<_> = WORKSPACE_KEYS
+            .iter()
+            .filter(|k| !reached.contains(**k) && !FEATURE_ROWS.contains(*k))
+            .collect();
+        assert!(missing.is_empty(), "no Settings row sets {missing:?}");
+    }
+
+    #[test]
+    fn a_workspace_override_stays_in_its_workspace_and_saves_to_its_file() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        let def = AppConfig::default();
+        st.config.show_line_numbers = !def.show_line_numbers;
+        assert!(st.route_config(true));
+        st.config.tab_width = 6;
+        st.route_config(false);
+        st.save_config_now();
+        st.flush_session();
+        assert_eq!(st.config_global.show_line_numbers, def.show_line_numbers);
+        let on_disk = AppConfig::load(&st.dirs);
+        assert_eq!(on_disk.show_line_numbers, def.show_line_numbers);
+        assert_eq!(on_disk.tab_width, 6);
+        assert!(
+            st.store
+                .load("test")
+                .unwrap()
+                .settings
+                .get("show_line_numbers")
+                .is_some_and(|v| *v == !def.show_line_numbers)
+        );
+
+        st.load_workspace(Workspace::new("other"));
+        assert_eq!(st.config.show_line_numbers, def.show_line_numbers);
+        assert_eq!(st.config.tab_width, 6);
+        st.config.show_line_numbers = def.show_line_numbers;
+        let back = st.store.load("test").unwrap();
+        st.load_workspace(back);
+        assert_eq!(st.config.show_line_numbers, !def.show_line_numbers);
+        assert_eq!(st.config.tab_width, 6);
+    }
+
+    #[test]
+    fn foreign_keys_in_a_workspace_file_are_stripped_and_reported_once() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        let mut ws = Workspace::new("odd");
+        ws.roots = st.workspace.roots.clone();
+        ws.settings.insert("sidebar_width".into(), 100.into());
+        ws.settings.insert("show_line_numbers".into(), true.into());
+        st.store.save(&ws).unwrap();
+        st.load_workspace(ws);
+        let errors = |st: &AppState| st.status.msgs.iter().filter(|m| m.error).count();
+        assert_eq!(errors(&st), 1);
+        assert!(!st.workspace.settings.contains_key("sidebar_width"));
+        st.config.sidebar_width = 400.0;
+        st.save_config_now();
+        assert!(
+            st.session_dirty_at.is_some(),
+            "the stripped file is written back"
+        );
+        st.flush_session();
+        assert_eq!(st.config_global.sidebar_width, 400.0);
+        assert!(
+            !st.store
+                .load("odd")
+                .unwrap()
+                .settings
+                .contains_key("sidebar_width")
+        );
+        st.status.msgs.clear();
+        let again = st.store.load("odd").unwrap();
+        st.load_workspace(Workspace::new("other"));
+        st.load_workspace(again);
+        assert_eq!(errors(&st), 0);
+    }
+
+    #[test]
+    fn overrides_of_a_fresh_rootless_workspace_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = crate::state::AppOptions::new(iron_sheets_core::paths::AppDirs::at(dir.path()));
+        let mut st = AppState::new(
+            std::sync::Arc::new(crate::test_support::NoopWaker),
+            opts,
+            (),
+        );
+        assert!(st.workspace.roots.is_empty());
+        st.config.show_line_numbers = !st.config.show_line_numbers;
+        st.route_config(true);
+        st.flush_session();
+        let name = st.workspace.name.clone();
+        assert!(
+            st.store
+                .load(&name)
+                .is_some_and(|w| w.settings.contains_key("show_line_numbers"))
+        );
+    }
+
+    #[test]
+    fn import_replaces_the_settings_and_reports_ignored_keys() {
+        let (_d, mut st) = crate::test_support::state_with(&[]);
+        st.config.ui_zoom = 1.5;
+        st.route_config(false);
+        st.config.show_line_numbers = true;
+        st.route_config(true);
+        let bytes = export_bytes(&mut st).unwrap();
+        st.config.ui_zoom = 1.0;
+        st.config.show_line_numbers = false;
+        st.route_config(false);
+        st.workspace.settings.clear();
+        import_file(&mut st, iron_sheets_core::overrides::parse(&bytes).unwrap());
+        assert_eq!(st.config.ui_zoom, 1.5);
+        assert!(st.config.show_line_numbers);
+        assert!(st.workspace.settings.contains_key("show_line_numbers"));
+        assert!(
+            !st.status.msgs.iter().any(|m| m.error),
+            "{:?}",
+            st.status.msgs.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+
+        import_file(
+            &mut st,
+            iron_sheets_core::overrides::parse(
+                br#"{"global": {"tab_width": "wide", "ui_zoom": 2.0}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(st.config.ui_zoom, 2.0);
+        assert!(
+            st.status
+                .msgs
+                .iter()
+                .any(|m| m.error && m.text.contains("tab_width"))
+        );
+    }
+
     #[cfg(feature = "calendar")]
     #[test]
     fn daily_name_settings_show_todays_path() {
         let today = crate::calendar::format_name("YYYY-MM-DD", crate::calendar::Ymd::today());
         let mut cfg = AppConfig {
-            daily_folder: "journal/".into(),
+            daily_folder: "journal".into(),
             daily_format: "YYYY-MM-DD".into(),
             ..Default::default()
         };
         assert_eq!(
-            example("    Daily note name", &cfg).as_deref(),
-            Some(format!("Today: journal/{today}.md").as_str())
+            example("    Daily note name", &cfg),
+            Some(Ok(format!("Today: journal/{today}.md")))
         );
         cfg.daily_format = "MMMM".into();
         assert!(
             example("    Daily notes folder", &cfg)
-                .is_some_and(|e| e.contains(&today) && e.contains("default"))
+                .is_some_and(|e| e.is_ok_and(|e| e.contains(&today) && e.contains("default")))
         );
         assert_eq!(example("Show line numbers", &cfg), None);
+        for (folder, format) in [
+            ("..", "YYYY"),
+            ("/abs", "YYYY"),
+            ("journal/", "YYYY"),
+            ("a", "YYYY-MM-DD/"),
+        ] {
+            cfg.daily_folder = folder.into();
+            cfg.daily_format = format.into();
+            assert!(
+                example("    Daily notes folder", &cfg)
+                    .is_some_and(|e| e.is_err_and(|e| e.contains("must be a relative path"))),
+                "{folder} / {format}"
+            );
+        }
     }
 
     use super::*;
@@ -3659,7 +4176,10 @@ mod tests {
             "Repositories in the Git panel",
         ] {
             let k = kind(label);
-            assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, false), "{label}");
+            assert!(
+                reset_item(k, (&mut cfg, &mut def), &mut ws, false),
+                "{label}"
+            );
             assert!(reset_item(k, (&mut cfg, &mut def), &mut ws, true));
             assert!(!reset_item(k, (&mut cfg, &mut def), &mut ws, false));
         }
@@ -3784,7 +4304,10 @@ mod tests {
         s.editing.as_mut().expect("editing").fresh = false;
         let tx = s.start_browse("    Only these folders");
         tx.send(Pick::Cancelled).expect("send");
-        assert_eq!(poll_browse(&mut s, &mut cfg, &mut Workspace::default()), Ok(false));
+        assert_eq!(
+            poll_browse(&mut s, &mut cfg, &mut Workspace::default()),
+            Ok(false)
+        );
         assert!(s.editing.as_ref().is_some_and(|e| e.fresh));
     }
 
@@ -4035,7 +4558,7 @@ mod tests {
             "    Live button",
             "    Split button",
             "    Preview button",
-            "Menu bar: sidebar button",
+            "Toolbar: sidebar button",
             "Status bar: workspace name",
             "Status bar: note count",
             "Status bar: save state",
@@ -4073,6 +4596,30 @@ mod tests {
                 .status
                 .current()
                 .is_some_and(|m| m.text.starts_with("Files hidden"))
+        );
+    }
+
+    #[test]
+    fn a_sidebar_view_dragged_onto_another_takes_its_place() {
+        let mut l: Vec<String> = Vec::new();
+        let order = |l: &[String]| -> Vec<SidebarView> {
+            sidebar_layout(l).into_iter().map(|o| o.0).take(3).collect()
+        };
+        let [a, b, c] = [
+            SidebarView::ALL[0],
+            SidebarView::ALL[1],
+            SidebarView::ALL[2],
+        ];
+        place_sidebar_view(&mut l, a, c);
+        assert_eq!(order(&l), [b, c, a]);
+        place_sidebar_view(&mut l, a, b);
+        assert_eq!(order(&l), [a, b, c]);
+        set_sidebar_view_shown(&mut l, b, false);
+        place_sidebar_view(&mut l, c, a);
+        assert_eq!(order(&l), [c, a, b]);
+        assert!(
+            sidebar_layout(&l).contains(&(b, false)),
+            "hidden stays hidden"
         );
     }
 

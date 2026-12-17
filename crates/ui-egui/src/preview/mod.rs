@@ -63,7 +63,11 @@ pub struct ImagePreview {
 
 impl ImagePreview {
     pub fn in_flight(&self) -> usize {
-        usize::from(self.rx.as_ref().is_some_and(|rx| rx.is_empty()))
+        usize::from(
+            self.rx
+                .as_ref()
+                .is_some_and(crossbeam_channel::Receiver::is_empty),
+        )
     }
 
     fn start_load(&mut self, ctx: &egui::Context, path: &std::path::Path) {
@@ -76,21 +80,24 @@ impl ImagePreview {
         let spawned = std::thread::Builder::new()
             .name("iron-sheets-img".into())
             .spawn(move || {
-                let r = image::open(&p).map_err(|e| e.to_string()).map(|img| {
-                    let k = (MAX_PIXELS / (img.width() as f64 * img.height() as f64)).sqrt();
-                    let img = if k < 1.0 {
-                        let (w, h) = (img.width() as f64 * k, img.height() as f64 * k);
-                        img.resize(w as u32, h as u32, image::imageops::FilterType::Triangle)
-                    } else {
-                        img
-                    };
-                    let rgba = img.to_rgba8();
-                    drop(img);
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                    drop(rgba);
-                    tiles::split(ci, side)
-                });
+                let r = crate::preview::markdown::images::open(&p)
+                    .map_err(|e| e.to_string())
+                    .map(|img| {
+                        let k = (MAX_PIXELS / (f64::from(img.width()) * f64::from(img.height())))
+                            .sqrt();
+                        let img = if k < 1.0 {
+                            let (w, h) = (f64::from(img.width()) * k, f64::from(img.height()) * k);
+                            img.resize(w as u32, h as u32, image::imageops::FilterType::Triangle)
+                        } else {
+                            img
+                        };
+                        let rgba = img.to_rgba8();
+                        drop(img);
+                        let size = [rgba.width() as usize, rgba.height() as usize];
+                        let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                        drop(rgba);
+                        tiles::split(ci, side)
+                    });
                 let _ = tx.send(r);
                 ctx.request_repaint();
             });

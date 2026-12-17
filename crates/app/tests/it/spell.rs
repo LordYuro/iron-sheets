@@ -59,6 +59,26 @@ fn setup_dicts(
     (fx, h, path)
 }
 
+fn word_menu(h: &mut H, word: &str) -> WordMenu {
+    let st = &h.state().app.as_ref().expect("app").state;
+    let text = st
+        .tabs
+        .active_path()
+        .and_then(|p| st.docs.get(p))
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
+    let free = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    let m = spell(h);
+    text.match_indices(word)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            free(text[..i].chars().next_back()) && free(text[i + word.len()..].chars().next())
+        })
+        .map(|i| m.word_menu(&text, i..i + word.len()))
+        .find(|r| *r != WordMenu::Fine)
+        .unwrap_or(WordMenu::Fine)
+}
+
 fn spell(h: &mut H) -> &SpellModule {
     h.state()
         .app
@@ -115,7 +135,7 @@ const NOTE: &str =
 fn a_misspelled_word_is_underlined_and_the_menu_offers_suggestions_and_add() {
     let (fx, mut h, p) = setup(NOTE);
     until(&mut h, "the squiggle", |h| {
-        spell(h).word_menu("quikc") != WordMenu::Fine
+        word_menu(h, "quikc") != WordMenu::Fine
     });
     settle(&mut h);
     let with = red_pixels(&mut h, "spell_squiggle");
@@ -135,7 +155,7 @@ fn a_misspelled_word_is_underlined_and_the_menu_offers_suggestions_and_add() {
     h.get_by_label_contains("Add to dictionary").click();
     settle(&mut h);
     until(&mut h, "the squiggle to go", |h| {
-        spell(h).in_flight() == 0 && spell(h).word_menu("quikc") == WordMenu::Fine
+        spell(h).in_flight() == 0 && word_menu(h, "quikc") == WordMenu::Fine
     });
     settle(&mut h);
     let without = red_pixels(&mut h, "spell_added");
@@ -170,8 +190,8 @@ fn a_latin1_dictionary_and_hyphenated_words_are_checked() {
     );
     until(&mut h, "the squiggles", |h| {
         spell(h).in_flight() == 0
-            && spell(h).word_menu("M\u{e4}dchn") != WordMenu::Fine
-            && spell(h).word_menu("knwon") != WordMenu::Fine
+            && word_menu(h, "M\u{e4}dchn") != WordMenu::Fine
+            && word_menu(h, "knwon") != WordMenu::Fine
     });
     settle(&mut h);
     assert!(
@@ -193,7 +213,7 @@ fn a_latin1_dictionary_and_hyphenated_words_are_checked() {
         "known",
         "well-known",
     ] {
-        assert_eq!(spell(&mut h).word_menu(w), WordMenu::Fine, "{w} is right");
+        assert_eq!(word_menu(&mut h, w), WordMenu::Fine, "{w} is right");
     }
     let n = red_pixels(&mut h, "spell_latin1");
     assert!(n >= 16, "two underlines: {n} red pixels");
@@ -212,12 +232,12 @@ fn an_abbreviation_the_dictionary_lists_with_its_dot_is_not_underlined() {
     );
     until(&mut h, "the squiggles", |h| {
         spell(h).in_flight() == 0
-            && spell(h).word_menu("quikc") != WordMenu::Fine
-            && spell(h).word_menu("bzwx") != WordMenu::Fine
+            && word_menu(h, "quikc") != WordMenu::Fine
+            && word_menu(h, "bzwx") != WordMenu::Fine
     });
     settle(&mut h);
     for w in ["bzw", "usw"] {
-        assert_eq!(spell(&mut h).word_menu(w), WordMenu::Fine, "{w}. is right");
+        assert_eq!(word_menu(&mut h, w), WordMenu::Fine, "{w}. is right");
     }
     let n = red_pixels(&mut h, "spell_abbreviation");
     assert!(n >= 16, "quikc and bzwx are underlined: {n} red pixels");
@@ -227,7 +247,7 @@ fn an_abbreviation_the_dictionary_lists_with_its_dot_is_not_underlined() {
 fn choosing_a_suggestion_replaces_the_word() {
     let (_fx, mut h, p) = setup(NOTE);
     until(&mut h, "the squiggle", |h| {
-        spell(h).word_menu("quikc") != WordMenu::Fine
+        word_menu(h, "quikc") != WordMenu::Fine
     });
     settle(&mut h);
     right_click_word(&mut h);
@@ -262,7 +282,7 @@ fn squiggles_also_work_in_the_exact_and_the_big_note_layout() {
     for (limit, what) in [(None, "exact incremental"), (Some(4), "big highlighted")] {
         let (_fx, mut h, _p) = setup_with(&long_note(), limit, true);
         until(&mut h, "the squiggle", |h| {
-            spell(h).word_menu("quikc") != WordMenu::Fine
+            word_menu(h, "quikc") != WordMenu::Fine
         });
         settle(&mut h);
         let n = red_pixels(
@@ -282,7 +302,7 @@ fn squiggles_also_work_in_the_exact_and_the_big_note_layout() {
 fn the_menu_offers_no_spelling_for_a_word_in_a_code_span() {
     let (_fx, mut h, p) = setup("`quikc` the brown fox\n\nquikc is the note\n");
     until(&mut h, "the squiggle", |h| {
-        spell(h).word_menu("quikc") != WordMenu::Fine
+        word_menu(h, "quikc") != WordMenu::Fine
     });
     settle(&mut h);
     right_click_word(&mut h);
@@ -325,7 +345,7 @@ fn turning_spell_check_on_underlines_the_open_note_without_editing() {
         st.config.module_spell = true;
         iron_sheets_app_core::settings_model::apply(st, false);
         until(&mut h, "the squiggle", |h| {
-            spell(h).word_menu("quikc") != WordMenu::Fine
+            word_menu(h, "quikc") != WordMenu::Fine
         });
         settle(&mut h);
         let n = red_pixels(&mut h, &format!("spell_switched_on_{what}"));
@@ -401,7 +421,7 @@ fn bench_spell_keystroke_frames() {
 fn the_squiggle_is_wavy() {
     let (_fx, mut h, _p) = setup(NOTE);
     until(&mut h, "the squiggle", |h| {
-        spell(h).word_menu("quikc") != WordMenu::Fine
+        word_menu(h, "quikc") != WordMenu::Fine
     });
     settle(&mut h);
     let p = shot(&mut h, "spell_wavy");
@@ -430,7 +450,7 @@ fn typing_in_a_paragraph_keeps_its_squiggles() {
     let text = "quikc the brown fox\n";
     let (_fx, mut h, p) = setup(text);
     until(&mut h, "the squiggle", |h| {
-        spell(h).word_menu("quikc") != WordMenu::Fine
+        word_menu(h, "quikc") != WordMenu::Fine
     });
     settle(&mut h);
     let end = text.trim_end().len();
@@ -516,7 +536,7 @@ fn quotations_and_quote_callouts_are_not_underlined_unless_switched_on() {
         assert_eq!(n, 0, "{note:?} {view:?}: not underlined by default");
         scope(&mut h, true);
         until(&mut h, &format!("{note:?} {view:?} flagged"), |h| {
-            spell(h).word_menu("quikc") != WordMenu::Fine
+            word_menu(h, "quikc") != WordMenu::Fine
         });
         checked(&mut h);
         let n = red_pixels(&mut h, &format!("spell_quoted_on_{i}"));
@@ -631,5 +651,187 @@ fn the_new_spell_and_math_rows_are_in_settings() {
             .is_some_and(|l| l.contains("Fallback math syntax for empty blocks")))
             .next()
             .is_some()
+    );
+}
+
+fn caret_at(h: &mut H, at: usize) {
+    let st = &mut h.state_mut().app().state;
+    if let Some(t) = st.tabs.active_tab_mut() {
+        t.pending_cursor = Some(at..at);
+    }
+    settle(h);
+}
+
+fn fix_key(h: &mut H, m: egui::Modifiers) {
+    h.key_press_modifiers(m, egui::Key::Period);
+    settle(h);
+}
+
+fn text_of(h: &mut H, p: &std::path::Path) -> String {
+    h.state_mut()
+        .app()
+        .state
+        .docs
+        .get(p)
+        .map(|d| d.text.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn ctrl_period_opens_the_suggestions_for_the_word_before_the_caret_keyboard_first() {
+    let note = "quikc the brwn fox and the dog\n";
+    let (_fx, mut h, p) = setup(note);
+    until(&mut h, "the squiggles", |h| {
+        word_menu(h, "brwn") != WordMenu::Fine && word_menu(h, "quikc") != WordMenu::Fine
+    });
+    let st = &h.state().app.as_ref().expect("app").state;
+    let i = st
+        .keymap
+        .index_of("edit.spell_fix")
+        .expect("a keymap entry");
+    assert_eq!(st.keymap.hint(i), "Ctrl+Period");
+    caret_at(&mut h, note.find("and").expect("and") + 1);
+    let altgr = egui::Modifiers {
+        alt: true,
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    let ev = &mut h.input_mut().events;
+    ev.push(egui::Event::ModifiersChanged(altgr));
+    for pressed in [true, false] {
+        ev.push(egui::Event::Key {
+            key: egui::Key::Period,
+            physical_key: Some(egui::Key::Period),
+            pressed,
+            repeat: false,
+            modifiers: altgr,
+        });
+        if pressed {
+            ev.push(egui::Event::Text("·".into()));
+        }
+    }
+    h.step();
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::default()));
+    settle(&mut h);
+    assert!(
+        h.query_by_label_contains("Add to dictionary").is_none(),
+        "AltGr+. that types a character is typing, not the spelling key"
+    );
+    let typed = "quikc the brwn fox a·nd the dog\n";
+    assert_eq!(text_of(&mut h, &p), typed);
+    caret_at(&mut h, typed.find(" a·nd").expect("a·nd"));
+    fix_key(&mut h, egui::Modifiers::COMMAND);
+    until(&mut h, "the suggestions", |h| button(h, "brown").is_some());
+    settle(&mut h);
+    shot(&mut h, "spell_fix_popup");
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.query_by_label_contains("Add to dictionary").is_none());
+    assert_eq!(text_of(&mut h, &p), typed, "Esc changes nothing");
+    fix_key(&mut h, egui::Modifiers::COMMAND);
+    until(&mut h, "the suggestions again", |h| {
+        button(h, "brown").is_some()
+    });
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(text_of(&mut h, &p), "quikc the brown fox a·nd the dog\n");
+    h.event(egui::Event::Text("!".into()));
+    settle(&mut h);
+    assert_eq!(
+        text_of(&mut h, &p),
+        "quikc the brown! fox a·nd the dog\n",
+        "the caret is back in the editor after the fixed word"
+    );
+}
+
+fn open_fix(h: &mut H) {
+    fix_key(h, egui::Modifiers::COMMAND);
+    until(h, "the suggestions", |h| button(h, "brown").is_some());
+    settle(h);
+}
+
+#[test]
+fn the_spelling_popup_closed_by_a_click_elsewhere_leaves_the_focus_there() {
+    let note = "the brwn fox\n";
+    let (_fx, mut h, p) = setup(note);
+    until(&mut h, "the squiggle", |h| {
+        word_menu(h, "brwn") != WordMenu::Fine
+    });
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(iron_sheets::command::Command::SetSidebarView(
+            iron_sheets::state::SidebarView::Search,
+        ));
+    settle(&mut h);
+    caret_at(&mut h, note.len() - 1);
+    open_fix(&mut h);
+    h.query_all_by_role(Role::TextInput)
+        .find(|n| n.rect().left() < 260.0)
+        .expect("the search field")
+        .click();
+    settle(&mut h);
+    assert!(button(&h, "brown").is_none(), "the popup closed");
+    h.event(egui::Event::Text("zz".into()));
+    settle(&mut h);
+    assert_eq!(
+        text_of(&mut h, &p),
+        note,
+        "the typing went to the search field"
+    );
+}
+
+#[test]
+fn ctrl_period_in_preview_view_is_dropped_not_kept_for_later() {
+    let note = "the brwn fox\n";
+    let (_fx, mut h, _p) = setup(note);
+    until(&mut h, "the squiggle", |h| {
+        word_menu(h, "brwn") != WordMenu::Fine
+    });
+    caret_at(&mut h, note.len() - 1);
+    let set_view = |h: &mut H, v| {
+        h.state_mut()
+            .app()
+            .state
+            .commands
+            .push(iron_sheets::command::Command::SetViewMode(v));
+        settle(h);
+    };
+    set_view(&mut h, iron_sheets_core::config::ViewMode::Preview);
+    fix_key(&mut h, egui::Modifiers::COMMAND);
+    set_view(&mut h, iron_sheets_core::config::ViewMode::Source);
+    for _ in 0..20 {
+        h.step();
+    }
+    settle(&mut h);
+    assert!(h.query_by_label_contains("Add to dictionary").is_none());
+}
+
+#[test]
+fn the_spelling_popup_goes_away_when_the_text_changes_under_it() {
+    let note = "the brwn fox brwn\n";
+    let (_fx, mut h, p) = setup(note);
+    until(&mut h, "the squiggle", |h| {
+        word_menu(h, "brwn") != WordMenu::Fine
+    });
+    caret_at(&mut h, note.len() - 1);
+    open_fix(&mut h);
+    let st = &mut h.state_mut().app().state;
+    assert!(
+        st.docs
+            .get_mut(&p)
+            .expect("doc")
+            .apply_edit(0..0, "the brwn ")
+    );
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(
+        text_of(&mut h, &p),
+        "the brwn the brwn fox brwn\n",
+        "the old range now covers another word: nothing is replaced"
     );
 }

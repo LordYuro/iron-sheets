@@ -60,10 +60,20 @@ pub(crate) fn run(job: SaveJob) -> SaveDone {
     }
 }
 
+pub(crate) enum Job {
+    Save(SaveJob),
+    Check(PathBuf),
+}
+
+pub(crate) enum Done {
+    Saved(SaveDone),
+    Checked(PathBuf, Option<SystemTime>),
+}
+
 #[derive(Default)]
 pub(crate) struct Saver {
-    tx: Option<Sender<SaveJob>>,
-    rx: Option<Receiver<SaveDone>>,
+    tx: Option<Sender<Job>>,
+    rx: Option<Receiver<Done>>,
     thread: Option<std::thread::JoinHandle<()>>,
     #[cfg(test)]
     pub fail_spawn: bool,
@@ -71,19 +81,37 @@ pub(crate) struct Saver {
 
 impl Saver {
     pub fn send(&mut self, job: SaveJob, waker: &Arc<dyn Waker>) -> Result<(), SaveJob> {
+        match self.push(Job::Save(job), waker) {
+            Err(Job::Save(j)) => Err(j),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn check(&mut self, path: PathBuf, waker: &Arc<dyn Waker>) -> bool {
+        self.push(Job::Check(path), waker).is_ok()
+    }
+
+    fn push(&mut self, job: Job, waker: &Arc<dyn Waker>) -> Result<(), Job> {
         #[cfg(test)]
         if self.fail_spawn && self.tx.is_none() {
             return Err(job);
         }
         if self.tx.is_none() {
-            let (tx, jobs) = unbounded::<SaveJob>();
+            let (tx, jobs) = unbounded::<Job>();
             let (done_tx, rx) = unbounded();
             let w = waker.clone();
             let spawned = std::thread::Builder::new()
                 .name("iron-sheets-save".into())
                 .spawn(move || {
                     for job in jobs {
-                        if done_tx.send(run(job)).is_err() {
+                        let done = match job {
+                            Job::Save(j) => Done::Saved(run(j)),
+                            Job::Check(p) => {
+                                let m = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+                                Done::Checked(p, m)
+                            }
+                        };
+                        if done_tx.send(done).is_err() {
                             return;
                         }
                         w.wake();
@@ -98,14 +126,15 @@ impl Saver {
         tx.send(job).map_err(|e| e.0)
     }
 
-    pub fn try_recv(&self) -> Result<SaveDone, TryRecvError> {
-        self.rx
-            .as_ref()
-            .map_or(Err(TryRecvError::Empty), |rx| rx.try_recv())
+    pub fn recv(&self) -> Option<Done> {
+        self.rx.as_ref()?.recv().ok()
     }
 
-    pub fn recv(&self) -> Option<SaveDone> {
-        self.rx.as_ref()?.recv().ok()
+    pub fn try_recv(&self) -> Result<Done, TryRecvError> {
+        self.rx.as_ref().map_or(
+            Err(TryRecvError::Empty),
+            crossbeam_channel::Receiver::try_recv,
+        )
     }
 }
 

@@ -35,7 +35,7 @@ pub fn set_groups(c: &iron_sheets_core::config::AppConfig) {
     ]
     .iter()
     .enumerate()
-    .fold(0, |m, (i, on)| m | (*on as u8) << i);
+    .fold(0, |m, (i, on)| m | u8::from(*on) << i);
     GROUPS.with(|g| g.set(bits));
 }
 
@@ -113,7 +113,7 @@ pub fn menu_button_with<R>(
         let t = bool_t(ui, id.with("chev"), was_open, Group::Menus);
         let color = ui.visuals().weak_text_color();
         let chev = egui::Atom::paint(vec2(CHEVRON_SIZE, CHEVRON_SIZE), move |ui, args| {
-            arrow(ui.painter(), args.rect.center(), t, color)
+            arrow(ui.painter(), args.rect.center(), t, color);
         });
         egui::containers::menu::MenuButton::new((chev, label))
             .config(cfg)
@@ -182,7 +182,7 @@ pub fn context_menu(
 pub fn popup_fade(ui: &Ui, id: Id) -> f32 {
     let now = ui.input(|i| i.time);
     let t0: f64 = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
-    let dur = ui.style().animation_time as f64;
+    let dur = f64::from(ui.style().animation_time);
     if dur <= 0.0 || !enabled(Group::Menus) {
         return 1.0;
     }
@@ -197,10 +197,61 @@ pub fn popup_closed(ui: &Ui, id: Id) {
     ui.data_mut(|d| d.remove::<f64>(id));
 }
 
+pub const HIT_PULSE_SECS: f64 = 0.9;
+
+pub fn hit_pulse(age: f64, on: bool) -> Option<f32> {
+    (on && (0.0..HIT_PULSE_SECS).contains(&age)).then(|| {
+        let t = age / HIT_PULSE_SECS;
+        ((t * 3.0 * std::f64::consts::PI).sin().powi(2) * (1.0 - 0.4 * t)) as f32
+    })
+}
+
+pub fn hit_pulse_since(ctx: &egui::Context, since: f64, on: bool) -> f32 {
+    let p = hit_pulse(ctx.input(|i| i.time) - since, on);
+    if p.is_some() {
+        ctx.request_repaint();
+    }
+    p.unwrap_or(0.0)
+}
+
+pub fn hit_pulse_now(
+    ctx: &egui::Context,
+    hit: &mut iron_sheets_app_core::tabs::HitMark,
+    on: bool,
+) -> f32 {
+    let now = ctx.input(|i| i.time);
+    hit_pulse_since(ctx, *hit.since.get_or_insert(now), on)
+}
+
+pub const HIT_FILL: Color32 = Color32::from_rgba_premultiplied(110, 60, 0, 110);
+
+pub fn hit_rect(r: egui::Rect, pulse: f32) -> egui::Rect {
+    r.expand(3.0 * pulse.clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn hit_pulse_beats_three_times_then_rests_and_off_never_pulses() {
+        let p = |t| hit_pulse(t, true);
+        let peaks = [0.15, 0.45, 0.75].map(|t| p(t).unwrap_or(0.0));
+        assert!(peaks.iter().all(|&x| x > 0.5), "{peaks:?}");
+        assert!(p(0.0).unwrap_or(1.0) < 0.01, "starts at the steady fill");
+        assert!(p(0.3).unwrap_or(1.0) < 0.01, "a trough between beats");
+        assert_eq!(p(HIT_PULSE_SECS), None, "done: the steady fill stays");
+        assert_eq!(hit_pulse(0.15, false), None);
+        let r = egui::Rect::from_min_max(pos2(10.0, 10.0), pos2(20.0, 20.0));
+        assert_eq!(hit_rect(r, 0.0), r, "at rest the mark hugs the text");
+        assert_eq!(
+            hit_rect(r, 1.0).width(),
+            16.0,
+            "a beat grows it on every side"
+        );
+        assert_eq!(hit_rect(r, -1.0), r);
+    }
 
     #[test]
     fn easing_is_monotone_with_fixed_ends() {
@@ -239,7 +290,7 @@ mod tests {
             let mut repaint_frames = 0;
             for frame in 0..30 {
                 let raw = egui::RawInput {
-                    time: Some(frame as f64 / 60.0),
+                    time: Some(f64::from(frame) / 60.0),
                     predicted_dt: 1.0 / 60.0,
                     ..Default::default()
                 };

@@ -68,7 +68,10 @@ fn error_lines(h: &mut H) -> usize {
 fn preview_keeps_the_last_render_with_the_error() {
     let fx = Fx::new();
     let (mut h, p) = open(&fx, ViewMode::Preview);
-    assert!(run_until(&mut h, 40, |h| painted(h) == 2), "both formulas render");
+    assert!(
+        run_until(&mut h, 40, |h| painted(h) == 2),
+        "both formulas render"
+    );
     shot(&mut h, "math-hold-before");
     edit(&mut h, &p, "x + y $$", "x + y + frac(1, $$");
     edit(&mut h, &p, "a + b$", "a + b + frac($");
@@ -88,7 +91,11 @@ fn preview_keeps_the_last_render_with_the_error() {
         h.step();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(painted(&mut h), 2, "a formula without an earlier render shows only its error");
+    assert_eq!(
+        painted(&mut h),
+        2,
+        "a formula without an earlier render shows only its error"
+    );
     shot(&mut h, "math-hold-new-error");
 
     edit(&mut h, &p, "x + y + frac(1, $$", "x + y + frac(1, 2) $$");
@@ -99,6 +106,63 @@ fn preview_keeps_the_last_render_with_the_error() {
 }
 
 #[test]
+fn a_formula_inserted_before_another_does_not_borrow_its_render() {
+    let fx = Fx::new();
+    let (mut h, p) = open(&fx, ViewMode::Preview);
+    assert!(run_until(&mut h, 40, |h| painted(h) == 2), "both render");
+    edit(
+        &mut h,
+        &p,
+        "Inline $a + b$",
+        "Inline $a + b + frac($ $a + b$",
+    );
+    let borrowed = run_until(&mut h, 4, |h| painted(h) > 2);
+    shot(&mut h, "math-hold-inserted-before");
+    assert!(!borrowed, "the new formula borrowed a render");
+    assert_eq!(
+        painted(&mut h),
+        2,
+        "a + b and the block render, the new formula borrows nothing"
+    );
+}
+
+#[test]
+fn an_edited_copy_of_a_repeated_formula_keeps_its_render() {
+    for mode in [ViewMode::Preview, ViewMode::Live] {
+        let fx = Fx::new();
+        let (mut h, p) = open(&fx, mode);
+        if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        edit(&mut h, &p, "Inline $a + b$", "Inline $a + b$ and $a + b$");
+        settle(&mut h);
+        let shown = |h: &mut H| match mode {
+            ViewMode::Preview => painted(h),
+            _ => h.state_mut().app().state.ui.editor.live_painted,
+        };
+        assert!(
+            run_until(&mut h, 40, |h| shown(h) == 3),
+            "{mode:?}: all render"
+        );
+        edit(&mut h, &p, "Inline $a + b$", "Inline $a + b + frac($");
+        if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+            t.pending_cursor = Some(0..0);
+        }
+        for _ in 0..100 {
+            h.step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        settle(&mut h);
+        shot(&mut h, &format!("math-hold-repeated-{mode:?}"));
+        assert_eq!(
+            shown(&mut h),
+            3,
+            "{mode:?}: the edited copy keeps its render"
+        );
+    }
+}
+
+#[test]
 fn live_keeps_the_last_render_with_an_error_badge() {
     let fx = Fx::new();
     let (mut h, p) = open(&fx, ViewMode::Live);
@@ -106,7 +170,10 @@ fn live_keeps_the_last_render_with_an_error_badge() {
         t.pending_cursor = Some(0..0);
     }
     let live = |h: &mut H| h.state_mut().app().state.ui.editor.live_painted;
-    assert!(run_until(&mut h, 40, |h| live(h) == 2), "both formulas render live");
+    assert!(
+        run_until(&mut h, 40, |h| live(h) == 2),
+        "both formulas render live"
+    );
     edit(&mut h, &p, "x + y $$", "x + y + frac(1, $$");
     edit(&mut h, &p, "a + b$", "a + b + frac($");
     if let Some(t) = st(&mut h).tabs.active_tab_mut() {
@@ -138,15 +205,25 @@ fn error_rects(h: &mut H) -> Vec<egui::Rect> {
 fn typing_in_a_broken_formula_keeps_its_geometry() {
     let fx = Fx::new();
     let (mut h, p) = open(&fx, ViewMode::Preview);
-    assert!(run_until(&mut h, 40, |h| painted(h) == 2), "both formulas render");
+    assert!(
+        run_until(&mut h, 40, |h| painted(h) == 2),
+        "both formulas render"
+    );
     edit(&mut h, &p, "x + y $$", "x + y + frac(1, $$");
-    assert!(run_until(&mut h, 40, |h| error_lines(h) == 1), "held with its error");
+    assert!(
+        run_until(&mut h, 40, |h| error_lines(h) == 1),
+        "held with its error"
+    );
     let rects = error_rects(&mut h);
     for c in ["a", "b", " ", "c"] {
         edit(&mut h, &p, " $$", &format!("{c} $$"));
         for _ in 0..6 {
             h.step();
-            assert_eq!(painted(&mut h), 2, "the held render stays while it re-renders");
+            assert_eq!(
+                painted(&mut h),
+                2,
+                "the held render stays while it re-renders"
+            );
             assert_eq!(error_rects(&mut h), rects, "same place, same size");
         }
     }

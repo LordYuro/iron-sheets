@@ -84,12 +84,52 @@ fn os_files_dropped_on_a_tree_folder_are_copied_there() {
     settle(&mut h);
     let editor = h.get_by_role(Role::MultilineTextInput).rect().center();
     drop_at(&mut h, editor, &src);
-    assert_eq!(
-        h.state_mut().app().state.tabs.active_path(),
-        Some(src.as_path()),
-        "a drop outside the tree still opens the file"
+    assert!(
+        matches!(
+            h.state_mut().app().state.dialogs.current,
+            Some(iron_sheets::dialogs::Dialog::Confirm { .. })
+        ),
+        "a file from outside dropped into a note asks: copy or link"
     );
+    shot(&mut h, "editor_os_drop_external_ask");
+    h.get_by_label("Link the original").click();
+    settle(&mut h);
+    let text = h
+        .state_mut()
+        .app()
+        .state
+        .docs
+        .get(&fx.notes().join("Welcome.md"))
+        .map(|d| d.text.clone())
+        .unwrap_or_default();
+    assert!(text.contains("[Dropped.md](<"), "{text}");
     assert!(!fx.journal().join("Dropped (3).md").exists());
+}
+
+#[test]
+fn an_os_folder_on_the_empty_tree_space_asks_to_join_the_workspace() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    settle(&mut h);
+    let extra = fx.dir.path().join("Extra");
+    std::fs::create_dir_all(&extra).expect("mkdir");
+    let tree = h
+        .get_all_by_role(Role::TreeItem)
+        .map(|n| n.rect())
+        .reduce(egui::Rect::union)
+        .expect("rows");
+    let below = egui::pos2(tree.center().x, tree.bottom() + 60.0);
+    hover(&mut h, below, &extra);
+    shot(&mut h, "tree_os_drop_folder_hover");
+    drop_at(&mut h, below, &extra);
+    shot(&mut h, "tree_os_drop_folder_ask");
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    settle(&mut h);
+    assert!(h.state_mut().app().state.workspace.roots.contains(&extra));
+    assert!(
+        !fx.notes().join("Extra").exists(),
+        "not copied into the root"
+    );
 }
 
 #[test]
@@ -127,22 +167,41 @@ fn an_os_file_from_the_workspace_dropped_on_the_editor_is_linked_with_a_ghost_fi
     drop_at(&mut h, target, &pic);
     let st = &mut h.state_mut().app().state;
     assert!(
-        st.docs
-            .get(&welcome)
-            .is_some_and(|d| d.text.starts_with("# Welcome\n\nStart![[picture.png]] with")),
+        st.docs.get(&welcome).is_some_and(|d| d
+            .text
+            .starts_with("# Welcome\n\nStart![[picture.png]] with")),
         "linked at the ghost"
     );
     assert_eq!(st.tabs.tabs.len(), tabs, "not opened as a tab");
     let outside = fx.dir.path().join("outside.md");
     std::fs::write(&outside, "# Outside\n").expect("write");
     hover(&mut h, target, &outside);
-    assert!(h.state_mut().app().state.ui.editor.drop_ghost().is_none());
-    drop_at(&mut h, target, &outside);
     assert_eq!(
-        h.state_mut().app().state.active_path(),
-        Some(outside),
-        "a file outside the workspace still opens"
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .editor
+            .drop_ghost()
+            .map(|g| g.2.to_string()),
+        Some("outside.md".to_string()),
+        "an outside file shows its name where it lands"
     );
+    drop_at(&mut h, target, &outside);
+    h.get_by_label("Copy into workspace").click();
+    settle(&mut h);
+    let copied = fx.notes().join("assets").join("outside.md");
+    wait_for(&mut h, &copied);
+    settle(&mut h);
+    let st = &mut h.state_mut().app().state;
+    assert!(
+        st.docs.get(&welcome).is_some_and(|d| d
+            .text
+            .starts_with("# Welcome\n\nStart[[outside.md]]![[picture.png]]")),
+        "copied into assets and linked where it was dropped: {:?}",
+        st.docs.get(&welcome).map(|d| d.text.clone())
+    );
+    assert_eq!(st.tabs.tabs.len(), tabs, "not opened as a tab");
 }
 
 #[test]
@@ -193,7 +252,10 @@ fn several_os_files_on_the_editor_link_the_workspace_ones_and_open_the_rest() {
     h.input_mut().hovered_files.clear();
     h.input_mut().dropped_files = files
         .iter()
-        .map(|p| std::sync::Arc::new(OsFile(p.clone())) as std::sync::Arc<dyn egui::DroppedFile + Send + Sync>)
+        .map(|p| {
+            std::sync::Arc::new(OsFile(p.clone()))
+                as std::sync::Arc<dyn egui::DroppedFile + Send + Sync>
+        })
         .collect();
     h.step();
     settle(&mut h);
@@ -202,7 +264,8 @@ fn several_os_files_on_the_editor_link_the_workspace_ones_and_open_the_rest() {
         st.docs.get(&welcome).is_some_and(|d| d
             .text
             .starts_with("# Welcome\n\nStart![[picture.png]] [[Ideas]] with")),
-        "both workspace files linked in one edit: {:?}", st.docs.get(&welcome).map(|d| d.text.clone())
+        "both workspace files linked in one edit: {:?}",
+        st.docs.get(&welcome).map(|d| d.text.clone())
     );
     assert!(
         st.tabs.tabs.iter().any(|t| t.path == outside),

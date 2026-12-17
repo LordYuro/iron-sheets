@@ -147,9 +147,9 @@ fn math_ink_has_the_theme_text_colour() {
         for y in 80..(hh.min(300)) {
             for x in 290..w.min(1080) {
                 let p = img.get_pixel(x, y).0;
-                let d = (p[0] as i32 - want.r() as i32).abs()
-                    + (p[1] as i32 - want.g() as i32).abs()
-                    + (p[2] as i32 - want.b() as i32).abs();
+                let d = (i32::from(p[0]) - i32::from(want.r())).abs()
+                    + (i32::from(p[1]) - i32::from(want.g())).abs()
+                    + (i32::from(p[2]) - i32::from(want.b())).abs();
                 if d < best_d {
                     (best, best_d) = ([p[0], p[1], p[2]], d);
                 }

@@ -71,6 +71,7 @@ pub struct EguiUi {
     pub editor_features: EditorFeatures,
     pub editor: EditorState,
     pub files: FilesPanel,
+    pub tree_clip: Vec<std::path::PathBuf>,
     pub trees: crate::sidebar::trees::Trees,
     pub image_preview: PerTab<ImagePreview, std::path::PathBuf>,
     pub newtab: crate::newtab::NewTabUi,
@@ -88,6 +89,7 @@ pub struct EguiUi {
     pub regex_help: bool,
     #[cfg(feature = "graph")]
     pub graph: crate::graph::GraphUi,
+    pub settings_win: Option<crate::settings::SettingsWindow>,
 }
 
 pub type AppState = iron_sheets_app_core::state::AppState<EguiUi>;

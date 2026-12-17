@@ -1,36 +1,53 @@
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::dbg_macro,
+        clippy::expect_used,
+        clippy::todo,
+        clippy::unchecked_time_subtraction,
+        clippy::undocumented_unsafe_blocks,
+        clippy::unwrap_used
+    )
+)]
+
 pub mod applink;
 #[cfg(feature = "calendar")]
 pub mod calendar;
+pub mod change_history;
 #[cfg(feature = "collab")]
 pub mod collab;
-pub mod change_history;
 pub mod command;
 pub mod dialogs;
 pub mod docs;
 pub mod editor;
 pub mod effective;
 pub mod fold;
-#[cfg(feature = "graph")]
-pub mod graph;
 #[cfg(feature = "git")]
 pub mod git;
 #[cfg(feature = "git")]
 pub mod git_hunks;
+#[cfg(feature = "graph")]
+pub mod graph;
 pub mod i18n;
 pub mod keymap;
 pub mod keys;
+mod latest;
+pub mod layout;
 pub mod modules;
 #[cfg(feature = "quotes")]
 pub mod newtab;
+pub mod opener;
 pub mod palette_model;
 pub mod perf;
 pub mod platform;
 #[cfg(feature = "plugins")]
 pub mod plugins;
 pub mod prefetch;
+pub mod restart;
 mod saver;
 pub mod scrollsync;
 pub mod services;
+pub mod setting_cmds;
 pub mod settings_model;
 pub mod sidebar;
 #[cfg(feature = "spell")]
@@ -40,11 +57,11 @@ pub mod statusbar_model;
 pub mod tabs;
 #[cfg(feature = "terminal")]
 pub mod terminal;
-pub mod undo_store;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod theme_load;
 pub mod theme_model;
+pub mod undo_store;
 #[cfg(feature = "updater")]
 pub mod update;
 pub mod vlinks;

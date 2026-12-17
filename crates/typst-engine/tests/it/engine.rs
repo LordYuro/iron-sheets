@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -180,6 +180,28 @@ fn math_color_is_applied() {
 }
 
 #[test]
+fn check_equations_flags_only_the_failing_ones() {
+    let h = harness(false);
+    let eqs = [
+        "$a + b$",
+        "$foo$",
+        "$ x^2 $",
+        "$#`$",
+        "$#h(1em) sum_i$",
+        "$#nope(1)$",
+    ];
+    assert_eq!(
+        h.engine.check_equations(&eqs),
+        vec![true, false, true, false, true, false]
+    );
+    assert!(h.engine.check_equations(&[]).is_empty());
+    assert_eq!(
+        h.engine.check_equations(&["$\"x$", "$y\"$"]),
+        vec![false, false]
+    );
+}
+
+#[test]
 fn math_invalid_is_error_with_message() {
     let h = harness(false);
     match h.math("x_", false) {
@@ -310,8 +332,8 @@ fn anchors_are_sorted_and_monotonic() {
     assert!(snap.pages.len() >= 3, "pages {}", snap.pages.len());
     assert!(snap.anchors.len() > 30);
     for w in snap.anchors.windows(2) {
-        assert!(w[0].line < w[1].line, "{:?}", w);
-        assert!((w[0].page, w[0].y_pt) <= (w[1].page, w[1].y_pt), "{:?}", w);
+        assert!(w[0].line < w[1].line, "{w:?}");
+        assert!((w[0].page, w[0].y_pt) <= (w[1].page, w[1].y_pt), "{w:?}");
     }
     let last = snap.anchors.last().unwrap();
     assert!(last.page as usize == snap.pages.len() - 1);
@@ -869,11 +891,23 @@ fn ask(
     cursor: usize,
     ask: IdeAsk,
 ) -> IdeReply {
+    ask_in(h, None, id, path, text, cursor, ask)
+}
+
+fn ask_in(
+    h: &Harness,
+    root: Option<PathBuf>,
+    id: u64,
+    path: Option<PathBuf>,
+    text: &str,
+    cursor: usize,
+    ask: IdeAsk,
+) -> IdeReply {
     h.engine.ide(
         id,
         IdeRequest {
             path,
-            root: None,
+            root,
             text: text.to_string(),
             version: 7,
             cursor,
@@ -884,6 +918,83 @@ fn ask(
     assert_eq!((reply.version, reply.cursor, reply.ask), (7, cursor, ask));
     eprintln!("{ask:?} at {cursor}: {:.2} ms", reply.ms);
     reply
+}
+
+fn path_labels(h: &Harness, root: &Path, main: &Path, marked: &str) -> Vec<String> {
+    let at = marked.find('|').unwrap();
+    let text = marked.replacen('|', "", 1);
+    let reply = ask_in(
+        h,
+        Some(root.to_path_buf()),
+        5,
+        Some(main.to_path_buf()),
+        &text,
+        at,
+        IdeAsk::Complete { explicit: true },
+    );
+    let IdeAnswer::Complete { items, .. } = reply.answer else {
+        panic!("{marked}: {:?}", reply.answer)
+    };
+    let closed = text[at..].starts_with('"');
+    items
+        .into_iter()
+        .filter(|i| i.kind == "path")
+        .map(|i| {
+            assert_eq!(
+                i.insert.ends_with('"'),
+                !closed,
+                "a closing quote after the caret is kept, not doubled: {i:?}"
+            );
+            assert_eq!(
+                i.insert.trim_end_matches('"'),
+                i.label.trim_end_matches('"'),
+                "{i:?}"
+            );
+            i.label
+        })
+        .collect()
+}
+
+#[test]
+fn ide_completes_paths_by_function_relative_and_rooted() {
+    let h = harness(false);
+    let root = tmp_dir("ide-paths");
+    let sub = root.join("sub");
+    std::fs::create_dir_all(root.join("img")).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    for f in [
+        "lib.typ",
+        "img/a.png",
+        "data.json",
+        "refs.bib",
+        "sub/part.typ",
+    ] {
+        std::fs::write(root.join(f), "").unwrap();
+    }
+    let main = sub.join("main.typ");
+    let has = |labels: &[String], want: &str| labels.iter().any(|l| l == want);
+
+    let l = path_labels(&h, &root, &main, "#import \"|\"");
+    assert!(
+        has(&l, "\"../lib.typ\"") && has(&l, "\"part.typ\""),
+        "{l:?}"
+    );
+    assert!(!has(&l, "\"../img/a.png\""), "{l:?}");
+    let l = path_labels(&h, &root, &main, "#include \"|");
+    assert!(has(&l, "\"part.typ\""), "{l:?}");
+    let l = path_labels(&h, &root, &main, "#image(\"|\")");
+    assert_eq!(l, ["\"../img/a.png\""]);
+    let l = path_labels(&h, &root, &main, "#json(\"|");
+    assert_eq!(l, ["\"../data.json\""]);
+    let l = path_labels(&h, &root, &main, "#bibliography(\"|\")");
+    assert_eq!(l, ["\"../refs.bib\""]);
+    let l = path_labels(&h, &root, &main, "#image(\"/|\")");
+    assert_eq!(l, ["\"/img/a.png\""]);
+    let l = path_labels(&h, &root, &main, "#import \"/|");
+    assert!(
+        has(&l, "\"/lib.typ\"") && has(&l, "\"/sub/part.typ\""),
+        "{l:?}"
+    );
 }
 
 #[test]
@@ -996,7 +1107,12 @@ fn ide_traces_never_hold_up_page_renders() {
     let hover = base.rfind("#v399").unwrap() + 2;
     let cases = [
         ("hover", base.clone(), hover, IdeAsk::Tooltip),
-        ("x.", dot.clone(), dot.len(), IdeAsk::Complete { explicit: false }),
+        (
+            "x.",
+            dot.clone(),
+            dot.len(),
+            IdeAsk::Complete { explicit: false },
+        ),
     ];
     for (n, (what, text, cursor, ask)) in cases.into_iter().enumerate() {
         let version = n as u64 + 1;
@@ -1033,4 +1149,81 @@ fn ide_traces_never_hold_up_page_renders() {
             "{what}: the page does not wait for a trace"
         );
     }
+}
+
+#[test]
+fn a_focus_file_compiles_inside_its_main_with_its_own_lines() {
+    let h = harness(false);
+    let dir = tmp_dir("focus");
+    let main = dir.join("main.typ");
+    let ch = dir.join("ch").join("a.typ");
+    std::fs::create_dir_all(dir.join("ch")).unwrap();
+    let main_text =
+        "#set page(width: 300pt, height: 200pt)\nMain intro.\n\n#include \"ch/a.typ\"\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&ch, "Disk text.\n").unwrap();
+    let focus = |text: &str| Some((ch.clone(), text.to_string()));
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        main_text.into(),
+        1,
+        focus("Line zero.\n\nLine two from the buffer.\n"),
+    );
+    let snap = h.doc(1, 1);
+    assert!(snap.ok, "{:?}", snap.diagnostics);
+    let lines: Vec<u32> = snap.anchors.iter().map(|a| a.line).collect();
+    assert_eq!(lines, [0, 2], "anchors are lines of the focus buffer");
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        main_text.into(),
+        2,
+        focus("ok\n#nosuchfn()\n"),
+    );
+    let snap = h.doc(1, 2);
+    let err = snap.diagnostics.iter().find(|d| d.error).unwrap();
+    assert_eq!((err.file.as_ref(), err.line), (None, 1), "{err:?}");
+    h.engine.set_document_focus(
+        1,
+        Some(main.clone()),
+        Some(dir.clone()),
+        format!("{main_text}#nosuchfn()\n"),
+        3,
+        focus("ok\n"),
+    );
+    let snap = h.doc(1, 3);
+    let err = snap.diagnostics.iter().find(|d| d.error).unwrap();
+    assert_eq!(err.file.as_deref(), Some(main.as_path()), "{err:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_focus_file_exports_its_main_with_alt_text_from_both_files() {
+    let h = harness(false);
+    let dir = tmp_dir("focus-export");
+    let main = dir.join("main.typ");
+    let ch = dir.join("ch").join("a.typ");
+    std::fs::create_dir_all(dir.join("ch")).unwrap();
+    let main_text = "Main $x + 1$ text.\n\n#include \"ch/a.typ\"\n";
+    std::fs::write(&main, main_text).unwrap();
+    std::fs::write(&ch, "Disk.\n").unwrap();
+    h.engine.set_document_focus(
+        1,
+        Some(main),
+        Some(dir.clone()),
+        main_text.into(),
+        1,
+        Some((ch, "Buffer $a + b$ here.\n".into())),
+    );
+    assert!(h.doc(1, 1).ok);
+    let out = exported(&h, 1, dir.join("out.md"), ExportFormat::Markdown);
+    let md = std::fs::read_to_string(out).unwrap();
+    for want in ["![x + 1](", "![a + b](", "Buffer", "Main"] {
+        assert!(md.contains(want), "missing {want:?} in:\n{md}");
+    }
+    assert!(!md.contains("Disk"), "{md}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

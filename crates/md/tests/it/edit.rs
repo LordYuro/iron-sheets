@@ -483,18 +483,6 @@ fn pasting_a_url_over_a_selection_makes_a_link() {
 }
 
 #[test]
-fn line_kinds_for_spacing() {
-    assert_eq!(line_kind("## Title\n"), LineKind::Heading);
-    assert_eq!(line_kind("- item"), LineKind::List);
-    assert_eq!(line_kind("  * [ ] task\n"), LineKind::List);
-    assert_eq!(line_kind("12. step"), LineKind::List);
-    assert_eq!(line_kind("> - quoted item"), LineKind::List);
-    assert_eq!(line_kind("plain -text"), LineKind::Other);
-    assert_eq!(line_kind("#tag"), LineKind::Other);
-    assert_eq!(line_kind(""), LineKind::Other);
-}
-
-#[test]
 fn heading_detection() {
     assert_eq!(heading_line("# a", 0), Some(1));
     assert_eq!(heading_line("###### a", 3), Some(6));
@@ -581,8 +569,14 @@ fn tab_width_sets_the_indent() {
 #[test]
 fn block_markdown_pasted_after_text_starts_its_own_line() {
     let t = "abc def\n";
-    assert_eq!(paste_on_line(t, 3..3, "## Head").as_deref(), Some("\n## Head\n"));
-    assert_eq!(paste_on_line(t, 7..7, "## Head").as_deref(), Some("\n## Head"));
+    assert_eq!(
+        paste_on_line(t, 3..3, "## Head").as_deref(),
+        Some("\n## Head\n")
+    );
+    assert_eq!(
+        paste_on_line(t, 7..7, "## Head").as_deref(),
+        Some("\n## Head")
+    );
     assert_eq!(
         paste_on_line(t, 7..7, "| a | b |\n|---|---|\n| 1 | 2 |").as_deref(),
         Some("\n| a | b |\n|---|---|\n| 1 | 2 |")
@@ -598,9 +592,25 @@ fn block_markdown_pasted_after_text_starts_its_own_line() {
         "text after the table goes to the next line"
     );
     assert_eq!(paste_on_line(t, 3..3, "plain words"), None);
-    assert_eq!(paste_on_line(t, 3..3, "#hashtag"), None, "a tag, not a heading");
-    assert_eq!(paste_on_line("  \n", 2..2, "# H"), None, "only blanks before");
-    assert_eq!(paste_on_line(t, 3..3, "```\ncode\n```").as_deref(), Some("\n```\ncode\n```\n"));
+    assert_eq!(
+        paste_on_line(t, 3..3, "#hashtag"),
+        None,
+        "a tag, not a heading"
+    );
+    assert_eq!(
+        paste_on_line("  \n", 2..2, "# H"),
+        None,
+        "only blanks before"
+    );
+    assert_eq!(
+        paste_on_line(t, 3..3, "```\ncode\n```").as_deref(),
+        Some("\n```\ncode\n```\n")
+    );
+    assert_eq!(
+        paste_on_line(t, 3..3, "## H\n\ntext\n\n| a | b |\n| --- | --- |").as_deref(),
+        Some("\n## H\n\ntext\n\n| a | b |\n| --- | --- |\n"),
+        "a paste that ends in a table"
+    );
 }
 
 #[test]
@@ -610,8 +620,112 @@ fn code_and_table_rows_take_pasted_text_as_is() {
     assert!(paste_as_text(t, at("de"), false), "inline code");
     assert!(!paste_as_text(t, at(" b"), false), "after the code span");
     assert!(paste_as_text(t, at("fn x"), false), "fenced code");
-    assert!(!paste_as_text(t, at("| c") + 2, false), "a table row in Live");
-    assert!(paste_as_text(t, at("| c") + 2, true), "a table row in Source");
+    assert!(
+        !paste_as_text(t, at("| c") + 2, false),
+        "a table row in Live"
+    );
+    assert!(
+        paste_as_text(t, at("| c") + 2, true),
+        "a table row in Source"
+    );
     assert!(paste_as_text(t, t.len(), false), "an unclosed fence");
     assert!(!paste_as_text("a\n", 1, false));
+}
+
+#[test]
+fn tab_on_a_numbered_item_starts_a_sub_list_at_one_and_renumbers_the_parent() {
+    assert_eq!(
+        tab("1. a\n2. b|\n3. c", false).unwrap(),
+        "1. a\n    1. b|\n2. c"
+    );
+    assert_eq!(
+        tab("1. a\n    1. x\n2. b|\n3. c", false).unwrap(),
+        "1. a\n    1. x\n    2. b|\n2. c"
+    );
+    assert_eq!(
+        tab("1. a\n\n2. b|\n\n3. c", false).unwrap(),
+        "1. a\n\n    1. b|\n\n2. c"
+    );
+    assert_eq!(tab("1) a\n2) b|", false).unwrap(), "1) a\n    1) b|");
+    assert_eq!(
+        tab("9. i\n10. j|\n11. k", false).unwrap(),
+        "9. i\n    1. j|\n10. k"
+    );
+    assert_eq!(
+        tab("1. a\n2. b|\n\npara\n\n5. x", false).unwrap(),
+        "1. a\n    1. b|\n\npara\n\n5. x"
+    );
+    assert_eq!(tab("1. item|", false).unwrap(), "    1. item|");
+}
+
+#[test]
+fn outdenting_a_numbered_item_rejoins_the_parent_list() {
+    assert_eq!(
+        tab("1. a\n    1. b|\n2. c", true).unwrap(),
+        "1. a\n2. b|\n3. c"
+    );
+    assert_eq!(
+        tab("1. a\n    1. b|\n    2. c\n2. d", true).unwrap(),
+        "1. a\n2. b|\n    1. c\n3. d"
+    );
+    assert_eq!(tab("    1. item|", true).unwrap(), "1. item|");
+}
+
+#[test]
+fn renumbering_keeps_lists_the_tab_did_not_touch() {
+    assert_eq!(
+        tab("1. a\n2. b|\n3. c\n    5. x\n    6. y", false).unwrap(),
+        "1. a\n    1. b|\n2. c\n    5. x\n    6. y"
+    );
+    assert_eq!(
+        tab("1. a\n2. b|\n- z\n7. q", false).unwrap(),
+        "1. a\n    1. b|\n- z\n7. q"
+    );
+    assert_eq!(
+        tab(
+            "1. a\n2. b|\n3. c\n   ```\n   1. foo\n   1. bar\n   ```\n4. d",
+            false
+        )
+        .unwrap(),
+        "1. a\n    1. b|\n2. c\n   ```\n   1. foo\n   1. bar\n   ```\n3. d"
+    );
+    assert_eq!(
+        tab(
+            "1. a\n2. b|\n3. c\n\n       1. foo\n       1. bar\n4. d",
+            false
+        )
+        .unwrap(),
+        "1. a\n    1. b|\n2. c\n\n       1. foo\n       1. bar\n3. d"
+    );
+}
+
+#[test]
+fn tab_over_a_selection_ending_in_plain_lines_renumbers_inside_it() {
+    let (t, sel) = fx("1. a\n«2. b\nc\nd\ne\nf\ng\nh»");
+    let op = on_tab(&t, sel, false).expect("an edit");
+    assert!(op.range.end <= t.len(), "{op:?}");
+    assert_eq!(op.apply(&t), "1. a\n    1. b\n  c\n  d\n  e\n  f\n  g\n  h");
+}
+
+#[test]
+#[ignore]
+fn bench_tab_on_a_numbered_item_in_a_big_note() {
+    let mut t = String::from("1. a\n2. b\n3. c\n\n");
+    for i in 0..100_000 {
+        t.push_str(&format!("line {i} with some text in it\n"));
+    }
+    let mut us = Vec::new();
+    for _ in 0..20 {
+        let s = std::time::Instant::now();
+        let op = on_tab(&t, 9..9, false).expect("an edit");
+        us.push(s.elapsed().as_secs_f64() * 1e6);
+        assert!(op.insert.starts_with("    1. b"));
+    }
+    us.sort_by(f64::total_cmp);
+    eprintln!(
+        "TAB 100k lines ({} KB): median {:.1} us, max {:.1} us",
+        t.len() / 1024,
+        us[10],
+        us[19]
+    );
 }

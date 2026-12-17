@@ -4,6 +4,35 @@ pub(super) fn open_path(state: &mut CoreMut<'_>, path: PathBuf, new_tab: bool, l
     let _ = open_path_ex(state, path, new_tab, line, false);
 }
 
+pub(super) fn open_hit(
+    state: &mut CoreMut<'_>,
+    path: PathBuf,
+    new_tab: bool,
+    line: u32,
+    hit: (u32, u32),
+) {
+    let Some(i) = open_path_ex(state, path, new_tab, Some(line), false) else {
+        return;
+    };
+    let path = state.tabs.tabs[i].path.clone();
+    match state.docs.get(&path) {
+        Some(d) => mark_hit(state.tabs, i, &d.text, d.version, line, hit),
+        None => state.tabs.tabs[i].pending_hit = Some(hit),
+    }
+}
+
+fn mark_hit(
+    tabs: &mut Tabs,
+    i: usize,
+    text: &str,
+    version: u64,
+    line: u32,
+    (col, len): (u32, u32),
+) {
+    let r = crate::tabs::hit_range(text, line, col, len);
+    tabs.mark_hit(i, r.clone(), r.start..r.start, version);
+}
+
 #[cfg(feature = "pdf-view")]
 pub(super) fn open_pdf(
     state: &mut CoreMut<'_>,
@@ -90,6 +119,7 @@ pub(super) fn open_path_ex(
             release_doc(state, &old);
         }
     }
+    state.tabs.tabs[o.index].pending_hit = None;
     if let Some(l) = line {
         state.tabs.tabs[o.index].drop_restore();
         match state.docs.get(&path) {
@@ -218,6 +248,7 @@ fn poll_reloads(state: &mut CoreMut<'_>) -> bool {
     }
     for p in &poll.reloaded {
         fix_cursors_parts(state.docs, state.tabs, p);
+        state.indexer.file_changed(p.clone());
     }
     poll.kept || !poll.reloaded.is_empty()
 }
@@ -281,8 +312,13 @@ pub(super) fn poll_open_inner(state: &mut CoreMut<'_>) -> bool {
         state.tabs.tabs[i].pending_line.take(),
         state.docs.get(&path),
     ) {
-        let at = nth_line_start(&doc.text, l);
-        state.tabs.tabs[i].pending_cursor = Some(at..at);
+        match state.tabs.tabs[i].pending_hit.take() {
+            Some(hit) => mark_hit(state.tabs, i, &doc.text, doc.version, l, hit),
+            None => {
+                let at = nth_line_start(&doc.text, l);
+                state.tabs.tabs[i].pending_cursor = Some(at..at);
+            }
+        }
     } else if state.tabs.tabs[i].pending_cursor.is_some() {
         fix_cursors_parts(state.docs, state.tabs, &path);
     }
@@ -331,7 +367,7 @@ pub(super) fn open_link(
             } else if let Some(p) = g.resolve_file(note, from.as_deref()) {
                 if FileKind::from_path(&p) == FileKind::Other {
                     drop(g);
-                    let _ = open::that_detached(&p);
+                    let _ = crate::opener::launch(&p);
                     return;
                 }
                 found = Some((p, None));
@@ -423,7 +459,10 @@ pub(super) fn create_linked_note(
         Ok(p) => {
             state.tree.invalidate(&dir);
             state.indexer.file_changed(p.clone());
-            crate::change_history::record(state, crate::change_history::FileEvent::Created(p.clone()));
+            crate::change_history::record(
+                state,
+                crate::change_history::FileEvent::Created(p.clone()),
+            );
             state.status.info(fill(
                 tr("Created {path}"),
                 &[("path", &p.display().to_string())],
@@ -440,7 +479,7 @@ pub(super) fn create_linked_note(
 pub(super) fn open_url(state: &mut CoreMut<'_>, url: &str) {
     let l = url.to_ascii_lowercase();
     if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("mailto:") {
-        if let Err(e) = open::that_detached(url) {
+        if let Err(e) = crate::opener::launch(url) {
             state.status.error(fill(
                 tr("Cannot open URL: {error}"),
                 &[("error", &e.to_string())],
@@ -465,6 +504,12 @@ pub(super) fn history(state: &mut CoreMut<'_>, back: bool) {
         return;
     };
     autosave_active(state);
+    if target.as_os_str().is_empty() {
+        if let Some((_, old, _)) = state.tabs.go_history(back) {
+            release_doc(state, &old);
+        }
+        return;
+    }
     let ready_ok = match state.docs.take_open(&target) {
         Some(Ok(_)) => true,
         Some(Err(e)) => {

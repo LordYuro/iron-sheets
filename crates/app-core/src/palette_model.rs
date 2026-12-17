@@ -1,24 +1,33 @@
 use crate::command::{Command, all_commands};
 use crate::i18n::{Lang, fill, tr, trn};
 use crate::keymap::Keymap;
+use crate::latest::Latest;
+use crate::platform::Waker;
+use crate::sidebar::search_model::{SearchModel, SearchRow, hit_text};
 use crate::state::AppState;
 use crate::tabs::Tabs;
+use iron_sheets_core::FileKind;
 use iron_sheets_core::fuzzy::{fuzzy_rank, fuzzy_rank_words, joined_words, query_words};
 use iron_sheets_core::glob::ExcludeSet;
-use iron_sheets_core::FileKind;
 use iron_sheets_core::index::{Index, Indexer};
 use iron_sheets_core::tree::TreeModel;
+use iron_sheets_core::workspace::Workspace;
+use parking_lot::RwLock;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 
 pub const LIMIT: usize = 100;
 const MAX_UNINDEXED: usize = 5_000;
+const SYNC_MAX: usize = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PaletteMode {
     #[default]
     Files,
     Commands,
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +43,16 @@ pub enum RowKind {
     Folder(PathBuf),
     Create(String),
     Cmd(usize),
+    Setting(usize),
     #[cfg(feature = "plugins")]
-    PluginCmd(std::sync::Arc<str>),
+    PluginCmd(Arc<str>),
     Tag(String),
+    Hit {
+        path: PathBuf,
+        line: u32,
+        col: u32,
+        len: u32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -68,13 +84,26 @@ struct Cand {
     rel_lc: Vec<char>,
 }
 
-impl Cand {
-    fn new(path: PathBuf, rel: String, stem: &str, note: bool) -> Cand {
+struct RawCand {
+    path: PathBuf,
+    rel: String,
+    stem: String,
+    note: bool,
+}
+
+impl From<RawCand> for Cand {
+    fn from(raw: RawCand) -> Cand {
+        let RawCand {
+            path,
+            rel,
+            stem,
+            note,
+        } = raw;
         Cand {
             path,
             name_off: name_off(&rel),
             note,
-            stem_words: joined_words(stem),
+            stem_words: joined_words(&stem),
             rel_lc: rel.chars().map(fold).collect(),
             rel,
         }
@@ -112,30 +141,59 @@ impl NameQuery {
     }
 }
 
-fn root_prefixes(roots: &[PathBuf]) -> Vec<String> {
+fn root_prefixes(roots: &[PathBuf], labels: &[(PathBuf, String)]) -> Vec<String> {
     if roots.len() < 2 {
         return vec![String::new(); roots.len()];
     }
     roots
         .iter()
-        .map(|r| {
-            r.file_name()
+        .map(|r| match labels.iter().find(|(p, _)| p == r) {
+            Some((_, l)) => format!("{l}/"),
+            None => r
+                .file_name()
                 .map(|n| format!("{}/", n.to_string_lossy()))
-                .unwrap_or_default()
+                .unwrap_or_default(),
         })
         .collect()
 }
 
-fn opts_sig(config: &iron_sheets_core::config::AppConfig) -> u64 {
-    let mut h = rustc_hash::FxHasher::default();
-    config.tree_hide_globs.hash(&mut h);
-    config.quick_open_folders.hash(&mut h);
-    config.show_other_files.hash(&mut h);
-    h.finish()
+#[derive(Clone, PartialEq, Default)]
+struct CandOpts {
+    hide: Vec<String>,
+    folders: bool,
+    other: bool,
+    labels: Vec<(PathBuf, String)>,
 }
 
-fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> Vec<Cand> {
-    let prefix = root_prefixes(ix.roots());
+impl CandOpts {
+    fn new(config: &iron_sheets_core::config::AppConfig, ws: &Workspace) -> CandOpts {
+        CandOpts {
+            hide: config.tree_hide_globs.clone(),
+            folders: config.quick_open_folders,
+            other: config.show_other_files,
+            labels: ws
+                .roots
+                .iter()
+                .enumerate()
+                .filter(|_| ws.roots.len() > 1)
+                .map(|(i, r)| (r.clone(), ws.root_label(i)))
+                .collect(),
+        }
+    }
+
+    fn sig(&self) -> u64 {
+        let mut h = rustc_hash::FxHasher::default();
+        self.hide.hash(&mut h);
+        self.folders.hash(&mut h);
+        self.other.hash(&mut h);
+        self.labels.hash(&mut h);
+        h.finish()
+    }
+}
+
+fn snapshot(ix: &Index, opts: &CandOpts) -> Vec<RawCand> {
+    let hidden = ExcludeSet::new(&opts.hide);
+    let prefix = root_prefixes(ix.roots(), &opts.labels);
     let with_root = |root: u16, rel: &str| match prefix.get(root as usize) {
         Some(p) if !p.is_empty() => format!("{p}{rel}"),
         _ => rel.to_string(),
@@ -144,26 +202,32 @@ fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> V
     cands.extend(
         ix.notes()
             .filter(|n| !hidden.matches_within(&n.rel))
-            .map(|n| Cand::new(n.path.clone(), with_root(n.root, &n.rel), &n.stem, true)),
+            .map(|n| RawCand {
+                path: n.path.clone(),
+                rel: with_root(n.root, &n.rel),
+                stem: n.stem.clone(),
+                note: true,
+            }),
     );
-    if other {
+    if opts.other {
         cands.extend(
             ix.files()
                 .filter(|f| {
                     FileKind::from_path(f.path) == FileKind::Other && !hidden.matches_within(f.rel)
                 })
-                .map(|f| {
-                    let stem = f.path.file_stem().map(|s| s.to_string_lossy());
-                    Cand::new(
-                        f.path.to_path_buf(),
-                        with_root(f.root, f.rel),
-                        stem.as_deref().unwrap_or(""),
-                        true,
-                    )
+                .map(|f| RawCand {
+                    path: f.path.to_path_buf(),
+                    rel: with_root(f.root, f.rel),
+                    stem: f
+                        .path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    note: true,
                 }),
         );
     }
-    if folders {
+    if opts.folders {
         let mut seen = rustc_hash::FxHashSet::default();
         for f in ix.files().filter(|f| !hidden.matches_within(f.rel)) {
             let (mut rel, mut dir) = (f.rel, f.path.parent());
@@ -172,12 +236,12 @@ fn build_cands(ix: &Index, hidden: &ExcludeSet, folders: bool, other: bool) -> V
                     break;
                 }
                 let name = d_rel.rsplit('/').next().unwrap_or(d_rel);
-                cands.push(Cand::new(
-                    d.to_path_buf(),
-                    with_root(f.root, d_rel),
-                    name,
-                    false,
-                ));
+                cands.push(RawCand {
+                    path: d.to_path_buf(),
+                    rel: with_root(f.root, d_rel),
+                    stem: name.to_string(),
+                    note: false,
+                });
                 (rel, dir) = (d_rel, d.parent());
             }
         }
@@ -271,11 +335,247 @@ fn row_for_path(ix: Option<&Index>, path: &Path, hint: &str, untitled: bool) -> 
     }
 }
 
+fn open_rows(ix: Option<&Index>, opts: &CandOpts, tabs: &Tabs) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut seen = rustc_hash::FxHashSet::default();
+    for t in &tabs.tabs {
+        if !t.is_empty() && seen.insert(t.path.clone()) {
+            rows.push(row_for_path(
+                ix,
+                &t.path,
+                tr("open"),
+                tabs.is_untitled(&t.path),
+            ));
+        }
+    }
+    for (p, hint) in tabs
+        .recent
+        .iter()
+        .map(|p| (p, tr("recent")))
+        .chain(tabs.closed.iter().rev().map(|c| (&c.path, tr("closed"))))
+    {
+        if rows.len() >= LIMIT {
+            break;
+        }
+        if seen.insert(p.clone()) {
+            rows.push(row_for_path(ix, p, hint, false));
+        }
+    }
+    let hidden = ExcludeSet::new(&opts.hide);
+    for n in ix.into_iter().flat_map(Index::notes) {
+        if rows.len() >= LIMIT {
+            break;
+        }
+        if !hidden.matches_within(&n.rel) && seen.insert(n.path.clone()) {
+            rows.push(row_for_path(ix, &n.path, "", false));
+        }
+    }
+    rows
+}
+
 type RankKey = (Effective, String, u64, u64, bool, Lang);
 
 const REBUILD_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
 
 const RECENT_COMMANDS: usize = 5;
+
+const MAX_HIT_ROWS: usize = 500;
+
+const HIT_LEAD: usize = 24;
+
+fn hit_rows(content: &SearchModel) -> Vec<Row> {
+    content
+        .rows()
+        .iter()
+        .filter_map(|r| match *r {
+            SearchRow::Hit(g, h) => Some((content.group(g), h)),
+            SearchRow::File(_) => None,
+        })
+        .map(|(grp, h)| {
+            let hit = &grp.hits[h];
+            let t = hit_text(hit);
+            let (s, e) = t.matched.unwrap_or((0, 0));
+            let lead = t.text[..s].chars().count();
+            let cut = if lead > HIT_LEAD { lead - 8 } else { 0 };
+            let dir = if cut > 0 {
+                std::iter::once('…')
+                    .chain(t.text.chars().skip(cut))
+                    .collect()
+            } else {
+                t.text.to_string()
+            };
+            let from = lead - cut + usize::from(cut > 0);
+            let n = t.text[s..e].chars().count();
+            Row {
+                kind: RowKind::Hit {
+                    path: grp.path.to_path_buf(),
+                    line: hit.line,
+                    col: hit.col,
+                    len: hit.match_range.len() as u32,
+                },
+                name: format!("{}:{}", grp.name, hit.line + 1),
+                dir,
+                name_pos: Vec::new(),
+                dir_pos: (from..from + n).map(|p| p as u32).collect(),
+                hint: grp.dir.clone(),
+            }
+        })
+        .collect()
+}
+
+type Loaded = (u64, Arc<[PathBuf]>);
+
+#[derive(Clone)]
+struct Job {
+    query: String,
+    key: u64,
+    opts: CandOpts,
+    roots: Vec<PathBuf>,
+    loaded: Option<Loaded>,
+}
+
+#[derive(Default)]
+struct Ranker {
+    cands: Vec<Cand>,
+    key: Option<u64>,
+    pool: Vec<u32>,
+    pool_q: Vec<char>,
+    unindexed: Vec<(PathBuf, String, String)>,
+    unindexed_key: Option<(Option<u64>, u64)>,
+}
+
+impl Ranker {
+    fn load(&mut self, raw: Vec<RawCand>, key: u64) {
+        self.cands = raw.into_iter().map(Cand::from).collect();
+        self.key = Some(key);
+        self.pool_q.clear();
+    }
+
+    fn sync_unindexed(&mut self, job: &Job) {
+        let key = job.loaded.as_ref().map(|l| (self.key, l.0));
+        if self.unindexed_key == key {
+            return;
+        }
+        self.unindexed_key = key;
+        let files = job.loaded.as_ref().map_or(&[][..], |l| &*l.1);
+        let prefixes = root_prefixes(&job.roots, &job.opts.labels);
+        let known: rustc_hash::FxHashSet<u64> = if files.is_empty() {
+            Default::default()
+        } else {
+            self.cands.iter().map(|c| path_key(&c.path)).collect()
+        };
+        self.unindexed = files
+            .iter()
+            .filter(|p| !known.contains(&path_key(p)))
+            .filter_map(|p| {
+                let rel = rel_in(&job.roots, &prefixes, p)?;
+                let stem = p.file_stem().map(|s| s.to_string_lossy());
+                let words = joined_words(stem.as_deref().unwrap_or(""));
+                Some((p.clone(), rel, words))
+            })
+            .take(MAX_UNINDEXED)
+            .collect();
+    }
+
+    fn update_pool(&mut self, q: &str) {
+        let ql: Vec<char> = q
+            .chars()
+            .map(|c| if c.is_whitespace() { ' ' } else { fold(c) })
+            .collect();
+        let words = query_words(q);
+        let hit = |c: &Cand| words.iter().all(|w| subseq(w, &c.rel_lc));
+        if !self.pool_q.is_empty() && ql.starts_with(&self.pool_q) {
+            self.pool.retain(|&i| hit(&self.cands[i as usize]));
+        } else {
+            self.pool = (0..self.cands.len() as u32)
+                .filter(|&i| hit(&self.cands[i as usize]))
+                .collect();
+        }
+        self.pool_q = ql;
+    }
+
+    fn rank(&mut self, job: &Job, resolves: impl FnOnce(&str) -> bool) -> Vec<Row> {
+        let qt = job.query.as_str();
+        self.update_pool(qt);
+        self.sync_unindexed(job);
+        let mut rows = Vec::new();
+        let nq = NameQuery::new(qt);
+        for (c, m) in fuzzy_rank_words(
+            qt,
+            self.pool
+                .iter()
+                .map(|&i| &self.cands[i as usize])
+                .map(|c| (c, c.rel.as_str(), nq.bonus(&c.stem_words))),
+            LIMIT,
+        ) {
+            let (kind, hint) = if c.note {
+                (RowKind::File(c.path.clone()), "")
+            } else {
+                (RowKind::Folder(c.path.clone()), tr("Folder"))
+            };
+            rows.push(match_row(kind, &c.rel, c.name_off, &m.positions, hint));
+        }
+        if job.loaded.is_some() && rows.len() < LIMIT {
+            let hint = tr("not indexed");
+            for ((p, rel), m) in fuzzy_rank_words(
+                qt,
+                self.unindexed
+                    .iter()
+                    .map(|(p, r, w)| ((p.as_path(), r.as_str()), r.as_str(), nq.bonus(w))),
+                LIMIT - rows.len(),
+            ) {
+                let kind = RowKind::File(p.to_path_buf());
+                rows.push(match_row(kind, rel, name_off(rel), &m.positions, hint));
+            }
+        }
+        let key = iron_sheets_core::index::fold(qt);
+        let exists = |c: &Cand| {
+            c.note
+                && FileKind::from_path(&c.path).is_note()
+                && c.stem_words == nq.joined
+                && FileKind::note_stem(&c.path)
+                    .is_some_and(|s| iron_sheets_core::index::fold(s.trim()) == key)
+        };
+        if job.loaded.is_none()
+            && !self.pool.iter().any(|&i| exists(&self.cands[i as usize]))
+            && !resolves(qt)
+        {
+            rows.push(Row {
+                kind: RowKind::Create(qt.to_string()),
+                name: fill(tr("Create note '{name}'"), &[("name", qt)]),
+                dir: String::new(),
+                name_pos: Vec::new(),
+                dir_pos: Vec::new(),
+                hint: String::new(),
+            });
+        }
+        rows
+    }
+}
+
+struct Request {
+    seq: u64,
+    job: Job,
+    index: Arc<RwLock<Index>>,
+}
+
+type Worker = Latest<Request, (u64, Vec<Row>)>;
+
+fn spawn_worker() -> Option<Worker> {
+    let mut ranker = Ranker::default();
+    Latest::spawn("quick-open", move |req: Request| {
+        let job = req.job;
+        if ranker.key != Some(job.key) {
+            let raw = snapshot(&req.index.read(), &job.opts);
+            ranker.load(raw, job.key);
+        }
+        if job.query.is_empty() {
+            return (req.seq, Vec::new());
+        }
+        let rows = ranker.rank(&job, |q| req.index.read().resolve(q, None).is_some());
+        (req.seq, rows)
+    })
+}
 
 #[derive(Default)]
 pub struct PaletteModel {
@@ -284,20 +584,28 @@ pub struct PaletteModel {
     pub query: String,
     pub open_seq: u32,
     sel: usize,
-    cands: Vec<Cand>,
-    cands_gen: Option<u64>,
-    cands_sig: u64,
-    pool: Vec<u32>,
-    pool_q: Vec<char>,
-    cands_at: Option<std::time::Instant>,
+    ranker: Ranker,
+    worker: Option<Worker>,
+    seq: u64,
+    pending: Option<(u64, String)>,
+    large: bool,
+    index_key: Option<u64>,
+    index_key_at: Option<std::time::Instant>,
+    opts: CandOpts,
     throttled: bool,
     indexing: Option<u32>,
-    unindexed: Vec<(PathBuf, String, String)>,
-    unindexed_key: Option<(Option<u64>, u64)>,
+    loaded: Option<Loaded>,
     rows: Vec<Row>,
+    shown: Option<(Effective, String)>,
+    enter: Option<bool>,
     last: Option<RankKey>,
     pub rebind: Option<usize>,
     note: Option<String>,
+    content: SearchModel,
+    hits: Vec<Row>,
+    hits_rev: u64,
+    name_n: usize,
+    wake: Option<std::time::Duration>,
     #[cfg(feature = "plugins")]
     plugin_cmds: Vec<crate::plugins::PluginCmd>,
     #[cfg(feature = "plugins")]
@@ -312,12 +620,31 @@ impl PaletteModel {
         self.query.clear();
         self.sel = 0;
         self.last = None;
+        self.pending = None;
+        self.shown = None;
+        self.enter = None;
         self.rebind = None;
         self.note = None;
+        self.reset_search();
     }
 
     pub fn close(&mut self) {
         self.open = false;
+        self.enter = None;
+        self.reset_search();
+    }
+
+    fn reset_search(&mut self) {
+        self.content = SearchModel::default();
+        self.content.max_hits = Some(MAX_HIT_ROWS);
+        self.hits.clear();
+        self.hits_rev = 0;
+        self.name_n = 0;
+        self.wake = None;
+    }
+
+    pub fn repaint_after(&self) -> Option<std::time::Duration> {
+        self.wake
     }
 
     pub fn effective(&self) -> Effective {
@@ -328,6 +655,7 @@ impl PaletteModel {
         let q = self.query.as_str();
         match self.mode {
             PaletteMode::Commands => (Effective::Commands, q.strip_prefix('>').unwrap_or(q)),
+            PaletteMode::Search => (Effective::Files, q),
             PaletteMode::Files => {
                 if let Some(r) = q.strip_prefix('>') {
                     (Effective::Commands, r)
@@ -341,6 +669,9 @@ impl PaletteModel {
     }
 
     pub fn placeholder(&self) -> &'static str {
+        if self.mode == PaletteMode::Search {
+            return tr("Search file names and note contents");
+        }
         match self.eff().0 {
             Effective::Commands => tr("Run a command..."),
             Effective::Tags => tr("Search a tag..."),
@@ -365,10 +696,16 @@ impl PaletteModel {
                 &[("command", tr(all_commands()[c].title))],
             ));
         }
-        self.note.clone().or_else(|| {
-            self.indexing
-                .map(|n| trn("Indexing... {n} note", "Indexing... {n} notes", n as usize))
-        })
+        self.note
+            .clone()
+            .or_else(|| {
+                self.indexing
+                    .map(|n| trn("Indexing... {n} note", "Indexing... {n} notes", n as usize))
+            })
+            .or_else(|| {
+                (self.mode == PaletteMode::Search && !self.content.query.is_empty())
+                    .then(|| self.content.status_text())
+            })
     }
 
     pub fn selected_cmd(&self) -> Option<usize> {
@@ -417,6 +754,27 @@ impl PaletteModel {
         &self.rows
     }
 
+    pub fn press_enter(&mut self, new_tab: bool) {
+        self.enter = Some(new_tab);
+    }
+
+    pub fn take_enter(&mut self) -> Option<bool> {
+        let (eff, q) = self.eff();
+        let settled = self
+            .shown
+            .as_ref()
+            .is_some_and(|(e, shown)| *e == eff && shown == q);
+        let hits_due = self.mode == PaletteMode::Search
+            && self.rows.is_empty()
+            && !self.content.query.is_empty()
+            && !self.content.status_finished();
+        if settled && !hits_due {
+            self.enter.take()
+        } else {
+            None
+        }
+    }
+
     pub fn selected(&self) -> usize {
         self.sel
     }
@@ -431,6 +789,7 @@ impl PaletteModel {
     pub fn query_changed(&mut self) {
         self.sel = 0;
         self.note = None;
+        self.enter = None;
     }
 
     pub fn nav(&mut self, nav: Nav) -> bool {
@@ -473,79 +832,119 @@ impl PaletteModel {
         }
         let st = state.indexer.status();
         self.refresh_with_parts(
-            &state.indexer,
+            (&state.indexer, &state.waker),
             &state.tabs,
             &state.keymap,
             &state.config,
-            (&state.tree, &state.workspace.roots),
+            (&state.tree, &state.workspace),
             st.scanning.then_some(st.notes),
         );
+        self.search_content(state);
+    }
+
+    fn search_content<U>(&mut self, state: &AppState<U>) {
+        if self.mode != PaletteMode::Search {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let q = self.query.trim();
+        if self.content.query != q {
+            self.content.query = q.to_string();
+            self.content.query_edited(now);
+            self.hits.clear();
+            self.hits_rev = self.content.rev();
+            self.rows.truncate(self.name_n);
+            self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+        }
+        self.wake = self.content.schedule(state, false, now);
+        self.content.poll(&state.workspace.roots);
+        if self.content.rev() == self.hits_rev {
+            return;
+        }
+        self.hits_rev = self.content.rev();
+        self.hits = hit_rows(&self.content);
+        let keep = self
+            .rows
+            .get(self.sel)
+            .filter(|_| self.sel >= self.name_n)
+            .map(|r| r.kind.clone());
+        self.rows.truncate(self.name_n);
+        self.rows.extend(self.hits.iter().cloned());
+        if let Some(i) = keep.and_then(|k| self.rows.iter().position(|r| r.kind == k)) {
+            self.sel = i;
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
     }
 
     #[cfg(test)]
     fn refresh_with<U>(&mut self, state: &AppState<U>, scanning: Option<u32>) {
         self.refresh_with_parts(
-            &state.indexer,
+            (&state.indexer, &state.waker),
             &state.tabs,
             &state.keymap,
             &state.config,
-            (&state.tree, &state.workspace.roots),
+            (&state.tree, &state.workspace),
             scanning,
         );
+        self.search_content(state);
     }
 
     fn refresh_with_parts(
         &mut self,
-        indexer: &Indexer,
+        (indexer, waker): (&Indexer, &Arc<dyn Waker>),
         tabs: &Tabs,
         keymap: &Keymap,
         config: &iron_sheets_core::config::AppConfig,
-        (tree, roots): (&TreeModel, &[PathBuf]),
+        (tree, ws): (&TreeModel, &Workspace),
         scanning: Option<u32>,
     ) {
+        let roots = &ws.roots;
+        self.poll_worker();
         let recent = &config.palette_recent;
         let (eff, q) = self.eff();
         let q = q.to_string();
         let ix_arc = indexer.index();
         let ix = ix_arc.try_read();
-        let scanning = scanning.or((ix.is_none() && self.cands_gen.is_none()).then_some(0));
-        self.indexing = scanning.map(|n| n.max(self.cands.len() as u32));
-        let gen_ = match (&ix, self.cands_gen) {
-            (Some(ix), _) => {
-                let sig = opts_sig(config);
-                let g = ix.generation() ^ sig.rotate_left(17);
-                if self.cands_gen != Some(g) {
-                    let same_query = self.last.as_ref().is_some_and(|l| l.0 == eff && l.1 == q)
-                        && self.cands_sig == sig;
-                    if same_query && self.cands_at.is_some_and(|t| t.elapsed() < REBUILD_EVERY) {
-                        self.throttled = true;
-                        return;
+        let scanning = scanning.or((ix.is_none() && self.index_key.is_none()).then_some(0));
+        self.indexing = scanning.map(|n| n.max(ix.as_ref().map_or(0, |ix| ix.len() as u32)));
+        if eff == Effective::Files && self.pending.as_ref().is_some_and(|p| p.1 == q) {
+            return;
+        }
+        let gen_ = match (&ix, self.index_key) {
+            (Some(ix), known) => {
+                self.large = ix.file_count() > SYNC_MAX;
+                let opts = CandOpts::new(config, ws);
+                let key = ix.generation() ^ opts.sig().rotate_left(17);
+                self.throttled = known != Some(key)
+                    && self.opts == opts
+                    && self
+                        .index_key_at
+                        .is_some_and(|t| t.elapsed() < REBUILD_EVERY);
+                let same_query = self.last.as_ref().is_some_and(|l| l.0 == eff && l.1 == q);
+                match known {
+                    Some(_) if self.throttled && same_query => return,
+                    Some(old) if self.throttled && self.large && indexer.partial() => old,
+                    _ => {
+                        self.throttled = false;
+                        if known != Some(key) {
+                            self.index_key = Some(key);
+                            self.index_key_at = Some(std::time::Instant::now());
+                            self.opts = opts;
+                        }
+                        key
                     }
-                    self.cands_gen = Some(g);
-                    self.cands_sig = sig;
-                    self.cands_at = Some(std::time::Instant::now());
-                    self.pool_q.clear();
-                    self.cands = build_cands(
-                        ix,
-                        &ExcludeSet::new(&config.tree_hide_globs),
-                        config.quick_open_folders,
-                        config.show_other_files,
-                    );
                 }
-                self.throttled = false;
-                g
             }
-            (None, Some(g)) => {
-                if eff == Effective::Tags || (eff == Effective::Files && q.trim().is_empty()) {
+            (None, known) => {
+                if eff == Effective::Tags
+                    || (known.is_some()
+                        && eff == Effective::Files
+                        && (q.trim().is_empty() || (!self.large && self.ranker.key != known)))
+                {
+                    self.throttled = true;
                     return;
                 }
-                g
-            }
-            (None, None) => {
-                if eff == Effective::Tags {
-                    return;
-                }
-                0
+                known.unwrap_or(0)
             }
         };
         let sig = if q.trim().is_empty() && eff == Effective::Files {
@@ -583,38 +982,60 @@ impl PaletteModel {
             return;
         }
         self.last = Some((eff, q.clone(), gen_, sig, self.indexing.is_some(), lang));
-        self.rows = match eff {
+        self.pending = None;
+        let rows = match eff {
             Effective::Files => {
-                if !q.trim().is_empty() {
-                    self.update_pool(&q);
-                    let key = Some((self.cands_gen, tree.rows_gen()));
-                    if self.indexing.is_some() && self.unindexed_key != key {
-                        self.unindexed_key = key;
-                        let prefixes = root_prefixes(roots);
-                        let known: rustc_hash::FxHashSet<u64> =
-                            self.cands.iter().map(|c| path_key(&c.path)).collect();
-                        self.unindexed = tree
-                            .loaded_files()
-                            .filter(|e| e.kind.is_note() && !known.contains(&path_key(&e.path)))
-                            .filter_map(|e| {
-                                let rel = rel_in(roots, &prefixes, &e.path)?;
-                                let stem = e.path.file_stem().map(|s| s.to_string_lossy());
-                                let words = joined_words(stem.as_deref().unwrap_or(""));
-                                Some((e.path.clone(), rel, words))
-                            })
-                            .take(MAX_UNINDEXED)
-                            .collect();
-                    } else if self.indexing.is_none() && self.unindexed_key.is_some() {
-                        self.unindexed_key = None;
-                        self.unindexed = Vec::new();
-                    }
+                let empty = q.trim().is_empty();
+                if self.indexing.is_none() || empty {
+                    self.loaded = None;
+                } else if self.loaded.as_ref().is_none_or(|l| l.0 != sig) {
+                    let notes = tree.loaded_files().filter(|e| e.kind.is_note());
+                    self.loaded = Some((sig, notes.map(|e| e.path.clone()).collect()));
                 }
-                self.file_rows_parts(ix.as_deref(), tabs, &q)
+                let job = Job {
+                    query: q.trim().to_string(),
+                    key: gen_,
+                    opts: self.opts.clone(),
+                    roots: roots.clone(),
+                    loaded: self.loaded.clone(),
+                };
+                if empty {
+                    if self.large && ix.is_some() && !indexer.partial() {
+                        self.request(job, &ix_arc, waker);
+                    }
+                    open_rows(ix.as_deref(), &self.opts, tabs)
+                } else if self.large && self.request(job.clone(), &ix_arc, waker) {
+                    self.pending = Some((self.seq, q));
+                    return;
+                } else {
+                    if self.ranker.key != Some(gen_)
+                        && let Some(ix) = &ix
+                    {
+                        self.ranker.load(snapshot(ix, &self.opts), gen_);
+                    }
+                    self.ranker.rank(&job, |q| {
+                        ix.as_ref().is_some_and(|ix| ix.resolve(q, None).is_some())
+                    })
+                }
             }
             Effective::Commands => {
                 let cmds = all_commands();
-                let mk = |kind: RowKind, pos: Vec<u32>| {
+                let sets = crate::setting_cmds::setting_cmds();
+                let set_titles: Vec<String> = sets
+                    .iter()
+                    .map(crate::setting_cmds::SettingCmd::title)
+                    .collect();
+                let mut cfg = config.clone();
+                let mut mk = |kind: RowKind, pos: Vec<u32>| {
+                    let mut dir = String::new();
                     let (name, hint) = match &kind {
+                        RowKind::Setting(i) => {
+                            dir = tr(sets[*i].section().title()).to_string();
+                            (
+                                set_titles[*i].clone(),
+                                sets[*i].state_hint(&mut cfg).to_string(),
+                            )
+                        }
                         #[cfg(feature = "plugins")]
                         RowKind::PluginCmd(id) => self
                             .plugin_cmds
@@ -630,7 +1051,7 @@ impl PaletteModel {
                     Row {
                         kind,
                         name,
-                        dir: String::new(),
+                        dir,
                         name_pos: pos,
                         dir_pos: Vec::new(),
                         hint,
@@ -640,31 +1061,50 @@ impl PaletteModel {
                     .iter()
                     .enumerate()
                     .filter(|(_, c)| !crate::command::hidden(config, c.id))
-                    .map(|(i, c)| (RowKind::Cmd(i), tr(c.title)));
+                    .map(|(i, c)| (RowKind::Cmd(i), tr(c.title)))
+                    .chain(
+                        set_titles
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, _)| sets[i].offered())
+                            .map(|(i, t)| (RowKind::Setting(i), t.as_str())),
+                    );
                 #[cfg(feature = "plugins")]
                 let shown = shown.chain(
                     self.plugin_cmds
                         .iter()
                         .map(|c| (RowKind::PluginCmd(c.id.clone()), c.title.as_str())),
                 );
-                let ranked = fuzzy_rank(&q, shown, LIMIT)
-                    .into_iter()
-                    .map(|(k, m)| mk(k, m.positions.to_vec()));
+                let ranked = fuzzy_rank(&q, shown, LIMIT);
                 if q.trim().is_empty() {
-                    let top: Vec<usize> = recent
+                    let top: Vec<RowKind> = recent
                         .iter()
-                        .filter_map(|id| cmds.iter().position(|c| c.id == id))
+                        .filter_map(|id| {
+                            cmds.iter()
+                                .position(|c| c.id == id)
+                                .map(RowKind::Cmd)
+                                .or_else(|| {
+                                    sets.iter()
+                                        .position(|c| c.id == *id && c.offered())
+                                        .map(RowKind::Setting)
+                                })
+                        })
                         .collect();
-                    top.iter()
-                        .map(|&i| mk(RowKind::Cmd(i), Vec::new()))
-                        .chain(
-                            ranked
-                                .filter(|r| !matches!(r.kind, RowKind::Cmd(i) if top.contains(&i))),
-                        )
-                        .take(LIMIT)
-                        .collect()
+                    let mut rows: Vec<Row> =
+                        top.iter().map(|k| mk(k.clone(), Vec::new())).collect();
+                    rows.extend(
+                        ranked
+                            .into_iter()
+                            .filter(|(k, _)| !top.contains(k))
+                            .map(|(k, m)| mk(k, m.positions.to_vec())),
+                    );
+                    rows.truncate(LIMIT);
+                    rows
                 } else {
-                    ranked.collect()
+                    ranked
+                        .into_iter()
+                        .map(|(k, m)| mk(k, m.positions.to_vec()))
+                        .collect()
                 }
             }
             Effective::Tags => ix
@@ -689,127 +1129,86 @@ impl PaletteModel {
                 })
                 .unwrap_or_default(),
         };
-        if self.sel >= self.rows.len() {
-            self.sel = self.rows.len().saturating_sub(1);
-        }
+        self.set_rows(rows, eff, q);
     }
 
-    fn update_pool(&mut self, q: &str) {
-        let ql: Vec<char> = q
-            .chars()
-            .map(|c| if c.is_whitespace() { ' ' } else { fold(c) })
-            .collect();
-        let words = query_words(q);
-        let hit = |c: &Cand| words.iter().all(|w| subseq(w, &c.rel_lc));
-        if !self.pool_q.is_empty() && ql.starts_with(&self.pool_q) {
-            self.pool.retain(|&i| hit(&self.cands[i as usize]));
-        } else {
-            self.pool = (0..self.cands.len() as u32)
-                .filter(|&i| hit(&self.cands[i as usize]))
+    fn set_rows(&mut self, mut rows: Vec<Row>, eff: Effective, q: String) {
+        let mut keep = None;
+        if self.mode == PaletteMode::Search {
+            let words: Vec<String> = query_words(&q)
+                .into_iter()
+                .map(|w| w.into_iter().collect())
                 .collect();
+            rows.retain(|r| match r.kind {
+                RowKind::File(_) | RowKind::Folder(_) => {
+                    let hay = query_words(&format!("{}/{}", r.dir, r.name))
+                        .into_iter()
+                        .map(|w| w.into_iter().collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    words.iter().all(|w| hay.contains(w.as_str()))
+                }
+                RowKind::Create(_) => false,
+                _ => true,
+            });
+            self.name_n = rows.len();
+            rows.extend(self.hits.iter().cloned());
+            keep = (self.shown.as_ref() == Some(&(eff, q.clone())))
+                .then(|| self.rows.get(self.sel).map(|r| r.kind.clone()))
+                .flatten();
         }
-        self.pool_q = ql;
+        self.rows = rows;
+        self.shown = Some((eff, q));
+        if let Some(i) = keep.and_then(|k| self.rows.iter().position(|r| r.kind == k)) {
+            self.sel = i;
+        }
+        self.sel = self.sel.min(self.rows.len().saturating_sub(1));
     }
 
-    fn file_rows_parts(&self, ix: Option<&Index>, tabs: &Tabs, q: &str) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let qt = q.trim();
-        if qt.is_empty() {
-            let mut seen = rustc_hash::FxHashSet::default();
-            for t in &tabs.tabs {
-                if !t.is_empty() && seen.insert(t.path.clone()) {
-                    rows.push(row_for_path(
-                        ix,
-                        &t.path,
-                        tr("open"),
-                        tabs.is_untitled(&t.path),
-                    ));
-                }
-            }
-            for (p, hint) in tabs
-                .recent
-                .iter()
-                .map(|p| (p, tr("recent")))
-                .chain(tabs.closed.iter().rev().map(|c| (&c.path, tr("closed"))))
-            {
-                if rows.len() >= LIMIT {
-                    break;
-                }
-                if seen.insert(p.clone()) {
-                    rows.push(row_for_path(ix, p, hint, false));
-                }
-            }
-            for c in self
-                .cands
-                .iter()
-                .filter(|c| c.note && FileKind::from_path(&c.path) != FileKind::Other)
-            {
-                if rows.len() >= LIMIT {
-                    break;
-                }
-                if seen.insert(c.path.clone()) {
-                    rows.push(row_for_path(ix, &c.path, "", false));
-                }
-            }
-            return rows;
+    fn request(&mut self, job: Job, index: &Arc<RwLock<Index>>, waker: &Arc<dyn Waker>) -> bool {
+        if self.worker.is_none() {
+            self.worker = spawn_worker();
         }
-        let nq = NameQuery::new(qt);
-        for (c, m) in fuzzy_rank_words(
-            qt,
-            self.pool
-                .iter()
-                .map(|&i| &self.cands[i as usize])
-                .map(|c| (c, c.rel.as_str(), nq.bonus(&c.stem_words))),
-            LIMIT,
-        ) {
-            let (kind, hint) = if c.note {
-                (RowKind::File(c.path.clone()), "")
-            } else {
-                (RowKind::Folder(c.path.clone()), tr("Folder"))
-            };
-            rows.push(match_row(kind, &c.rel, c.name_off, &m.positions, hint));
-        }
-        if self.indexing.is_some() && rows.len() < LIMIT {
-            let hint = tr("not indexed");
-            for ((p, rel), m) in fuzzy_rank_words(
-                qt,
-                self.unindexed
-                    .iter()
-                    .map(|(p, r, w)| ((p.as_path(), r.as_str()), r.as_str(), nq.bonus(w))),
-                LIMIT - rows.len(),
-            ) {
-                let kind = RowKind::File(p.to_path_buf());
-                rows.push(match_row(kind, rel, name_off(rel), &m.positions, hint));
-            }
-        }
-        let key = iron_sheets_core::index::fold(qt);
-        let exists = |c: &Cand| {
-            c.note
-                && FileKind::from_path(&c.path).is_note()
-                && c.stem_words == nq.joined
-                && FileKind::note_stem(&c.path)
-                    .is_some_and(|s| iron_sheets_core::index::fold(s.trim()) == key)
+        let Some(w) = &self.worker else {
+            return false;
         };
-        let resolves = ix.is_some_and(|ix| ix.resolve(qt, None).is_some());
-        if self.indexing.is_none()
-            && !resolves
-            && !self.pool.iter().any(|&i| exists(&self.cands[i as usize]))
-        {
-            rows.push(Row {
-                kind: RowKind::Create(qt.to_string()),
-                name: fill(tr("Create note '{name}'"), &[("name", qt)]),
-                dir: String::new(),
-                name_pos: Vec::new(),
-                dir_pos: Vec::new(),
-                hint: String::new(),
-            });
+        self.seq += 1;
+        let wake = (!job.query.is_empty()).then(|| waker.clone());
+        let req = Request {
+            seq: self.seq,
+            job,
+            index: index.clone(),
+        };
+        w.request(req, wake);
+        true
+    }
+
+    fn poll_worker(&mut self) {
+        while let Some(answer) = self.worker.as_ref().map(Latest::try_recv) {
+            match answer {
+                Ok((seq, rows)) => {
+                    if let Some((_, q)) = self.pending.take_if(|p| p.0 == seq) {
+                        self.set_rows(rows, Effective::Files, q);
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    if self.pending.take().is_some() {
+                        self.note = Some(tr("The search stopped. Type to try again.").into());
+                    }
+                }
+            }
         }
-        rows
     }
 
     pub fn activate<U>(&mut self, i: usize, new_tab: bool, state: &mut AppState<U>) {
-        if let Some(RowKind::Cmd(c)) = self.rows.get(i).map(|r| &r.kind) {
-            let id = all_commands()[*c].id;
+        let id = match self.rows.get(i).map(|r| &r.kind) {
+            Some(RowKind::Cmd(c)) => Some(all_commands()[*c].id),
+            Some(RowKind::Setting(c)) => Some(crate::setting_cmds::setting_cmds()[*c].id.as_str()),
+            _ => None,
+        };
+        if let Some(id) = id {
             let r = &mut state.config.palette_recent;
             r.retain(|x| x != id);
             r.insert(0, id.to_string());
@@ -833,7 +1232,25 @@ impl PaletteModel {
                 new_tab,
                 line: None,
             }),
-            RowKind::Folder(p) => commands.push(Command::RevealInTree(p.clone())),
+            RowKind::Folder(p) => {
+                commands.push(Command::RevealInTree(p.clone()));
+                let name = p.file_name().unwrap_or_default();
+                if let Some(note) = [".md", ".typ"]
+                    .iter()
+                    .map(|e| {
+                        let mut n = name.to_os_string();
+                        n.push(e);
+                        p.join(n)
+                    })
+                    .find(|n| n.is_file())
+                {
+                    commands.push(Command::OpenPath {
+                        path: note,
+                        new_tab,
+                        line: None,
+                    });
+                }
+            }
             RowKind::Create(name) => {
                 commands.push(Command::CreateLinkedNote {
                     note: name.clone(),
@@ -846,6 +1263,11 @@ impl PaletteModel {
                     commands.push(cmd);
                 }
             }
+            RowKind::Setting(i) => {
+                if let Some(c) = crate::setting_cmds::setting_cmds().get(*i) {
+                    commands.push(c.command());
+                }
+            }
             #[cfg(feature = "plugins")]
             RowKind::PluginCmd(id) => commands.push(Command::Plugin {
                 id: id.clone(),
@@ -854,8 +1276,20 @@ impl PaletteModel {
             RowKind::Tag(t) => commands.push(Command::GlobalSearch {
                 query: Some(format!("#{t}")),
             }),
+            RowKind::Hit {
+                path,
+                line,
+                col,
+                len,
+            } => commands.push(Command::OpenHit {
+                path: path.clone(),
+                new_tab,
+                line: *line,
+                col: *col,
+                len: *len,
+            }),
         }
-        self.open = false;
+        self.close();
     }
 }
 
@@ -953,23 +1387,59 @@ mod tests {
         assert!(!state.config.keybindings.contains_key("view.cycle"));
     }
 
+    fn settle(m: &mut PaletteModel, state: &AppState, scanning: Option<u32>) {
+        let t = std::time::Instant::now();
+        m.refresh_with(state, scanning);
+        while m.pending.is_some() || m.throttled {
+            assert!(t.elapsed() < Duration::from_secs(30), "no answer");
+            std::thread::sleep(Duration::from_micros(50));
+            m.refresh_with(state, scanning);
+        }
+    }
+
+    fn timed(m: &mut PaletteModel, state: &AppState, scanning: Option<u32>) -> (f64, f64) {
+        let t = std::time::Instant::now();
+        m.refresh_with(state, scanning);
+        let ui = t.elapsed().as_secs_f64() * 1000.0;
+        settle(m, state, scanning);
+        (ui, t.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    #[test]
+    #[ignore = "perf measurement"]
+    fn command_rows_rebuild_time_per_keystroke() {
+        let (_d, state) = state_with(&[]);
+        let mut best = [f64::MAX; 4];
+        for _ in 0..20 {
+            let mut m = PaletteModel::default();
+            m.begin(PaletteMode::Commands);
+            for (i, q) in ["", "s", "show", "show line numbers"].iter().enumerate() {
+                m.query = (*q).into();
+                let t = std::time::Instant::now();
+                m.refresh(&state);
+                best[i] = best[i].min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        eprintln!("command rows rebuild ms (\"\", s, show, show line numbers): {best:.3?}");
+    }
+
     #[test]
     #[ignore = "perf measurement"]
     fn palette_rebuild_time_at_50k_notes() {
         let (_d, mut state) = state_with_many(50_000);
         for folders in [true, false] {
             state.config.quick_open_folders = folders;
-            let mut best = f64::MAX;
+            let mut best = (f64::MAX, f64::MAX);
             for _ in 0..5 {
                 let mut m = PaletteModel::default();
                 m.begin(PaletteMode::Files);
-                let t = std::time::Instant::now();
-                m.refresh(&state);
-                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
-                assert_eq!(m.cands.len(), if folders { 50_500 } else { 50_000 });
+                m.query = "n".into();
+                let (ui, rows) = timed(&mut m, &state, None);
+                best = (best.0.min(ui), best.1.min(rows));
             }
             println!(
-                "PERF palette cand build 50k notes, folders {folders}: best of 5 {best:.1} ms"
+                "PERF palette first query 50k notes, folders {folders}: best of 5 UI thread {:.2} ms, rows after {:.1} ms",
+                best.0, best.1
             );
         }
     }
@@ -987,21 +1457,148 @@ mod tests {
         for scanning in [None, Some(1)] {
             let mut m = PaletteModel::default();
             m.begin(PaletteMode::Files);
-            m.query = "n".into();
-            let t = std::time::Instant::now();
-            m.refresh_with(&state, scanning);
-            let first = t.elapsed().as_secs_f64() * 1000.0;
-            let mut keys = Vec::new();
-            for q in ["no", "not", "note", "note 1", "note 12", "note 123"] {
+            let open = timed(&mut m, &state, scanning);
+            let keys = ["n", "no", "not", "note", "note 1", "note 12", "note 123"].map(|q| {
                 m.query = q.into();
-                let t = std::time::Instant::now();
-                m.refresh_with(&state, scanning);
-                keys.push(t.elapsed().as_secs_f64() * 1000.0);
-            }
+                timed(&mut m, &state, scanning)
+            });
             println!(
-                "PERF quick open, 50k notes, 50k loaded tree files, scanning {scanning:?}: first query {first:.1} ms, keystrokes {keys:.1?} ms"
+                "PERF quick open, 50k notes, 50k loaded tree files, scanning {scanning:?}: open {:.2} ms, UI thread per keystroke {:.2?} ms, rows after {:.1?} ms",
+                open.0,
+                keys.map(|k| k.0),
+                keys.map(|k| k.1)
             );
         }
+    }
+
+    #[test]
+    fn a_big_workspace_ranks_on_the_worker_and_enter_waits_for_the_answer() {
+        let (_d, mut state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        assert_eq!(m.rows().len(), LIMIT, "the empty list needs no worker");
+        assert!(m.pending.is_none());
+        let shown = names(&m);
+
+        let index = state.indexer.index();
+        let held = index.write();
+        m.query = "note 01234".into();
+        m.refresh(&state);
+        m.query = "note 01999".into();
+        m.refresh(&state);
+        assert!(m.pending.is_some());
+        assert_eq!(names(&m), shown, "the old rows stay meanwhile");
+        m.press_enter(true);
+        assert_eq!(m.take_enter(), None, "no row for the typed text yet");
+        drop(held);
+
+        settle(&mut m, &state, None);
+        assert_eq!(names(&m)[0], "Note Ünï 01999.md", "only the last query");
+        assert_eq!(m.take_enter(), Some(true));
+        assert_eq!(m.take_enter(), None, "once");
+
+        m.query = "no such note at all".into();
+        settle(&mut m, &state, None);
+        assert_eq!(names(&m), ["Create note 'no such note at all'"]);
+
+        m.query = "note 00042".into();
+        m.refresh(&state);
+        m.query = ">save".into();
+        m.refresh(&state);
+        std::thread::sleep(Duration::from_millis(50));
+        m.refresh(&state);
+        assert!(
+            m.rows()
+                .iter()
+                .all(|r| matches!(r.kind, RowKind::Cmd(_) | RowKind::Setting(_))),
+            "a late answer does not replace the commands"
+        );
+
+        m.press_enter(false);
+        m.close();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        assert_eq!(m.take_enter(), None, "a closed palette forgets Enter");
+
+        let p = state.vault_path("f000/Fresh.md");
+        std::fs::write(&p, "# Fresh\n").expect("write");
+        state.indexer.file_changed(p.clone());
+        assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        m.query = "fresh".into();
+        settle(&mut m, &state, None);
+        assert_eq!(first_file(&m), Some(p));
+        m.activate(0, false, &mut state);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenPath { .. })
+        ));
+    }
+
+    #[test]
+    fn a_held_enter_is_dropped_when_the_text_changes() {
+        let (_d, state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.query = "plan".into();
+        m.query_changed();
+        m.press_enter(false);
+        assert_eq!(m.take_enter(), None);
+        m.query = "planHello".into();
+        m.query_changed();
+        settle(&mut m, &state, None);
+        assert_eq!(m.take_enter(), None, "pressed for another text");
+        m.press_enter(false);
+        m.close();
+        assert_eq!(m.take_enter(), None, "closing forgets it");
+    }
+
+    #[test]
+    fn an_answer_lands_although_the_index_moved_on() {
+        let (_d, state) = state_with_many(SYNC_MAX + 1);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        m.worker = Latest::spawn("gated", move |r: Request| {
+            let _ = gate.recv();
+            (r.seq, Vec::new())
+        });
+        m.query = "plan".into();
+        m.refresh_with(&state, Some(1));
+        assert!(m.pending.is_some() && m.shown.is_none());
+        let p = state.vault_path("new.md");
+        std::fs::write(&p, "# New\n").expect("write");
+        state.indexer.file_changed(p);
+        assert!(state.indexer.wait_idle(Duration::from_secs(10)));
+        m.index_key_at = None;
+        m.refresh_with(&state, Some(1));
+        go.send(()).expect("send");
+        let t = std::time::Instant::now();
+        while m.shown.is_none() {
+            assert!(t.elapsed() < Duration::from_secs(5), "never shown");
+            std::thread::sleep(Duration::from_millis(1));
+            m.refresh_with(&state, Some(1));
+        }
+        assert!(m.pending.is_some(), "and the new index is asked for next");
+    }
+
+    #[test]
+    fn a_busy_index_does_not_hide_notes_behind_a_create_row() {
+        let (_d, state) = state_with(VAULT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        m.refresh(&state);
+        let shown = names(&m);
+        let index = state.indexer.index();
+        let held = index.write();
+        m.query = "tasks".into();
+        m.refresh(&state);
+        assert_eq!(names(&m), shown, "the old rows stay");
+        assert!(m.throttled(), "asks for another frame");
+        drop(held);
+        m.refresh(&state);
+        assert_eq!(names(&m)[0], "Tasks.md");
+        assert!(!m.throttled());
     }
 
     const VAULT: &[(&str, &str)] = &[
@@ -1218,6 +1815,28 @@ mod tests {
         m.query = "save".into();
         m.refresh(&state);
         assert!(m.rows()[0].name.to_lowercase().contains("save"));
+    }
+
+    #[test]
+    fn a_setting_row_run_from_the_palette_comes_first_next_time() {
+        let (_d, mut state) = state_with(VAULT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Commands);
+        m.query = "show line numbers".into();
+        m.refresh(&state);
+        assert!(matches!(m.rows()[0].kind, RowKind::Setting(_)));
+        m.activate(0, false, &mut state);
+        assert_eq!(state.config.palette_recent, ["setting:Show line numbers"]);
+        m.begin(PaletteMode::Commands);
+        m.refresh(&state);
+        assert_eq!(m.rows()[0].name, "Show line numbers");
+        assert_eq!(
+            m.rows()
+                .iter()
+                .filter(|r| r.name == "Show line numbers")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -1510,10 +2129,7 @@ mod tests {
 
     #[test]
     fn code_files_are_found_when_the_tree_shows_other_files() {
-        let (_d, mut state) = state_with(&[
-            ("src/main.rs", "fn main() {}\n"),
-            ("Notes.md", "x\n"),
-        ]);
+        let (_d, mut state) = state_with(&[("src/main.rs", "fn main() {}\n"), ("Notes.md", "x\n")]);
         let mut m = PaletteModel::default();
         m.begin(PaletteMode::Files);
         query(&mut m, &state, "main");
@@ -1559,6 +2175,21 @@ mod tests {
         assert_eq!(m.rows()[0].dir, "work");
         query(&mut m, &state, "plan home");
         assert_eq!(first_file(&m), Some(home));
+    }
+
+    #[test]
+    fn a_renamed_root_shows_and_matches_its_label() {
+        let (_d, mut state) = crate::test_support::state_with_roots(
+            &["work", "home"],
+            &[("work/Plan.md", "x\n"), ("home/Plan.md", "x\n")],
+        );
+        state.workspace.set_root_label(1, "Private");
+        let home = state.workspace.roots[1].join("Plan.md");
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        query(&mut m, &state, "private plan");
+        assert_eq!(first_file(&m), Some(home));
+        assert_eq!(m.rows()[0].dir, "Private");
     }
 
     #[test]
@@ -1625,6 +2256,29 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_a_note_of_its_name_opens_that_note() {
+        let mut files = VAULT.to_vec();
+        files.push(("Gar.den/Gar.den.md", "# Garden\n"));
+        files.push(("Gar.den/Rose.md", "x\n"));
+        let (_d, mut state) = state_with(&files);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Files);
+        query(&mut m, &state, "garden");
+        let i = m
+            .rows()
+            .iter()
+            .position(|r| matches!(r.kind, RowKind::Folder(_)))
+            .expect("folder row");
+        m.activate(i, false, &mut state);
+        let note = state.vault_path("Gar.den/Gar.den.md");
+        assert!(
+            matches!(state.commands.as_slice(), [Command::RevealInTree(_), Command::OpenPath { path, .. }] if *path == note),
+            "{:?}",
+            state.commands
+        );
+    }
+
+    #[test]
     fn hidden_folders_are_not_offered_but_stay_linkable() {
         let mut files = VAULT.to_vec();
         files.push(("assets/Diagram.md", "x\n"));
@@ -1648,5 +2302,268 @@ mod tests {
         let ix = state.indexer.index();
         let ix = ix.read();
         assert!(ix.resolve("Diagram", None).is_some(), "still indexed");
+    }
+
+    fn search(m: &mut PaletteModel, state: &AppState, q: &str) {
+        m.query = q.into();
+        m.query_changed();
+        let t = std::time::Instant::now();
+        m.refresh(state);
+        while m.pending.is_some() || !m.content.status_finished() {
+            assert!(t.elapsed() < Duration::from_secs(20), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+            m.refresh(state);
+        }
+    }
+
+    const CONTENT: &[(&str, &str)] = &[
+        (
+            "Plan.md",
+            "# Plan\n\nfirst line\nthe zebracorn lives here\n",
+        ),
+        ("Zebra notes.md", "# Zebra\n\nnothing\n"),
+        ("Other.md", "  indented ZEBRACORN too\n"),
+    ];
+
+    #[test]
+    fn search_mode_lists_file_names_first_then_content_lines() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        assert_eq!(m.effective(), Effective::Files);
+        search(&mut m, &state, "zebra");
+        let rows = m.rows();
+        assert_eq!(
+            rows[0].kind,
+            RowKind::File(state.vault_path("Zebra notes.md"))
+        );
+        let hits: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Hit { .. }))
+            .collect();
+        let first_hit = rows
+            .iter()
+            .position(|r| matches!(r.kind, RowKind::Hit { .. }))
+            .expect("content rows");
+        assert!(
+            rows[first_hit..]
+                .iter()
+                .all(|r| matches!(r.kind, RowKind::Hit { .. })),
+            "file rows come first: {:?}",
+            names(&m)
+        );
+        assert!(!rows.iter().any(|r| matches!(r.kind, RowKind::Create(_))));
+        let plan = hits
+            .iter()
+            .find(|r| r.name == "Plan.md:4")
+            .expect("plan hit");
+        assert_eq!(plan.dir, "the zebracorn lives here");
+        assert_eq!(plan.dir_pos, vec![4, 5, 6, 7, 8]);
+        assert_eq!(
+            plan.kind,
+            RowKind::Hit {
+                path: state.vault_path("Plan.md"),
+                line: 3,
+                col: 4,
+                len: 5
+            }
+        );
+        let other = hits
+            .iter()
+            .find(|r| r.name == "Other.md:1")
+            .expect("case-insensitive hit");
+        assert_eq!(other.dir, "indented ZEBRACORN too");
+        assert_eq!(other.dir_pos, vec![9, 10, 11, 12, 13]);
+        assert_eq!(m.selected(), 0);
+    }
+
+    #[test]
+    fn a_word_only_inside_a_note_is_preselected_and_enter_opens_the_line() {
+        let (_d, mut state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        m.query = "zebracorn".into();
+        m.query_changed();
+        m.press_enter(false);
+        m.refresh(&state);
+        assert_eq!(m.take_enter(), None, "Enter waits for the content hits");
+        m.press_enter(false);
+        search(&mut m, &state, "zebracorn");
+        m.press_enter(false);
+        assert_eq!(m.selected(), 0);
+        assert!(matches!(m.rows()[0].kind, RowKind::Hit { .. }));
+        assert_eq!(m.take_enter(), Some(false));
+        m.activate(0, false, &mut state);
+        assert!(!m.open);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenHit { path, line: 0, col: 11, len: 9, new_tab: false })
+                if path == state.vault_path("Other.md")
+        ));
+    }
+
+    #[test]
+    fn search_mode_states_say_what_happens() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        m.query = "qqqxxyy".into();
+        m.query_changed();
+        m.refresh(&state);
+        assert_eq!(m.status().as_deref(), Some("..."));
+        assert!(m.repaint_after().is_some(), "the debounce wakes the UI");
+        search(&mut m, &state, "qqqxxyy");
+        assert!(m.rows().is_empty());
+        assert_eq!(m.status().as_deref(), Some("No results for 'qqqxxyy'"));
+        m.close();
+        assert!(m.content.query.is_empty(), "closing drops the search");
+    }
+
+    #[test]
+    fn a_path_that_only_holds_the_letters_in_order_does_not_beat_a_content_hit() {
+        let (_d, mut state) = state_with(&[
+            ("Zeb rac orn.md", "# x\n"),
+            ("Zoo.md", "a zebracorn here\n"),
+            ("Zebra/Plan.md", "# y\n"),
+        ]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebracorn");
+        assert!(
+            matches!(m.rows()[0].kind, RowKind::Hit { .. }),
+            "{:?}",
+            names(&m)
+        );
+        search(&mut m, &state, "zebra plan");
+        assert_eq!(
+            m.rows()[0].kind,
+            RowKind::File(state.vault_path("Zebra/Plan.md"))
+        );
+        search(&mut m, &state, "zebracorn");
+        m.press_enter(false);
+        assert_eq!(m.take_enter(), Some(false));
+        m.activate(0, false, &mut state);
+        assert!(matches!(
+            state.commands.pop(),
+            Some(Command::OpenHit { path, .. }) if path == state.vault_path("Zoo.md")
+        ));
+    }
+
+    #[test]
+    fn enter_right_after_typing_never_opens_a_hit_of_the_old_query() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zeb");
+        assert!(
+            m.rows()
+                .iter()
+                .any(|r| matches!(r.kind, RowKind::Hit { .. }))
+        );
+        m.query = "zebu".into();
+        m.query_changed();
+        m.press_enter(false);
+        m.refresh(&state);
+        assert!(
+            !m.rows()
+                .iter()
+                .any(|r| matches!(r.kind, RowKind::Hit { .. })),
+            "{:?}",
+            names(&m)
+        );
+        assert_eq!(m.take_enter(), None);
+    }
+
+    #[test]
+    fn a_rebuilt_name_list_keeps_the_selected_row() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebra");
+        m.nav(Nav::Down);
+        let kind = m.rows()[m.selected()].kind.clone();
+        let (eff, q) = m.shown.clone().expect("shown");
+        let mut rows: Vec<Row> = m.rows()[..m.name_n].to_vec();
+        rows.insert(
+            0,
+            row_for_path(None, &state.vault_path("New.md"), "", false),
+        );
+        m.set_rows(rows, eff, q);
+        assert_eq!(m.rows()[m.selected()].kind, kind);
+    }
+
+    #[test]
+    fn a_hit_far_into_a_long_line_is_shown_with_its_match() {
+        let line = format!("{} needle end", "word ".repeat(12));
+        let (_d, state) = state_with(&[("Long.md", line.as_str())]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "needle");
+        let row = &m.rows()[0];
+        assert_eq!(row.dir, "…d word  needle end");
+        let shown: String = row
+            .dir
+            .chars()
+            .skip(row.dir_pos[0] as usize)
+            .take(6)
+            .collect();
+        assert_eq!(shown, "needle");
+    }
+
+    #[test]
+    fn selection_stays_on_its_hit_while_more_hits_stream_in() {
+        let (_d, state) = state_with(CONTENT);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Search);
+        search(&mut m, &state, "zebracorn");
+        m.nav(Nav::End);
+        let kind = m.rows()[m.selected()].kind.clone();
+        m.hits.clear();
+        m.hits_rev = u64::MAX;
+        m.refresh(&state);
+        assert_eq!(m.rows()[m.selected()].kind, kind);
+    }
+
+    #[test]
+    #[ignore = "perf measurement"]
+    fn search_mode_keystroke_cost_at_5k_notes() {
+        let files: Vec<(String, String)> = (0..5_000)
+            .map(|i| {
+                (
+                    format!("f{:02}/Note {i:05}.md", i % 50),
+                    format!("# N{i}\n\nsome text about topic {i}\nmore words here\n"),
+                )
+            })
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let (_d, state) = state_with(&refs);
+        for mode in [PaletteMode::Files, PaletteMode::Search] {
+            let mut m = PaletteModel::default();
+            m.begin(mode);
+            let mut ui = Vec::new();
+            let mut content = Vec::new();
+            for q in ["t", "to", "top", "topi", "topic", "topic 4", "topic 42"] {
+                m.query = q.into();
+                m.query_changed();
+                let t = std::time::Instant::now();
+                m.refresh(&state);
+                ui.push(t.elapsed().as_secs_f64() * 1000.0);
+                let mut worst = 0.0f64;
+                while m.pending.is_some()
+                    || (mode == PaletteMode::Search && !m.content.status_finished())
+                {
+                    std::thread::sleep(Duration::from_micros(200));
+                    let f = std::time::Instant::now();
+                    m.refresh(&state);
+                    worst = worst.max(f.elapsed().as_secs_f64() * 1000.0);
+                }
+                content.push((t.elapsed().as_secs_f64() * 1000.0, worst, m.rows().len()));
+            }
+            eprintln!("{mode:?} keystroke refresh ms: {ui:.3?}");
+            eprintln!("{mode:?} (until settled ms, worst refresh ms, rows): {content:.3?}");
+        }
     }
 }

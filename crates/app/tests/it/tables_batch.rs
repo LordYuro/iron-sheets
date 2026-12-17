@@ -11,7 +11,11 @@ fn doc(h: &mut H) -> String {
         .active_tab()
         .map(|t| t.path.clone())
         .unwrap_or_default();
-    st(h).docs.get(&p).map(|d| d.text.clone()).unwrap_or_default()
+    st(h)
+        .docs
+        .get(&p)
+        .map(|d| d.text.clone())
+        .unwrap_or_default()
 }
 
 fn live_at(fx: &Fx, text: &str, at: usize) -> H {
@@ -49,7 +53,9 @@ fn double_click(h: &mut H, at: Pos2) {
 }
 
 fn render(h: &mut H) -> image::RgbaImage {
-    let _g = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     h.render().expect("render")
 }
 
@@ -82,14 +88,18 @@ fn a_double_click_in_a_cell_selects_the_word_and_keeps_the_grid_unless_the_setti
     click(&mut h, at);
     settle(&mut h);
     assert!(
-        is_grid(&mut h, head) && sel(&mut h).0.end <= text.find(" |").map_or(0, |e| e.max(beta + 4)),
+        is_grid(&mut h, head)
+            && sel(&mut h).0.end <= text.find(" |").map_or(0, |e| e.max(beta + 4)),
         "a click that egui counts as the third selects the cell, not the row: {:?}",
         sel(&mut h)
     );
     let c = text.find(" c ").unwrap_or(0) + 3;
     let at = caret(&mut h, c).center() + egui::vec2(6.0, 0.0);
     double_click(&mut h, at);
-    assert!(is_grid(&mut h, head), "a double click on a cell's padding keeps the grid");
+    assert!(
+        is_grid(&mut h, head),
+        "a double click on a cell's padding keeps the grid"
+    );
     let p = caret(&mut h, end).center();
     click(&mut h, p);
     settle(&mut h);
@@ -105,7 +115,8 @@ fn a_double_click_in_a_cell_selects_the_word_and_keeps_the_grid_unless_the_setti
 #[test]
 fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
     let fx = Fx::new();
-    let text = "top\n\n| first cell with a long text in it | second |\n|---|---|\n| 1 | 2 |\n\nend\n";
+    let text =
+        "top\n\n| first cell with a long text in it | second |\n|---|---|\n| 1 | 2 |\n\nend\n";
     let (fst, sec) = (
         text.find("first").unwrap_or(0),
         text.find("second").unwrap_or(0),
@@ -118,7 +129,10 @@ fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
         let mut px = Vec::new();
         for y in (row.top() + 1.0) as i32..(row.bottom() - 1.0) as i32 {
             for x in (row.left() - 4.0) as i32..(first.left() - 1.0) as i32 {
-                px.push(img.get_pixel((x as f32 * ppp) as u32, (y as f32 * ppp) as u32).0);
+                px.push(
+                    img.get_pixel((x as f32 * ppp) as u32, (y as f32 * ppp) as u32)
+                        .0,
+                );
             }
         }
         px
@@ -145,9 +159,8 @@ fn selecting_text_in_a_cell_paints_no_selection_at_the_tables_left_edge() {
 fn a_wide_table_in_a_narrow_pane_keeps_its_buttons_inside_the_pane() {
     let fx = Fx::new();
     let long = "words in a long cell ".repeat(4);
-    let text = format!(
-        "top\n\n| key | {long}| more {long}|\n|---|---|---|\n| a | {long}| b |\n\nend\n"
-    );
+    let text =
+        format!("top\n\n| key | {long}| more {long}|\n|---|---|---|\n| a | {long}| b |\n\nend\n");
     let mut h = live_at(&fx, &text, 0);
     h.set_size(egui::vec2(640.0, 720.0));
     wait_background_idle(&mut h);
@@ -176,10 +189,78 @@ fn a_wide_table_in_a_narrow_pane_keeps_its_buttons_inside_the_pane() {
     click(&mut h, p);
     settle(&mut h);
     assert!(
-        doc(&mut h).lines().nth(2).is_some_and(|l| l.matches('|').count() == 5),
+        doc(&mut h)
+            .lines()
+            .nth(2)
+            .is_some_and(|l| l.matches('|').count() == 5),
         "the button works: {:?}",
         doc(&mut h)
     );
+}
+
+#[test]
+fn a_table_too_wide_for_the_pane_scrolls_sideways_and_follows_the_caret() {
+    let fx = Fx::new();
+    let head: String = (0..14).map(|k| format!("| col{k} ")).collect();
+    let delim = "|---".repeat(14);
+    let row: String = (0..14).map(|k| format!("| v{k} ")).collect();
+    let text = format!("top\n\n{head}|\n{delim}|\n{row}|\n\nend\n");
+    let mut h = live_at(&fx, &text, 0);
+    h.set_size(egui::vec2(640.0, 720.0));
+    wait_background_idle(&mut h);
+    let pane = editor_rect(&mut h);
+    let first = text.find("v0").unwrap_or(0);
+    let last = text.find("v13").unwrap_or(0);
+    let x0 = caret(&mut h, first).center().x;
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(last..last);
+    }
+    settle(&mut h);
+    h.step();
+    let c = caret(&mut h, last);
+    shot(&mut h, "tables_wide_scrolled_to_caret");
+    assert!(
+        c.left() >= pane.left() && c.right() <= pane.right(),
+        "the last column's caret {c:?} is scrolled into the pane {pane:?}"
+    );
+    assert!(
+        caret(&mut h, first).center().x < x0 - 1.0,
+        "the first column moved left"
+    );
+    for name in ["Add column", "Row"] {
+        if name == "Row" {
+            h.hover_at(c.center());
+            h.step();
+            h.step();
+        } else {
+            let p = caret(&mut h, text.find("col13").unwrap_or(0)).center();
+            h.hover_at(p);
+            h.step();
+            h.step();
+        }
+        let r = h.get_by_label(name).rect();
+        assert!(
+            r.right() <= pane.right() + 0.5 && r.left() >= pane.left(),
+            "{name} at {r:?} stays at the pane's right edge {pane:?}"
+        );
+    }
+    let before = caret(&mut h, first).center().x;
+    h.hover_at(c.center());
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(400.0, 0.0),
+        modifiers: Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(
+        caret(&mut h, first).center().x > before + 50.0,
+        "a sideways wheel over the table scrolls it back"
+    );
+    shot(&mut h, "tables_wide_wheel");
 }
 
 fn cleared(t: &str) -> bool {
@@ -229,7 +310,9 @@ fn delete_and_backspace_clear_a_block_of_cells_however_it_was_selected() {
         settle(&mut h);
         let t = doc(&mut h);
         let ok = match how {
-            "shift arrows" => t.contains("| 1   |     | 3   |") && t.contains("| 4   |     | 6   |"),
+            "shift arrows" => {
+                t.contains("| 1   |     | 3   |") && t.contains("| 4   |     | 6   |")
+            }
             _ => cleared(&t),
         };
         assert!(ok, "{how} + {key:?}: {t:?}");
@@ -255,7 +338,10 @@ fn arrow_down_and_a_click_below_a_table_at_the_note_end_open_a_new_line() {
 
     let fx = Fx::new();
     let mut h = live_at(&fx, text, one);
-    let below = egui::pos2(editor_rect(&mut h).center().x, caret(&mut h, one).bottom() + 80.0);
+    let below = egui::pos2(
+        editor_rect(&mut h).center().x,
+        caret(&mut h, one).bottom() + 80.0,
+    );
     click(&mut h, below);
     settle(&mut h);
     let t = doc(&mut h);
@@ -335,7 +421,11 @@ fn leaving_an_embed_box_on_the_last_line_downwards_opens_a_new_line() {
         .get(&host)
         .map(|d| d.text.clone())
         .unwrap_or_default();
-    assert_eq!(t, format!("{text}\n"), "a click below the box opens the line");
+    assert_eq!(
+        t,
+        format!("{text}\n"),
+        "a click below the box opens the line"
+    );
     assert_eq!(sel(&mut h).0, t.len()..t.len());
 }
 
@@ -345,9 +435,9 @@ fn caret_band(h: &mut H) -> Option<f32> {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         let [wr, wg, wb, _] = want.to_srgba_unmultiplied();
         a > 2
-            && (r as i32 - wr as i32).abs() < 16
-            && (g as i32 - wg as i32).abs() < 16
-            && (b as i32 - wb as i32).abs() < 16
+            && (i32::from(r) - i32::from(wr)).abs() < 16
+            && (i32::from(g) - i32::from(wg)).abs() < 16
+            && (i32::from(b) - i32::from(wb)).abs() < 16
     };
     fn walk(s: &egui::Shape, f: &mut dyn FnMut(&egui::Shape)) {
         match s {
@@ -360,14 +450,12 @@ fn caret_band(h: &mut H) -> Option<f32> {
         walk(&c.shape, &mut |s| shapes.push(s.clone()));
     }
     let line = shapes.iter().find_map(|s| match s {
-        egui::Shape::LineSegment { points, stroke }
-            if same(stroke.color) && points[0].x == points[1].x && points[1].y - points[0].y > 8.0 =>
-        {
-            Some(Rect::from_two_pos(points[0], points[1]))
+        egui::Shape::Rect(r) if same(r.fill) && r.rect.height() > 8.0 && r.rect.width() < 4.0 => {
+            Some(r.rect)
         }
         _ => None,
     })?;
-    let band = line.expand2(egui::vec2(3.0, 0.0));
+    let band = line.expand2(egui::vec2(1.5, 0.0));
 
     let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
     let mut add = |a: f32, b: f32| {
@@ -378,10 +466,8 @@ fn caret_band(h: &mut H) -> Option<f32> {
     };
     for s in &shapes {
         match s {
-            egui::Shape::LineSegment { points, stroke }
-                if same(stroke.color) && band.contains(points[0]) =>
-            {
-                add(points[0].x - stroke.width / 2.0, points[0].x + stroke.width / 2.0);
+            egui::Shape::Rect(r) if same(r.fill) && band.contains(r.rect.center()) => {
+                add(r.rect.left(), r.rect.right());
             }
             egui::Shape::Mesh(m)
                 if m.vertices
@@ -402,9 +488,11 @@ fn caret_band(h: &mut H) -> Option<f32> {
 #[test]
 fn the_caret_keeps_its_width_while_it_moves_types_and_trails() {
     let fx = Fx::new();
-    let text = "plain words here\n中文 text\n# Head x\n\n| a b | c |\n|---|---|\n| 1 | 2 |\n\nend\n";
+    let text =
+        "plain words here\n中文 text\n# Head x\n\n| a b | c |\n|---|---|\n| 1 | 2 |\n\nend\n";
     let mut h = open_dt(&fx, "C.md", text, true, 1.0 / 60.0);
-    let width = h.ctx.global_style().visuals.text_cursor.stroke.width;
+    let ppp = h.ctx.pixels_per_point();
+    let width = (1.5 * ppp).floor().max(1.0) / ppp;
     let at = caret(&mut h, 6).center();
     click(&mut h, at);
     let mut seen = 0;
@@ -458,6 +546,157 @@ fn the_caret_keeps_its_width_while_it_moves_types_and_trails() {
 const RICH: &str = "<html><body><!--StartFragment--><h2>Title</h2><p>Some <b>bold</b> text</p>\
 <table><tr><th>Name</th><th>Qty</th></tr><tr><td>apple</td><td>3</td></tr></table><!--EndFragment--></body></html>";
 
+fn pasted(h: &mut H, before: &str) {
+    let t = std::time::Instant::now();
+    while doc(h) == before {
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "the paste lands"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.step();
+    }
+    settle(h);
+}
+
+#[test]
+fn a_slow_clipboard_owner_does_not_stall_the_frame_and_the_paste_lands_later() {
+    let fx = Fx::new();
+    let text = "top\n\n";
+    let mut h = open(&fx, "R.md", text, true);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(text.len()..text.len());
+    }
+    settle(&mut h);
+    st(&mut h).ui.editor.clip_html = Some(|| {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        Some(RICH.to_string())
+    });
+    h.event(Event::Paste(
+        "Title\nSome bold text\nName\tQty\napple\t3".into(),
+    ));
+    let t = std::time::Instant::now();
+    h.step();
+    assert!(
+        t.elapsed() < std::time::Duration::from_millis(200),
+        "the frame did not wait"
+    );
+    assert_eq!(doc(&mut h), text, "nothing pasted yet");
+    while t.elapsed() < std::time::Duration::from_millis(250) {
+        h.step();
+    }
+    assert!(
+        st(&mut h)
+            .status
+            .current()
+            .is_some_and(|m| m.text.contains("waiting for the clipboard")),
+        "a slow owner is named in the status bar"
+    );
+    pasted(&mut h, text);
+    assert!(doc(&mut h).contains("## Title"), "{}", doc(&mut h));
+}
+
+fn slow_paste(h: &mut H) {
+    st(h).ui.editor.clip_html = Some(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Some(RICH.to_string())
+    });
+    h.event(Event::Paste(
+        "Title\nSome bold text\nName\tQty\napple\t3".into(),
+    ));
+    h.step();
+}
+
+#[test]
+fn keys_and_pastes_during_a_slow_rich_paste_land_after_it_in_order() {
+    let fx = Fx::new();
+    let text = "top\n\n";
+    let mut h = open(&fx, "R.md", text, true);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(text.len()..text.len());
+    }
+    settle(&mut h);
+    slow_paste(&mut h);
+    h.event(Event::Text("X".into()));
+    h.step();
+    h.event(Event::Paste("second".into()));
+    h.step();
+    assert_eq!(doc(&mut h), text, "nothing goes in before the paste");
+    pasted(&mut h, text);
+    let t = std::time::Instant::now();
+    while !doc(&mut h).ends_with("Xsecond") && t.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.step();
+    }
+    let d = doc(&mut h);
+    assert!(d.starts_with("top\n\n## Title"), "{d}");
+    assert!(d.ends_with("Xsecond"), "{d}");
+}
+
+#[test]
+fn a_slow_rich_paste_lands_where_it_was_made_after_the_caret_moved() {
+    let fx = Fx::new();
+    let text = "top\n\n";
+    let mut h = open(&fx, "R.md", text, true);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(text.len()..text.len());
+    }
+    settle(&mut h);
+    slow_paste(&mut h);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(0..0);
+    }
+    h.step();
+    pasted(&mut h, text);
+    let d = doc(&mut h);
+    assert!(d.starts_with("top\n\n## Title"), "{d}");
+}
+
+#[test]
+fn a_slow_rich_paste_dropped_by_a_focus_change_says_so() {
+    let fx = Fx::new();
+    let text = "top\n\n";
+    let mut h = open(&fx, "R.md", text, true);
+    settle(&mut h);
+    slow_paste(&mut h);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.nav_gen += 1;
+    }
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(600) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.step();
+    }
+    assert_eq!(doc(&mut h), text);
+    assert!(
+        st(&mut h)
+            .status
+            .current()
+            .is_some_and(|m| m.text.contains("paste was dropped")),
+        "the dropped paste is reported"
+    );
+}
+
+#[test]
+fn rich_html_pasted_mid_line_in_source_starts_its_own_lines() {
+    let fx = Fx::new();
+    let text = "abcdef\n";
+    let mut h = open(&fx, "R.md", text, true);
+    if let Some(t) = st(&mut h).tabs.active_tab_mut() {
+        t.pending_cursor = Some(3..3);
+    }
+    settle(&mut h);
+    st(&mut h).ui.editor.clip_html = Some(|| Some(RICH.to_string()));
+    h.event(Event::Paste(
+        "Title\nSome bold text\nName\tQty\napple\t3".into(),
+    ));
+    pasted(&mut h, text);
+    assert_eq!(
+        doc(&mut h),
+        "abc\n## Title\n\nSome **bold** text\n\n| Name | Qty |\n| --- | --- |\n| apple | 3 |\ndef\n"
+    );
+}
+
 #[test]
 fn ctrl_v_pastes_rich_html_as_markdown_and_ctrl_shift_v_as_plain_text() {
     let fx = Fx::new();
@@ -468,8 +707,10 @@ fn ctrl_v_pastes_rich_html_as_markdown_and_ctrl_shift_v_as_plain_text() {
     }
     settle(&mut h);
     st(&mut h).ui.editor.clip_html = Some(|| Some(RICH.to_string()));
-    h.event(Event::Paste("Title\nSome bold text\nName\tQty\napple\t3".into()));
-    settle(&mut h);
+    h.event(Event::Paste(
+        "Title\nSome bold text\nName\tQty\napple\t3".into(),
+    ));
+    pasted(&mut h, text);
     assert_eq!(
         doc(&mut h),
         "top\n\n## Title\n\nSome **bold** text\n\n| Name | Qty |\n| --- | --- |\n| apple | 3 |"
@@ -486,11 +727,11 @@ fn ctrl_v_pastes_rich_html_as_markdown_and_ctrl_shift_v_as_plain_text() {
         format!("{before}Title plain"),
         "Ctrl+Shift+V: the clipboard's plain text"
     );
-    st(&mut h).ui.editor.clip_html = Some(|| {
-        Some("<div><span style=\"color:red\">fn</span> main()</div>".to_string())
-    });
+    st(&mut h).ui.editor.clip_html =
+        Some(|| Some("<div><span style=\"color:red\">fn</span> main()</div>".to_string()));
+    let before = doc(&mut h);
     h.event(Event::Paste("\nfn main()".into()));
-    settle(&mut h);
+    pasted(&mut h, &before);
     assert!(
         doc(&mut h).ends_with("Title plain\nfn main()"),
         "HTML without structure (an editor's coloured code) pastes as plain text: {:?}",
@@ -520,7 +761,11 @@ fn markdown_pasted_as_plain_text_in_live_mode_becomes_a_table_and_a_heading() {
     settle(&mut h);
     h.event(Event::Paste("## Heading".into()));
     settle(&mut h);
-    assert!(doc(&mut h).ends_with("end\n## Heading\n"), "{:?}", doc(&mut h));
+    assert!(
+        doc(&mut h).ends_with("end\n## Heading\n"),
+        "{:?}",
+        doc(&mut h)
+    );
     shot(&mut h, "tables_paste_markdown_live");
 
     let fx = Fx::new();
@@ -540,7 +785,10 @@ fn markdown_pasted_as_plain_text_in_live_mode_becomes_a_table_and_a_heading() {
     h.event(Event::Paste("## h".into()));
     settle(&mut h);
     let t = doc(&mut h);
-    assert!(t.contains("| x## h"), "a heading pasted into a cell stays in the cell: {t:?}");
+    assert!(
+        t.contains("| x## h"),
+        "a heading pasted into a cell stays in the cell: {t:?}"
+    );
 }
 
 #[test]
@@ -550,7 +798,10 @@ fn rich_html_is_not_converted_in_code_in_source_table_rows_or_when_it_is_stale()
     let mut h = open(&fx, "R2.md", text, true);
     st(&mut h).ui.editor.clip_html = Some(|| Some(RICH.to_string()));
     let plain = "Title\nSome bold text\nName\tQty\napple\t3";
-    for at in [text.find("code").unwrap_or(0), text.find("| a").unwrap_or(0) + 2] {
+    for at in [
+        text.find("code").unwrap_or(0),
+        text.find("| a").unwrap_or(0) + 2,
+    ] {
         let before = doc(&mut h);
         if let Some(t) = st(&mut h).tabs.active_tab_mut() {
             t.pending_cursor = Some(at..at);
@@ -560,7 +811,9 @@ fn rich_html_is_not_converted_in_code_in_source_table_rows_or_when_it_is_stale()
         settle(&mut h);
         let now = doc(&mut h);
         assert!(
-            now.contains(plain) && !now.contains("## Title") && now.len() == before.len() + plain.len(),
+            now.contains(plain)
+                && !now.contains("## Title")
+                && now.len() == before.len() + plain.len(),
             "pasted as plain text at {at}: {now:?}"
         );
     }
@@ -569,8 +822,9 @@ fn rich_html_is_not_converted_in_code_in_source_table_rows_or_when_it_is_stale()
         t.pending_cursor = Some(e..e);
     }
     settle(&mut h);
+    let before = doc(&mut h);
     h.event(Event::Paste("something else entirely".into()));
-    settle(&mut h);
+    pasted(&mut h, &before);
     assert!(
         doc(&mut h).ends_with("end\nsomething else entirely"),
         "HTML that does not match the plain text is ignored: {:?}",

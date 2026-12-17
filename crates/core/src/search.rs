@@ -1,7 +1,7 @@
 use memchr::memmem;
 use parking_lot::Mutex;
-use regex::{Regex, RegexBuilder};
 use rayon::prelude::*;
+use regex::{Regex, RegexBuilder};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -125,7 +125,10 @@ impl<'q> Matcher<'q> {
     ) {
         if let Some(re) = &self.re {
             for m in re.find_iter(text) {
-                let lead = m.as_str().bytes().take_while(|b| matches!(b, b'\r' | b'\n'));
+                let lead = m
+                    .as_str()
+                    .bytes()
+                    .take_while(|b| matches!(b, b'\r' | b'\n'));
                 let st = m.start() + lead.count();
                 if st < m.end() && self.word_ok(text, st, m.end()) && !f(st, m.end()) {
                     return;
@@ -298,7 +301,11 @@ fn search_one(
         if memchr::memchr(0, &scratch.bytes[..scratch.bytes.len().min(8192)]).is_some() {
             return hits;
         }
-        let t = String::from_utf8_lossy(&scratch.bytes);
+        let body = scratch
+            .bytes
+            .strip_prefix(b"\xEF\xBB\xBF")
+            .unwrap_or(&scratch.bytes);
+        let t = String::from_utf8_lossy(body);
         if m.re.is_some() && t.contains("\r\n") {
             std::borrow::Cow::Owned(t.replace("\r\n", "\n"))
         } else {
@@ -402,12 +409,13 @@ pub struct SearchJob {
 
 impl SearchJob {
     pub fn start(
-        paths: Vec<PathBuf>,
+        paths: impl Into<Arc<[PathBuf]>>,
         open: OpenTexts,
         query: SearchQuery,
         max_hits: usize,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> SearchJob {
+        let paths = paths.into();
         let hits = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -426,15 +434,10 @@ impl SearchJob {
                     search_chunks(&paths, &open, &query, &c, max_hits, |batch| {
                         h.lock().extend(batch);
                         notify();
-                    })
+                    });
                 }));
                 if let Err(e) = run {
-                    let msg = e
-                        .downcast_ref::<&str>()
-                        .map(|s| s.to_string())
-                        .or_else(|| e.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "internal error".into());
-                    *fl.lock() = Some(JobError::Crashed(msg));
+                    *fl.lock() = Some(JobError::Crashed(crate::crash::panic_text(e.as_ref())));
                 }
                 d.store(true, Ordering::Release);
                 notify();
@@ -503,7 +506,14 @@ mod tests {
         assert_eq!(
             got,
             [
-                "Hello", "hello", "HELLO", "hello", "Hello", "helloworld", "hello_x", "hello"
+                "Hello",
+                "hello",
+                "HELLO",
+                "hello",
+                "Hello",
+                "helloworld",
+                "hello_x",
+                "hello"
             ]
         );
         assert_eq!(
@@ -516,7 +526,10 @@ mod tests {
             6
         );
         let u = search_files(&v, &rx("ä\\w+", false, false), &no, 100);
-        assert_eq!(u.iter().map(matched).collect::<Vec<_>>(), ["Äpfel", "äpfel"]);
+        assert_eq!(
+            u.iter().map(matched).collect::<Vec<_>>(),
+            ["Äpfel", "äpfel"]
+        );
         assert!(search_files(&v, &rx("z*", false, false), &no, 100).is_empty());
     }
 
@@ -537,6 +550,19 @@ mod tests {
             let got: Vec<(u32, &str)> = h.iter().map(|x| (x.line, matched(x))).collect();
             assert_eq!(got, want, "{re}");
         }
+    }
+
+    #[test]
+    fn a_bom_is_not_a_column_of_the_first_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("b.md");
+        std::fs::write(&p, "\u{feff}alpha beta\n").unwrap();
+        let no = AtomicBool::new(false);
+        let h = search_files(std::slice::from_ref(&p), &q("beta", false, false), &no, 100);
+        assert_eq!(
+            h.iter().map(|x| (x.line, x.col)).collect::<Vec<_>>(),
+            [(0, 6)]
+        );
     }
 
     #[test]

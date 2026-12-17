@@ -74,7 +74,10 @@ impl RateLimiter {
 }
 
 pub fn parse_url_parts(url: &str) -> Result<(&str, &str, &str), HostError> {
-    if url.is_empty() || url.len() > 4096 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if url.is_empty()
+        || url.len() > 4096
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(HostError::BadRequest);
     }
     let (scheme, rest) = url.split_once("://").ok_or(HostError::BadRequest)?;
@@ -160,8 +163,7 @@ fn valid_header(k: &str, v: &str) -> bool {
     !k.is_empty()
         && k.len() <= 128
         && v.len() <= 4096
-        && k.bytes()
-            .all(|b| b.is_ascii_graphic() && b != b':')
+        && k.bytes().all(|b| b.is_ascii_graphic() && b != b':')
         && !v.chars().any(char::is_control)
         && !matches!(
             k.to_ascii_lowercase().as_str(),

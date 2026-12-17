@@ -6,7 +6,7 @@ use egui::{Pos2, Rect, pos2, vec2};
 use iron_sheets_md::model::{Block, BlockKind};
 use std::ops::Range;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mark {
     Caret(Rect),
     Outline(Rect),
@@ -349,7 +349,7 @@ fn without_commands(s: &str) -> String {
             continue;
         }
         let mut name = String::new();
-        while let Some(c) = it.next_if(|c| c.is_ascii_alphabetic()) {
+        while let Some(c) = it.next_if(char::is_ascii_alphabetic) {
             name.push(c);
         }
         let shown = if name.is_empty() {
@@ -501,7 +501,7 @@ mod tests {
         let slots = [super::Slot::typed(38, "->")];
         let arrow = full.find("->").unwrap();
         assert_eq!(super::align_seg(&full[..arrow], shown, &slots), 38);
-        assert_eq!(super::align_seg(&full[..arrow + 1], shown, &slots), 38);
+        assert_eq!(super::align_seg(&full[..=arrow], shown, &slots), 38);
         assert_eq!(super::align_seg(&full[..arrow + 2], shown, &slots), 39);
         assert_eq!(super::align_seg(full, shown, &slots), shown.chars().count());
 

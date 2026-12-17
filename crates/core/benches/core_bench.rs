@@ -125,7 +125,7 @@ fn bench_tree_expanded(c: &mut Criterion) {
     group.measurement_time(Duration::from_secs(2));
     group.throughput(Throughput::Elements(dirs.len() as u64));
     group.bench_function("expanded_776_dirs", |b| {
-        b.iter(|| black_box(tree.expanded()))
+        b.iter(|| black_box(tree.expanded()));
     });
     group.finish();
 }
@@ -152,7 +152,7 @@ fn bench_fuzzy_rank(c: &mut Criterion) {
                 items.iter().map(|s| (s, s.as_str())),
                 50,
             ))
-        })
+        });
     });
     group.bench_function("fuzzy_rank_2000_broad", |b| {
         b.iter(|| {
@@ -161,7 +161,7 @@ fn bench_fuzzy_rank(c: &mut Criterion) {
                 items.iter().map(|s| (s, s.as_str())),
                 50,
             ))
-        })
+        });
     });
     group.finish();
 }
@@ -197,7 +197,7 @@ fn bench_index_and_resolve(c: &mut Criterion) {
                 black_box(len)
             },
             BatchSize::PerIteration,
-        )
+        );
     });
     build_group.bench_function("warm_cache_500_notes", |b| {
         b.iter_batched(
@@ -213,7 +213,7 @@ fn bench_index_and_resolve(c: &mut Criterion) {
                 black_box(len)
             },
             BatchSize::PerIteration,
-        )
+        );
     });
     build_group.finish();
 
@@ -246,7 +246,7 @@ fn bench_index_and_resolve(c: &mut Criterion) {
     res_group.warm_up_time(Duration::from_millis(500));
     res_group.measurement_time(Duration::from_secs(2));
     res_group.bench_function("resolve_single_stem", |b| {
-        b.iter(|| black_box(guard.resolve(black_box("note42"), Some(&from))))
+        b.iter(|| black_box(guard.resolve(black_box("note42"), Some(&from))));
     });
     res_group.throughput(Throughput::Elements(targets.len() as u64));
     res_group.bench_function("resolve_many_500", |b| {
@@ -258,7 +258,7 @@ fn bench_index_and_resolve(c: &mut Criterion) {
                 }
             }
             black_box(found)
-        })
+        });
     });
     res_group.finish();
 }
@@ -347,7 +347,7 @@ fn bench_search(c: &mut Criterion) {
                 &cancel,
                 5000,
             ))
-        })
+        });
     });
     group.bench_function("search_ascii_cs_150_files", |b| {
         b.iter(|| {
@@ -357,7 +357,7 @@ fn bench_search(c: &mut Criterion) {
                 &cancel,
                 5000,
             ))
-        })
+        });
     });
     group.throughput(Throughput::Bytes(utf8_bytes));
     group.bench_function("search_utf8_ci_150_files", |b| {
@@ -368,7 +368,7 @@ fn bench_search(c: &mut Criterion) {
                 &cancel,
                 5000,
             ))
-        })
+        });
     });
     group.finish();
 }

@@ -89,11 +89,7 @@ mod imp {
 
     pub fn drag_out(path: &Path) -> Result<(), String> {
         let abs = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let wide: Vec<u16> = abs
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect();
+        let wide: Vec<u16> = abs.as_os_str().encode_wide().chain([0]).collect();
         let mut full: *mut ITEMIDLIST = std::ptr::null_mut();
         // SAFETY: `wide` is NUL-terminated and outlives the call; `full` receives a PIDL we free below.
         let hr = unsafe {

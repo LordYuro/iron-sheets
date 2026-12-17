@@ -168,7 +168,7 @@ fn theme_rebuild_and_startup_timing() {
     }
     eprintln!(
         "THEME rebuild (sepia): {:.3} ms",
-        t.elapsed().as_secs_f64() * 1000.0 / n as f64
+        t.elapsed().as_secs_f64() * 1000.0 / f64::from(n)
     );
     let mut best = Duration::MAX;
     for _ in 0..5 {
@@ -216,7 +216,10 @@ fn every_theme_has_a_light_and_a_dark_variant() {
         let lum = u32::from(got.r()) + u32::from(got.g()) + u32::from(got.b());
         assert_eq!(lum < 3 * 128, dark, "{id} {mode:?}: background {got:?}");
         let name = if id.is_empty() { "default" } else { id };
-        let _ = shot(&mut h, &format!("theme_{name}_{}", if dark { "dark" } else { "light" }));
+        let _ = shot(
+            &mut h,
+            &format!("theme_{name}_{}", if dark { "dark" } else { "light" }),
+        );
     }
 }
 
@@ -236,7 +239,11 @@ fn settings_split_theme_and_dark_mode_and_commands_keep_the_theme() {
         .commands
         .push(Command::SetTheme(ThemePref::Light));
     settle(&mut h);
-    assert_eq!(st(&mut h).config.theme_file, "sepia", "the mode keeps the theme");
+    assert_eq!(
+        st(&mut h).config.theme_file,
+        "sepia",
+        "the mode keeps the theme"
+    );
     assert!(!st(&mut h).ui.theme.dark);
     assert_eq!(editor_bg(&mut h), Rgba::rgb(0xf4, 0xec, 0xd8));
 }

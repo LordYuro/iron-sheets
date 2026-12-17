@@ -62,7 +62,7 @@ pub(crate) fn math_worker(inner: Arc<Inner>) {
 pub(crate) fn compile_worker(inner: Arc<Inner>) {
     inner.wait_fonts(FONT_WAIT);
     loop {
-        let (id, instance, input, files, mut main_source, epoch) = {
+        let (id, instance, input, files, mut sources, epoch) = {
             let mut docs = inner.docs.lock();
             loop {
                 if inner.shutdown.load(Ordering::SeqCst) {
@@ -86,7 +86,7 @@ pub(crate) fn compile_worker(inner: Arc<Inner>) {
                         entry.instance,
                         input,
                         entry.files.clone(),
-                        entry.main_source.take(),
+                        std::mem::take(&mut entry.sources),
                         entry.epoch,
                     );
                 }
@@ -97,7 +97,7 @@ pub(crate) fn compile_worker(inner: Arc<Inner>) {
         let shared = inner.shared();
         let started = Instant::now();
         let result = catch_unwind(AssertUnwindSafe(|| {
-            doc::compile(&shared, &input, files, &mut main_source, epoch)
+            doc::compile(&shared, &input, files, &mut sources, epoch)
         }));
         let compile_ms = started.elapsed().as_secs_f32() * 1000.0;
         comemo::evict(10);
@@ -109,7 +109,7 @@ pub(crate) fn compile_worker(inner: Arc<Inner>) {
             continue;
         };
         entry.compiling = false;
-        entry.main_source = main_source;
+        entry.sources = sources;
         match result {
             Ok(outcome) => {
                 let (pages, anchors) = match outcome.good {
@@ -217,8 +217,9 @@ pub(crate) fn render_worker(inner: Arc<Inner>) {
                     inner.docs.lock().pdf_pending.remove(&id);
                     continue;
                 };
-                let result = catch_unwind(AssertUnwindSafe(|| export::pdf_bytes(&good, None, None)))
-                    .unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))));
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| export::pdf_bytes(&good, None, None)))
+                        .unwrap_or_else(|p| Err(format!("internal error: {}", panic_message(&*p))));
                 let mut docs = inner.docs.lock();
                 docs.pdf_pending.remove(&id);
                 let same_doc = docs
@@ -379,7 +380,7 @@ fn nearest_glyph(
             let here = ts.pre_concat(Transform::translate(pos.x, pos.y));
             match item {
                 FrameItem::Group(group) => {
-                    walk(&group.frame, here.pre_concat(group.transform), click, best)
+                    walk(&group.frame, here.pre_concat(group.transform), click, best);
                 }
                 FrameItem::Text(text) => {
                     let mut x = Abs::zero();

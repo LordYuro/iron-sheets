@@ -30,7 +30,7 @@ pub fn is_app_link(s: &str) -> bool {
     let s = s.trim_start();
     s.len() > SCHEME.len()
         && s.is_char_boundary(SCHEME.len() + 1)
-        && s[..SCHEME.len() + 1].eq_ignore_ascii_case("iron-sheets:")
+        && s[..=SCHEME.len()].eq_ignore_ascii_case("iron-sheets:")
 }
 
 pub const OPEN_ARG: &str = "--open-link";
@@ -54,7 +54,9 @@ impl AppLink {
             return Err(LinkError::NotALink);
         }
         let rest = &s[SCHEME.len() + 1..];
-        let (rest, frag) = rest.split_once('#').map_or((rest, None), |(a, b)| (a, Some(b)));
+        let (rest, frag) = rest
+            .split_once('#')
+            .map_or((rest, None), |(a, b)| (a, Some(b)));
         let (place, query) = rest.split_once('?').unwrap_or((rest, ""));
         if !place.trim_end_matches('/').eq_ignore_ascii_case("//open") {
             return Err(LinkError::NotALink);
@@ -72,7 +74,7 @@ impl AppLink {
                             .ok()
                             .filter(|&n| n >= 1)
                             .ok_or(LinkError::BadLine)?,
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -152,7 +154,9 @@ impl AppLink {
     }
 
     fn join(&self, root: &Path) -> PathBuf {
-        self.path.split('/').fold(root.to_path_buf(), |p, s| p.join(s))
+        self.path
+            .split('/')
+            .fold(root.to_path_buf(), |p, s| p.join(s))
     }
 }
 
@@ -164,9 +168,7 @@ fn safe_segment(seg: &str) -> bool {
     const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let stem = seg.split('.').next().unwrap_or(seg).trim_end();
     let numbered = |p: &str| {
-        stem.len() == 4
-            && stem[..3].eq_ignore_ascii_case(p)
-            && stem.as_bytes()[3].is_ascii_digit()
+        stem.len() == 4 && stem[..3].eq_ignore_ascii_case(p) && stem.as_bytes()[3].is_ascii_digit()
     };
     !seg.is_empty()
         && seg != "."
@@ -183,7 +185,7 @@ fn encode(s: &str, keep_slash: bool) -> String {
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
+                out.push(b as char);
             }
             b'/' if keep_slash => out.push('/'),
             _ => out.push_str(&format!("%{b:02X}")),
@@ -258,26 +260,71 @@ mod tests {
             ("iron-sheets://open?root=..&path=a.md", LinkError::NoRoot),
             ("iron-sheets://open?root=R", LinkError::NoPath),
             ("iron-sheets://open?root=R&path=../x.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=a/%2E%2E/b.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=/etc/passwd", LinkError::BadPath),
+            (
+                "iron-sheets://open?root=R&path=a/%2E%2E/b.md",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=/etc/passwd",
+                LinkError::BadPath,
+            ),
             ("iron-sheets://open?root=R&path=C:/x.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=a%5Cb.md", LinkError::BadPath),
+            (
+                "iron-sheets://open?root=R&path=a%5Cb.md",
+                LinkError::BadPath,
+            ),
             ("iron-sheets://open?root=R&path=a//b.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=x/C:Users/v/secret.txt", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=x/C%3AUsers/v.txt", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=a.md:stream", LinkError::BadPath),
+            (
+                "iron-sheets://open?root=R&path=x/C:Users/v/secret.txt",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=x/C%3AUsers/v.txt",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a.md:stream",
+                LinkError::BadPath,
+            ),
             ("iron-sheets://open?root=R&path=x/CON", LinkError::BadPath),
             ("iron-sheets://open?root=R&path=com1", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=d/NUL.txt", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=Lpt9.md/x.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=aux.tar.gz", LinkError::BadPath),
+            (
+                "iron-sheets://open?root=R&path=d/NUL.txt",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=Lpt9.md/x.md",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=aux.tar.gz",
+                LinkError::BadPath,
+            ),
             ("iron-sheets://open?root=R&path=x./a.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=x%20/a.md", LinkError::BadPath),
-            ("iron-sheets://open?root=R&path=a.md&line=0", LinkError::BadLine),
-            ("iron-sheets://open?root=R&path=a.md&line=x", LinkError::BadLine),
-            ("iron-sheets://open?root=R&path=a%ZZ.md", LinkError::BadEncoding),
-            ("iron-sheets://open?root=R&path=a%FF.md", LinkError::BadEncoding),
-            ("iron-sheets://open?root=R&path=a.md#%E", LinkError::BadEncoding),
+            (
+                "iron-sheets://open?root=R&path=x%20/a.md",
+                LinkError::BadPath,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a.md&line=0",
+                LinkError::BadLine,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a.md&line=x",
+                LinkError::BadLine,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a%ZZ.md",
+                LinkError::BadEncoding,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a%FF.md",
+                LinkError::BadEncoding,
+            ),
+            (
+                "iron-sheets://open?root=R&path=a.md#%E",
+                LinkError::BadEncoding,
+            ),
         ] {
             assert_eq!(AppLink::parse(bad), Err(why), "{bad}");
         }
@@ -285,7 +332,11 @@ mod tests {
 
     #[test]
     fn a_registered_launch_takes_one_link_and_no_options() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = |v: &[&str]| {
+            v.iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>()
+        };
         let link = "iron-sheets://open?root=R&path=a.md";
         assert_eq!(link_argument(&a(&["notes", "--settings"])), None);
         assert_eq!(link_argument(&a(&[])), None);
@@ -304,7 +355,13 @@ mod tests {
 
     #[test]
     fn names_that_only_look_like_devices_are_fine() {
-        for ok in ["console.md", "x/COM10.md", "com.md", "nul-notes/a.md", "a.b/c d.md"] {
+        for ok in [
+            "console.md",
+            "x/COM10.md",
+            "com.md",
+            "nul-notes/a.md",
+            "a.b/c d.md",
+        ] {
             assert!(safe_rel(ok), "{ok}");
         }
     }
@@ -346,10 +403,7 @@ mod tests {
             Ok(theirs.join("sub dir").join("Plan.md")),
             "the same structure elsewhere opens the same note"
         );
-        assert_eq!(
-            l.resolve(&[other]),
-            Err(Unresolved::NoRoot("Notes".into()))
-        );
+        assert_eq!(l.resolve(&[other]), Err(Unresolved::NoRoot("Notes".into())));
         let folder = link("Notes", "sub dir", None, None);
         assert_eq!(
             folder.resolve(&roots),

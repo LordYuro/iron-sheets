@@ -48,9 +48,11 @@ pub fn granted(m: &Manifest, g: Option<&PluginGrant>) -> Option<Permissions> {
     let g = g?;
     let p = &m.permissions;
     let domains_ok = !p.network
-        || p.network_domains
-            .iter()
-            .all(|d| g.network_domains.iter().any(|gd| gd.eq_ignore_ascii_case(d)));
+        || p.network_domains.iter().all(|d| {
+            g.network_domains
+                .iter()
+                .any(|gd| gd.eq_ignore_ascii_case(d))
+        });
     (g.read >= p.read
         && g.write >= p.write
         && g.visual >= p.visual
@@ -162,14 +164,14 @@ pub type Edits = Vec<(Range<usize>, String)>;
 pub type Snapshot = Option<(u64, Arc<str>, bool)>;
 pub type Snapshots = Arc<Mutex<FxHashMap<PathBuf, Snapshot>>>;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedPluginFont {
     pub plugin: String,
     pub id: String,
     pub bytes: Arc<[u8]>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextureData {
     Encoded(Arc<[u8]>),
     Rgba8 {
@@ -179,7 +181,7 @@ pub enum TextureData {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedPluginTexture {
     pub plugin: String,
     pub id: String,
@@ -425,7 +427,11 @@ impl Host for Bridge {
                     local_minute: now.minute() as u8,
                     local_second: now.second() as u8,
                     utc_offset_s: now.offset().local_minus_utc(),
-                    uptime_ms: self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                    uptime_ms: self
+                        .started_at
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64,
                 })
             }
             HostReq::AppInfo => Ok(Answer::AppInfo {
@@ -611,9 +617,7 @@ fn save_state(dir: &Path, data: &str) -> Result<Answer, HostError> {
 
 fn load_kv_map(dir: &Path) -> Result<BTreeMap<String, serde_json::Value>, HostError> {
     match read_bounded(&dir.join("kv.json"), MAX_STATE) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|_| HostError::Unavailable)
-        }
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| HostError::Unavailable),
         Err(HostError::NotFound) => Ok(BTreeMap::new()),
         Err(e) => Err(e),
     }
@@ -773,10 +777,13 @@ fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
             text: cap(&x.text, 64),
             color: x.color.as_deref().and_then(abi::color_rgba),
             bg: x.bg.as_deref().and_then(abi::color_rgba),
-            cmd: x
-                .cmd
-                .as_ref()
-                .map(|c| if c.contains('/') { c.clone() } else { format!("{plugin}/{c}") }),
+            cmd: x.cmd.as_ref().map(|c| {
+                if c.contains('/') {
+                    c.clone()
+                } else {
+                    format!("{plugin}/{c}")
+                }
+            }),
         })
     };
     let fg = s.fg.as_deref().and_then(abi::color_rgba);
@@ -903,10 +910,9 @@ impl Slot {
         match pane {
             None => self.m.events.panel.then_some(self.panel..=self.panel),
             Some(id) => self.m.panes.iter().any(|p| p.id == id).then(|| {
-                self.panes
-                    .iter()
-                    .find(|p| p.id == id)
-                    .map_or(0..=0, |p| if cell { p.since..=p.seq } else { p.seq..=p.seq })
+                self.panes.iter().find(|p| p.id == id).map_or(0..=0, |p| {
+                    if cell { p.since..=p.seq } else { p.seq..=p.seq }
+                })
             }),
         }
     }
@@ -975,9 +981,7 @@ impl Worker {
                     if let Some(hz) = s.tick_hz {
                         tick_hz = tick_hz.max(hz);
                     }
-                    if s.m.events.input
-                        || s.m.events.tab_switch
-                        || s.tick_hz.is_some_and(|h| h > 0)
+                    if s.m.events.input || s.m.events.tab_switch || s.tick_hz.is_some_and(|h| h > 0)
                     {
                         wants_input = true;
                     }
@@ -1080,60 +1084,56 @@ impl Worker {
                     s.plugin = Some(p);
                     just_loaded = true;
                     if perms.visual {
-                        manifest_fonts = s
-                            .m
-                            .fonts
-                            .iter()
-                            .map(|f| FontReg {
-                                id: f.id.clone(),
-                                file: Some(f.file.clone()),
-                                bytes_b64: None,
-                            })
-                            .collect();
-                        manifest_textures = s
-                            .m
-                            .textures
-                            .iter()
-                            .map(|t| TextureReg {
-                                id: t.id.clone(),
-                                source: TextureSource::File {
-                                    path: t.file.clone(),
-                                },
-                                filter: TexFilter::Linear,
-                                wrap: TexWrap::Clamp,
-                            })
-                            .collect();
-                        manifest_toolbar = s
-                            .m
-                            .toolbar
-                            .iter()
-                            .map(|tb| ToolbarButton {
-                                id: tb.id.clone(),
-                                label: tb.title.clone(),
-                                icon: tb.icon.clone(),
-                                tooltip: None,
-                                location: match tb.location.as_deref() {
-                                    Some("tab_bar") => ToolbarLocation::TabBar,
-                                    _ => ToolbarLocation::MenuBar,
-                                },
-                                active: false,
-                                cmd: tb.cmd.clone(),
-                                arg: String::new(),
-                            })
-                            .collect();
-                        manifest_ctx = s
-                            .m
-                            .context_menu
-                            .iter()
-                            .map(|cm| ContextMenuItem {
-                                id: cm.id.clone(),
-                                label: cm.title.clone(),
-                                target: cm.target.clone().unwrap_or_else(|| "editor".into()),
-                                when_selection: cm.when_selection,
-                                cmd: cm.cmd.clone(),
-                                arg: String::new(),
-                            })
-                            .collect();
+                        manifest_fonts =
+                            s.m.fonts
+                                .iter()
+                                .map(|f| FontReg {
+                                    id: f.id.clone(),
+                                    file: Some(f.file.clone()),
+                                    bytes_b64: None,
+                                })
+                                .collect();
+                        manifest_textures =
+                            s.m.textures
+                                .iter()
+                                .map(|t| TextureReg {
+                                    id: t.id.clone(),
+                                    source: TextureSource::File {
+                                        path: t.file.clone(),
+                                    },
+                                    filter: TexFilter::Linear,
+                                    wrap: TexWrap::Clamp,
+                                })
+                                .collect();
+                        manifest_toolbar =
+                            s.m.toolbar
+                                .iter()
+                                .map(|tb| ToolbarButton {
+                                    id: tb.id.clone(),
+                                    label: tb.title.clone(),
+                                    icon: tb.icon.clone(),
+                                    tooltip: None,
+                                    location: match tb.location.as_deref() {
+                                        Some("tab_bar") => ToolbarLocation::TabBar,
+                                        _ => ToolbarLocation::MenuBar,
+                                    },
+                                    active: false,
+                                    cmd: tb.cmd.clone(),
+                                    arg: String::new(),
+                                })
+                                .collect();
+                        manifest_ctx =
+                            s.m.context_menu
+                                .iter()
+                                .map(|cm| ContextMenuItem {
+                                    id: cm.id.clone(),
+                                    label: cm.title.clone(),
+                                    target: cm.target.clone().unwrap_or_else(|| "editor".into()),
+                                    when_selection: cm.when_selection,
+                                    cmd: cm.cmd.clone(),
+                                    arg: String::new(),
+                                })
+                                .collect();
                     }
                 }
                 replies.push((r?, reads()));
@@ -1186,11 +1186,11 @@ impl Worker {
         }
         match result {
             Ok(()) => {
-                let ms = t.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                let ms = t.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
                 self.send(Msg::Ran { plugin, ms });
             }
             Err(Failure(reason)) if host_side => {
-                self.log(&plugin, format!("event not sent: {reason}"))
+                self.log(&plugin, format!("event not sent: {reason}"));
             }
             Err(Failure(reason)) => self.send(Msg::Failed { plugin, reason }),
         }
@@ -1411,7 +1411,9 @@ impl Worker {
                         ShaderOp::RegisterShader { id, vert, frag } => {
                             ops.push(ReadyShaderOp::RegisterShader { id, vert, frag });
                         }
-                        ShaderOp::RemoveShader { id } => ops.push(ReadyShaderOp::RemoveShader { id }),
+                        ShaderOp::RemoveShader { id } => {
+                            ops.push(ReadyShaderOp::RemoveShader { id });
+                        }
                         ShaderOp::UploadBuffer {
                             id,
                             kind,
@@ -1426,9 +1428,14 @@ impl Worker {
                                     layout,
                                 });
                             }
-                            _ => self.log(plugin, format!("buffer {id:?} dropped: invalid base64 or over 16 MB")),
+                            _ => self.log(
+                                plugin,
+                                format!("buffer {id:?} dropped: invalid base64 or over 16 MB"),
+                            ),
                         },
-                        ShaderOp::RemoveBuffer { id } => ops.push(ReadyShaderOp::RemoveBuffer { id }),
+                        ShaderOp::RemoveBuffer { id } => {
+                            ops.push(ReadyShaderOp::RemoveBuffer { id });
+                        }
                         ShaderOp::SetPass {
                             id,
                             target,
@@ -1484,7 +1491,10 @@ impl Worker {
         } else if !r.http_requests.is_empty() {
             for hreq in r.http_requests {
                 let Some(jobs_tx) = self.jobs_tx.clone() else {
-                    self.log(plugin, "http_request dropped: worker queue unavailable".into());
+                    self.log(
+                        plugin,
+                        "http_request dropped: worker queue unavailable".into(),
+                    );
                     continue;
                 };
                 if self
@@ -1508,12 +1518,8 @@ impl Worker {
                 let spawned = std::thread::Builder::new()
                     .name("iron-sheets-plugin-http".into())
                     .spawn(move || {
-                        let outcome = execute_http(
-                            &plugin_id,
-                            &hreq.req,
-                            &domains,
-                            MAX_ASYNC_TIMEOUT_MS,
-                        );
+                        let outcome =
+                            execute_http(&plugin_id, &hreq.req, &domains, MAX_ASYNC_TIMEOUT_MS);
                         limiter.lock().finish_async(&plugin_id);
                         let _ = tx_done.send(Job::HttpDone {
                             plugin: plugin_id,
@@ -1553,7 +1559,10 @@ impl Worker {
                     match read_bounded(&full, MAX_FONT_BYTES) {
                         Ok(b) => b,
                         Err(_) => {
-                            self.log(plugin, format!("font {:?} dropped: cannot read {rel}", f.id));
+                            self.log(
+                                plugin,
+                                format!("font {:?} dropped: cannot read {rel}", f.id),
+                            );
                             continue;
                         }
                     }
@@ -1561,7 +1570,10 @@ impl Worker {
                 (None, Some(b64)) => match abi::b64_decode(b64) {
                     Ok(b) if b.len() <= MAX_FONT_BYTES => b,
                     _ => {
-                        self.log(plugin, format!("font {:?} dropped: invalid or oversized base64", f.id));
+                        self.log(
+                            plugin,
+                            format!("font {:?} dropped: invalid or oversized base64", f.id),
+                        );
                         continue;
                     }
                 },
@@ -1602,7 +1614,10 @@ impl Worker {
                     match read_bounded(&full, MAX_FONT_BYTES) {
                         Ok(b) => TextureData::Encoded(b.into()),
                         Err(_) => {
-                            self.log(plugin, format!("texture {:?} dropped: cannot read {rel}", t.id));
+                            self.log(
+                                plugin,
+                                format!("texture {:?} dropped: cannot read {rel}", t.id),
+                            );
                             continue;
                         }
                     }
@@ -1623,7 +1638,10 @@ impl Worker {
                             pixels: b.into(),
                         },
                         _ => {
-                            self.log(plugin, format!("texture {:?} dropped: rgba8 size mismatch", t.id));
+                            self.log(
+                                plugin,
+                                format!("texture {:?} dropped: rgba8 size mismatch", t.id),
+                            );
                             continue;
                         }
                     }
@@ -1639,7 +1657,13 @@ impl Worker {
         }
     }
 
-    fn panel(&mut self, plugin: &str, perms: &Permissions, panel: abi::Panel, pane: Option<String>) {
+    fn panel(
+        &mut self,
+        plugin: &str,
+        perms: &Permissions,
+        panel: abi::Panel,
+        pane: Option<String>,
+    ) {
         let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) else {
             return;
         };
@@ -1647,7 +1671,10 @@ impl Worker {
             !s.m.panes.iter().any(|p| &p.id == id) && !s.m.views.iter().any(|v| &v.id == id)
         }) {
             let id = pane.unwrap_or_default();
-            return self.log(plugin, format!("pane {id:?} dropped: the plugin does not declare it"));
+            return self.log(
+                plugin,
+                format!("pane {id:?} dropped: the plugin does not declare it"),
+            );
         }
         self.panel_seq += 1;
         let seq = self.panel_seq;
@@ -1723,16 +1750,16 @@ impl Worker {
                 mark: c.mark,
             })
             .collect();
-        let (widgets, canvas) = if (!panel.widgets.is_empty() || panel.canvas.is_some()) && !perms.visual
-        {
-            self.log(
-                plugin,
-                "panel widgets/canvas denied: the plugin has no visual permission".into(),
-            );
-            (Vec::new(), None)
-        } else {
-            (panel.widgets, panel.canvas)
-        };
+        let (widgets, canvas) =
+            if (!panel.widgets.is_empty() || panel.canvas.is_some()) && !perms.visual {
+                self.log(
+                    plugin,
+                    "panel widgets/canvas denied: the plugin has no visual permission".into(),
+                );
+                (Vec::new(), None)
+            } else {
+                (panel.widgets, panel.canvas)
+            };
         self.send(Msg::Panel {
             plugin: plugin.to_string(),
             pane,
@@ -1877,7 +1904,13 @@ impl Worker {
                 seq,
             } => {
                 let at = pane.clone();
-                self.click(&plugin, at.as_deref(), seq, Event::PanelRow { row, pane }, "row");
+                self.click(
+                    &plugin,
+                    at.as_deref(),
+                    seq,
+                    Event::PanelRow { row, pane },
+                    "row",
+                );
             }
             Job::PanelCell {
                 plugin,
@@ -1886,7 +1919,13 @@ impl Worker {
                 seq,
             } => {
                 let at = Some(pane.clone());
-                self.click(&plugin, at.as_deref(), seq, Event::PanelCell { cell, pane }, "cell");
+                self.click(
+                    &plugin,
+                    at.as_deref(),
+                    seq,
+                    Event::PanelCell { cell, pane },
+                    "cell",
+                );
             }
             Job::PaneOpen {
                 plugin,
@@ -2064,8 +2103,7 @@ impl Worker {
         for i in 0..self.slots.len() {
             let (want_input, hz, last, thresh, was_idle) = {
                 let s = &self.slots[i];
-                if s.failed || !runnable(&s.m, self.grants.get(&s.m.id)) || !s.m.permissions.input
-                {
+                if s.failed || !runnable(&s.m, self.grants.get(&s.m.id)) || !s.m.permissions.input {
                     continue;
                 }
                 (

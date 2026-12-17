@@ -1,34 +1,10 @@
 use crate::command::Command;
 use crate::state::AppState;
 use egui::{Align2, EventFilter, Key, Modifiers, Sense, WidgetInfo, pos2, vec2};
-use iron_sheets_app_core::calendar::{Ymd, days_in_month};
+use iron_sheets_app_core::calendar::{Ymd, days_in_month, month_name, weekday_min};
 use iron_sheets_app_core::i18n::tr;
-use iron_sheets_app_core::tr_noop;
 
 const ROW_H: f32 = 26.0;
-const MONTHS: [&str; 12] = [
-    tr_noop!("January"),
-    tr_noop!("February"),
-    tr_noop!("March"),
-    tr_noop!("April"),
-    tr_noop!("May"),
-    tr_noop!("June"),
-    tr_noop!("July"),
-    tr_noop!("August"),
-    tr_noop!("September"),
-    tr_noop!("October"),
-    tr_noop!("November"),
-    tr_noop!("December"),
-];
-const WEEKDAYS: [&str; 7] = [
-    tr_noop!("Mo"),
-    tr_noop!("Tu"),
-    tr_noop!("We"),
-    tr_noop!("Th"),
-    tr_noop!("Fr"),
-    tr_noop!("Sa"),
-    tr_noop!("Su"),
-];
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let take_focus = std::mem::take(&mut state.focus_sidebar);
@@ -62,6 +38,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
+    let lang = iron_sheets_app_core::calendar::lang(&state.config);
     let mut open = None;
     let pid = egui::Id::NULL.with("calendar_keys");
     ui.horizontal(|ui| {
@@ -71,7 +48,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             model.move_months(-1);
         }
         let (y, m) = model.month;
-        ui.strong(format!("{} {y}", tr(MONTHS[m as usize - 1])));
+        ui.strong(format!("{} {y}", month_name(lang, m)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::icons::button(ui, crate::icons::Icon::Right, tr("Next month (Page Down)"))
                 .clicked()
@@ -86,10 +63,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(4.0);
     let (y, m) = model.month;
     let first = Ymd { y, m, d: 1 };
-    let sunday = iron_sheets_app_core::calendar::week_starts_sunday(
-        &state.config,
-        iron_sheets_app_core::i18n::current(),
-    );
+    let sunday = iron_sheets_app_core::calendar::week_starts_sunday(&state.config, lang);
     let lead = iron_sheets_app_core::calendar::column(first, sunday);
     let dim = days_in_month(y, m);
     let rows = (lead + dim).div_ceil(7);
@@ -111,10 +85,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     escape: true,
                     ..Default::default()
                 },
-            )
+            );
         });
         let (days, months, enter, esc) = ui.input_mut(|i| {
-            let k = |i: &mut egui::InputState, key| i.consume_key(Modifiers::NONE, key) as i64;
+            let k = |i: &mut egui::InputState, key| i64::from(i.consume_key(Modifiers::NONE, key));
             (
                 k(i, Key::ArrowRight) - k(i, Key::ArrowLeft)
                     + 7 * (k(i, Key::ArrowDown) - k(i, Key::ArrowUp)),
@@ -148,14 +122,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     );
     let font = egui::TextStyle::Body.resolve(ui.style());
     for c in 0..7 {
-        let name = WEEKDAYS[(c + 6 * sunday as usize) % 7];
+        let name = weekday_min(lang, c + usize::from(!sunday));
         painter.text(
             pos2(
                 grid.left() + (c as f32 + 0.5) * cell_w,
                 grid.top() + ROW_H / 2.0,
             ),
             Align2::CENTER_CENTER,
-            tr(name),
+            name,
             font.clone(),
             weak,
         );
@@ -186,7 +160,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 true,
                 format!(
                     "{day} {} {m_y}{}",
-                    tr(MONTHS[m_m as usize - 1]),
+                    month_name(iron_sheets_app_core::i18n::current(), m_m),
                     if has { tr(", has a note") } else { "" }
                 ),
             )

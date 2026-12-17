@@ -260,7 +260,8 @@ fn search_regex_toggle_finds_patterns_and_shows_bad_ones_inline() {
     shot(&mut h, "search_regex_error");
     assert_eq!(st(&mut h).ui.search.counts(), (0, 0));
     assert!(
-        h.query_by_label_contains("Invalid regular expression").is_some(),
+        h.query_by_label_contains("Invalid regular expression")
+            .is_some(),
         "the error is shown inline"
     );
     h.get_by_label("Regular expression").click();

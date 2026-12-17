@@ -90,12 +90,18 @@ fn empty_inline(text: &str, cursor: usize) -> bool {
     let b = text.as_bytes();
     let c = cursor.min(b.len());
     let open = b[..c].iter().rposition(|&x| x != b' ' && x != b'\t');
-    let close = b[c..].iter().position(|&x| x != b' ' && x != b'\t').map(|i| c + i);
+    let close = b[c..]
+        .iter()
+        .position(|&x| x != b' ' && x != b'\t')
+        .map(|i| c + i);
     let (Some(o), Some(e)) = (open, close) else {
         return false;
     };
     let escaped = |q: usize| b[..q].iter().rev().take_while(|&&x| x == b'\\').count() % 2 == 1;
-    let line = b[..o].iter().rposition(|&x| x == b'\n').map_or(0, |i| i + 1);
+    let line = b[..o]
+        .iter()
+        .rposition(|&x| x == b'\n')
+        .map_or(0, |i| i + 1);
     let before = (line..o).filter(|&q| b[q] == b'$' && !escaped(q)).count();
     before % 2 == 0
         && b[o] == b'$'
@@ -400,14 +406,14 @@ impl SymbolsPanel {
                         escape: true,
                         ..Default::default()
                     },
-                )
+                );
             });
         }
         let n = self.candidates.len();
         let (step, enter, esc, undo, redo) = ui.input_mut(|i| {
             let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
-            let step = (k(egui::Key::ArrowRight) | k(egui::Key::ArrowDown)) as isize
-                - (k(egui::Key::ArrowLeft) | k(egui::Key::ArrowUp)) as isize;
+            let step = isize::from(k(egui::Key::ArrowRight) | k(egui::Key::ArrowDown))
+                - isize::from(k(egui::Key::ArrowLeft) | k(egui::Key::ArrowUp));
             let (enter, esc) = (k(egui::Key::Enter), k(egui::Key::Escape));
             let redo = i.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -1012,8 +1018,16 @@ mod tests {
             "not empty: detected"
         );
         assert_eq!(ins("a $\\frac{1}{2}$ b", 3, MathFallback::Typst), "\\alpha");
-        assert_eq!(ins("a \\$$ b", 4, MathFallback::Latex), "\u{3b1}", "escaped dollar");
-        assert_eq!(ins("a $x$ $y$ b", 5, MathFallback::Latex), "\u{3b1}", "between formulas");
+        assert_eq!(
+            ins("a \\$$ b", 4, MathFallback::Latex),
+            "\u{3b1}",
+            "escaped dollar"
+        );
+        assert_eq!(
+            ins("a $x$ $y$ b", 5, MathFallback::Latex),
+            "\u{3b1}",
+            "between formulas"
+        );
         assert_eq!(
             for_insert(MathSyntax::Typst, MathFallback::Latex, "$$ $$", 2),
             MathSyntax::Typst,

@@ -28,7 +28,12 @@ fn stub(version: &'static str, bin: &'static [u8]) -> Fetch {
         if url == api_url() {
             Ok(release_json(version, true))
         } else if url.ends_with(SUMS) {
-            Ok(format!("{}  {NAME}\n{}  other.zip\n", sha256_hex(BIN), "0".repeat(64)).into_bytes())
+            Ok(format!(
+                "{}  {NAME}\n{}  other.zip\n",
+                sha256_hex(BIN),
+                "0".repeat(64)
+            )
+            .into_bytes())
         } else if url.ends_with(NAME) {
             progress(bin.len() as u64 / 2, Some(bin.len() as u64));
             progress(bin.len() as u64, Some(bin.len() as u64));
@@ -123,7 +128,12 @@ fn replace_swaps_the_file_and_keeps_its_permissions() {
     std::fs::set_permissions(&exe, perm).expect("perm");
     replace(&exe, BIN).expect("replaced");
     assert_eq!(std::fs::read(&exe).expect("read"), BIN);
-    assert!(std::fs::metadata(&exe).expect("meta").permissions().readonly());
+    assert!(
+        std::fs::metadata(&exe)
+            .expect("meta")
+            .permissions()
+            .readonly()
+    );
     assert!(!sibling(&exe, ".new").exists() && !sibling(&exe, ".old").exists());
     assert!(replace(&dir.path().join("missing"), BIN).is_err());
     assert!(!sibling(&dir.path().join("missing"), ".new").exists());
@@ -170,21 +180,25 @@ fn check_then_install_then_restart() {
     wait(&mut st, |p| *p == Phase::Available);
     assert!(st.update.installable && st.update.visible);
     assert!(!sibling(&exe, ".old").exists(), "leftovers are removed");
-    assert_eq!(st.update.release.as_ref().map(|r| r.version.as_str()), Some("99.0.0"));
+    assert_eq!(
+        st.update.release.as_ref().map(|r| r.version.as_str()),
+        Some("99.0.0")
+    );
     run(&mut st, Op::Notes);
     assert!(matches!(st.commands.pop(), Some(Command::OpenUrl(u)) if u == "https://rel/page"));
     run(&mut st, Op::Install);
     wait(&mut st, |p| matches!(p, Phase::Ready(_)));
     assert_eq!(std::fs::read(&exe).expect("read"), BIN);
+    let _serial = crate::restart::SERIAL.lock();
     run(&mut st, Op::Restart);
     assert!(matches!(st.commands.pop(), Some(Command::Quit)));
-    poll(&mut st);
-    assert_eq!(*RESTART.lock().expect("lock"), None, "a cancelled quit drops the restart");
-    run(&mut st, Op::Restart);
     st.commands.clear();
     st.quit_ok = true;
-    poll(&mut st);
-    assert_eq!(RESTART.lock().expect("lock").take(), Some(exe));
+    crate::restart::poll(&mut st);
+    assert_eq!(
+        crate::restart::RESTART.lock().expect("lock").take(),
+        Some((exe, Vec::new()))
+    );
     run(&mut st, Op::Later);
     assert!(!st.update.visible);
 }
@@ -196,7 +210,11 @@ fn up_to_date_is_a_status_message_and_a_failed_check_offers_retry() {
     run(&mut st, Op::Check);
     wait(&mut st, |p| *p == Phase::Idle);
     assert!(!st.update.visible && st.update.release.is_none());
-    assert!(st.status.current().is_some_and(|m| m.text.contains("up to date")));
+    assert!(
+        st.status
+            .current()
+            .is_some_and(|m| m.text.contains("up to date"))
+    );
     st.update
         .set_fetch(Arc::new(|_: &str, _: Progress| Err("offline".to_string())));
     run(&mut st, Op::Check);
@@ -225,7 +243,11 @@ fn startup_checks_once_a_day_and_installs_in_auto_mode() {
     st.update.set_exe(exe.clone());
     st.update.set_fetch(stub("99.0.0", BIN));
     on_start(&mut st);
-    assert_eq!(st.update.phase, Phase::Idle, "off until the binary enables it");
+    assert_eq!(
+        st.update.phase,
+        Phase::Idle,
+        "off until the binary enables it"
+    );
     st.update.startup = true;
     st.config.update_mode = UpdateMode::Off;
     on_start(&mut st);
@@ -250,7 +272,11 @@ fn a_failed_background_check_is_only_a_status_error() {
     on_start(&mut st);
     wait(&mut st, |p| *p == Phase::Idle);
     assert!(!st.update.visible);
-    assert!(st.status.current().is_some_and(|m| m.error && m.text.contains("offline")));
+    assert!(
+        st.status
+            .current()
+            .is_some_and(|m| m.error && m.text.contains("offline"))
+    );
 }
 
 #[test]

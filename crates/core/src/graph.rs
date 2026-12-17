@@ -511,7 +511,7 @@ mod tests {
         println!(
             "barnes-hut: {steps} steps to settle in {:.0} ms ({:.2} ms/step); naive forces once {:.1} ms",
             total.as_secs_f64() * 1e3,
-            total.as_secs_f64() * 1e3 / steps as f64,
+            total.as_secs_f64() * 1e3 / f64::from(steps),
             t.elapsed().as_secs_f64() * 1e3
         );
     }

@@ -1,9 +1,28 @@
-use iron_sheets_app_core::command::Command;
+use iron_sheets_app_core::command::{Command, name_problem};
 pub use iron_sheets_app_core::dialogs::*;
 use iron_sheets_app_core::i18n::{fill, tr};
 use iron_sheets_app_core::platform::Waker;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+fn stopped_text(reason: &str, log: &Path) -> String {
+    fill(
+        tr(
+            "iron sheets had to stop: {error}\n\nIf this happens at every start, update the graphics driver. Details are in {path}",
+        ),
+        &[("error", reason), ("path", &log.display().to_string())],
+    )
+}
+
+pub fn show_stopped(reason: &str, log: &Path) {
+    let text = stopped_text(reason, log);
+    eprintln!("{text}");
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("iron sheets")
+        .set_description(text)
+        .show();
+}
 
 pub fn pick_folder(d: &mut Dialogs, waker: &Arc<dyn Waker>) {
     if d.picking {
@@ -39,6 +58,7 @@ pub fn pick_path(
     tx: crossbeam_channel::Sender<Pick>,
 ) -> std::io::Result<()> {
     let started = std::time::Instant::now();
+    let vid = ctx.viewport_id();
     std::thread::Builder::new()
         .name("iron-sheets-pick".into())
         .spawn(move || {
@@ -58,7 +78,7 @@ pub fn pick_path(
                 None => Pick::Cancelled,
             };
             let _ = tx.send(msg);
-            ctx.request_repaint();
+            ctx.request_repaint_of(vid);
         })?;
     Ok(())
 }
@@ -169,7 +189,7 @@ pub fn poll_save(d: &mut Dialogs, out: &mut Vec<Command>) {
                         *error = Some(
                             tr("No native file dialog available; pick a folder from the list")
                                 .into(),
-                        )
+                        );
                     }
                     None => out.push(Command::SaveAs { path: from, after }),
                 }
@@ -511,7 +531,37 @@ fn prompt(
                 .data_mut(|d| d.insert_temp(prompt_dirs_y_id(), shown.state.clamped_offset().y));
         }
     }
+    let nested = match action {
+        PromptAction::SaveUntitled { .. } => Some(true),
+        PromptAction::NewNote { .. }
+        | PromptAction::NewFolder { .. }
+        | PromptAction::Rename { .. } => Some(false),
+        PromptAction::NewWorkspace
+        | PromptAction::RenameWorkspace
+        | PromptAction::RenameRoot { .. } => None,
+    };
+    let problem = nested.and_then(|n| name_problem(value, n));
     ui.label(label);
+    let err = ui.visuals().error_fg_color;
+    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+        let text = buf.as_str();
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let plain = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
+        let mut marked = egui::TextFormat::simple(font, ui.visuals().strong_text_color());
+        marked.background = err.gamma_multiply(0.45);
+        let mut job = egui::text::LayoutJob::default();
+        let mut at = 0;
+        let bad = nested.and_then(|n| name_problem(text, n)).map(|p| p.1);
+        for r in bad.unwrap_or_default() {
+            job.append(&text[at..r.start], 0.0, plain.clone());
+            job.append(&text[r.clone()], 0.0, marked.clone());
+            at = r.end;
+        }
+        job.append(&text[at..], 0.0, plain);
+        job.wrap.max_width = wrap;
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let mut refocus = false;
     let r = ui
         .horizontal(|ui| {
             let ext_w = if ext.is_some() { 80.0 } else { 0.0 };
@@ -519,27 +569,47 @@ fn prompt(
                 egui::TextEdit::singleline(value)
                     .id(name_id)
                     .hint_text(hint)
+                    .layouter(&mut layouter)
                     .desired_width((field_w - ext_w).clamp(60.0, 320.0)),
             );
             if let Some(x) = ext {
-                ext_picker(ui, x, error, out);
+                refocus = ext_picker(ui, x, error, out);
             }
             r
         })
         .inner;
     crate::theme::name_field(&r, label);
-    if *focus {
+    if problem.is_some() {
+        ui.painter().rect_stroke(
+            r.rect,
+            2.0,
+            egui::Stroke::new(1.5, err),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if *focus || refocus {
         r.request_focus();
+        if *focus && let Some(mut st) = egui::text_edit::TextEditState::load(ui.ctx(), name_id) {
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(value.chars().count()),
+            )));
+            st.store(ui.ctx(), name_id);
+        }
         *focus = false;
     }
-    if let Some(e) = error {
-        ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+    if let Some((msg, _)) = &problem {
+        ui.colored_label(err, msg.as_str());
+    } else if let Some(e) = error {
+        ui.colored_label(err, e.as_str());
     }
     enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     ui.horizontal(|ui| {
         if ui.button("OK").clicked() || enter {
             if blocked {
                 *error = Some(tr("Finish or cancel the system file dialog first").into());
+            } else if problem.is_some() {
+                r.request_focus();
             } else if value.trim().is_empty() && hint.is_empty() {
                 *error = Some(tr("Name must not be empty").into());
             } else if !dirs.is_empty() && !dir_shown.contains(dir_sel) {
@@ -550,14 +620,24 @@ fn prompt(
                 {
                     *dir = chosen.clone();
                 }
-                if let Some(e) = ext.as_ref().and_then(|x| x.list.get(x.sel)) {
-                    out.push(Command::NoteExt(e.clone()));
-                }
-                let name = match value.trim() {
-                    "" => hint,
-                    v => v,
+                let mut name = match value.trim() {
+                    "" => hint.to_string(),
+                    v => v.to_string(),
                 };
-                out.push(Command::PromptSubmit(action.clone(), name.to_string()));
+                if let Some(x) = ext.as_ref()
+                    && let Some(e) = x.list.get(x.sel)
+                {
+                    if matches!(action, PromptAction::NewNote { .. }) {
+                        out.push(Command::NoteExt(e.clone()));
+                    } else if !Path::new(&name)
+                        .extension()
+                        .and_then(|t| t.to_str())
+                        .is_some_and(|t| x.list.iter().any(|l| l.eq_ignore_ascii_case(t)))
+                    {
+                        name = format!("{name}.{e}");
+                    }
+                }
+                out.push(Command::PromptSubmit(action.clone(), name));
                 close = true;
             }
         }
@@ -573,7 +653,10 @@ fn ext_picker(
     x: &mut ExtPick,
     error: &mut Option<String>,
     out: &mut Vec<Command>,
-) {
+) -> bool {
+    let custom_id = egui::Id::NULL.with("iron_sheets_note_ext_custom");
+    let opened_id = custom_id.with("opened");
+    let mut picked = false;
     let shown = x.list.get(x.sel).map_or(String::new(), |e| format!(".{e}"));
     let r = egui::ComboBox::from_id_salt("iron_sheets_note_ext")
         .selected_text(shown)
@@ -583,6 +666,7 @@ fn ext_picker(
             for (i, e) in x.list.iter().enumerate() {
                 if ui.selectable_label(i == x.sel, format!(".{e}")).clicked() {
                     x.sel = i;
+                    picked = true;
                     ui.close();
                 }
             }
@@ -591,10 +675,18 @@ fn ext_picker(
                 let label = tr("Other extension");
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut x.custom)
+                        .id(custom_id)
                         .hint_text(label)
                         .desired_width(110.0),
                 );
                 crate::theme::name_field(&r, label);
+                if !ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(opened_id).unwrap_or(false))
+                {
+                    r.request_focus();
+                    ui.ctx().data_mut(|d| d.insert_temp(opened_id, true));
+                }
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let add = ui
                     .add_enabled(!x.custom.trim().is_empty(), egui::Button::new("+"))
@@ -608,21 +700,28 @@ fn ext_picker(
                             });
                             out.push(Command::AddNoteExt(e));
                             x.custom.clear();
+                            picked = true;
                             ui.close();
                         }
                         None => {
                             *error = Some(fill(
                                 tr("Not a file extension: {ext}"),
                                 &[("ext", x.custom.trim())],
-                            ))
+                            ));
                         }
                     }
                 }
             });
         });
+    if r.inner.is_none() {
+        ui.ctx().data_mut(|d| d.remove::<bool>(opened_id));
+    }
     r.response
         .on_hover_text(tr("File extension"))
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("File extension")));
+        .widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("File extension"))
+        });
+    picked
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -632,13 +731,13 @@ fn confirm(
     ok_label: &str,
     on_ok: &mut Vec<Command>,
     alt: &mut Option<(String, Vec<Command>)>,
-    dont_ask: &mut Option<(bool, Vec<Command>)>,
+    dont_ask: &mut Option<(bool, Vec<Command>, Vec<Command>)>,
     focus: &mut bool,
     out: &mut Vec<Command>,
 ) -> bool {
     let mut close = false;
     ui.label(message);
-    if let Some((checked, _)) = dont_ask {
+    if let Some((checked, ..)) = dont_ask {
         ui.checkbox(checked, tr("Do not show again"));
     }
     ui.horizontal(|ui| {
@@ -649,7 +748,7 @@ fn confirm(
         }
         if ok_r.clicked() {
             out.append(on_ok);
-            if let Some((true, cmds)) = dont_ask {
+            if let Some((true, cmds, _)) = dont_ask {
                 out.append(cmds);
             }
             close = true;
@@ -657,6 +756,9 @@ fn confirm(
         if let Some((label, cmds)) = alt {
             if ui.button(label.as_str()).clicked() {
                 out.append(cmds);
+                if let Some((true, _, remember)) = dont_ask {
+                    out.append(remember);
+                }
                 close = true;
             }
         }
@@ -763,7 +865,7 @@ impl FolderBrowser<'_> {
                         vertical_arrows: true,
                         ..Default::default()
                     },
-                )
+                );
             });
             let (down, up) = ui.input_mut(|i| {
                 (
@@ -1028,6 +1130,66 @@ fn folder_rows(
         data.insert_temp(fb_view_h_id(), scroll_out.inner_rect.height());
     });
     go
+}
+
+pub fn transfer_settings(state: &mut crate::state::AppState, waker: &Arc<dyn Waker>, export: bool) {
+    use iron_sheets_app_core::settings_model::Transfer;
+    if state.settings.transfer.is_some() {
+        return;
+    }
+    let bytes = if export {
+        match iron_sheets_app_core::settings_model::export_bytes(state) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                state.status.error(fill(
+                    tr("Cannot export settings: {error}"),
+                    &[("error", &e)],
+                ));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let w = waker.clone();
+    let started = std::time::Instant::now();
+    let spawned = std::thread::Builder::new()
+        .name("iron-sheets-settings-file".into())
+        .spawn(move || {
+            let dlg = rfd::FileDialog::new().add_filter("JSON", &["json"]);
+            let picked = match &bytes {
+                Some(_) => dlg
+                    .set_title(tr("Export settings"))
+                    .set_file_name("iron-sheets-settings.json")
+                    .save_file(),
+                None => dlg.set_title(tr("Import settings")).pick_file(),
+            };
+            let msg = match (picked, bytes) {
+                (None, _) if started.elapsed().as_millis() < 150 => Transfer::Unavailable,
+                (None, _) => Transfer::Cancelled,
+                (Some(p), Some(b)) => match iron_sheets_core::textio::atomic_write(&p, &b) {
+                    Ok(()) => Transfer::Exported(p),
+                    Err(e) => Transfer::Failed(fill(
+                        tr("Cannot export settings: {error}"),
+                        &[("error", &e.to_string())],
+                    )),
+                },
+                (Some(p), None) => match iron_sheets_core::overrides::read_file(&p) {
+                    Ok(f) => Transfer::Imported(f),
+                    Err(e) => Transfer::Failed(fill(
+                        tr("Cannot import settings: {error}"),
+                        &[("error", &e)],
+                    )),
+                },
+            };
+            let _ = tx.send(msg);
+            w.wake();
+        });
+    match spawned {
+        Ok(_) => state.settings.transfer = Some(rx),
+        Err(e) => state.status.error(e.to_string()),
+    }
 }
 
 #[cfg(test)]

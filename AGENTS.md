@@ -23,7 +23,7 @@ Native Markdown + Typst note editor written in Rust.
 |typst-engine|iron-sheets-typst|Typst world, compile/render workers, math snippets, symbol table, .typ highlighting
 |app-core|iron-sheets-app-core|no GUI deps: `AppState<U>`, `Command` + `execute`, docs, tabs, scroll contract, keymap, settings/palette/find/search/links/outline/statusbar/theme models; optional `typst` feature|
 |ui-egui|iron-sheets-ui-egui|egui/eframe frontend: frame loop, all widgets, editor, previews, Typst UI, theme-to-egui, native dialogs (rfd), syntect highlighting; optional extra syntaxes via `assets/syntax/*.packdump` (not committed; embedded by `crates/ui-egui/build.rs`, built by `examples/mksyntax.rs`, guide: `docs/optional-syntaxes.md`)|
-|app|iron-sheets|thin: binary + lib over the egui frontend (cargo feature `ui-egui`, default and required) that re-exports it; holds the kittest UI tests (test binaries `it`, `perf`, `tabset`; `collab` and `webview` need their feature). Optional modules are cargo features (README Features table, `scripts/check-features.sh`); the tabs are always an egui_dock area (`crates/ui-egui/src/dock.rs`, tab titles, bar controls and content in `tab_ui.rs`); with `webview` (off by default) the binary is also the browser helper: `iron-sheets --webview-helper` runs `src/webview_helper.rs` (tao + wry, WebKitGTK 4.1 / WebView2; `main` checks that argument before anything else), one process per browser tab, line protocol `crates/app-core/src/webview/protocol.rs`|
+|app|iron-sheets|thin: binary + lib over the egui frontend (cargo feature `ui-egui`, default and required) that re-exports it; holds the kittest UI tests (test binaries `it`, `perf`, `tabset`; `collab` and `webview` need their feature). Optional modules are cargo features (README Features table, `scripts/check-features.sh`); tabs, sidebar views, splits and windows share one layout model (`crates/app-core/src/layout.rs`) and one widget (`crates/ui-egui/src/dock/`; bar controls and tab content in `tab_ui.rs`; `docs/adr/ui-one-dock.md`); with `webview` (off by default) the binary is also the browser helper: `iron-sheets --webview-helper` runs `src/webview_helper.rs` (tao + wry, WebKitGTK 4.1 / WebView2; `main` checks that argument before anything else), one process per browser tab, line protocol `crates/app-core/src/webview/protocol.rs`|
 
 Crates do not depend on each other except `app-core` (depends on core, md and optionally typst-engine), `ui-egui` (app-core, core, md, symrec, typst-engine) and `app` (app-core, ui-egui). Versions in use: egui/eframe 0.38, Typst 0.15.1, comrak 1.4. Read Crate sources for reading APIs instead of trusting memory, these versions are recent.
 
@@ -67,6 +67,7 @@ Code
 cargo run -p iron-sheets                       # dev build (deps optimised, own code opt-level 1)
 cargo run -p iron-sheets --release             # optimised build
 cargo test --workspace                     # all tests
+cargo fmt --all && cargo clippy --workspace --all-targets --all-features -- -D warnings   # both checked by CI
 cargo test -p iron-sheets --profile perf --test perf -- --nocapture --test-threads 1   # perf tests (release speed, thin LTO)
 cargo check -p iron-sheets --target x86_64-pc-windows-msvc   # Windows type-check
 cargo check -p iron-sheets --no-default-features --features ui-egui,wayland,x11   # minimal (Linux needs a windowing backend)
@@ -82,7 +83,7 @@ scripts/open-work.py [--check|--count]        # open work from docs/issues and d
 
 Perf loop without rebuilding: `cargo test -p iron-sheets --profile perf --test perf --no-run` prints the binary path after `Executable`; run it from `crates/app` with `<filter> --nocapture --test-threads 1`. A no-op cargo call does not rebuild ui-egui.
 
-Linux links with RELR and identical code folding (`.cargo/config.toml`): needs lld (rustc's default there) or mold, not GNU ld, and glibc 2.36+ at runtime.
+Linux release builds link with RELR and identical code folding (`crates/app/build.rs`): they need lld (rustc's default there) or mold, not GNU ld, and glibc 2.36+ at runtime. Compile times: `scripts/build-times.sh`, numbers in `docs/features.md`.
 
 Windows type-check from Linux: install the target once (`rustup target add x86_64-pc-windows-msvc`). Crates without C code check as is. Anything that depends on Typst runs the `psm`/`stacker` build scripts, which compile C, so they need an MSVC-compatible compiler (`clang-cl`, `llvm-lib`) and Windows CRT/SDK headers, for example:
 

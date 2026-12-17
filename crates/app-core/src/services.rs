@@ -28,6 +28,28 @@ pub struct MathGlyph {
     pub range: std::ops::Range<usize>,
 }
 
+pub const MATH_SOURCE_LIMIT: usize = 8 * 1024;
+
+pub fn math_too_long(source: &str) -> Option<MathResult> {
+    (source.len() > MATH_SOURCE_LIMIT).then(|| {
+        let kb = |n: usize| n.div_ceil(1024).to_string();
+        MathResult::Error(
+            crate::i18n::fill(
+                crate::i18n::tr("Formula too long to render ({size} KB, limit {limit} KB)"),
+                &[
+                    ("size", &kb(source.len())),
+                    ("limit", &kb(MATH_SOURCE_LIMIT)),
+                ],
+            )
+            .into(),
+        )
+    })
+}
+
+pub fn math_looks_like_latex(source: &str) -> bool {
+    iron_sheets_md::looks_like_latex(&source[..source.floor_char_boundary(MATH_SOURCE_LIMIT)])
+}
+
 pub trait MathRenderer: Send + Sync {
     fn math(
         &self,
@@ -44,6 +66,7 @@ pub trait MathRenderer: Send + Sync {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn math_in_slot(
         &self,
         slot: u64,
@@ -52,12 +75,16 @@ pub trait MathRenderer: Send + Sync {
         font_size_pt: f32,
         color: [u8; 4],
         pixels_per_pt: f32,
+        copies: &dyn Fn(&str) -> Vec<u64>,
     ) -> Held {
+        if let Some(r) = math_too_long(source) {
+            return Held::plain(r);
+        }
         let r = self.math(source, display, font_size_pt, color, pixels_per_pt);
         match self.hold() {
             Some(h) => {
                 let look = MathHold::look(display, font_size_pt, color, pixels_per_pt);
-                h.resolve(slot, look, source, r)
+                h.resolve(slot, look, source, r, copies)
             }
             None => Held::plain(r),
         }
@@ -132,10 +159,30 @@ impl MathHold {
         self.inner.lock().bytes
     }
 
-    pub fn resolve(&self, slot: u64, look: u64, source: &str, r: MathResult) -> Held {
+    pub fn resolve(
+        &self,
+        slot: u64,
+        look: u64,
+        source: &str,
+        r: MathResult,
+        copies: &dyn Fn(&str) -> Vec<u64>,
+    ) -> Held {
         use std::hash::BuildHasher;
-        let key = rustc_hash::FxBuildHasher.hash_one((slot, look));
+        let key_of = |slot: u64| rustc_hash::FxBuildHasher.hash_one((slot, look));
+        let key = key_of(slot);
         let mut h = self.inner.lock();
+        let moved = h.map.get(&key).is_some_and(|o| {
+            related(&o.source, source)
+                && copies(&o.source)
+                    .into_iter()
+                    .any(|s| h.map.get(&key_of(s)).is_none_or(|c| c.source != o.source))
+        });
+        if moved && !matches!(r, MathResult::Ready(_)) {
+            if let Some(o) = h.map.remove(&key) {
+                h.bytes -= o.bm.rgba_premul.len();
+            }
+        }
+        let mine = |o: &&mut HeldRender| related(&o.source, source);
         match r {
             MathResult::Ready(bm) => {
                 h.seq += 1;
@@ -164,7 +211,7 @@ impl MathHold {
                 }
                 Held::plain(MathResult::Ready(bm))
             }
-            MathResult::Error(e) => match h.map.get_mut(&key).filter(|o| related(&o.source, source)) {
+            MathResult::Error(e) => match h.map.get_mut(&key).filter(mine) {
                 Some(o) => {
                     o.broken = Some(e.clone());
                     Held {
@@ -177,8 +224,9 @@ impl MathHold {
             },
             MathResult::Pending => match h
                 .map
-                .get(&key)
-                .filter(|o| o.broken.is_some() && related(&o.source, source))
+                .get_mut(&key)
+                .filter(|o| o.broken.is_some())
+                .filter(mine)
             {
                 Some(o) => Held {
                     result: MathResult::Ready(o.bm.clone()),
@@ -203,7 +251,7 @@ fn related(a: &str, b: &str) -> bool {
         .take_while(|(x, y)| x == y)
         .count()
         .min(n - p);
-    p + s >= 3 && 2 * (p + s) >= n
+    n > 0 && p + s >= n.min(3) && 2 * (p + s) >= n
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -363,6 +411,9 @@ impl MathRenderer for TypstMath {
         color: [u8; 4],
         pixels_per_pt: f32,
     ) -> MathResult {
+        if let Some(r) = math_too_long(source) {
+            return r;
+        }
         let syntax = *self.syntax.lock();
         let latex = match syntax {
             MathSyntax::Auto => iron_sheets_md::looks_like_latex(source),
@@ -384,6 +435,28 @@ impl MathRenderer for TypstMath {
 
 #[cfg(all(test, feature = "typst"))]
 mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn a_formula_over_the_size_limit_is_refused_without_a_render() {
+        let engine = iron_sheets_typst::Engine::new(iron_sheets_typst::EngineConfig {
+            system_fonts: false,
+            notify: Arc::new(|| {}),
+        });
+        let math = TypstMath::new(Arc::new(engine));
+        let long = "x + 1\n".repeat(MATH_SOURCE_LIMIT / 6 + 1);
+        let held = math.math_in_slot(1, &long, true, 12.0, [0; 4], 1.0, &|_| vec![]);
+        match held.result {
+            MathResult::Error(e) => assert!(e.contains("too long"), "{e}"),
+            r => panic!("expected the too-long state, got {r:?}"),
+        }
+        assert!(!held.pending);
+        assert!(matches!(
+            math.math("x + 1", true, 12.0, [0; 4], 1.0),
+            MathResult::Pending
+        ));
+    }
+
     #[test]
     fn a_latex_command_is_never_retried_as_typst() {
         assert!(!super::may_fall_back(r"\foo + 1", true));
@@ -430,9 +503,9 @@ mod hold_tests {
     #[test]
     fn an_error_keeps_the_last_render_of_the_same_slot() {
         let h = MathHold::default();
-        let r = h.resolve(1, 0, "x + y", bm(7));
+        let r = h.resolve(1, 0, "x + y", bm(7), &|_| vec![]);
         assert_eq!((key(&r), r.error.is_none()), (Some(7), true));
-        let r = h.resolve(1, 0, "x + y + frac(", err());
+        let r = h.resolve(1, 0, "x + y + frac(", err(), &|_| vec![]);
         assert_eq!(key(&r), Some(7));
         assert_eq!(r.error.as_deref(), Some("unclosed delimiter"));
     }
@@ -440,41 +513,93 @@ mod hold_tests {
     #[test]
     fn no_earlier_render_shows_the_error_alone() {
         let h = MathHold::default();
-        let r = h.resolve(1, 0, "frac(", err());
+        let r = h.resolve(1, 0, "frac(", err(), &|_| vec![]);
         assert!(matches!(r.result, MathResult::Error(_)) && r.error.is_none());
     }
 
     #[test]
     fn another_slot_or_formula_never_borrows_a_render() {
         let h = MathHold::default();
-        h.resolve(1, 0, "x + y", bm(7));
-        assert!(matches!(h.resolve(2, 0, "x + y +", err()).result, MathResult::Error(_)));
+        h.resolve(1, 0, "x + y", bm(7), &|_| vec![]);
+        assert!(matches!(
+            h.resolve(2, 0, "x + y +", err(), &|_| vec![]).result,
+            MathResult::Error(_)
+        ));
         assert!(
-            matches!(h.resolve(1, 0, "sum_(i=0)^n a_i (", err()).result, MathResult::Error(_)),
+            matches!(
+                h.resolve(1, 0, "sum_(i=0)^n a_i (", err(), &|_| vec![])
+                    .result,
+                MathResult::Error(_)
+            ),
             "an unrelated formula in the same slot (a block inserted above) shows its own error"
         );
         assert!(
-            matches!(h.resolve(1, 9, "x + y +", err()).result, MathResult::Error(_)),
+            matches!(
+                h.resolve(1, 9, "x + y +", err(), &|_| vec![]).result,
+                MathResult::Error(_)
+            ),
             "a render at another size or colour is not reused"
         );
     }
 
     #[test]
-    fn a_tiny_held_formula_does_not_match_another_broken_one() {
+    fn a_formula_moved_to_another_slot_is_never_borrowed() {
         let h = MathHold::default();
-        h.resolve(1, 0, "n", bm(1));
-        assert!(matches!(h.resolve(1, 0, "n_1 + (", err()).result, MathResult::Error(_)));
-        h.resolve(2, 0, "n_1", bm(2));
-        assert_eq!(key(&h.resolve(2, 0, "n_1 + (", err())), Some(2));
+        h.resolve(1, 0, "n", bm(1), &|_| vec![]);
+        assert!(
+            matches!(
+                h.resolve(1, 0, "n_1 + (", err(), &|s| if s == "n" {
+                    vec![2]
+                } else {
+                    vec![]
+                })
+                .result,
+                MathResult::Error(_)
+            ),
+            "n moved to slot 2: a formula inserted above it does not borrow its render"
+        );
+        h.resolve(2, 0, "n", bm(1), &|_| vec![]);
+        assert!(
+            matches!(
+                h.resolve(1, 0, "n_1 + (", err(), &|_| vec![]).result,
+                MathResult::Error(_)
+            ),
+            "the refused render is dropped, also once n renders in its new slot"
+        );
+        h.resolve(3, 0, "n", bm(3), &|_| vec![]);
+        assert_eq!(
+            key(&h.resolve(3, 0, "n_1 + (", err(), &|_| vec![])),
+            Some(3),
+            "n itself was edited: even a one-letter render is kept"
+        );
+    }
+
+    #[test]
+    fn an_edited_copy_of_a_repeated_formula_keeps_its_render() {
+        let h = MathHold::default();
+        h.resolve(1, 0, "a + b", bm(1), &|_| vec![]);
+        h.resolve(2, 0, "a + b", bm(2), &|_| vec![]);
+        let copies = |s: &str| if s == "a + b" { vec![2] } else { vec![] };
+        assert_eq!(key(&h.resolve(1, 0, "a + b + (", err(), &copies)), Some(1));
+        assert_eq!(
+            key(&h.resolve(1, 0, "a + b + (", MathResult::Pending, &copies)),
+            Some(1)
+        );
     }
 
     #[test]
     fn two_sizes_of_one_slot_keep_their_own_render() {
         let h = MathHold::default();
-        h.resolve(1, 10, "x + y", bm(1));
-        h.resolve(1, 20, "x + y", bm(2));
-        assert_eq!(key(&h.resolve(1, 10, "x + y + (", err())), Some(1));
-        assert_eq!(key(&h.resolve(1, 20, "x + y + (", err())), Some(2));
+        h.resolve(1, 10, "x + y", bm(1), &|_| vec![]);
+        h.resolve(1, 20, "x + y", bm(2), &|_| vec![]);
+        assert_eq!(
+            key(&h.resolve(1, 10, "x + y + (", err(), &|_| vec![])),
+            Some(1)
+        );
+        assert_eq!(
+            key(&h.resolve(1, 20, "x + y + (", err(), &|_| vec![])),
+            Some(2)
+        );
     }
 
     #[test]
@@ -494,32 +619,48 @@ mod hold_tests {
             }))
         };
         for k in 0..5 {
-            h.resolve(k, 0, "x + y", big(k));
+            h.resolve(k, 0, "x + y", big(k), &|_| vec![]);
         }
         assert!(h.bytes() <= 10, "{}", h.bytes());
-        assert_eq!(key(&h.resolve(4, 0, "x + y (", err())), Some(4), "the newest stays");
-        assert!(matches!(h.resolve(0, 0, "x + y (", err()).result, MathResult::Error(_)), "the oldest went");
+        assert_eq!(
+            key(&h.resolve(4, 0, "x + y (", err(), &|_| vec![])),
+            Some(4),
+            "the newest stays"
+        );
+        assert!(
+            matches!(
+                h.resolve(0, 0, "x + y (", err(), &|_| vec![]).result,
+                MathResult::Error(_)
+            ),
+            "the oldest went"
+        );
     }
 
     #[test]
     fn a_broken_formula_keeps_its_held_render_while_pending() {
         let h = MathHold::default();
-        h.resolve(1, 0, "x + y", bm(7));
-        h.resolve(1, 0, "x + y + (", err());
-        let r = h.resolve(1, 0, "x + y + (a", MathResult::Pending);
+        h.resolve(1, 0, "x + y", bm(7), &|_| vec![]);
+        h.resolve(1, 0, "x + y + (", err(), &|_| vec![]);
+        let r = h.resolve(1, 0, "x + y + (a", MathResult::Pending, &|_| vec![]);
         assert_eq!(key(&r), Some(7), "same geometry while it re-renders");
         assert!(r.pending && r.error.is_some());
         let h = MathHold::default();
-        h.resolve(1, 0, "x + y", bm(7));
-        let r = h.resolve(1, 0, "x + y + z", MathResult::Pending);
-        assert!(matches!(r.result, MathResult::Pending), "a working formula waits as before");
+        h.resolve(1, 0, "x + y", bm(7), &|_| vec![]);
+        let r = h.resolve(1, 0, "x + y + z", MathResult::Pending, &|_| vec![]);
+        assert!(
+            matches!(r.result, MathResult::Pending),
+            "a working formula waits as before"
+        );
     }
 
     #[test]
     fn a_new_render_replaces_the_held_one() {
         let h = MathHold::default();
-        h.resolve(1, 0, "x", bm(1));
-        h.resolve(1, 0, "x + y", bm(2));
-        assert_eq!(key(&h.resolve(1, 0, "x + y +", err())), Some(2));
+        h.resolve(1, 0, "x", bm(1), &|_| vec![]);
+        h.resolve(1, 0, "x + y", bm(2), &|_| vec![]);
+        assert_eq!(
+            key(&h.resolve(1, 0, "x + y +", err(), &|_| vec![])),
+            Some(2)
+        );
     }
 }

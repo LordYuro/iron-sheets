@@ -332,8 +332,7 @@ fn t1_f10_excalidraw_text_search_and_rename_relink() {
             fx.notes().join("ArchRenamed.excalidraw").exists()
                 && !raw.exists()
                 && std::fs::read_to_string(&ref_note)
-                    .map(|s| s.contains("[[ArchRenamed.excalidraw]]"))
-                    .unwrap_or(false)
+                    .is_ok_and(|s| s.contains("[[ArchRenamed.excalidraw]]"))
         },
     );
 }

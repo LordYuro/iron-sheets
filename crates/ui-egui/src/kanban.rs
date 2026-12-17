@@ -185,7 +185,7 @@ fn open_link(cmds: &mut Vec<Command>, from: &std::path::Path, link: &Link, new_t
                 || u.starts_with("https://")
                 || u.starts_with("mailto:") =>
         {
-            cmds.push(Command::OpenUrl(u.clone()))
+            cmds.push(Command::OpenUrl(u.clone()));
         }
         Link::Url(t) | Link::Wiki(t) => {
             let (note, heading) = match t.split_once('#') {

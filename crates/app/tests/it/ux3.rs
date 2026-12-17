@@ -100,6 +100,36 @@ fn find_in_a_multi_line_selection_counts_only_inside() {
     assert_eq!(now, "x one\ny two\ny three\nx four\n");
 }
 
+fn editor_pixels(h: &mut H) -> Vec<[u8; 4]> {
+    let r = h.get_by_role(Role::MultilineTextInput).rect();
+    let ppp = h.ctx.pixels_per_point();
+    let img = h.render().expect("render");
+    let mut out = Vec::new();
+    for y in (r.top() * ppp) as u32..(r.bottom() * ppp) as u32 {
+        for x in (r.left() * ppp) as u32..(r.right() * ppp) as u32 {
+            if x < img.width() && y < img.height() {
+                out.push(img.get_pixel(x, y).0);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_find_scope_is_tinted_in_the_editor() {
+    let text = "x one\nx two\nx three\nx four\n";
+    let (_fx, mut h, _) = open_with(text, ViewMode::Source, |_| {});
+    select(&mut h, 6..19);
+    find_with_selection(&mut h);
+    let on = editor_pixels(&mut h);
+    shot(&mut h, "ux3_find_scope_tint");
+    h.get_by_label("Find in selection").click();
+    settle(&mut h);
+    let off = editor_pixels(&mut h);
+    let changed = on.iter().zip(&off).filter(|(a, b)| a != b).count();
+    assert!(changed > 2000, "{changed}");
+}
+
 fn content_h(h: &mut H, preview: bool) -> f32 {
     let t = st(h).tabs.active_tab().expect("tab");
     if preview {
@@ -230,7 +260,7 @@ fn pasting_a_url_over_a_selection_makes_a_link_in_one_undo_step() {
         st(&mut h)
             .docs
             .get_mut(&path)
-            .and_then(|d| d.undo())
+            .and_then(iron_sheets::docs::Doc::undo)
             .is_some()
     );
     assert_eq!(text(&mut h), "see the docs here\n", "one undo step");

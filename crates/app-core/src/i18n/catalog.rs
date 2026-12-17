@@ -186,7 +186,7 @@ pub(super) fn vars<'a>(p: &ast::Pattern<&'a str>) -> Vec<&'a str> {
     fn inline<'a>(i: &ast::InlineExpression<&'a str>, out: &mut Vec<&'a str>) {
         match i {
             ast::InlineExpression::VariableReference { id } if !out.contains(&id.name) => {
-                out.push(id.name)
+                out.push(id.name);
             }
             ast::InlineExpression::Placeable { expression } => expr(expression, out),
             _ => {}

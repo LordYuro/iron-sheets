@@ -1,3 +1,4 @@
+use super::md_feed::{Job, MdFeed};
 use crate::scrollsync::ScrollMap;
 use crate::scrollsync_egui::scroll_pane;
 use crate::state::AppState;
@@ -5,9 +6,12 @@ use crate::tiles::{Tiled, grid};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions, pos2, vec2};
 use iron_sheets_app_core::i18n::{fill, tr, trn};
+use iron_sheets_core::config::MathSyntax;
+use iron_sheets_core::index::Index;
 use iron_sheets_typst::{
     DocSnapshot, Engine, ExportFormat, PageState, PdfStandardChoice, SourceTarget,
 };
+use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -32,6 +36,8 @@ struct PageTex {
     ppp_bits: u32,
 }
 
+type MainFile = (PathBuf, String);
+
 struct TabView {
     path: PathBuf,
     fed_version: Option<u64>,
@@ -46,6 +52,8 @@ struct TabView {
     md_lines: Option<Vec<u32>>,
     x: f32,
     force_x: Option<f32>,
+    main: Result<Option<MainFile>, Receiver<Option<MainFile>>>,
+    fed_inputs: Option<(u64, u64)>,
 }
 
 impl TabView {
@@ -71,7 +79,65 @@ impl TabView {
             md_lines: None,
             x: 0.0,
             force_x: None,
+            main: Ok(None),
+            fed_inputs: None,
         }
+    }
+
+    fn find_main(&mut self, index: Arc<RwLock<Index>>, waker: Arc<dyn crate::platform::Waker>) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let path = self.path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(iron_sheets_core::typst_main::find_main_in(&index, &path));
+            waker.wake();
+        });
+        self.main = Err(rx);
+    }
+
+    fn poll_main(&mut self) {
+        if let Err(rx) = &self.main {
+            match rx.try_recv() {
+                Ok(found) => self.main = Ok(found),
+                Err(crossbeam_channel::TryRecvError::Empty) => {}
+                Err(crossbeam_channel::TryRecvError::Disconnected) => self.main = Ok(None),
+            }
+        }
+    }
+
+    fn feed_main(
+        &mut self,
+        engine: &Engine,
+        tab_id: u64,
+        doc: &crate::docs::Doc,
+        docs: &crate::docs::DocStore,
+        workspace: &iron_sheets_core::workspace::Workspace,
+        debounce: Duration,
+    ) -> Option<Duration> {
+        let Ok(Some((main, disk))) = &self.main else {
+            return None;
+        };
+        let main_doc = docs.get(main);
+        let inputs = (doc.version, main_doc.map_or(0, |d| d.version));
+        if self.fed_inputs == Some(inputs) {
+            return None;
+        }
+        let last = main_doc.map_or(doc.last_edit, |m| m.last_edit.max(doc.last_edit));
+        let since = last.elapsed();
+        if self.fed_version.is_some() && since < debounce {
+            return Some(debounce.saturating_sub(since));
+        }
+        let version = self.fed_version.map_or(doc.version, |v| v + 1);
+        self.fed_inputs = Some(inputs);
+        self.fed_version = Some(version);
+        engine.set_document_focus(
+            tab_id,
+            Some(main.clone()),
+            root_for(workspace, main),
+            main_doc.map_or_else(|| disk.clone(), |d| d.text.clone()),
+            version,
+            Some((self.path.clone(), doc.text.clone())),
+        );
+        None
     }
 }
 
@@ -136,7 +202,7 @@ fn parse_pages(s: &str) -> Result<Option<(u32, u32)>, ()> {
 impl Form {
     fn format(&self) -> Result<ExportFormat, String> {
         let pages = parse_pages(&self.pages)
-            .map_err(|_| tr("Pages: a number or a range like 2-5").to_string())?;
+            .map_err(|()| tr("Pages: a number or a range like 2-5").to_string())?;
         Ok(match self.fmt {
             Fmt::Pdf => ExportFormat::Pdf {
                 standard: self.standard,
@@ -174,6 +240,7 @@ impl Default for Export {
 #[derive(Default)]
 pub struct TypstPreview {
     views: FxHashMap<u64, TabView>,
+    md: MdFeed,
     export: Export,
     #[cfg(all(feature = "pdf", feature = "pdf-view"))]
     embeds: FxHashMap<PathBuf, EmbedFeed>,
@@ -228,7 +295,7 @@ fn feed_embeds(me: &mut TypstPreview, state: &mut AppState, ctx: &egui::Context)
                         state.docs.prefetch.request(path);
                         e.asked = true;
                     }
-                    if let Some(l) = state.docs.prefetch.take(path) {
+                    if let Some(l) = state.docs.prefetch.take_checked(path, &state.waker) {
                         let v = iron_sheets_app_core::prefetch::text_hash(&l.text);
                         e.disk = Some((l.text, v));
                     } else {
@@ -306,90 +373,46 @@ fn root_for(workspace: &iron_sheets_core::workspace::Workspace, path: &Path) -> 
         .or_else(|| path.parent().map(Path::to_path_buf))
 }
 
-pub struct MdSource<'a> {
-    pub index: &'a iron_sheets_core::index::Index,
-    pub math: iron_sheets_core::config::MathSyntax,
-}
-
 fn feed(
-    engine: &Engine,
+    engine: &Arc<Engine>,
+    md_feed: &mut MdFeed,
     view: &mut TabView,
     tab_id: u64,
     doc: &crate::docs::Doc,
     root: Option<PathBuf>,
-    md: Option<MdSource<'_>>,
-) {
-    let text = match md {
-        Some(md) => {
-            let (source, lines) = markdown_source(&doc.text, &doc.path, root.as_deref(), &md);
-            view.md_lines = Some(lines);
-            source
+    md: Option<(Arc<RwLock<Index>>, MathSyntax)>,
+) -> bool {
+    view.fed_version = Some(doc.version);
+    match md {
+        Some((index, math)) => {
+            let sent = md_feed.send(Job {
+                tab: tab_id,
+                path: doc.path.clone(),
+                root,
+                text: doc.text.clone(),
+                version: doc.version,
+                index,
+                math,
+                engine: engine.clone(),
+            });
+            if !sent {
+                return false;
+            }
+            view.md_lines.get_or_insert_with(Vec::new);
         }
         None => {
+            md_feed.forget(tab_id);
             view.md_lines = None;
-            doc.text.clone()
+            engine.set_document(
+                tab_id,
+                Some(doc.path.clone()),
+                root,
+                doc.text.clone(),
+                doc.version,
+            );
         }
-    };
-    engine.set_document(tab_id, Some(doc.path.clone()), root, text, doc.version);
-    view.fed_version = Some(doc.version);
-}
-
-pub fn markdown_source(
-    text: &str,
-    path: &Path,
-    root: Option<&Path>,
-    md: &MdSource<'_>,
-) -> (String, Vec<u32>) {
-    use iron_sheets_core::config::MathSyntax;
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let resolve = |target: &str| -> Option<String> {
-        let found = md
-            .index
-            .resolve(target, Some(path))
-            .and_then(|id| md.index.get(id))
-            .map(|m| m.path.clone())
-            .or_else(|| md.index.resolve_file(target, Some(path)))
-            .or_else(|| Some(dir.join(target)).filter(|p| p.is_file()))?;
-        let rel = std::path::absolute(&found).ok()?;
-        let rel = rel.strip_prefix(root?).ok()?;
-        let mut out = String::new();
-        for c in rel.components() {
-            let std::path::Component::Normal(c) = c else {
-                return None;
-            };
-            out.push('/');
-            out.push_str(&c.to_string_lossy());
-        }
-        Some(out)
-    };
-    let auto = md.math == MathSyntax::Auto;
-    let latex = |src: &str| -> Result<String, String> {
-        if auto && !iron_sheets_md::looks_like_latex(src) {
-            Ok(src.to_string())
-        } else {
-            iron_sheets_typst::latex_to_typst(src)
-        }
-    };
-    let out = iron_sheets_md::typst_out::to_typst(
-        text,
-        &iron_sheets_md::typst_out::Hooks {
-            resolve: &resolve,
-            latex_math: md.math != MathSyntax::Typst,
-            latex: &latex,
-        },
-    );
-    let mut lines = Vec::new();
-    let mut k = 0usize;
-    let mut at = 0usize;
-    for line in out.source.split_inclusive('\n') {
-        while k + 1 < out.lines.len() && out.lines[k + 1].1 <= at {
-            k += 1;
-        }
-        lines.push(out.lines.get(k).filter(|e| e.1 <= at).map_or(0, |e| e.0));
-        at += line.len();
     }
-    lines.push(lines.last().copied().unwrap_or(0));
-    (out.source, lines)
+    true
 }
 
 impl TypstPreview {
@@ -413,6 +436,7 @@ impl TypstPreview {
             indexer,
             config,
             commands,
+            waker,
             ..
         } = state;
         let engine: &Arc<Engine> = typst;
@@ -426,38 +450,45 @@ impl TypstPreview {
         let tab_id = tab.id;
         if self.views.get(&tab_id).is_some_and(|v| v.path != tab.path) {
             self.views.remove(&tab_id);
+            self.md.forget(tab_id);
             engine.close_document(tab_id);
         }
-        let view = self
-            .views
-            .entry(tab_id)
-            .or_insert_with(|| TabView::new(tab.path.clone()));
-
-        if view.fed_version != Some(doc.version) {
+        let view = self.views.entry(tab_id).or_insert_with(|| {
+            let mut v = TabView::new(tab.path.clone());
+            if doc.kind == iron_sheets_core::FileKind::Typst {
+                v.find_main(indexer.index(), waker.clone());
+            }
+            v
+        });
+        if let Some(lines) = self.md.take_lines(tab_id) {
+            view.md_lines = Some(lines);
+        }
+        view.poll_main();
+        if matches!(view.main, Ok(Some(_))) {
+            if let Some(wait) = view.feed_main(engine, tab_id, doc, docs, workspace, DEBOUNCE) {
+                ctx.request_repaint_after(wait);
+            }
+        } else if view.main.is_ok() && view.fed_version != Some(doc.version) {
             let since = doc.last_edit.elapsed();
             if view.fed_version.is_none() || since >= DEBOUNCE {
-                let index = indexer.index();
-                let guard = (doc.kind == iron_sheets_core::FileKind::Markdown)
-                    .then(|| index.try_read())
-                    .flatten();
-                let md = guard.as_deref().map(|index| MdSource {
-                    index,
-                    math: config.math_syntax,
-                });
-                if doc.kind != iron_sheets_core::FileKind::Markdown || md.is_some() {
-                    feed(
-                        engine,
-                        view,
-                        tab_id,
-                        doc,
-                        root_for(workspace, &tab.path),
-                        md,
-                    );
-                } else {
-                    ctx.request_repaint_after(DEBOUNCE);
+                let md = (doc.kind == iron_sheets_core::FileKind::Markdown)
+                    .then(|| (indexer.index(), config.math_syntax));
+                let fed = feed(
+                    engine,
+                    &mut self.md,
+                    view,
+                    tab_id,
+                    doc,
+                    root_for(workspace, &tab.path),
+                    md,
+                );
+                if !fed {
+                    status.error(tr(
+                        "The preview could not convert this note: edit it to try again",
+                    ));
                 }
             } else {
-                ctx.request_repaint_after(DEBOUNCE - since);
+                ctx.request_repaint_after(DEBOUNCE.saturating_sub(since));
             }
         }
         let fed = view.fed_version;
@@ -489,7 +520,7 @@ impl TypstPreview {
         ui.ctx()
             .data_mut(|d| d.insert_temp(crate::app::wheel_owner_id(), (rect, frame)));
         if ui.rect_contains_pointer(ui.max_rect()) {
-            let z = ui.input(|i| i.zoom_delta());
+            let z = ui.input(egui::InputState::zoom_delta);
             if (z - 1.0).abs() > 1e-3 {
                 view.zoom = Zoom::Scale((view.last_scale * z).clamp(0.1, 8.0));
             }
@@ -1083,6 +1114,7 @@ pub fn poll(state: &mut AppState, ctx: &egui::Context) {
             .iter()
             .any(|t| t.id == *id && t.path == v.path);
         if !keep {
+            me.md.forget(*id);
             engine.close_document(*id);
         }
         keep
@@ -1095,6 +1127,25 @@ pub fn poll(state: &mut AppState, ctx: &egui::Context) {
     }
     let mut waiting = std::mem::take(&mut me.export.waiting);
     waiting.retain(|(id, path, format)| {
+        if let (Some(v), Some(t)) = (
+            me.views.get_mut(id),
+            state.tabs.tabs.iter().find(|t| t.id == *id),
+        ) {
+            v.poll_main();
+            if v.main.is_err() {
+                return true;
+            }
+            if let Some(doc) = state.docs.get(&t.path) {
+                v.feed_main(
+                    &engine,
+                    *id,
+                    doc,
+                    &state.docs,
+                    &state.workspace,
+                    Duration::ZERO,
+                );
+            }
+        }
         let fed = me.views.get(id).and_then(|v| v.fed_version);
         let (Some(fed), true) = (fed, state.tabs.tabs.iter().any(|t| t.id == *id)) else {
             state
@@ -1179,7 +1230,7 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
             .num_columns(2)
             .show(ui, |ui| {
                 if f.fmt == Fmt::Pdf {
-                    ui.label(tr("Standard"));
+                    let label = ui.label(tr("Standard"));
                     let name = |s: Option<PdfStandardChoice>| match s {
                         None => tr("None"),
                         Some(PdfStandardChoice::A1b) => "PDF/A-1b",
@@ -1205,16 +1256,19 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
                             ] {
                                 ui.selectable_value(&mut f.standard, s, name(s));
                             }
-                        });
+                        })
+                        .response
+                        .labelled_by(label.id);
                     ui.end_row();
                 }
                 if f.fmt == Fmt::Png {
-                    ui.label(tr("Resolution (ppi)"));
+                    let label = ui.label(tr("Resolution (ppi)"));
                     ui.add(
                         egui::DragValue::new(&mut f.ppi)
                             .range(18.0..=1200.0)
                             .speed(4.0),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 }
                 if f.fmt == Fmt::Svg {
@@ -1223,12 +1277,13 @@ fn export_form(ctx: &egui::Context, f: &mut Form) -> Option<Option<ExportFormat>
                     ui.end_row();
                 }
                 if matches!(f.fmt, Fmt::Pdf | Fmt::Png | Fmt::Svg) {
-                    ui.label(tr("Page range"));
+                    let label = ui.label(tr("Page range"));
                     ui.add(
                         egui::TextEdit::singleline(&mut f.pages)
                             .hint_text(tr("all, or e.g. 2-5"))
                             .desired_width(120.0),
-                    );
+                    )
+                    .labelled_by(label.id);
                     ui.end_row();
                 }
             });
@@ -1326,45 +1381,57 @@ fn start_export(
         state.ui.typst_preview = me;
         return;
     }
-    let view = me
-        .views
-        .entry(tab_id)
-        .or_insert_with(|| TabView::new(path.clone()));
-    if view.fed_version != Some(doc.version)
+    let view = me.views.entry(tab_id).or_insert_with(|| {
+        let mut v = TabView::new(path.clone());
+        if doc.kind == iron_sheets_core::FileKind::Typst {
+            v.find_main(state.indexer.index(), waker.clone());
+        }
+        v
+    });
+    view.poll_main();
+    let named = match &view.main {
+        Ok(Some((main, _))) => main.clone(),
+        _ => path.clone(),
+    };
+    if matches!(view.main, Err(_) | Ok(Some(_))) {
+        view.feed_main(
+            &state.typst,
+            tab_id,
+            doc,
+            &state.docs,
+            &state.workspace,
+            Duration::ZERO,
+        );
+    } else if view.fed_version != Some(doc.version)
         || view.md_lines.is_some() != (doc.kind == iron_sheets_core::FileKind::Markdown)
     {
-        let index = state.indexer.index();
-        let is_md = doc.kind == iron_sheets_core::FileKind::Markdown;
-        let guard = is_md.then(|| index.try_read()).flatten();
-        if is_md && guard.is_none() {
-            state
-                .status
-                .error(tr("The index is busy: export again in a moment"));
-            state.ui.typst_preview = me;
-            return;
-        }
-        let md = guard.as_deref().map(|index| MdSource {
-            index,
-            math: state.config.math_syntax,
-        });
-        feed(
+        let md = (doc.kind == iron_sheets_core::FileKind::Markdown)
+            .then(|| (state.indexer.index(), state.config.math_syntax));
+        let fed = feed(
             &state.typst,
+            &mut me.md,
             view,
             tab_id,
             doc,
             root_for(&state.workspace, &path),
             md,
         );
+        if !fed {
+            state.status.error(tr(
+                "The preview could not convert this note: edit it to try again",
+            ));
+            state.ui.typst_preview = me;
+            return;
+        }
     }
     me.export.dialog_open = true;
     let (tx, ctx2) = (me.export.tx.clone(), waker.clone());
-    let stem = path
+    let stem = named
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document".into());
-    let dir = path.parent().map(Path::to_path_buf);
+        .map_or_else(|| "document".into(), |s| s.to_string_lossy().into_owned());
+    let dir = named.parent().map(Path::to_path_buf);
     let ext = format.extension();
-    let fallback = free_path(&path, ext);
+    let fallback = free_path(&named, ext);
     let name = fallback.as_deref().and_then(Path::file_name).map_or_else(
         || format!("{stem}.{ext}"),
         |n| n.to_string_lossy().into_owned(),

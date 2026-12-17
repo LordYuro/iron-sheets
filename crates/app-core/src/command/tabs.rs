@@ -9,7 +9,7 @@ pub(super) fn drop_untitled(state: &mut CoreMut<'_>, path: &Path) {
     if state.tabs.is_open(path) || !state.tabs.is_untitled(path) {
         return;
     }
-    state.docs.remove(path);
+    state.docs.discard(path);
     if let Err(e) = std::fs::remove_file(path) {
         if e.kind() != std::io::ErrorKind::NotFound {
             state.status.error(fill(
@@ -43,7 +43,11 @@ pub(super) fn close_tabs(state: &mut CoreMut<'_>, pick: impl Fn(usize) -> bool) 
         if state.config.autosave {
             autosave_path_inner(state, &p);
         }
-        if state.docs.get(&p).is_some_and(|d| d.is_dirty()) {
+        if state
+            .docs
+            .get(&p)
+            .is_some_and(super::super::docs::Doc::is_dirty)
+        {
             skipped += 1;
         } else {
             do_close(state, j, false);
@@ -115,7 +119,11 @@ pub(super) fn request_close(state: &mut CoreMut<'_>, i: usize) {
     if state.config.autosave {
         autosave_path_inner(state, &path);
     }
-    if state.docs.get(&path).is_some_and(|d| d.is_dirty()) {
+    if state
+        .docs
+        .get(&path)
+        .is_some_and(super::super::docs::Doc::is_dirty)
+    {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())

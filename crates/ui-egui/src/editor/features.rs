@@ -34,6 +34,8 @@ pub struct EditorFeatures {
     typst: typst_ide::TypstIde,
     pasting: paste_image::Pasting,
     menu_at: usize,
+    #[cfg(feature = "spell")]
+    pub spell_fix: ctxmenu::SpellFix,
     probe: Option<(std::path::PathBuf, u64, usize, Option<Link>, egui::Vec2)>,
 }
 
@@ -245,7 +247,10 @@ impl EditorFeatures {
                 .map_or(0, |t| t.partition_point(|y| *y < offset));
             self.find.preview_bar(ui, state, ti, (doc.0, &doc.1), from);
         }
-        self.find.preview_paint(preview_only)
+        self.find.preview_paint(
+            preview_only,
+            state.config.animations && state.config.anim_search_hit,
+        )
     }
 
     fn math_after(&mut self, ui: &mut Ui, state: &mut AppState, ti: usize, caret: Option<Rect>) {
@@ -261,14 +266,8 @@ impl EditorFeatures {
         match state.docs.get(&tab.path) {
             Some(doc) if ok && doc.kind == FileKind::Markdown && !doc.read_only => {
                 let sel = cursor_range(tab, doc);
-                self.math.sync(
-                    &doc.text,
-                    &sel,
-                    &tab.path,
-                    doc.version,
-                    state.config.math_syntax,
-                    false,
-                );
+                self.math
+                    .sync(doc, &sel, &tab.path, state.config.math_syntax, false);
             }
             _ => {
                 self.math.close();
@@ -291,7 +290,7 @@ impl EditorFeatures {
                         tab: true,
                         escape: true,
                     },
-                )
+                );
             });
         }
     }
@@ -339,7 +338,7 @@ impl EditorFeatures {
         ui.input_mut(|i| {
             i.events.retain(
                 |e| !matches!(e, egui::Event::MiddleClickPaste { pos, .. } if on_link(*pos)),
-            )
+            );
         });
         if doc.read_only {
             self.wiki.close();
@@ -470,7 +469,10 @@ impl EditorFeatures {
         let Some(tab) = state.tabs.tabs.get(ti) else {
             return;
         };
-        let Some(doc) = state.docs.get(&tab.path).filter(|_| math_on && !self.wiki.active())
+        let Some(doc) = state
+            .docs
+            .get(&tab.path)
+            .filter(|_| math_on && !self.wiki.active())
         else {
             self.math.close();
             return;
@@ -478,14 +480,8 @@ impl EditorFeatures {
         iron_sheets_app_core::editor::math_complete::warm();
         if manual {
             let sel = cursor_range(tab, doc);
-            self.math.sync(
-                &doc.text,
-                &sel,
-                &tab.path,
-                doc.version,
-                state.config.math_syntax,
-                true,
-            );
+            self.math
+                .sync(doc, &sel, &tab.path, state.config.math_syntax, true);
         }
         match self.math.keys(ui, &state.config) {
             Some(math_popup::MathKey::Accept(op)) => self.math_apply(state, ti, op),
@@ -532,6 +528,21 @@ impl EditorFeatures {
             self.find
                 .paint_units(ui, canvas, visible.clone(), out.viewport);
         }
+        let on = state.config.animations && state.config.anim_search_hit;
+        if let Some(tab) = state.tabs.tabs.get_mut(ti)
+            && let Some(v) = state.docs.get(&tab.path).map(|d| d.version)
+            && let Some(hit) = tab.live_hit(v)
+        {
+            let pulse = crate::anim::hit_pulse_now(ui.ctx(), hit, on);
+            super::view::paint_range(
+                &ui.painter_at(out.viewport),
+                canvas,
+                visible.clone(),
+                hit.range.clone(),
+                crate::anim::HIT_FILL,
+                3.0 * pulse.clamp(0.0, 1.0),
+            );
+        }
         let Some(tab) = state.tabs.tabs.get(ti) else {
             return;
         };
@@ -551,6 +562,7 @@ impl EditorFeatures {
                 visible,
                 start..end,
                 fill,
+                0.0,
             );
         }
         let clicked_outside = self.wiki.dismiss_if_clicked_outside(ui);
@@ -587,6 +599,8 @@ impl EditorFeatures {
             }
         }
         ctxmenu::show(ui, state, ti, out, &mut self.menu_at);
+        #[cfg(feature = "spell")]
+        ctxmenu::spell_fix(ui, state, ti, out, &mut self.spell_fix);
         let Some(doc) = state.docs.get(&path) else {
             return;
         };
@@ -603,7 +617,12 @@ impl EditorFeatures {
             )
         });
         let always = state.config.page_preview == PagePreview::Always;
-        if !cmd && !always && !middle {
+        let tree = matches!(
+            state.config.tree_hover_link,
+            iron_sheets_core::config::TreeHoverLink::Both
+                | iron_sheets_core::config::TreeHoverLink::Source
+        );
+        if !cmd && !always && !middle && !tree {
             return;
         }
         let Some(pos) = pos.filter(|p| {
@@ -643,12 +662,19 @@ impl EditorFeatures {
         if let Link::Wiki { note, heading } = &link {
             if !note.is_empty() && !clicked && !middle {
                 let rect = egui::Rect::from_center_size(pos, egui::vec2(4.0, 18.0));
-                state.ui.page_popup.offer(crate::preview::popup::LinkHover {
+                let h = crate::preview::popup::LinkHover {
                     note: note.clone(),
                     heading: heading.clone(),
                     from: path.clone(),
                     rect,
-                });
+                };
+                if tree {
+                    state.ui.page_popup.tree_hover =
+                        Some((h.clone(), ui.ctx().cumulative_frame_nr()));
+                }
+                if cmd || always {
+                    state.ui.page_popup.offer(h);
+                }
             }
         }
         if !cmd && !middle {

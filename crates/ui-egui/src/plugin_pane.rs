@@ -130,10 +130,14 @@ fn panel(
         let surf = format!("pane:{pane}");
         egui::ScrollArea::vertical()
             .id_salt(("plugin_pane_widgets", plugin, pane))
-            .max_height((ui.available_height() * if m.canvas.is_some() { 0.45 } else { 1.0 }).max(80.0))
+            .max_height(
+                (ui.available_height() * if m.canvas.is_some() { 0.45 } else { 1.0 }).max(80.0),
+            )
             .show(ui, |ui| {
                 ui.add_space(2.0);
-                crate::plugin_draw::render_widgets(ui, plugin, &surf, &m.widgets, render, &mut acts);
+                crate::plugin_draw::render_widgets(
+                    ui, plugin, &surf, &m.widgets, render, &mut acts,
+                );
             });
     }
     if let Some(canvas_layer) = &m.canvas {
@@ -184,11 +188,12 @@ fn panel(
                         vertical_arrows: true,
                         ..Default::default()
                     },
-                )
+                );
             });
             let (dx, dy, enter) = ui.input_mut(|i| {
-                let k =
-                    |i: &mut egui::InputState, key| i.consume_key(Modifiers::NONE, key) as isize;
+                let k = |i: &mut egui::InputState, key| {
+                    isize::from(i.consume_key(Modifiers::NONE, key))
+                };
                 (
                     k(i, Key::ArrowRight) - k(i, Key::ArrowLeft),
                     k(i, Key::ArrowDown) - k(i, Key::ArrowUp),

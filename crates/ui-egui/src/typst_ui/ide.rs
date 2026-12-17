@@ -67,11 +67,7 @@ fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
 
 fn implicit(text: &str, caret: usize) -> bool {
     let head = &text[..crate::editor::floor_boundary(text, caret.min(text.len()))];
-    let word = head
-        .chars()
-        .rev()
-        .take_while(|&c| word_char(c))
-        .count();
+    let word = head.chars().rev().take_while(|&c| word_char(c)).count();
     let before = head.chars().rev().nth(word);
     word >= 2 || matches!(before, Some('#' | '.'))
 }
@@ -237,7 +233,9 @@ impl TypstIde {
                     self.refilter(&doc.text, caret.start);
                 }
                 IdeAnswer::Tooltip { text, code } if reply.version == version => {
-                    if let Some((word, ..)) = self.hover.as_ref().filter(|h| h.0.contains(&reply.cursor)) {
+                    if let Some((word, ..)) =
+                        self.hover.as_ref().filter(|h| h.0.contains(&reply.cursor))
+                    {
                         self.tip = Some(Tip {
                             word: word.clone(),
                             version,
@@ -249,7 +247,7 @@ impl TypstIde {
                 IdeAnswer::Definition(t)
                     if reply.version == version && state.tabs.active == Some(ti) =>
                 {
-                    go_to(ui.ctx(), state, ti, t)
+                    go_to(ui.ctx(), state, ti, t);
                 }
                 IdeAnswer::Builtin(name) if reply.version == version => state.status.info(fill(
                     tr("{name} is part of Typst's standard library"),
@@ -283,8 +281,7 @@ impl TypstIde {
         {
             let start =
                 word_at(&doc.text, caret.start.saturating_sub(1)).map_or(caret.start, |w| w.start);
-            if implicit(&doc.text, caret.start) && self.dismissed != Some(start)
-            {
+            if implicit(&doc.text, caret.start) && self.dismissed != Some(start) {
                 self.pending = Some((IdeAsk::Complete { explicit: false }, caret.start));
             }
         }
@@ -369,7 +366,8 @@ impl TypstIde {
                     self.waiting = true;
                 }
             } else {
-                ui.ctx().request_repaint_after(DEBOUNCE - since);
+                ui.ctx()
+                    .request_repaint_after(DEBOUNCE.saturating_sub(since));
             }
         }
 
@@ -398,7 +396,7 @@ impl TypstIde {
                         tab: true,
                         escape: true,
                     },
-                )
+                );
             });
         }
         let caret_rect = out.cursor_rect?;

@@ -109,7 +109,7 @@ fn parse_for(path: &Path, text: &str) -> Arc<Document> {
 const RESCAN: Duration = Duration::from_millis(500);
 
 fn open_stamp(d: &Doc, on_save: bool) -> u64 {
-    (d.version << 1 | (on_save && d.is_dirty()) as u64) | 1 << 63
+    (d.version << 1 | u64::from(on_save && d.is_dirty())) | 1 << 63
 }
 
 fn file_stamp(path: &Path) -> u64 {
@@ -404,10 +404,10 @@ impl EmbedCache {
             }
         }
         let (mut stale, on_save) = (Vec::new(), self.on_save);
-        for (p, w) in self.watch.iter_mut() {
+        for (p, w) in &mut self.watch {
             match (open.get(p), w.0) {
                 (Some(d), s) if s != Some(open_stamp(d, on_save)) => {
-                    *w = (Some(open_stamp(d, on_save)), w.1 + 1)
+                    *w = (Some(open_stamp(d, on_save)), w.1 + 1);
                 }
                 (None, Some(s)) if s & 1 << 63 != 0 => {
                     w.0 = None;
@@ -608,12 +608,19 @@ mod tests {
         let before: Vec<u64> = d.blocks.iter().map(|b| c.hash(b)).collect();
         c.res_epoch += 1;
         let after: Vec<u64> = d.blocks.iter().map(|b| c.hash(b)).collect();
-        assert_eq!(after[0], before[0], "a path image does not depend on the index");
+        assert_eq!(
+            after[0], before[0],
+            "a path image does not depend on the index"
+        );
         for i in 1..4 {
             assert_ne!(after[i], before[i], "block {i} resolves through the index");
         }
         c.bump_resolution();
-        assert_ne!(c.hash(&d.blocks[0]), after[0], "a rewritten image file re-lays out");
+        assert_ne!(
+            c.hash(&d.blocks[0]),
+            after[0],
+            "a rewritten image file re-lays out"
+        );
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub fn shm_dir() -> std::path::PathBuf {
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuItem {
     pub label: String,
     pub enabled: bool,
@@ -75,7 +75,7 @@ pub struct MenuItem {
     pub group: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum FromHelper {
     Ready,

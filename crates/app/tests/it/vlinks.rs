@@ -116,7 +116,7 @@ fn click(h: &mut H, pos: egui::Pos2, modifiers: Modifiers) {
 }
 
 fn active(h: &mut H) -> Option<PathBuf> {
-    st(h).tabs.active_path().map(|p| p.to_path_buf())
+    st(h).tabs.active_path().map(std::path::Path::to_path_buf)
 }
 
 fn reopen_host(h: &mut H, host: &Path, mode: ViewMode) {
@@ -136,7 +136,7 @@ fn blue(h: &mut H, name: &str) -> usize {
     let img = image::open(p).expect("png").to_rgba8();
     img.enumerate_pixels()
         .filter(|(x, y, _)| *x > 280 && (100..130).contains(y))
-        .filter(|(_, _, p)| p.0[2] as i32 > p.0[0] as i32 + 60)
+        .filter(|(_, _, p)| i32::from(p.0[2]) > i32::from(p.0[0]) + 60)
         .count()
 }
 
@@ -260,7 +260,7 @@ fn virtual_links_show_open_convert_and_follow_the_options() {
         st(&mut h)
             .docs
             .get_mut(&host)
-            .and_then(|d| d.undo())
+            .and_then(iron_sheets::docs::Doc::undo)
             .is_some()
     );
     assert_eq!(

@@ -107,10 +107,10 @@ fn lookup(maps: &[u8], class: u8, p: [f32; 2], cap: f32) -> f32 {
     let (i, j) = (u as usize, v as usize);
     let (fu, fv) = (u - i as f32, v - j as f32);
     let base = m * G * G + j * G + i;
-    let a = maps[base] as f32;
-    let b = maps[base + 1] as f32;
-    let c = maps[base + G] as f32;
-    let d = maps[base + G + 1] as f32;
+    let a = f32::from(maps[base]);
+    let b = f32::from(maps[base + 1]);
+    let c = f32::from(maps[base + G]);
+    let d = f32::from(maps[base + G + 1]);
     let val = ((a * (1.0 - fu) + b * fu) * (1.0 - fv) + (c * (1.0 - fu) + d * fu) * fv) * Q;
     const E0: f32 = LO + 0.5 * SPAN / G as f32;
     const E1: f32 = LO + SPAN - 0.5 * SPAN / G as f32;
@@ -227,7 +227,7 @@ impl Align {
                     }
                 }
             }
-            for s in self.step.iter_mut() {
+            for s in &mut self.step {
                 *s *= 0.5;
             }
         }

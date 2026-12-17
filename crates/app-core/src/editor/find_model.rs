@@ -227,6 +227,7 @@ pub struct FindModel {
     pub case: bool,
     pub regex: bool,
     scope: Option<(Range<usize>, u64)>,
+    taken: Option<String>,
     parked: Option<(Range<usize>, u64)>,
     compiled: Option<(String, bool, Compiled)>,
     #[cfg(test)]
@@ -264,10 +265,13 @@ impl FindModel {
             if s.contains('\n') {
                 self.scope = Some((r, version));
                 self.parked = None;
-            } else if self.regex {
-                self.query = regex::escape(s);
             } else {
-                self.query = s.to_string();
+                self.query = if self.regex {
+                    regex::escape(s)
+                } else {
+                    s.to_string()
+                };
+                self.taken = Some(s.to_string());
             }
         }
         self.open = true;
@@ -314,6 +318,21 @@ impl FindModel {
     }
 
     pub fn toggle_regex(&mut self) {
+        let as_taken = |regex: bool, s: &str| {
+            if regex {
+                regex::escape(s)
+            } else {
+                s.to_string()
+            }
+        };
+        if let Some(raw) = self
+            .taken
+            .take()
+            .filter(|t| self.query == as_taken(self.regex, t))
+        {
+            self.query = as_taken(!self.regex, &raw);
+            self.taken = Some(raw);
+        }
         self.regex = !self.regex;
         self.placed = false;
     }
@@ -504,7 +523,7 @@ impl FindModel {
             && k.scope == self.scope();
         #[cfg(test)]
         {
-            self.compiles += done.compiled as usize;
+            self.compiles += usize::from(done.compiled);
         }
         if let Some(re) = done.re {
             self.compiled = Some((k.query.clone(), k.case, re));
@@ -853,6 +872,21 @@ mod tests {
         assert_eq!(f.query, r"a\.b\\\(c\[\*");
         sync(&mut f, r"a.b\(c[* axb\(c[*", 1, 0);
         assert_eq!(f.matches().len(), 1);
+    }
+
+    #[test]
+    fn a_taken_selection_follows_the_regex_toggle_both_ways() {
+        let mut f = FindModel::default();
+        f.open_for(1, Some((0..3, "a.b")), 1);
+        assert_eq!(f.query, "a.b");
+        f.toggle_regex();
+        assert_eq!(f.query, r"a\.b");
+        f.toggle_regex();
+        assert_eq!(f.query, "a.b");
+        f.toggle_regex();
+        f.query.push('x');
+        f.toggle_regex();
+        assert_eq!(f.query, r"a\.bx", "an edited query stays as typed");
     }
 
     #[test]

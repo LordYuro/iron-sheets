@@ -93,7 +93,7 @@ fn quoted(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
         }
         match open {
             None if matches!(c, '"' | '\u{201c}' | '\u{201e}') => {
-                open = Some((i + c.len_utf8(), c))
+                open = Some((i + c.len_utf8(), c));
             }
             None => {}
             Some((s, o)) => {
@@ -152,7 +152,7 @@ fn is_prose(text: &str, start: usize, end: usize) -> bool {
             upper += 1;
         }
         prev_lower = c.is_lowercase();
-        letters += c.is_alphabetic() as usize;
+        letters += usize::from(c.is_alphabetic());
     }
     if upper == letters && letters <= 3 {
         return false;
@@ -810,6 +810,18 @@ fn worker(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>) {
     }
 }
 
+fn ctx_hash(text: &str, r: &Range<usize>) -> u64 {
+    use std::hash::Hasher;
+    let side = |c: Option<char>| c.filter(|c| !c.is_whitespace()).unwrap_or(' ');
+    let mut h = rustc_hash::FxHasher::default();
+    h.write_u32(side(text[..r.start].chars().next_back()) as u32);
+    for c in text[r.clone()].chars() {
+        h.write_u32(if c == '\u{2019}' { '\'' } else { c } as u32);
+    }
+    h.write_u32(side(text[r.end..].chars().next()) as u32);
+    h.finish()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WordMenu {
     Fine,
@@ -824,7 +836,7 @@ pub struct SpellModule {
     era: u64,
     cache: ParaCache,
     queued: RefCell<FxHashSet<u64>>,
-    flagged: RefCell<FxHashSet<String>>,
+    flagged: RefCell<FxHashSet<u64>>,
     suggestions: RefCell<FxHashMap<String, Option<Vec<String>>>>,
     asked: RefCell<FxHashSet<String>>,
     epoch: u64,
@@ -947,8 +959,11 @@ impl SpellModule {
         CHECKS_RUN.load(Ordering::Relaxed)
     }
 
-    pub fn word_menu(&self, word: &str) -> WordMenu {
-        if !self.flagged.borrow().contains(word) {
+    pub fn word_menu(&self, text: &str, range: Range<usize>) -> WordMenu {
+        let Some(word) = text.get(range.clone()) else {
+            return WordMenu::Fine;
+        };
+        if !self.flagged.borrow().contains(&ctx_hash(text, &range)) {
             return WordMenu::Fine;
         }
         if let Some(r) = self.suggestions.borrow().get(word) {
@@ -1232,8 +1247,8 @@ impl Module for SpellModule {
         if let Some(bad) = self.cache.get(key) {
             if !bad.is_empty() {
                 let mut flagged = self.flagged.borrow_mut();
-                for (r, w) in bad.iter().filter_map(|r| Some((r, text.get(r.clone())?))) {
-                    flagged.insert(w.replace('\u{2019}', "'"));
+                for r in bad.iter().filter(|r| text.get((*r).clone()).is_some()) {
+                    flagged.insert(ctx_hash(text, r));
                     out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
                 }
             }
@@ -1245,13 +1260,7 @@ impl Module for SpellModule {
         }
         let flagged = self.flagged.borrow();
         for r in words.iter().filter(|_| !flagged.is_empty()) {
-            let w = &text[r.clone()];
-            let known = if w.contains('\u{2019}') {
-                flagged.contains(&w.replace('\u{2019}', "'"))
-            } else {
-                flagged.contains(w)
-            };
-            if known {
+            if flagged.contains(&ctx_hash(text, r)) {
                 out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
             }
         }
@@ -1320,7 +1329,7 @@ mod tests {
 
     fn engine(d: &tempfile::TempDir, off: &[&str]) -> (Engine, Vec<LangInfo>) {
         let mut e = Engine::default();
-        let off: Vec<String> = off.iter().map(|s| s.to_string()).collect();
+        let off: Vec<String> = off.iter().map(std::string::ToString::to_string).collect();
         let langs = e.configure(
             &[d.path().to_string_lossy().into_owned()],
             &off,
@@ -1887,13 +1896,33 @@ mod tests {
             t.elapsed()
         );
         assert_eq!(ask(&m, "hello wrld").0, ["wrld"]);
-        assert_eq!(m.word_menu("hello"), WordMenu::Fine);
-        assert_eq!(m.word_menu("wrld"), WordMenu::Pending);
-        wait(&mut m, |m| m.word_menu("wrld") != WordMenu::Pending);
-        assert!(matches!(m.word_menu("wrld"), WordMenu::Bad(_)));
+        assert_eq!(m.word_menu("hello wrld", 0..5), WordMenu::Fine);
+        assert_eq!(m.word_menu("hello wrld", 6..10), WordMenu::Pending);
+        wait(&mut m, |m| {
+            m.word_menu("hello wrld", 6..10) != WordMenu::Pending
+        });
+        assert!(matches!(m.word_menu("hello wrld", 6..10), WordMenu::Bad(_)));
         m.add_word("wrld");
         wait(&mut m, |m| !ask(m, "hello wrld").1);
         assert!(ask(&m, "hello wrld").0.is_empty());
+    }
+
+    #[test]
+    fn the_menu_and_interim_squiggles_follow_the_clicked_occurrence_not_the_bare_word() {
+        let d = folder(&[("de_X.dic", "4\nbzw.\nusw.\nund\nso\n"), ("de_X.aff", AFF)]);
+        let mut m = module(&d);
+        let (a, b) = ("so bzw und", "so bzw. und");
+        ask(&m, a);
+        ask(&m, b);
+        wait(&mut m, |m| m.in_flight() == 0);
+        assert_eq!(ask(&m, a).0, ["bzw"]);
+        assert!(ask(&m, b).0.is_empty());
+        assert_ne!(m.word_menu(a, 3..6), WordMenu::Fine);
+        assert_eq!(m.word_menu(b, 3..6), WordMenu::Fine, "bzw. is right");
+        let (edited, _) = ask(&m, "so bzw. und so");
+        assert!(edited.is_empty(), "no interim squiggle from the other bzw");
+        let (edited, _) = ask(&m, "so bzw und so");
+        assert_eq!(edited, ["bzw"], "the same occurrence keeps its squiggle");
     }
 
     #[test]
@@ -1915,7 +1944,7 @@ mod tests {
         let mut hits = 0usize;
         for _ in 0..rounds {
             for &k in &resident {
-                hits += c.get(std::hint::black_box(k)).is_some() as usize;
+                hits += usize::from(c.get(std::hint::black_box(k)).is_some());
             }
         }
         let get = t.elapsed().as_secs_f64() * 1e9 / (rounds * resident.len()) as f64;
@@ -1925,7 +1954,7 @@ mod tests {
         let t = Instant::now();
         for _ in 0..rounds / 1000 {
             for text in &texts {
-                hits += c.get(key_of(std::hint::black_box(text), &[])).is_some() as usize;
+                hits += usize::from(c.get(key_of(std::hint::black_box(text), &[])).is_some());
             }
         }
         let keyed = t.elapsed().as_secs_f64() * 1e9 / (rounds / 1000 * 1000) as f64;
@@ -1948,8 +1977,9 @@ mod tests {
             m.flagged.get_mut().clear();
             m.flagged.get_mut().extend(
                 (0..known)
-                    .map(|i| format!("bad{i}"))
-                    .chain((known > 0).then(|| "wrld".to_string())),
+                    .map(|i| format!(" bad{i} "))
+                    .chain((known > 0).then(|| " wrld ".to_string()))
+                    .map(|w| ctx_hash(&w, &(1..w.len() - 1))),
             );
             let mut out = Vec::new();
             let t = Instant::now();
@@ -1963,7 +1993,7 @@ mod tests {
                     &mut out,
                 );
             }
-            let ns = t.elapsed().as_secs_f64() * 1e9 / rounds as f64;
+            let ns = t.elapsed().as_secs_f64() * 1e9 / f64::from(rounds);
             eprintln!(
                 "decorate, cache miss on a 60-word paragraph, {known} known bad words: {ns:.0} ns ({} squiggles kept)",
                 out.len()
@@ -2074,9 +2104,9 @@ mod tests {
             while note.len() < 100_000 {
                 let w = vocab[(i * 7919) % vocab.len()];
                 if i % 40 == 39 {
-                    note.push_str(&format!("{w}qz"))
+                    note.push_str(&format!("{w}qz"));
                 } else {
-                    note.push_str(w)
+                    note.push_str(w);
                 }
                 note.push(if i % 12 == 11 { '\n' } else { ' ' });
                 i += 1;

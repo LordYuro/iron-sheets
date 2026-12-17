@@ -9,6 +9,7 @@ use typst::WorldExt;
 use typst::diag::{SourceDiagnostic, Warned};
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::model::{Document, LateLinkResolver};
+use typst::syntax::FileId;
 use typst_html::{HtmlDocument, HtmlElement, HtmlFrame, HtmlNode, attr};
 use typst_layout::PagedDocument;
 
@@ -166,8 +167,7 @@ pub(crate) fn pdf_bytes(
 fn first_error(errors: &[SourceDiagnostic]) -> String {
     errors
         .first()
-        .map(|e| e.message.to_string())
-        .unwrap_or_else(|| "export failed".to_string())
+        .map_or_else(|| "export failed".to_string(), |e| e.message.to_string())
 }
 
 fn write(out: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
@@ -218,7 +218,9 @@ fn html_document(
     inner.html_compiles.fetch_add(1, Ordering::Relaxed);
     let text = good.world.main_source().text();
     let text = if frames {
-        format!("#show math.equation: it => if it.block {{ html.frame(it) }} else {{ box(html.frame(it)) }}\n{text}")
+        format!(
+            "#show math.equation: it => if it.block {{ html.frame(it) }} else {{ box(html.frame(it)) }}\n{text}"
+        )
     } else {
         text.to_string()
     };
@@ -288,7 +290,10 @@ fn text_of(nodes: &[HtmlNode], out: &mut String) {
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~') {
+        if matches!(
+            c,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~'
+        ) {
             out.push('\\');
         }
         out.push(c);
@@ -361,7 +366,11 @@ impl Markdown<'_> {
         let t = tag(e);
         Ok(match t.as_str() {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let level = t[1..].parse::<usize>().unwrap_or(1).saturating_sub(1).max(1);
+                let level = t[1..]
+                    .parse::<usize>()
+                    .unwrap_or(1)
+                    .saturating_sub(1)
+                    .max(1);
                 format!("{} {}", "#".repeat(level), self.inline(&e.children)?.trim())
             }
             "hr" => "---".to_string(),
@@ -406,7 +415,9 @@ impl Markdown<'_> {
             .unwrap_or(1);
         let mut items = Vec::new();
         for node in &e.children {
-            let HtmlNode::Element(li) = node else { continue };
+            let HtmlNode::Element(li) = node else {
+                continue;
+            };
             if tag(li) != "li" {
                 continue;
             }
@@ -507,7 +518,7 @@ impl Markdown<'_> {
     fn inline_element(&mut self, e: &HtmlElement) -> Result<String, String> {
         let wrap = |this: &mut Self, mark: &str| -> Result<String, String> {
             let inner = this.inline(&e.children)?;
-            Ok(format!("{mark}{}{mark}", inner))
+            Ok(format!("{mark}{inner}{mark}"))
         };
         if has_role(e, "doc-noteref") {
             let mut label = String::new();
@@ -593,22 +604,26 @@ fn backlink(e: &HtmlElement) -> Option<String> {
 }
 
 fn frame_source(world: &DocWorld, frame: &Frame) -> Option<String> {
-    let main = world.main();
-    let mut range: Option<std::ops::Range<usize>> = None;
+    let mut found: Option<(FileId, std::ops::Range<usize>)> = None;
     each_text(frame, Transform::identity(), &mut |_, text| {
         for glyph in &text.glyphs {
-            if glyph.span.0.id() != Some(main) {
+            let Some(id) = glyph.span.0.id() else {
+                continue;
+            };
+            if found.as_ref().is_some_and(|f| f.0 != id) {
                 continue;
             }
             if let Some(r) = world.range(glyph.span.0) {
-                range = Some(match range.take() {
-                    Some(old) => old.start.min(r.start)..old.end.max(r.end),
-                    None => r,
+                found = Some(match found.take() {
+                    Some((_, old)) => (id, old.start.min(r.start)..old.end.max(r.end)),
+                    None => (id, r),
                 });
             }
         }
     });
-    let text = world.main_source().text().get(range?)?;
+    let (id, range) = found?;
+    let source = world.source(id).ok()?;
+    let text = source.text().get(range)?;
     Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 

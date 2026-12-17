@@ -185,7 +185,8 @@ pub fn valid_rel_asset_path(rel: &str) -> bool {
 }
 
 pub fn valid_domain_pattern(pat: &str) -> bool {
-    if pat.is_empty() || pat.len() > 253 || pat.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if pat.is_empty() || pat.len() > 253 || pat.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return false;
     }
     if pat.contains("://") || pat.contains('/') || pat.contains(':') || pat.contains('@') {
@@ -257,7 +258,9 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
         ));
     }
     if m.permissions.network && m.permissions.network_domains.is_empty() {
-        return Err("network permission requires at least one entry in network_domains".to_string());
+        return Err(
+            "network permission requires at least one entry in network_domains".to_string(),
+        );
     }
     if m.permissions.network_domains.len() > MAX_DOMAINS {
         return Err(format!("network_domains exceeds limit of {MAX_DOMAINS}"));
@@ -268,7 +271,10 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
             return Err(format!("invalid network domain pattern \"{d}\""));
         }
     }
-    if m.events.tick_hz.is_some_and(|hz| hz == 0 || hz > MAX_TICK_HZ) {
+    if m.events
+        .tick_hz
+        .is_some_and(|hz| hz == 0 || hz > MAX_TICK_HZ)
+    {
         return Err(format!("tick_hz must be between 1 and {MAX_TICK_HZ}"));
     }
     check_ids("command", m.commands.iter().map(|c| c.id.as_str()))?;
@@ -293,7 +299,10 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
             }
         }
     }
-    if m.events.doc_changed_ms.is_some_and(|ms| ms < MIN_DOC_CHANGED_MS) {
+    if m.events
+        .doc_changed_ms
+        .is_some_and(|ms| ms < MIN_DOC_CHANGED_MS)
+    {
         return Err(format!(
             "doc_changed_ms must be at least {MIN_DOC_CHANGED_MS}"
         ));
@@ -395,8 +404,7 @@ fn write_plugin_files(
     let dest = plugins_dir(dirs).join(&manifest.id);
     std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let wasm_dest = dest.join(&manifest.wasm);
-    std::fs::write(&wasm_dest, wasm_bytes)
-        .map_err(|e| format!("{}: {e}", wasm_dest.display()))?;
+    std::fs::write(&wasm_dest, wasm_bytes).map_err(|e| format!("{}: {e}", wasm_dest.display()))?;
     let manifest_dest = dest.join(MANIFEST);
     std::fs::write(&manifest_dest, text.as_bytes())
         .map_err(|e| format!("{}: {e}", manifest_dest.display()))?;
@@ -486,7 +494,7 @@ fn read_leb_u32(bytes: &[u8], mut pos: usize) -> Result<(u32, usize), String> {
         if shift == 28 && (b & 0x70) != 0 {
             return Err("LEB128 integer overflow in WebAssembly binary".to_string());
         }
-        val |= ((b & 0x7f) as u32) << shift;
+        val |= u32::from(b & 0x7f) << shift;
         if (b & 0x80) == 0 {
             return Ok((val, pos));
         }
@@ -599,7 +607,10 @@ mod tests {
         let with = GOOD.replace("save = true", "save = true\ndoc_changed_ms = 50")
             + "[[panes]]\nid = \"board\"\ntitle = \"Chess\"\n";
         let m = parse_manifest(&with).unwrap();
-        assert_eq!((m.panes[0].id.as_str(), m.panes[0].title.as_str()), ("board", "Chess"));
+        assert_eq!(
+            (m.panes[0].id.as_str(), m.panes[0].title.as_str()),
+            ("board", "Chess")
+        );
         assert_eq!(m.events.doc_changed_ms, Some(50));
         assert_eq!(
             found[0].as_ref().unwrap().wasm_path(),
@@ -658,7 +669,9 @@ mod tests {
             ),
             (
                 "word-count",
-                format!("{GOOD}[[panes]]\nid = \"b\"\ntitle = \"B\"\n[[panes]]\nid = \"b\"\ntitle = \"C\"\n"),
+                format!(
+                    "{GOOD}[[panes]]\nid = \"b\"\ntitle = \"B\"\n[[panes]]\nid = \"b\"\ntitle = \"C\"\n"
+                ),
                 Some(1),
                 "pane id \"b\" is listed twice",
             ),
@@ -862,7 +875,10 @@ mod tests {
                 b"\0asm\x01\0\0\0\x00\xff\xff\xff\xff\x7f",
                 "LEB128 integer overflow",
             ),
-            (b"\0asm\x01\0\0\0\x01\x05\x00", "truncated WebAssembly section"),
+            (
+                b"\0asm\x01\0\0\0\x01\x05\x00",
+                "truncated WebAssembly section",
+            ),
             (
                 b"\0asm\x01\0\0\0\x00\x02\x05a",
                 "truncated WebAssembly custom section name",
@@ -957,9 +973,19 @@ target = "editor"
 when_selection = true
 "#;
         let m = parse_manifest(full).unwrap();
-        assert!(m.permissions.visual && m.permissions.theme && m.permissions.input && m.permissions.network);
-        assert_eq!(m.permissions.network_domains, ["api.open-meteo.com", "*.github.com"]);
-        assert!(m.events.startup && m.events.input && m.events.tab_switch && m.events.theme_changed);
+        assert!(
+            m.permissions.visual
+                && m.permissions.theme
+                && m.permissions.input
+                && m.permissions.network
+        );
+        assert_eq!(
+            m.permissions.network_domains,
+            ["api.open-meteo.com", "*.github.com"]
+        );
+        assert!(
+            m.events.startup && m.events.input && m.events.tab_switch && m.events.theme_changed
+        );
         assert_eq!(m.events.tick_hz, Some(60));
         assert_eq!(m.themes[0].file, "themes/rose.toml");
         assert_eq!(m.fonts[0].id, "courier");
@@ -968,8 +994,14 @@ when_selection = true
         assert_eq!(m.toolbar[0].location.as_deref(), Some("tab_bar"));
         assert!(m.context_menu[0].when_selection);
 
-        assert!(host_matches_domain("api.open-meteo.com", "api.open-meteo.com"));
-        assert!(host_matches_domain("API.OPEN-METEO.COM", "api.open-meteo.com"));
+        assert!(host_matches_domain(
+            "api.open-meteo.com",
+            "api.open-meteo.com"
+        ));
+        assert!(host_matches_domain(
+            "API.OPEN-METEO.COM",
+            "api.open-meteo.com"
+        ));
         assert!(host_matches_domain("api.github.com", "*.github.com"));
         assert!(!host_matches_domain("github.com", "*.github.com"));
         assert!(!host_matches_domain("evil-github.com", "*.github.com"));
@@ -979,7 +1011,10 @@ when_selection = true
             full.replace("tick_hz = 60", "tick_hz = 61"),
             full.replace("themes/rose.toml", "../rose.toml"),
             full.replace("themes/rose.toml", "/etc/rose.toml"),
-            full.replace("[\"api.open-meteo.com\", \"*.github.com\"]", "[\"https://api.open-meteo.com\"]"),
+            full.replace(
+                "[\"api.open-meteo.com\", \"*.github.com\"]",
+                "[\"https://api.open-meteo.com\"]",
+            ),
             full.replace("[\"api.open-meteo.com\", \"*.github.com\"]", "[\"*.com\"]"),
         ] {
             assert!(parse_manifest(&bad).is_err(), "{bad}");
@@ -992,7 +1027,11 @@ when_selection = true
         let home = tempfile::tempdir().unwrap();
         let dirs = AppDirs::at(home.path());
         std::fs::create_dir_all(src.path().join("themes")).unwrap();
-        std::fs::write(src.path().join("themes/rose.toml"), "name = \"Rosé\"\nbase = \"dark\"\n").unwrap();
+        std::fs::write(
+            src.path().join("themes/rose.toml"),
+            "name = \"Rosé\"\nbase = \"dark\"\n",
+        )
+        .unwrap();
         std::fs::write(src.path().join("plugin.wasm"), b"\0asm\x01\0\0\0").unwrap();
         std::fs::write(
             src.path().join(MANIFEST),
@@ -1016,14 +1055,14 @@ when_selection = true
         let installed = install_plugin(&old_src, &dirs).unwrap();
         std::fs::write(installed.dir.join("stale.txt"), "old").unwrap();
 
-        // Invalid wasm must not delete the existing plugin
         let bad_src = src.path().join("bad.wasm");
         std::fs::write(&bad_src, b"not wasm").unwrap();
         assert!(replace_plugin("word-count", &bad_src, &dirs).is_err());
         assert!(installed.dir.join("stale.txt").is_file());
 
-        // Replacing with a new wasm (even with a different id) removes the old folder cleanly
-        let new_toml = GOOD.replace("word-count", "word-count-v2").replace("0.1.0", "0.2.0");
+        let new_toml = GOOD
+            .replace("word-count", "word-count-v2")
+            .replace("0.1.0", "0.2.0");
         let new_sec = custom_section(MANIFEST_SECTION, new_toml.as_bytes());
         let new_wasm = wasm_with_sections(&[(0, &new_sec)]);
         let new_src = src.path().join("new.wasm");

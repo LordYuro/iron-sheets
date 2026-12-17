@@ -136,3 +136,29 @@ fn today_command_creates_todays_note_and_the_toggle_hides_the_tab() {
             .is_some()
     );
 }
+
+#[test]
+fn the_calendar_language_names_months_and_starts_weeks_apart_from_the_app_language() {
+    let fx = Fx::new();
+    let mut h = open_nov_2026(&fx);
+    st(&mut h).config.calendar_language = "de".into();
+    st(&mut h).ui.calendar.select(Ymd {
+        y: 2026,
+        m: 3,
+        d: 4,
+    });
+    settle(&mut h);
+    assert!(h.query_by_label("März 2026").is_some(), "German month name");
+    assert!(
+        h.query_by_label("4 March 2026").is_some(),
+        "a day's screen reader label stays in one language, the app's"
+    );
+    assert!(
+        h.query_by_label("Previous month (Page Up)").is_some(),
+        "the app stays English"
+    );
+    let _ = shot(&mut h, "calendar_language_de");
+    st(&mut h).config.calendar_language = "en".into();
+    settle(&mut h);
+    assert!(h.query_by_label("March 2026").is_some());
+}

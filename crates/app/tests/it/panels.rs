@@ -78,6 +78,50 @@ fn quick_switcher_opens_note_by_partial_name() {
 }
 
 #[test]
+fn enter_opens_what_is_typed_when_it_is_pressed() {
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let text = |t: &str| Event::Text(t.into());
+    for extra in [0, 2_500] {
+        for (typed, frame) in [
+            ("", vec![text("tasks"), key(Key::Enter)]),
+            ("tasksx", vec![key(Key::Backspace), key(Key::Enter)]),
+            (
+                "task",
+                vec![
+                    Event::Ime(egui::ImeEvent::Commit("s".into())),
+                    key(Key::Enter),
+                ],
+            ),
+            ("tasks", vec![key(Key::Enter), text("Hello")]),
+        ] {
+            let fx = Fx::new();
+            for i in 0..extra {
+                std::fs::write(fx.notes().join(format!("bulk {i:04}.md")), "x\n").expect("write");
+            }
+            let mut h = ready(fx.opts(vec![fx.notes()]));
+            wait(&mut h, "scan", |s| !s.indexer.status().scanning);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::O);
+            settle(&mut h);
+            if !typed.is_empty() {
+                typ(&mut h, typed);
+            }
+            let what = format!("{extra} {typed:?} {frame:?}");
+            h.input_mut().events.extend(frame);
+            wait(&mut h, &what, |s| {
+                !s.palette.open && s.tabs.active_path().is_some()
+            });
+            assert_eq!(active_name(&mut h).as_deref(), Some("Tasks.md"), "{what}");
+        }
+    }
+}
+
+#[test]
 fn quick_open_finds_a_folder_and_shows_it_in_the_tree() {
     let fx = Fx::new();
     let mut h = ready(fx.opts(vec![fx.notes()]));
@@ -228,7 +272,7 @@ fn search_finds_word_in_several_files_and_click_opens_hit() {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let text = s
         .docs
@@ -318,7 +362,7 @@ fn outline_lists_headings_and_click_scrolls() {
     let path = s
         .tabs
         .active_path()
-        .map(|p| p.to_path_buf())
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let text = s
         .docs
@@ -359,4 +403,44 @@ fn links_panel_lists_backlinks_outgoing_and_tags() {
     h.get_by_label_contains("Backlinks (");
     h.get_by_label_contains("Outgoing (1)");
     shot(&mut h, "panels-08-links");
+}
+
+#[test]
+fn search_all_finds_a_word_inside_a_note_and_opens_it_at_the_line() {
+    let fx = Fx::new();
+    let note = fx.notes().join("Zoo visit.md");
+    std::fs::write(&note, "# Zoo\n\nfirst line\nwe saw a quokkaphant today\n").expect("write");
+    let mut h = ready(fx.opts(vec![fx.notes()]));
+    wait(&mut h, "indexed", |s| {
+        s.indexer.index().read().by_path(&note).is_some()
+    });
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::O);
+    settle(&mut h);
+    assert!(st(&mut h).palette.open);
+    typ(&mut h, "quokkaphant");
+    wait(&mut h, "content hit", |s| {
+        s.palette.rows().first().is_some_and(|r| {
+            matches!(
+                r.kind,
+                iron_sheets_app_core::palette_model::RowKind::Hit { .. }
+            )
+        })
+    });
+    settle(&mut h);
+    h.get_by_label("Zoo visit.md:4");
+    h.get_by_label_contains("1 hit in 1 file");
+    shot(&mut h, "search_all_content_hit");
+    h.key_press(Key::Enter);
+    wait(&mut h, "opened at the hit", |s| {
+        s.tabs.active_path() == Some(note.as_path())
+            && !s.is_active_tab_loading()
+            && s.tabs.active_tab().is_some_and(|t| t.hit.is_some())
+    });
+    let s = st(&mut h);
+    assert!(!s.palette.open);
+    let t = s.tabs.active_tab().expect("tab");
+    let range = t.hit.as_ref().expect("hit").range.clone();
+    let text = &s.docs.get(&t.path).expect("doc").text;
+    assert_eq!(&text[range], "quokkaphant");
+    shot(&mut h, "search_all_opened");
 }

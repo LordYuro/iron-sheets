@@ -145,7 +145,7 @@ fn marks_with(line: &str, toks: &[(u32, Tok)], html: bool, out: &mut Vec<(Range<
                         b']'
                     },
                     r.end + 2,
-                ))
+                ));
             }
             Tok::HeadingMark => {
                 let Some(n) = heading else { continue };
@@ -386,7 +386,7 @@ pub struct Scanner {
     seen: Option<(usize, u64, usize, usize)>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Rescan {
     pub from: usize,
     pub old_end: usize,
@@ -938,7 +938,7 @@ pub fn heading_section(text: &str, name: &str, at: Option<usize>) -> Option<Rang
                 match fence {
                     None => fence = Some((c, n)),
                     Some((fc, fnum)) if fc == c && n >= fnum && t[n..].trim().is_empty() => {
-                        fence = None
+                        fence = None;
                     }
                     _ => {}
                 }

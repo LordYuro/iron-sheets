@@ -183,16 +183,46 @@ pub(crate) fn sane_pos(x: f32, y: f32) -> bool {
     x.is_finite() && y.is_finite() && x.abs() < 20_000.0 && (-50.0..20_000.0).contains(&y)
 }
 
-pub fn show(
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    vid: ViewportId,
+    focus: bool,
+    created: bool,
+    jump: Option<(egui::Rect, egui::Rect)>,
+    monitor: Option<Vec2>,
+}
+
+impl Placed {
+    pub fn merge(self, newer: Placed) -> Placed {
+        Placed {
+            focus: self.focus || newer.focus,
+            created: self.created || newer.created,
+            jump: newer.jump.or(self.jump),
+            ..newer
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        self.focus || self.created || self.jump.is_some()
+    }
+
+    pub fn consumed(&mut self) {
+        self.focus = false;
+        self.created = false;
+        self.jump = None;
+    }
+
+    pub fn viewport(&self) -> ViewportId {
+        self.vid
+    }
+}
+
+pub fn prepare(
     ctx: &Context,
     spec: &AuxSpec,
-    geom: &mut AuxWindowGeom,
+    geom: &AuxWindowGeom,
     focus: bool,
-    mut add: impl FnMut(&mut Ui),
-) -> Shown {
-    if !is_native(ctx) {
-        return show_embedded(ctx, spec, focus, add);
-    }
+) -> Option<(ViewportBuilder, Placed)> {
     let akey = activation_key();
     match ctx
         .data(|d| d.get_temp::<Activation>(akey))
@@ -207,7 +237,7 @@ pub fn show(
             ctx.data_mut(|d| d.insert_temp(akey, Activation { id, end, stage }));
             reset(ctx, spec);
             ctx.request_repaint();
-            return Shown::default();
+            return None;
         }
         Some(Activation {
             stage: Stage::Create(t),
@@ -245,7 +275,8 @@ pub fn show(
         .data(|d| d.get_temp::<MainSeen>(mkey))
         .filter(|p| p.scale == scale)
         .zip(main)
-        .map(|(prev, now)| (prev.rect, now));
+        .map(|(prev, now)| (prev.rect, now))
+        .filter(|(prev, now)| prev != now);
     if let Some(rect) = main {
         ctx.data_mut(|d| d.insert_temp(mkey, MainSeen { rect, scale }));
     }
@@ -258,68 +289,104 @@ pub fn show(
         initial.size,
         initial.pos,
     );
-    let created = first.is_none();
+    let placed = Placed {
+        vid,
+        focus,
+        created: first.is_none(),
+        jump,
+        monitor,
+    };
+    Some((builder, placed))
+}
+
+pub fn window_ui(
+    ui: &mut Ui,
+    class: ViewportClass,
+    p: &Placed,
+    geom: &mut AuxWindowGeom,
+    add: impl FnOnce(&mut Ui),
+) -> Shown {
+    let vid = p.vid;
+    let ctx = ui.ctx().clone();
+    let mut out = Shown::default();
+    let (close_requested, inner, outer, minimized) = ctx.input(|i| {
+        let v = i.viewport();
+        (
+            v.close_requested(),
+            v.inner_rect.unwrap_or_else(|| i.viewport_rect()),
+            v.outer_rect,
+            v.minimized.unwrap_or(false),
+        )
+    });
+    if p.focus && minimized {
+        ctx.send_viewport_cmd_to(vid, ViewportCommand::Minimized(false));
+    }
+    if p.created || p.focus {
+        ctx.send_viewport_cmd_to(vid, ViewportCommand::Focus);
+    }
+    let (inner, outer) = (unzoom(&ctx, inner), outer.map(|o| unzoom(&ctx, o)));
+    if !minimized {
+        let mut g = *geom;
+        if let Some(r) = Some(inner).filter(|r| r.width() >= 100.0 && r.height() >= 100.0) {
+            g.width = r.width();
+            g.height = r.height();
+        }
+        if let Some(o) = outer {
+            g.x = Some(o.min.x);
+            g.y = Some(o.min.y);
+        }
+        if let Some(to) = p
+            .jump
+            .zip(outer)
+            .and_then(|((prev, now), o)| follow(prev, now, o, p.monitor))
+        {
+            let to = to / ctx.zoom_factor();
+            ctx.send_viewport_cmd_to(vid, ViewportCommand::OuterPosition(to));
+        }
+        if g.moved_from(geom) {
+            *geom = g;
+            out.geom_changed = true;
+        }
+    }
+    if close_requested {
+        out.close = true;
+    }
+    egui::CentralPanel::default().show(ui, |ui| {
+        if class == ViewportClass::EmbeddedWindow {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                if ui.button(tr("Close")).clicked() {
+                    out.close = true;
+                }
+            });
+        }
+        if !minimized {
+            add(ui);
+        }
+    });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        out.close = true;
+    }
+    out
+}
+
+pub fn show(
+    ctx: &Context,
+    spec: &AuxSpec,
+    geom: &mut AuxWindowGeom,
+    focus: bool,
+    mut add: impl FnMut(&mut Ui),
+) -> Shown {
+    if !is_native(ctx) {
+        return show_embedded(ctx, spec, focus, add);
+    }
+    let Some((builder, placed)) = prepare(ctx, spec, geom, focus) else {
+        return Shown::default();
+    };
     let mut out = Shown::default();
     let shown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ctx.show_viewport_immediate(vid, builder, |ui, class| {
-            let ctx = ui.ctx().clone();
-            let (close_requested, inner, outer, minimized) = ctx.input(|i| {
-                let v = i.viewport();
-                (
-                    v.close_requested(),
-                    v.inner_rect.unwrap_or_else(|| i.viewport_rect()),
-                    v.outer_rect,
-                    v.minimized.unwrap_or(false),
-                )
-            });
-            if focus && minimized {
-                ctx.send_viewport_cmd_to(vid, ViewportCommand::Minimized(false));
-            }
-            if created || focus {
-                ctx.send_viewport_cmd_to(vid, ViewportCommand::Focus);
-            }
-            let (inner, outer) = (unzoom(&ctx, inner), outer.map(|o| unzoom(&ctx, o)));
-            if !minimized {
-                let mut g = *geom;
-                if let Some(r) = Some(inner).filter(|r| r.width() >= 100.0 && r.height() >= 100.0) {
-                    g.width = r.width();
-                    g.height = r.height();
-                }
-                if let Some(o) = outer {
-                    g.x = Some(o.min.x);
-                    g.y = Some(o.min.y);
-                }
-                if let Some(to) = jump
-                    .zip(outer)
-                    .and_then(|((prev, now), o)| follow(prev, now, o, monitor))
-                {
-                    let to = to / ctx.zoom_factor();
-                    ctx.send_viewport_cmd_to(vid, ViewportCommand::OuterPosition(to));
-                }
-                if g.moved_from(geom) {
-                    *geom = g;
-                    out.geom_changed = true;
-                }
-            }
-            if close_requested {
-                out.close = true;
-            }
-            egui::CentralPanel::default().show(ui, |ui| {
-                if class == ViewportClass::EmbeddedWindow {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        if ui.button(tr("Close")).clicked() {
-                            out.close = true;
-                        }
-                    });
-                }
-                if !minimized {
-                    add(ui);
-                }
-            });
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                out.close = true;
-            }
-        })
+        ctx.show_viewport_immediate(placed.vid, builder, |ui, class| {
+            out = window_ui(ui, class, &placed, geom, &mut add);
+        });
     }));
     if shown.is_err() {
         reset(ctx, spec);
@@ -328,7 +395,7 @@ pub fn show(
     out
 }
 
-fn show_embedded(
+pub(crate) fn show_embedded(
     ctx: &Context,
     spec: &AuxSpec,
     focus: bool,

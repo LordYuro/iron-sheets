@@ -161,7 +161,7 @@ pub fn glyph_cursor(bm: &MathBitmap, min: Pos2, w: f32, p: Pos2) -> usize {
     glyph_rects(bm, min, w)
         .enumerate()
         .min_by(|a, b| dist(&a.1).total_cmp(&dist(&b.1)))
-        .map_or(0, |(k, r)| k + (p.x > r.center().x) as usize)
+        .map_or(0, |(k, r)| k + usize::from(p.x > r.center().x))
 }
 
 pub fn glyph_text<'a>(bm: &'a MathBitmap, r: &Range<usize>) -> Option<&'a str> {
@@ -382,7 +382,7 @@ fn hit(g: &Geo, layout: Layouts, p: Pos2) -> Option<Pos> {
         return Some(Pos {
             blk: i,
             seg: 0,
-            ch: (p.y > top + l.height / 2.0) as usize,
+            ch: usize::from(p.y > top + l.height / 2.0),
         });
     };
     Some(Pos {
@@ -423,7 +423,7 @@ pub fn handle(
                     *sel = Some(Sel {
                         anchor: p,
                         cursor: p,
-                    })
+                    });
                 }
             }
         }
@@ -496,7 +496,10 @@ mod tests {
         let (t, starts) = find_text(&doc);
         assert_eq!(t, "Head x\nSome bold text\nfn a()\na\tb\tc\td\n\n");
         assert_eq!(starts, [0, 7, 22, 29, 37]);
-        let m = |a: usize| iron_sheets_app_core::editor::find_model::Match { b: a..a + 1, c: a..a + 1 };
+        let m = |a: usize| iron_sheets_app_core::editor::find_model::Match {
+            b: a..a + 1,
+            c: a..a + 1,
+        };
         let ms = [m(1), m(8), m(12), m(31), m(35)];
         assert_eq!(match_block(&starts, &ms, 0), Some((0, 0)));
         assert_eq!(match_block(&starts, &ms, 2), Some((1, 1)));

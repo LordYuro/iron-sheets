@@ -213,10 +213,10 @@ pub fn paint_layer(
                     {
                         let min = map_pos([*x, *y], rect, sp);
                         let r = Rect::from_min_size(min, map_size(*w, *h, rect, sp));
-                        let uv_rect = uv.map_or(
-                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                            |u| Rect::from_min_max(pos2(u[0], u[1]), pos2(u[2], u[3])),
-                        );
+                        let uv_rect = uv
+                            .map_or(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), |u| {
+                                Rect::from_min_max(pos2(u[0], u[1]), pos2(u[2], u[3]))
+                            });
                         let col = tint.as_deref().map_or(Color32::WHITE, c32);
                         cur.image(handle.id(), r, uv_rect, col);
                     }
@@ -232,7 +232,7 @@ pub fn paint_layer(
                         let tex_id = tex
                             .as_deref()
                             .and_then(|t| assets.get(plugin, t).or_else(|| assets.get_by_key(t)))
-                            .map_or(TextureId::default(), |h| h.id());
+                            .map_or(TextureId::default(), egui::TextureHandle::id);
                         let mut mesh = Mesh::with_texture(tex_id);
                         mesh.vertices = verts
                             .iter()
@@ -407,7 +407,9 @@ pub fn render_widgets(
                 let key = Id::NULL.with(("pw_txt", plugin, surface, id));
                 let last_key = Id::NULL.with(("pw_txt_host", plugin, surface, id));
                 let last_host: Option<String> = ui.data(|d| d.get_temp(last_key));
-                let mut buf = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| value.clone());
+                let mut buf = ui
+                    .data(|d| d.get_temp(key))
+                    .unwrap_or_else(|| value.clone());
                 if last_host.as_ref() != Some(value) {
                     buf = value.clone();
                     ui.data_mut(|d| {
@@ -599,18 +601,35 @@ pub fn dispatch_acts(host: &mut PluginHost, plugin: &str, acts: Vec<WidgetAct>) 
     }
 }
 
-fn hud_pos(anchor: HudAnchor, offset: [f32; 2], screen: Rect, caret: Option<[f32; 4]>) -> (Pos2, Align2) {
+fn hud_pos(
+    anchor: HudAnchor,
+    offset: [f32; 2],
+    screen: Rect,
+    caret: Option<[f32; 4]>,
+) -> (Pos2, Align2) {
     let off = vec2(offset[0], offset[1]);
     let pad = 12.0;
     match anchor {
         HudAnchor::TopLeft => (screen.left_top() + vec2(pad, pad) + off, Align2::LEFT_TOP),
-        HudAnchor::TopRight => (screen.right_top() + vec2(-pad, pad) + off, Align2::RIGHT_TOP),
-        HudAnchor::BottomLeft => (screen.left_bottom() + vec2(pad, -pad) + off, Align2::LEFT_BOTTOM),
-        HudAnchor::BottomRight => (screen.right_bottom() + vec2(-pad, -pad) + off, Align2::RIGHT_BOTTOM),
+        HudAnchor::TopRight => (
+            screen.right_top() + vec2(-pad, pad) + off,
+            Align2::RIGHT_TOP,
+        ),
+        HudAnchor::BottomLeft => (
+            screen.left_bottom() + vec2(pad, -pad) + off,
+            Align2::LEFT_BOTTOM,
+        ),
+        HudAnchor::BottomRight => (
+            screen.right_bottom() + vec2(-pad, -pad) + off,
+            Align2::RIGHT_BOTTOM,
+        ),
         HudAnchor::Center => (screen.center() + off, Align2::CENTER_CENTER),
         HudAnchor::Caret => match caret {
             Some(c) => (pos2(c[0], c[1] + c[3] + 4.0) + off, Align2::LEFT_TOP),
-            None => (screen.right_top() + vec2(-pad, pad) + off, Align2::RIGHT_TOP),
+            None => (
+                screen.right_top() + vec2(-pad, pad) + off,
+                Align2::RIGHT_TOP,
+            ),
         },
     }
 }

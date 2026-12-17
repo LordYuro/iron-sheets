@@ -126,7 +126,10 @@ fn atom(cs: &[char], i: &mut usize) -> F {
     let c = cs[*i];
     if c.is_ascii_alphabetic() {
         let st = *i;
-        while cs.get(*i).is_some_and(|c| c.is_ascii_alphabetic() || *c == '.') {
+        while cs
+            .get(*i)
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == '.')
+        {
             *i += 1;
         }
         let name: String = cs[st..*i].iter().collect();
@@ -247,12 +250,12 @@ impl<'a> Pen<'a> {
         let face = &self.faces[fi];
         let gid = face.glyph_index(c).expect("glyph");
         let gb = face.glyph_bounding_box(gid).expect("bbox");
-        let k = size / face.units_per_em() as f32;
+        let k = size / f32::from(face.units_per_em());
         let target = [
-            gb.x_min as f32 * k,
-            -(gb.y_max as f32) * k,
-            gb.x_max as f32 * k,
-            -(gb.y_min as f32) * k,
+            f32::from(gb.x_min) * k,
+            -f32::from(gb.y_max) * k,
+            f32::from(gb.x_max) * k,
+            -f32::from(gb.y_min) * k,
         ];
         let q = if self.distort {
             let d = Distortion {
@@ -271,7 +274,9 @@ impl<'a> Pen<'a> {
         let (sw, sh) = ((sb[2] - sb[0]).max(1e-3), (sb[3] - sb[1]).max(1e-3));
         let (tw, th) = (target[2] - target[0], target[3] - target[1]);
         let (kx, ky) = if self.distort {
-            let u = (tw / sw).max(th / sh).min(if tw < 0.15 * th { th / sh } else { f32::MAX });
+            let u = (tw / sw)
+                .max(th / sh)
+                .min(if tw < 0.15 * th { th / sh } else { f32::MAX });
             (u.min(th / sh * 1.3), th / sh)
         } else {
             (tw / sw, th / sh)
@@ -332,9 +337,17 @@ impl<'a> Pen<'a> {
                 let bot = ba[3].max(0.0) + 0.05 * size;
                 let tip = [0.4 * size, bot];
                 let mut sign = vec![[0.0, -0.35 * size], [0.15 * size, -0.42 * size]];
-                sign.extend(line([0.15 * size, -0.42 * size], tip, 6).into_iter().skip(1));
+                sign.extend(
+                    line([0.15 * size, -0.42 * size], tip, 6)
+                        .into_iter()
+                        .skip(1),
+                );
                 sign.extend(line(tip, [0.65 * size, top], 10).into_iter().skip(1));
-                sign.extend(line([0.65 * size, top], [0.85 * size + wa, top], 14).into_iter().skip(1));
+                sign.extend(
+                    line([0.65 * size, top], [0.85 * size + wa, top], 14)
+                        .into_iter()
+                        .skip(1),
+                );
                 let mut out = vec![sign];
                 out.extend(a);
                 out
@@ -400,7 +413,7 @@ pub fn symbol_hits(spec: &str, got: &expr::Formula) -> (usize, usize) {
     let mut have: Vec<char> = got
         .symbols
         .iter()
-        .filter_map(|s| s.label())
+        .filter_map(iron_sheets_symrec::expr::Symbol::label)
         .collect();
     let n = want.len();
     let mut hit = 0;
@@ -426,7 +439,12 @@ fn chain(mut rest: Vec<Stroke>) -> Vec<Stroke> {
                 .enumerate()
                 .flat_map(|(k, s)| {
                     let (f, l) = (s[0], s[s.len() - 1]);
-                    [(d(end, f), k, 0), (d(end, l), k, 1), (d(head, l), k, 2), (d(head, f), k, 3)]
+                    [
+                        (d(end, f), k, 0),
+                        (d(end, l), k, 1),
+                        (d(head, l), k, 2),
+                        (d(head, f), k, 3),
+                    ]
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             match best {

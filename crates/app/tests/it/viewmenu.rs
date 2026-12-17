@@ -17,7 +17,13 @@ fn view_menu_has_submenus_and_marks_the_current_choice() {
     wait_background_idle(&mut h);
     h.get_by_label("View").click();
     settle(&mut h);
-    for g in ["Sidebar", "Editor mode", "Dark mode", "Zoom", "Preview font"] {
+    for g in [
+        "Sidebar",
+        "Editor mode",
+        "Dark mode",
+        "Zoom",
+        "Preview font",
+    ] {
         h.get_by_label(g);
     }
     assert!(

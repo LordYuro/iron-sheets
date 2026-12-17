@@ -18,9 +18,9 @@ pub use draw::{
     StatusItem, StatusSide, ToolbarButton, ToolbarLocation, UiWidget,
 };
 pub use gpu::{
-    AttrType, BlendMode, BufferKind, BufferLayout, DEFAULT_FULLSCREEN_VERT, DrawCall,
-    LoadedBuffer, LoadedPass, LoadedShader, PrimitiveMode, ReadyShaderOp, ShaderOp, TexBinding,
-    UniformVal, VertexAttr, prepare_glsl,
+    AttrType, BlendMode, BufferKind, BufferLayout, DEFAULT_FULLSCREEN_VERT, DrawCall, LoadedBuffer,
+    LoadedPass, LoadedShader, PrimitiveMode, ReadyShaderOp, ShaderOp, TexBinding, UniformVal,
+    VertexAttr, prepare_glsl,
 };
 pub use host::{Failure, Host, NoHost, Plugin};
 pub(crate) use module::run;

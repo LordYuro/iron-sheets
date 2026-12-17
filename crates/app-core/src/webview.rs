@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 pub const RECENT_MAX: usize = 10;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebOp {
     Open(String),
     Back,
@@ -25,7 +25,7 @@ pub enum WebOp {
     ExternalLink(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Starting,
     Ready,
@@ -345,8 +345,17 @@ fn shm_path(path: &str) -> Option<&Path> {
 fn read_frame(path: &Path, w: u32, h: u32, rects: &[[u32; 4]]) -> Option<Frame> {
     use std::os::unix::fs::FileExt;
     const MAX: u32 = 16384;
-    let area: u64 = rects.iter().map(|r| r[2] as u64 * r[3] as u64).sum();
-    if w == 0 || h == 0 || w > MAX || h > MAX || rects.len() > 1024 || area > w as u64 * h as u64 {
+    let area: u64 = rects
+        .iter()
+        .map(|r| u64::from(r[2]) * u64::from(r[3]))
+        .sum();
+    if w == 0
+        || h == 0
+        || w > MAX
+        || h > MAX
+        || rects.len() > 1024
+        || area > u64::from(w) * u64::from(h)
+    {
         return None;
     }
     let f = std::fs::File::open(path).ok()?;
@@ -357,7 +366,8 @@ fn read_frame(path: &Path, w: u32, h: u32, rects: &[[u32; 4]]) -> Option<Frame> 
             return None;
         }
         let mut rows = vec![0u8; stride * rh as usize];
-        f.read_exact_at(&mut rows, y as u64 * stride as u64).ok()?;
+        f.read_exact_at(&mut rows, u64::from(y) * stride as u64)
+            .ok()?;
         let mut rgba = Vec::with_capacity(rw as usize * rh as usize * 4);
         for row in rows.chunks_exact(stride) {
             for px in row[x as usize * 4..(x + rw) as usize * 4]
@@ -493,7 +503,7 @@ pub fn poll<U>(st: &mut AppState<U>) {
                 }
                 Ev::Msg(FromHelper::Frame { .. }) => {}
                 Ev::Msg(FromHelper::Cursor { cursor, link }) => {
-                    (p.cursor, p.link) = (cursor, link.filter(|l| protocol::is_offered_link(l)))
+                    (p.cursor, p.link) = (cursor, link.filter(|l| protocol::is_offered_link(l)));
                 }
                 Ev::Msg(FromHelper::Menu { items, rect }) => p.menu = Some((items, rect)),
                 Ev::Msg(FromHelper::MenuClosed) => p.menu = None,
@@ -530,7 +540,7 @@ pub fn poll<U>(st: &mut AppState<U>) {
 pub(crate) fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
     match cmd {
         Command::OpenUrl(u) if st.config.web_links_in_tab && protocol::is_web_url(&u) => {
-            open_tab(st, &u, false)
+            open_tab(st, &u, false);
         }
         Command::OpenWeb { url, new_tab } => open_tab(st, &url, new_tab),
         Command::Web {
@@ -588,20 +598,27 @@ pub fn address(input: &str, search: &str) -> Result<String, String> {
     if s.is_empty() || has_scheme(s) {
         return normalize(s);
     }
-    let Some((head, tail)) = search.split_once("%s").filter(|_| {
-        protocol::is_web_url(search) && !search.contains(char::is_whitespace)
-    }) else {
-        return Err(tr(
-            "Set a search address with %s for the search words in Settings, General",
-        )
-        .into());
+    let Some((head, tail)) = search
+        .split_once("%s")
+        .filter(|_| protocol::is_web_url(search) && !search.contains(char::is_whitespace))
+    else {
+        return Err(
+            tr("Set a search address with %s for the search words in Settings, General").into(),
+        );
     };
     Ok(format!("{head}{}{tail}", encode_query(s)))
 }
 
 fn has_scheme(s: &str) -> bool {
     const KNOWN: [&str; 8] = [
-        "javascript", "data", "file", "mailto", "ftp", "about", "blob", "view-source",
+        "javascript",
+        "data",
+        "file",
+        "mailto",
+        "ftp",
+        "about",
+        "blob",
+        "view-source",
     ];
     !s.contains(char::is_whitespace)
         && s.split_once(':').is_some_and(|(scheme, rest)| {
@@ -618,7 +635,7 @@ fn encode_query(q: &str) -> String {
     for b in q.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
+                out.push(b as char);
             }
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
@@ -822,7 +839,10 @@ mod tests {
         for bad in ["", "https://s.example/?q=", "file:///%s", "s.example/?q=%s"] {
             assert!(address("x", bad).is_err(), "template {bad}");
         }
-        assert_eq!(address("example.org", "").as_deref(), Ok("https://example.org"));
+        assert_eq!(
+            address("example.org", "").as_deref(),
+            Ok("https://example.org")
+        );
     }
 
     #[test]
@@ -964,7 +984,7 @@ mod tests {
         assert_eq!(p.phase, Phase::Starting);
         match p.rx.recv_timeout(std::time::Duration::from_secs(10)) {
             Ok(Ev::Failed(why)) => {
-                assert!(why.contains("/nonexistent/iron-sheets-webview"), "{why}")
+                assert!(why.contains("/nonexistent/iron-sheets-webview"), "{why}");
             }
             _ => panic!("expected Failed"),
         }

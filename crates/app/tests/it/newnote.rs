@@ -45,7 +45,10 @@ fn the_new_note_name_starts_empty_with_a_faint_hint_and_an_extension_picker() {
     new_note(&mut h);
     h.get_by_label("OK").click();
     settle(&mut h);
-    assert!(fx.notes().join("Untitled.md").exists(), "an empty name takes the hint");
+    assert!(
+        fx.notes().join("Untitled.md").exists(),
+        "an empty name takes the hint"
+    );
 }
 
 #[test]
@@ -53,7 +56,8 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     new_note(&mut h);
-    h.get_by_role_and_label(Role::ComboBox, "File extension").click();
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
     settle(&mut h);
     h.get_by_label(".txt");
     shot(&mut h, "newnote_ext_open");
@@ -77,7 +81,8 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
 
     new_note(&mut h);
     assert_eq!(ext_shown(&h), ".log", "the last extension is preselected");
-    h.get_by_role_and_label(Role::ComboBox, "File extension").click();
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
     settle(&mut h);
     h.get_by_label(".txt").click();
     settle(&mut h);
@@ -108,7 +113,10 @@ fn closing_the_last_tab_leaves_one_fresh_new_tab_also_in_a_split_dock() {
     settle(&mut h);
     let after = blank_ids(&mut h);
     assert_eq!(after.len(), 1);
-    assert_ne!(after, before, "the old tab is gone, a fresh one replaced it");
+    assert_ne!(
+        after, before,
+        "the old tab is gone, a fresh one replaced it"
+    );
     assert!(st(&mut h).tabs.tabs[0].is_blank());
     shot(&mut h, "newnote_last_tab_closed");
 
@@ -123,14 +131,23 @@ fn closing_the_last_tab_leaves_one_fresh_new_tab_also_in_a_split_dock() {
     st(&mut h).commands.push(Command::NewTab);
     settle(&mut h);
     assert_eq!(blank_ids(&mut h).len(), 2);
-    st(&mut h).ui.dock.split_off(welcome);
+    split_off(st(&mut h), welcome);
     settle(&mut h);
-    assert_eq!(st(&mut h).ui.dock.leaves(), 2, "{:?}", st(&mut h).ui.dock.order());
+    assert_eq!(
+        st(&mut h).ui.dock.leaves(),
+        2,
+        "{:?}",
+        st(&mut h).ui.dock.layout.note_order()
+    );
     shot(&mut h, "newnote_dock_split");
     h.get_by_label("Close New tab").click();
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.leaves(), 1, "the emptied pane goes away");
-    assert_eq!(blank_ids(&mut h), vec![welcome], "no new tab while one is left");
+    assert_eq!(
+        blank_ids(&mut h),
+        vec![welcome],
+        "no new tab while one is left"
+    );
     h.get_by_label("Close Welcome.md").click();
     settle(&mut h);
     let last = blank_ids(&mut h);
@@ -152,7 +169,9 @@ fn shown_quote(h: &H) -> String {
 fn every_new_tab_keeps_its_own_quote() {
     let fx = Fx::new();
     let file = fx.journal().join("quotes.txt");
-    let lines: String = (0..40).map(|i| format!("Quote {i} - Author {i}\n")).collect();
+    let lines: String = (0..40)
+        .map(|i| format!("Quote {i} - Author {i}\n"))
+        .collect();
     std::fs::write(&file, lines).expect("write");
     let mut o = fx.opts(vec![fx.notes()]);
     o.config.newtab_quotes_file = file.display().to_string();
@@ -165,7 +184,13 @@ fn every_new_tab_keeps_its_own_quote() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let first = shown_quote(&h);
-    assert!(first.contains(" - Author "), "{first:?}");
+    assert!(!first.contains("Author"), "{first:?}");
+    assert!(
+        h.query_all_by_role(Role::Label)
+            .filter_map(|n| n.accesskit_node().value())
+            .any(|l| l.starts_with("— Author ")),
+        "the author is its own line"
+    );
     h.set_size(egui::vec2(700.0, 500.0));
     wait_background_idle(&mut h);
     assert_eq!(shown_quote(&h), first, "a resize keeps the quote");
@@ -178,7 +203,11 @@ fn every_new_tab_keeps_its_own_quote() {
     assert!(seen.len() > 1, "new tabs pick again: {seen:?}");
     st(&mut h).commands.push(Command::ActivateTab(0));
     settle(&mut h);
-    assert_eq!(shown_quote(&h), first, "switching back shows the tab's quote");
+    assert_eq!(
+        shown_quote(&h),
+        first,
+        "switching back shows the tab's quote"
+    );
     shot(&mut h, "newnote_tab_quote");
 }
 
@@ -205,12 +234,129 @@ fn typing_right_after_closing_the_last_tab_starts_a_note_in_the_fresh_tab() {
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
     settle(&mut h);
     assert!(st(&mut h).tabs.active_is_empty());
-    assert!(!h.ctx.text_edit_focused(), "the fresh page has the keyboard");
+    assert!(
+        !h.ctx.text_edit_focused(),
+        "the fresh page has the keyboard"
+    );
     h.event(egui::Event::Text("hello".into()));
     settle(&mut h);
     let s = st(&mut h);
-    let path = s.tabs.active_path().map(|p| p.to_path_buf()).expect("an untitled note");
+    let path = s
+        .tabs
+        .active_path()
+        .map(std::path::Path::to_path_buf)
+        .expect("an untitled note");
     assert!(s.tabs.is_untitled(&path));
-    assert_eq!(s.docs.get(&path).map(|d| d.text.clone()).as_deref(), Some("hello"));
+    assert_eq!(
+        s.docs.get(&path).map(|d| d.text.clone()).as_deref(),
+        Some("hello")
+    );
     shot(&mut h, "newnote_typed_after_close");
+}
+
+fn prompt_value(h: &mut H) -> Option<(String, String)> {
+    match &st(h).dialogs.current {
+        Some(Dialog::Prompt { value, hint, .. }) => Some((value.clone(), hint.clone())),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_new_folder_starts_empty_with_a_faint_hint() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h)
+        .commands
+        .push(Command::NewFolder { parent: None });
+    settle(&mut h);
+    assert_eq!(
+        prompt_value(&mut h),
+        Some((String::new(), "New folder".into()))
+    );
+    shot(&mut h, "naming_new_folder_hint");
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(fx.notes().join("New folder").is_dir());
+}
+
+#[test]
+fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    new_note(&mut h);
+    h.event(egui::Event::Text("a:b?".into()));
+    settle(&mut h);
+    h.get_by_label("Not allowed in a name: : ?");
+    shot(&mut h, "naming_invalid_marked");
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(prompt_value(&mut h).is_some(), "the dialog stays open");
+    assert!(st(&mut h).status.current().is_none(), "no status error");
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    h.key_press(egui::Key::Backspace);
+    settle(&mut h);
+    assert!(h.query_by_label("Not allowed in a name: : ?").is_none());
+    h.get_by_label("OK").click();
+    settle(&mut h);
+    assert!(fx.notes().join("a.md").exists());
+}
+
+#[test]
+fn f2_rename_selects_the_name_offers_the_extension_and_works_twice() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    for (n, name) in ["First", "Second"].into_iter().enumerate() {
+        h.key_press(egui::Key::F2);
+        settle(&mut h);
+        let old = if n == 0 { "Ideas" } else { "First" };
+        assert_eq!(prompt_value(&mut h), Some((old.into(), String::new())));
+        assert_eq!(ext_shown(&h), ".md");
+        if n == 0 {
+            shot(&mut h, "naming_rename");
+        }
+        h.event(egui::Event::Text(name.into()));
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        wait_background_idle(&mut h);
+        if matches!(st(&mut h).dialogs.current, Some(Dialog::Confirm { .. })) {
+            h.get_by_role_and_label(Role::Button, "Update").click();
+            settle(&mut h);
+            wait_background_idle(&mut h);
+        }
+        assert!(
+            fx.notes().join(format!("{name}.md")).exists(),
+            "rename {n} replaced the selected name"
+        );
+        assert!(st(&mut h).status.current().is_none_or(|m| !m.error));
+    }
+}
+
+#[test]
+fn the_extension_dropdown_takes_typing_at_once() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    new_note(&mut h);
+    h.get_by_role_and_label(Role::ComboBox, "File extension")
+        .click();
+    settle(&mut h);
+    h.event(egui::Event::Text("typ".into()));
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(ext_shown(&h), ".typ");
+    h.event(egui::Event::Text("Doc".into()));
+    settle(&mut h);
+    assert_eq!(
+        prompt_value(&mut h).map(|v| v.0),
+        Some("Doc".into()),
+        "the name field has the keyboard again"
+    );
 }

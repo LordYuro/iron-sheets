@@ -20,6 +20,10 @@ fn open_dt(fx: &Fx, on: bool, mode: ViewMode, dt: f32) -> H {
             _ => format!("Line {i} with a few words and a [[Link]]\n"),
         })
         .collect();
+    open_text(fx, &text, on, mode, dt)
+}
+
+fn open_text(fx: &Fx, text: &str, on: bool, mode: ViewMode, dt: f32) -> H {
     let p = fx.notes().join("Mini.md");
     std::fs::write(&p, text).expect("write note");
     let mut o = own_opts(fx);
@@ -186,13 +190,13 @@ fn strip_pixels(h: &mut H) -> Vec<[u8; 4]> {
 }
 
 #[test]
-fn rows_recolour_after_typing_pauses() {
+fn rows_recolour_at_once_when_an_edit_changes_later_lines() {
     use iron_sheets_app_core::editor::transaction::{Edit, Origin, Transaction};
     let fx = Fx::new();
     let mut h = open_dt(&fx, true, ViewMode::Source, 0.02);
     let path = st(&mut h).tabs.active_tab().expect("tab").path.clone();
     st(&mut h).commands.push(Command::Apply(
-        path,
+        path.clone(),
         Transaction {
             edits: vec![Edit {
                 range: 0..0,
@@ -205,13 +209,199 @@ fn rows_recolour_after_typing_pauses() {
     for _ in 0..3 {
         h.step();
     }
-    let stale = strip_pixels(&mut h);
+    let first = strip_pixels(&mut h);
     for _ in 0..40 {
         h.step();
     }
     let settled = strip_pixels(&mut h);
-    let changed = stale.iter().zip(&settled).filter(|(a, b)| a != b).count();
+    let changed = first.iter().zip(&settled).filter(|(a, b)| a != b).count();
     eprintln!("{changed} minimap pixels recoloured after the pause");
     let _ = shot(&mut h, "minimap_recoloured");
-    assert!(changed > 100, "{changed}");
+    assert!(changed < 20, "{changed}");
+    let text = st(&mut h).docs.get(&path).expect("doc").text.clone();
+    let fx2 = Fx::new();
+    let mut fresh = open_text(&fx2, &text, true, ViewMode::Source, 0.02);
+    let want = strip_pixels(&mut fresh);
+    let off = first.iter().zip(&want).filter(|(a, b)| a != b).count();
+    assert!(
+        off < 20,
+        "the first frame after the edit already looks like a fresh render: {off}"
+    );
+}
+
+fn click_row(h: &mut H, y: f32) {
+    let r = strip(h);
+    let at = pos2(r.center().x, r.top() + y);
+    h.event(Event::PointerMoved(at));
+    h.step();
+    button(h, at, true);
+    button(h, at, false);
+    settle(h);
+}
+
+#[test]
+fn zoom_sets_the_row_height() {
+    let fx = Fx::new();
+    let mut h = open(&fx, true, ViewMode::Source);
+    st(&mut h).config.minimap_zoom = 0.5;
+    st(&mut h).touch_config();
+    settle(&mut h);
+    click_row(&mut h, 150.5);
+    let line = centre_line(&mut h);
+    let _ = shot(&mut h, "minimap_zoom");
+    assert!((line - 150.0).abs() < 3.0, "centre line {line}");
+}
+
+#[test]
+fn folded_sections_take_no_rows() {
+    use iron_sheets_app_core::fold::FoldOp;
+    let fx = Fx::new();
+    let mut h = open(&fx, true, ViewMode::Source);
+    st(&mut h).commands.push(Command::Fold(FoldOp::All));
+    settle(&mut h);
+    click_row(&mut h, 50.0 * 2.0 + 1.0);
+    let _ = shot(&mut h, "minimap_folded");
+    let s = &st(&mut h).tabs.active_tab().expect("tab").editor_scroll;
+    let line = s.map.line_for_y(s.offset + s.viewport_h / 2.0);
+    assert!((line - 350.0).abs() < 8.0, "centre line {line}");
+}
+
+#[test]
+fn a_ruler_marks_matches_outside_the_visible_rows() {
+    let fx = Fx::new();
+    let mut h = open(&fx, true, ViewMode::Source);
+    st(&mut h).config.minimap_zoom = 2.0;
+    st(&mut h).touch_config();
+    settle(&mut h);
+    let r = strip(&h);
+    let edge = |h: &mut H| {
+        let ppp = h.ctx.pixels_per_point();
+        let img = h.render().expect("render");
+        let x = ((r.right() - 1.5) * ppp) as u32;
+        let y0 = ((r.top() + r.height() * 0.9) * ppp) as u32;
+        (y0..(r.bottom() * ppp) as u32)
+            .map(|y| img.get_pixel(x, y).0)
+            .collect::<Vec<_>>()
+    };
+    let before = edge(&mut h);
+    st(&mut h).commands.push(Command::FindInNote);
+    settle(&mut h);
+    h.get_by_label("Find in note").type_text("Line 590 ");
+    for _ in 0..10 {
+        h.step();
+    }
+    settle(&mut h);
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .editor_scroll
+        .force = Some(0.0);
+    settle(&mut h);
+    assert_eq!(scroll(&mut h).0, 0.0);
+    let after = edge(&mut h);
+    let _ = shot(&mut h, "minimap_ruler");
+    let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+    assert!(
+        changed > 0,
+        "the match at line 590 shows at the bottom of the ruler"
+    );
+}
+
+#[test]
+fn ruler_marks_skip_folded_lines_like_the_rows() {
+    use iron_sheets_app_core::fold::FoldOp;
+    let fx = Fx::new();
+    let mut text = String::from("# Top\n");
+    for i in 0..400 {
+        text.push_str(&format!("line {i}\n"));
+    }
+    text.push_str("# Tail\n");
+    for i in 0..300 {
+        text.push_str(&format!("tail {}\n", if i == 200 { "needle" } else { "x" }));
+    }
+    let p = fx.notes().join("Fold.md");
+    std::fs::write(&p, &text).expect("write note");
+    let mut o = own_opts(&fx);
+    o.config.sidebar_visible = false;
+    o.config.theme = ThemePref::Light;
+    o.config.minimap = true;
+    o.config.minimap_zoom = 2.0;
+    let mut h = harness(o);
+    h.set_size(egui::vec2(900.0, 520.0));
+    st(&mut h).commands.push(Command::OpenPath {
+        path: p.clone(),
+        new_tab: true,
+        line: None,
+    });
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    settle(&mut h);
+    st(&mut h).commands.push(Command::Fold(FoldOp::At(p, 0)));
+    settle(&mut h);
+    let r = strip(&h);
+    let pixels = |h: &mut H, from: f32, to: f32| {
+        let ppp = h.ctx.pixels_per_point();
+        let img = h.render().expect("render");
+        let x = ((r.right() - 1.5) * ppp) as u32;
+        let (a, b) = (
+            ((r.top() + r.height() * from) * ppp) as u32,
+            ((r.top() + r.height() * to) * ppp) as u32,
+        );
+        (a..b).map(|y| img.get_pixel(x, y).0).collect::<Vec<_>>()
+    };
+    let before = pixels(&mut h, 0.6, 0.74);
+    st(&mut h).commands.push(Command::FindInNote);
+    settle(&mut h);
+    h.get_by_label("Find in note").type_text("needle");
+    for _ in 0..10 {
+        h.step();
+    }
+    settle(&mut h);
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .editor_scroll
+        .force = Some(0.0);
+    settle(&mut h);
+    let after = pixels(&mut h, 0.6, 0.74);
+    let _ = shot(&mut h, "minimap_ruler_folded");
+    let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+    assert!(
+        changed > 0,
+        "the match on row 202 of 302 shows at two thirds of the ruler, not at its unit 602 of 702"
+    );
+}
+
+#[test]
+fn live_rows_follow_the_rendered_look() {
+    let fx = Fx::new();
+    let text: String = (0..80)
+        .map(|i| format!("**bold {i}** and [[Link {i}]] then ~~gone~~ `code`\n\n"))
+        .collect();
+    let mut px = Vec::new();
+    for mode in [ViewMode::Source, ViewMode::Live] {
+        let p = fx.notes().join("Look.md");
+        std::fs::write(&p, &text).expect("write note");
+        let mut o = own_opts(&fx);
+        o.config.sidebar_visible = false;
+        o.config.theme = ThemePref::Light;
+        o.config.minimap = true;
+        let mut h = harness(o);
+        h.set_size(egui::vec2(900.0, 520.0));
+        st(&mut h).commands.push(Command::OpenPath {
+            path: p,
+            new_tab: true,
+            line: None,
+        });
+        st(&mut h).commands.push(Command::SetViewMode(mode));
+        settle(&mut h);
+        px.push(strip_pixels(&mut h));
+        let _ = shot(&mut h, &format!("minimap_look_{mode:?}"));
+    }
+    let changed = px[0].iter().zip(&px[1]).filter(|(a, b)| a != b).count();
+    eprintln!("{changed} pixels differ between Source and Live");
+    assert!(changed > 500, "{changed}");
 }

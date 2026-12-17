@@ -44,8 +44,7 @@ fn block_rect(h: &mut H, i: usize) -> egui::Rect {
         .block_rects
         .iter()
         .find(|(k, _)| *k == i)
-        .map(|(_, r)| *r)
-        .unwrap_or_else(|| panic!("block {i} not painted"))
+        .map_or_else(|| panic!("block {i} not painted"), |(_, r)| *r)
 }
 
 fn hover(h: &mut H, p: Pos2) {
@@ -299,7 +298,7 @@ fn child_open(h: &mut H) -> bool {
         .ui
         .page_popup
         .child()
-        .is_some_and(|c| c.is_open())
+        .is_some_and(iron_sheets::preview::popup::PagePopup::is_open)
 }
 
 fn popup_link(h: &mut H) -> egui::Rect {
@@ -451,7 +450,13 @@ fn typst_files_show_their_pages_as_embeds_and_on_hover() {
         "# Host\n\nSee [[Doc.typ]] here.\n\n![[Doc.typ#page=2]]\n",
     );
     step_until(&mut h, egui::Modifiers::NONE, "embed pages", |h| {
-        h.state_mut().app().state.ui.pdf_preview.typ_page_textures(&typ) > 0
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .typ_page_textures(&typ)
+            > 0
     });
     settle(&mut h);
     shot(&mut h, "typst-embed-preview");
@@ -463,7 +468,8 @@ fn typst_files_show_their_pages_as_embeds_and_on_hover() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(
-        h.query_by_label_contains("No preview for this file type").is_none(),
+        h.query_by_label_contains("No preview for this file type")
+            .is_none(),
         "a .typ link previews its pages"
     );
     shot(&mut h, "typst-hover-preview");
@@ -498,7 +504,11 @@ fn typst_embeds_show_their_source_when_set() {
     )
     .expect("typ");
     let host = fx.notes().join("Host.md");
-    std::fs::write(&host, "# Host\n\nSee [[Doc.typ]] here.\n\n![[Doc.typ]]\n\nafter\n").expect("host");
+    std::fs::write(
+        &host,
+        "# Host\n\nSee [[Doc.typ]] here.\n\n![[Doc.typ]]\n\nafter\n",
+    )
+    .expect("host");
     let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
     {
         let st = &mut h.state_mut().app().state;
@@ -510,9 +520,19 @@ fn typst_embeds_show_their_source_when_set() {
         });
         st.commands.push(Command::SetViewMode(ViewMode::Preview));
     }
-    let pages = |h: &mut H| h.state_mut().app().state.ui.pdf_preview.typ_page_textures(&typ);
+    let pages = |h: &mut H| {
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .typ_page_textures(&typ)
+    };
     step_until(&mut h, egui::Modifiers::NONE, "embed box", |h| {
-        prev(h).block_rects.iter().any(|(k, r)| *k == 2 && r.height() > 60.0)
+        prev(h)
+            .block_rects
+            .iter()
+            .any(|(k, r)| *k == 2 && r.height() > 60.0)
     });
     let r = block_rect(&mut h, 2);
     h.event(Event::PointerMoved(r.center()));
@@ -533,7 +553,8 @@ fn typst_embeds_show_their_source_when_set() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(
-        h.query_by_label_contains("No preview for this file type").is_none(),
+        h.query_by_label_contains("No preview for this file type")
+            .is_none(),
         "the hover shows the source"
     );
     shot(&mut h, "typst-embed-source-hover");
@@ -569,7 +590,9 @@ fn typst_embeds_show_their_source_when_set() {
         .state
         .commands
         .push(Command::SetViewMode(ViewMode::Preview));
-    step_until(&mut h, egui::Modifiers::NONE, "pages again", |h| pages(h) > 0);
+    step_until(&mut h, egui::Modifiers::NONE, "pages again", |h| {
+        pages(h) > 0
+    });
     settle(&mut h);
     shot(&mut h, "typst-embed-back-to-pages");
 }

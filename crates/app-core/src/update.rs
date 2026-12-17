@@ -5,7 +5,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use iron_sheets_core::config::UpdateMode;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use crate::REPO;
@@ -82,7 +82,6 @@ pub struct Updater {
     pub visible: bool,
     pub startup: bool,
     manual: bool,
-    restarting: bool,
     fetch: Option<Fetch>,
     exe: Option<PathBuf>,
     tx: Sender<Msg>,
@@ -99,7 +98,6 @@ impl Default for Updater {
             visible: false,
             startup: false,
             manual: false,
-            restarting: false,
             fetch: None,
             exe: None,
             tx,
@@ -122,17 +120,6 @@ impl Updater {
     }
 }
 
-static RESTART: Mutex<Option<PathBuf>> = Mutex::new(None);
-
-pub fn restart_if_requested() {
-    let exe = RESTART.lock().ok().and_then(|mut g| g.take());
-    if let Some(exe) = exe {
-        if let Err(e) = std::process::Command::new(&exe).spawn() {
-            eprintln!("iron-sheets: cannot start {}: {e}", exe.display());
-        }
-    }
-}
-
 pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
     let Command::Update(op) = cmd else {
         return Some(cmd);
@@ -148,11 +135,8 @@ pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
         Op::Later => st.update.visible = false,
         Op::Restart => {
             if let Phase::Ready(exe) = &st.update.phase {
-                if let Ok(mut g) = RESTART.lock() {
-                    *g = Some(exe.clone());
-                }
-                st.update.restarting = true;
-                st.commands.push(Command::Quit);
+                let exe = exe.clone();
+                crate::restart::request(st, exe, Vec::new());
             }
         }
     }
@@ -163,7 +147,12 @@ pub fn on_start<U>(st: &mut AppState<U>) {
     if !st.update.startup {
         return;
     }
-    if let Some(exe) = st.update.exe.clone().or_else(|| std::env::current_exe().ok()) {
+    if let Some(exe) = st
+        .update
+        .exe
+        .clone()
+        .or_else(|| std::env::current_exe().ok())
+    {
         cleanup(&exe);
     }
     if st.config.update_mode == UpdateMode::Off {
@@ -189,7 +178,7 @@ fn spawn<U>(st: &mut AppState<U>, job: impl FnOnce(&dyn Fn(Msg)) + Send + 'stati
             job(&|m| {
                 let _ = tx.send(m);
                 waker.wake();
-            })
+            });
         });
     if let Err(e) = r {
         st.update.phase = Phase::Failed(e.to_string());
@@ -210,7 +199,9 @@ fn check<U>(st: &mut AppState<U>, manual: bool) {
     u.visible = manual;
     let fetch = u.fetch.clone().unwrap_or_else(http);
     let exe = u.exe.clone().or_else(|| std::env::current_exe().ok());
-    spawn(st, move |send| send(Msg::Checked(latest(&*fetch, exe.as_deref()))));
+    spawn(st, move |send| {
+        send(Msg::Checked(latest(&*fetch, exe.as_deref())));
+    });
 }
 
 fn install<U>(st: &mut AppState<U>) {
@@ -237,16 +228,6 @@ fn install<U>(st: &mut AppState<U>) {
 }
 
 pub fn poll<U>(st: &mut AppState<U>) {
-    if st.update.restarting
-        && !st.quit_ok
-        && st.dialogs.current.is_none()
-        && st.commands.is_empty()
-    {
-        st.update.restarting = false;
-        if let Ok(mut g) = RESTART.lock() {
-            *g = None;
-        }
-    }
     let msgs: Vec<Msg> = st.update.rx.try_iter().collect();
     for m in msgs {
         let u = &mut st.update;
@@ -276,10 +257,8 @@ pub fn poll<U>(st: &mut AppState<U>) {
                 if e == tr(NO_RELEASE) {
                     continue;
                 }
-                st.status.error(fill(
-                    tr("Update check failed: {error}"),
-                    &[("error", &e)],
-                ));
+                st.status
+                    .error(fill(tr("Update check failed: {error}"), &[("error", &e)]));
             }
             Msg::Checked(Err(e)) | Msg::Installed(Err(e)) => {
                 u.phase = Phase::Failed(e);
@@ -319,9 +298,7 @@ pub fn http() -> Fetch {
             ureq::Error::Status(404, _) if url == api_url() => tr(NO_RELEASE).to_string(),
             e => e.to_string(),
         })?;
-        let total = resp
-            .header("Content-Length")
-            .and_then(|v| v.parse().ok());
+        let total = resp.header("Content-Length").and_then(|v| v.parse().ok());
         let mut reader = resp.into_reader().take(MAX_BYTES + 1);
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 << 10];
@@ -343,10 +320,7 @@ pub fn http() -> Fetch {
     })
 }
 
-fn latest(
-    fetch: &FetchFn,
-    exe: Option<&Path>,
-) -> Result<(Release, bool), String> {
+fn latest(fetch: &FetchFn, exe: Option<&Path>) -> Result<(Release, bool), String> {
     let body = fetch(&api_url(), &mut |_, _| {})?;
     let rel = parse_release(&body)?;
     let ok = rel.asset.is_some()
@@ -372,9 +346,10 @@ pub fn parse_release(body: &[u8]) -> Result<Release, String> {
     };
     Ok(Release {
         version: version.trim_start_matches('v').to_string(),
-        page: v["html_url"]
-            .as_str()
-            .map_or_else(|| format!("https://github.com/{REPO}/releases/latest"), str::to_string),
+        page: v["html_url"].as_str().map_or_else(
+            || format!("https://github.com/{REPO}/releases/latest"),
+            str::to_string,
+        ),
         asset: ASSET.and_then(url),
         sums: url(SUMS),
     })

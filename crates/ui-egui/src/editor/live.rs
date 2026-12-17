@@ -29,7 +29,7 @@ fn block_key(text: &str, b: &Block) -> u64 {
     let mut k = rustc_hash::FxHasher::default();
     match &b.kind {
         BlockKind::Embed { name, heading } => {
-            (&text[name.clone()], heading.clone().map(|h| &text[h])).hash(&mut k)
+            (&text[name.clone()], heading.clone().map(|h| &text[h])).hash(&mut k);
         }
         _ => text[b.range.clone()].hash(&mut k),
     }
@@ -120,9 +120,10 @@ impl PartialEq for Look {
 impl Look {
     fn height(&self) -> Option<f32> {
         match self {
-            Look::Waiting(s) | Look::Math(_, s, ..) | Look::Image(_, s) | Look::Diagram(_, s, _) => {
-                Some(s.y + 2.0 * PAD)
-            }
+            Look::Waiting(s)
+            | Look::Math(_, s, ..)
+            | Look::Image(_, s)
+            | Look::Diagram(_, s, _) => Some(s.y + 2.0 * PAD),
             #[cfg(feature = "pdf-view")]
             Look::Pdf { size, .. } => Some(size.y + 2.0 * PAD),
             Look::Embed(h) => Some(h + 2.0 * PAD),
@@ -144,7 +145,7 @@ pub(super) enum UnitLook {
 impl UnitLook {
     pub(super) fn state(self) -> u64 {
         match self {
-            UnitLook::Text { revealed } => 1 + revealed as u64,
+            UnitLook::Text { revealed } => 1 + u64::from(revealed),
             UnitLook::Failed => 3,
             UnitLook::Hidden(h) => 4 | (u64::from(h.to_bits()) << 8),
             UnitLook::Source => 5,
@@ -181,6 +182,7 @@ pub(super) struct Live {
     inline: Vec<(Range<usize>, u64, u8)>,
     math: FxHashMap<u64, Look>,
     math_env: u64,
+    held_at: rustc_hash::FxHashSet<(usize, u64)>,
     pub metrics: Option<(f32, f32, f32)>,
     pub hold: bool,
 }
@@ -196,7 +198,7 @@ impl Labels {
     fn of(self, src: &str, block: bool) -> &'static str {
         use iron_sheets_core::config::MathSyntax;
         let latex = match self.syntax {
-            MathSyntax::Auto => iron_sheets_md::looks_like_latex(src),
+            MathSyntax::Auto => iron_sheets_app_core::services::math_looks_like_latex(src),
             s => s == MathSyntax::Latex,
         };
         match (latex, block) {
@@ -321,6 +323,9 @@ impl Live {
             (r, k, level)
         });
         self.inline.splice(i0..i1, new);
+        if self.held_at.len() > 2 * (self.inline.len() + self.blocks.len()) + 64 {
+            self.held_at.clear();
+        }
         if self.math.len() > self.inline.len() {
             let keys: rustc_hash::FxHashSet<u64> = self.inline.iter().map(|f| f.1).collect();
             self.math.retain(|k, _| keys.contains(k));
@@ -715,6 +720,7 @@ impl Live {
         }
         if std::mem::replace(&mut self.math_env, env.math_key) != env.math_key {
             self.metrics = None;
+            self.held_at.clear();
             if !self.math.is_empty() {
                 self.math.clear();
                 changed = true;
@@ -777,6 +783,8 @@ impl Live {
                 let busy = busy || matches!(l, Look::Pdf { pending: true, .. });
                 !busy
             }) && !(image && self.image_gen.get(key) != Some(&self.index_gen))
+                && (!matches!(b.kind, BlockKind::Math { .. })
+                    || self.held_at.contains(&(b.range.start, *key)))
             {
                 continue;
             }
@@ -808,7 +816,23 @@ impl Live {
                         .iter()
                         .filter(|x| matches!(x.0.kind, BlockKind::Math { .. }))
                         .count();
-                    math_look(&text[source.clone()], true, 1.0, nth, env)
+                    let copies = |s: &str| {
+                        self.blocks
+                            .iter()
+                            .filter_map(|x| match &x.0.kind {
+                                BlockKind::Math { source } => Some(&text[source.clone()]),
+                                _ => None,
+                            })
+                            .enumerate()
+                            .filter(|&(k, src)| k != nth && src == s)
+                            .map(|(k, _)| live_slot(env, true, k))
+                            .collect()
+                    };
+                    let look = math_look(&text[source.clone()], true, 1.0, nth, env, &copies);
+                    if matches!(look, Look::Math(.., false)) {
+                        self.held_at.insert((b.range.start, *key));
+                    }
+                    look
                 }
                 BlockKind::Image { src, alt, wiki } => {
                     match image_look(&text[src.clone()], &text[alt.clone()], *wiki, *key, env) {
@@ -842,10 +866,11 @@ impl Live {
             .zip(near.cloned())
             .filter(|(_, (r, k, _))| {
                 !revealed(&self.reveal, r.start, r.end)
-                    && self
-                        .math
-                        .get(k)
-                        .is_none_or(|l| matches!(l, Look::Waiting(_) | Look::Math(.., true)))
+                    && (!self.held_at.contains(&(r.start, *k))
+                        || self
+                            .math
+                            .get(k)
+                            .is_none_or(|l| matches!(l, Look::Waiting(_) | Look::Math(.., true))))
             })
             .collect();
         if todo.is_empty() {
@@ -875,13 +900,25 @@ impl Live {
         }
         let mut changed = false;
         for (nth, (r, k, level)) in todo {
+            let copies = |s: &str| {
+                self.inline
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, (x, ..))| *k != nth && text[x.start + 1..x.end - 1].trim() == s)
+                    .map(|(k, _)| live_slot(env, false, k))
+                    .collect()
+            };
             let look = math_look(
                 text[r.start + 1..r.end - 1].trim(),
                 false,
                 heading_scale(level),
                 nth,
                 env,
+                &copies,
             );
+            if matches!(look, Look::Math(.., false)) {
+                self.held_at.insert((r.start, k));
+            }
             if self.math.get(&k) != Some(&look) {
                 self.math.insert(k, look);
                 changed = true;
@@ -950,6 +987,13 @@ impl Live {
                 .filter(|r| r.start >= s)
                 .map(|r| r.start - s..r.end - s)
                 .collect();
+            if t.overflow() > 0.0 && ui.rect_contains_pointer(rect) {
+                let dx = ui.input(|i| i.smooth_scroll_delta.x);
+                if dx != 0.0 && t.scroll_by(-dx) {
+                    ui.ctx().input_mut(|i| i.smooth_scroll_delta.x = 0.0);
+                    ui.ctx().request_repaint();
+                }
+            }
             p.painted += usize::from(t.paint(
                 start - s,
                 rect,
@@ -1693,6 +1737,9 @@ fn table_controls(
     }
     if i == 0 {
         for (k, (x, w)) in t.columns().enumerate() {
+            if x + w / 2.0 < 0.0 || x + w / 2.0 > t.view_width() {
+                continue;
+            }
             let c = Rect::from_x_y_ranges(rect.left() + x..=rect.left() + x + w, rect.y_range());
             let col_id = id("col", k);
             let this_col = dragging.is_some_and(|d| d.table == s && !d.row && d.from == k);
@@ -1748,20 +1795,31 @@ fn edit_button(ui: &egui::Ui, at: egui::Pos2, start: usize) -> bool {
     resp.on_hover_text(tr("Edit source")).clicked()
 }
 
-fn math_look(source: &str, display: bool, scale: f32, nth: usize, env: &LookEnv<'_>) -> Look {
-    let size = env.style.font_id.size * scale;
-    let pt = size * 0.75 * if display { 1.2 } else { 1.0 };
-    let slot = std::hash::BuildHasher::hash_one(
+fn live_slot(env: &LookEnv<'_>, display: bool, nth: usize) -> u64 {
+    std::hash::BuildHasher::hash_one(
         &rustc_hash::FxBuildHasher,
         ("live-math", env.note, env.tab, display, nth),
-    );
+    )
+}
+
+fn math_look(
+    source: &str,
+    display: bool,
+    scale: f32,
+    nth: usize,
+    env: &LookEnv<'_>,
+    copies: &dyn Fn(&str) -> Vec<u64>,
+) -> Look {
+    let size = env.style.font_id.size * scale;
+    let pt = size * 0.75 * if display { 1.2 } else { 1.0 };
     let held = env.math.math_in_slot(
-        slot,
+        live_slot(env, display, nth),
         source,
         display,
         pt,
         color_rgba(env.style.text),
         env.ppp * 4.0 / 3.0,
+        copies,
     );
     match held.result {
         MathResult::Ready(bm) => {
@@ -1935,6 +1993,18 @@ fn mermaid_source<'t>(text: &'t str, b: &Block) -> Option<&'t str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_badge_decides_a_long_formula_from_its_first_part() {
+        let labels = Labels {
+            block: true,
+            inline: true,
+            syntax: iron_sheets_core::config::MathSyntax::Auto,
+        };
+        let src = format!("{}\\alpha", "x + 1\n".repeat(1_500));
+        assert_eq!(labels.of(&src, true), "Typst");
+        assert_eq!(labels.of("\\alpha", true), "LaTeX");
+    }
 
     #[test]
     fn inline_formula_keys_follow_edits() {

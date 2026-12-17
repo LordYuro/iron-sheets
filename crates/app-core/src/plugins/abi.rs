@@ -201,7 +201,7 @@ pub struct EditorSnapshot {
     pub open_tabs: Vec<TabSnapshot>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeSnapshot {
     pub id: String,
     pub name: String,
@@ -221,11 +221,10 @@ impl ThemeSnapshot {
         colors: BTreeMap<String, String>,
         extra: Option<&BTreeMap<String, serde_json::Value>>,
     ) -> Self {
-        let extra = extra
-            .map(|m| {
-                serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-            })
-            .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+        let extra = extra.map_or_else(
+            || serde_json::Value::Object(Default::default()),
+            |m| serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        );
         Self {
             id,
             name,
@@ -259,17 +258,36 @@ pub enum HostReq {
         #[serde(default)]
         live: bool,
     },
-    ListNotes { under: Option<String> },
-    Links { path: String },
-    Backlinks { path: String },
-    Log { text: String },
+    ListNotes {
+        under: Option<String>,
+    },
+    Links {
+        path: String,
+    },
+    Backlinks {
+        path: String,
+    },
+    Log {
+        text: String,
+    },
     LoadState,
-    SaveState { data: String },
-    KvGet { key: String },
-    KvSet { key: String, value: serde_json::Value },
+    SaveState {
+        data: String,
+    },
+    KvGet {
+        key: String,
+    },
+    KvSet {
+        key: String,
+        value: serde_json::Value,
+    },
     KvList,
-    ReadAsset { path: String },
-    ReadAssetBase64 { path: String },
+    ReadAsset {
+        path: String,
+    },
+    ReadAssetBase64 {
+        path: String,
+    },
     Clock,
     AppInfo,
     GetTheme,
@@ -331,7 +349,10 @@ pub enum Answer {
     Text(String),
     Notes(Vec<NoteEntry>),
     Paths(Vec<PathBuf>),
-    Live { text: String, version: Option<u64> },
+    Live {
+        text: String,
+        version: Option<u64>,
+    },
     Json(serde_json::Value),
     Clock {
         unix_ms: i64,
@@ -507,8 +528,14 @@ pub enum TexWrap {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TextureSource {
-    File { path: String },
-    Rgba8 { width: u32, height: u32, data_b64: String },
+    File {
+        path: String,
+    },
+    Rgba8 {
+        width: u32,
+        height: u32,
+        data_b64: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -704,10 +731,7 @@ pub fn color_rgba(s: &str) -> Option<[u8; 4]> {
 }
 
 pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
-    let bytes: Vec<u8> = s
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !bytes.len().is_multiple_of(4) {
         return Err("base64 length must be a multiple of 4".to_string());
     }
@@ -787,7 +811,11 @@ impl Panel {
         if self.title.chars().count() > MAX_TITLE {
             return Err(format!("panel title is over {MAX_TITLE} characters"));
         }
-        if self.rows.iter().any(|r| r.text.chars().count() > MAX_ROW_TEXT) {
+        if self
+            .rows
+            .iter()
+            .any(|r| r.text.chars().count() > MAX_ROW_TEXT)
+        {
             return Err(format!("a panel row is over {MAX_ROW_TEXT} characters"));
         }
         if !self.widgets.is_empty() {
@@ -952,7 +980,11 @@ impl Reply {
                         return Err("font base64 exceeds limit".to_string());
                     }
                 }
-                _ => return Err("font registration needs exactly one of file or bytes_b64".to_string()),
+                _ => {
+                    return Err(
+                        "font registration needs exactly one of file or bytes_b64".to_string()
+                    );
+                }
             }
         }
         if self.register_textures.len() > 16 {
@@ -1084,7 +1116,10 @@ impl Reply {
                 {
                     return Err("glow_radius must be in 0..=32".to_string());
                 }
-                if s.glyph_replace.as_ref().is_some_and(|g| g.chars().count() > 64) {
+                if s.glyph_replace
+                    .as_ref()
+                    .is_some_and(|g| g.chars().count() > 64)
+                {
                     return Err("glyph_replace exceeds 64 characters".to_string());
                 }
                 for tag in [&s.inline_before, &s.inline_after].into_iter().flatten() {
@@ -1358,7 +1393,9 @@ mod tests {
         );
         let ev = Event::PanelRow { row: 0, pane: None };
         let grid = |cols: usize, cells: &str| {
-            format!(r#"{{"pane":{{"id":"b","title":"t","cols":{cols},"cells":[{cells}],"rows":[{{"text":"New"}}]}}}}"#)
+            format!(
+                r#"{{"pane":{{"id":"b","title":"t","cols":{cols},"cells":[{cells}],"rows":[{{"text":"New"}}]}}}}"#
+            )
         };
         let ok = grid(
             8,
@@ -1366,7 +1403,10 @@ mod tests {
         );
         let r = decode_reply(ok.as_bytes(), &ev).unwrap();
         let p = r.pane.unwrap();
-        assert_eq!((p.id.as_str(), p.panel.cols, p.panel.cells.len()), ("b", 8, 4));
+        assert_eq!(
+            (p.id.as_str(), p.panel.cols, p.panel.cells.len()),
+            ("b", 8, 4)
+        );
         assert_eq!(p.panel.cells[0].mark, Some(Mark::Dot));
         assert_eq!(color("#B58863"), Some([0xb5, 0x88, 0x63]));
         let many = vec!["{}"; MAX_CELLS].join(",");
@@ -1540,7 +1580,7 @@ mod tests {
                 }
                 _ => {
                     let mut v = seeds[(next() % 4) as usize].to_vec();
-                    for _ in 0..1 + next() % 4 {
+                    for _ in 0..=(next() % 4) {
                         let at = next() as usize % v.len();
                         v[at] = alphabet[next() as usize % alphabet.len()];
                     }

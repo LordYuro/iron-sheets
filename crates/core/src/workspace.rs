@@ -1,6 +1,7 @@
 use crate::config::ViewMode;
 use crate::paths::AppDirs;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -8,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TabState {
+    #[serde(serialize_with = "lossy")]
     pub path: PathBuf,
     pub view: ViewMode,
     pub cursor: u32,
@@ -23,6 +25,7 @@ pub struct TabState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub history: Vec<PathBuf>,
     #[serde(skip_serializing_if = "is_zero")]
     pub hist_pos: usize,
@@ -95,6 +98,7 @@ impl Default for TabState {
 pub struct Session {
     pub tabs: Vec<TabState>,
     pub active: Option<usize>,
+    #[serde(serialize_with = "lossy_list")]
     pub expanded: Vec<PathBuf>,
     #[serde(
         deserialize_with = "lenient_dock",
@@ -102,11 +106,30 @@ pub struct Session {
     )]
     pub dock: Option<DockLayout>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub recent: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "lossy_opt")]
     pub focus: Option<PathBuf>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "lossy_list")]
     pub focus_more: Vec<PathBuf>,
+}
+
+fn lossy<S: Serializer>(p: &Path, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&p.to_string_lossy())
+}
+
+fn lossy_list<S: Serializer>(v: &[PathBuf], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(v.iter().map(|p| p.to_string_lossy()))
+}
+
+fn lossy_map<S: Serializer>(m: &BTreeMap<PathBuf, String>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_map(m.iter().map(|(p, l)| (p.to_string_lossy(), l)))
+}
+
+fn lossy_opt<S: Serializer>(p: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+    p.as_ref().map(|p| p.to_string_lossy()).serialize(s)
 }
 
 fn lenient_dock<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DockLayout>, D::Error> {
@@ -138,6 +161,8 @@ pub struct DockLayout {
     pub geoms: Vec<crate::config::AuxWindowGeom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar: Option<DockNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<DockNode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<TreeView>,
 }
@@ -146,11 +171,13 @@ pub struct DockLayout {
 #[serde(default)]
 pub struct TreeView {
     pub id: u64,
+    #[serde(serialize_with = "lossy_list")]
     pub expanded: Vec<PathBuf>,
+    #[serde(serialize_with = "lossy_list")]
     pub focus: Vec<PathBuf>,
 }
 
-pub const DOCK_MAX_DEPTH: usize = 8;
+pub const DOCK_MAX_DEPTH: usize = 32;
 
 impl DockNode {
     fn map(&self, f: &mut impl FnMut(u64) -> Option<u64>, depth: usize) -> Option<DockNode> {
@@ -227,7 +254,8 @@ impl DockLayout {
             }
         }
         let sidebar = self.sidebar.as_ref().and_then(|n| n.map(&mut f, 0));
-        if main.is_none() && windows.is_empty() && sidebar.is_none() {
+        let right = self.right.as_ref().and_then(|n| n.map(&mut f, 0));
+        if main.is_none() && windows.is_empty() && sidebar.is_none() && right.is_none() {
             return None;
         }
         let trees = self
@@ -244,6 +272,7 @@ impl DockLayout {
             windows,
             geoms,
             sidebar,
+            right,
             trees,
         })
     }
@@ -251,7 +280,12 @@ impl DockLayout {
     pub fn hash_into(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.main.hash_into(h);
-        (self.windows.len(), self.sidebar.is_some()).hash(h);
+        (
+            self.windows.len(),
+            self.sidebar.is_some(),
+            self.right.is_some(),
+        )
+            .hash(h);
         for w in &self.windows {
             w.hash_into(h);
         }
@@ -259,7 +293,7 @@ impl DockLayout {
         for g in &self.geoms {
             (pt(g.width), pt(g.height), g.x.map(pt), g.y.map(pt)).hash(h);
         }
-        if let Some(s) = &self.sidebar {
+        for s in [&self.sidebar, &self.right].into_iter().flatten() {
             s.hash_into(h);
         }
         self.trees.hash(h);
@@ -270,16 +304,37 @@ impl DockLayout {
 #[serde(default)]
 pub struct Workspace {
     pub name: String,
+    #[serde(serialize_with = "lossy_list")]
     pub roots: Vec<PathBuf>,
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "lossy_map"
+    )]
+    pub labels: BTreeMap<PathBuf, String>,
     pub session: Session,
     pub tree_sort: crate::tree::TreeSort,
     #[serde(skip_serializing_if = "WorkspaceGit::is_empty")]
     pub git: WorkspaceGit,
+    #[serde(
+        skip_serializing_if = "serde_json::Map::is_empty",
+        deserialize_with = "object_or_empty"
+    )]
+    pub settings: crate::overrides::Overrides,
+}
+
+fn object_or_empty<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::overrides::Overrides, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Object(m) => m,
+        _ => Default::default(),
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceGit {
+    #[serde(serialize_with = "lossy_list")]
     pub hidden_repos: Vec<PathBuf>,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
@@ -297,7 +352,6 @@ impl WorkspaceGit {
 pub enum AddRoot {
     Added,
     AlreadyPresent,
-    Nested,
     NotADirectory,
 }
 
@@ -322,9 +376,11 @@ impl Workspace {
         Workspace {
             name: name.into(),
             roots: Vec::new(),
+            labels: BTreeMap::new(),
             session: Session::default(),
             tree_sort: Default::default(),
             git: WorkspaceGit::default(),
+            settings: Default::default(),
         }
     }
 
@@ -336,22 +392,19 @@ impl Workspace {
         if !abs.is_dir() {
             return AddRoot::NotADirectory;
         }
-        for r in &self.roots {
-            if *r == abs {
-                return AddRoot::AlreadyPresent;
-            }
-            if abs.starts_with(r) || r.starts_with(&abs) {
-                return AddRoot::Nested;
-            }
+        if self.roots.contains(&abs) {
+            return AddRoot::AlreadyPresent;
         }
         self.roots.push(abs);
         AddRoot::Added
     }
 
-    pub fn remove_root(&mut self, idx: usize) {
-        if idx < self.roots.len() {
-            self.roots.remove(idx);
+    pub fn remove_root(&mut self, idx: usize) -> Option<String> {
+        if idx >= self.roots.len() {
+            return None;
         }
+        let root = self.roots.remove(idx);
+        self.labels.remove(&root)
     }
 
     pub fn insert_root(&mut self, idx: usize, path: &Path) -> AddRoot {
@@ -364,6 +417,27 @@ impl Workspace {
         r
     }
 
+    pub fn move_root(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.roots.len() || from == to.min(self.roots.len() - 1) {
+            return false;
+        }
+        let p = self.roots.remove(from);
+        self.roots.insert(to.min(self.roots.len()), p);
+        true
+    }
+
+    pub fn set_root_label(&mut self, idx: usize, label: &str) {
+        let Some(root) = self.roots.get(idx) else {
+            return;
+        };
+        let label = label.trim();
+        if label.is_empty() || label == Self::folder_name(root) {
+            self.labels.remove(root);
+        } else {
+            self.labels.insert(root.clone(), label.to_string());
+        }
+    }
+
     pub fn root_of(&self, path: &Path) -> Option<usize> {
         self.roots
             .iter()
@@ -373,16 +447,20 @@ impl Workspace {
             .map(|(i, _)| i)
     }
 
-    fn folder_name(p: &Path) -> String {
-        p.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| p.display().to_string())
+    pub fn folder_name(p: &Path) -> String {
+        p.file_name().map_or_else(
+            || p.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 
     pub fn root_label(&self, idx: usize) -> String {
         let Some(root) = self.roots.get(idx) else {
             return String::new();
         };
+        if let Some(l) = self.labels.get(root) {
+            return l.clone();
+        }
         let name = Self::folder_name(root);
         let clash = self
             .roots
@@ -468,7 +546,7 @@ impl WorkspaceStore {
     pub fn list(&self) -> Vec<String> {
         let mut v: Vec<String> = match std::fs::read_dir(&self.dir) {
             Ok(rd) => rd
-                .filter_map(|e| e.ok())
+                .filter_map(std::result::Result::ok)
                 .filter_map(|e| {
                     let p = e.path();
                     if p.extension().and_then(|x| x.to_str()) != Some("json") {
@@ -487,6 +565,8 @@ impl WorkspaceStore {
         let bytes = std::fs::read(self.file(name)).ok()?;
         let mut ws: Workspace = serde_json::from_slice(&bytes).ok()?;
         ws.name = name.to_string();
+        let roots = &ws.roots;
+        ws.labels.retain(|r, _| roots.contains(r));
         Some(ws)
     }
 
@@ -539,6 +619,52 @@ impl WorkspaceStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_overrides_round_trip_and_a_broken_value_loads_as_none() {
+        let t = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(&AppDirs::at(t.path()));
+        let mut ws = Workspace::new("w");
+        ws.settings
+            .insert("show_line_numbers".into(), serde_json::Value::Bool(true));
+        store.save(&ws).unwrap();
+        assert_eq!(store.load("w").unwrap().settings, ws.settings);
+        std::fs::write(store.file("v"), br#"{"roots": [], "settings": 3}"#).unwrap();
+        assert!(store.load("v").unwrap().settings.is_empty());
+        store.save(&Workspace::new("u")).unwrap();
+        assert!(
+            !String::from_utf8(std::fs::read(store.file("u")).unwrap())
+                .unwrap()
+                .contains("settings")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_does_not_stop_the_session_from_saving() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = PathBuf::from(std::ffi::OsString::from_vec(b"/n/caf\xe9.md".to_vec()));
+        let mut ws = Workspace::new("w");
+        ws.roots = vec![PathBuf::from("/n"), bad.clone()];
+        let tab = |path: &PathBuf| TabState {
+            path: path.clone(),
+            history: vec![bad.clone()],
+            ..TabState::default()
+        };
+        ws.session = Session {
+            tabs: vec![tab(&bad), tab(&PathBuf::from("/n/a.md"))],
+            expanded: vec![bad.clone()],
+            recent: vec![bad.clone()],
+            focus: Some(bad.clone()),
+            focus_more: vec![bad.clone()],
+            ..Session::default()
+        };
+        let json = serde_json::to_string(&ws).expect("saved");
+        let back: Workspace = serde_json::from_str(&json).expect("loads");
+        assert_eq!(back.session.tabs[1].path, Path::new("/n/a.md"));
+        assert_eq!(back.session.tabs[0].path, Path::new("/n/caf\u{fffd}.md"));
+        assert_eq!(back.roots[0], Path::new("/n"));
+    }
 
     #[test]
     fn workspace_git_prefs_default_when_missing_and_round_trip() {
@@ -660,6 +786,7 @@ mod tests {
             windows: vec![leaf(&[2], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         });
         let json = serde_json::to_string(&ws).unwrap();
@@ -687,6 +814,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: Some(split(0.5, leaf(&[9, 8], 1), leaf(&[7], 0))),
+            right: Some(leaf(&[7, 6], 1)),
             trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();
@@ -702,6 +830,7 @@ mod tests {
             Some(split(0.5, leaf(&[8], 0), leaf(&[7], 0))),
             "a view docked twice stays where the main area has it"
         );
+        assert_eq!(mapped.right, Some(leaf(&[6], 0)));
         let only_side = DockLayout {
             main: leaf(&[], 0),
             sidebar: Some(leaf(&[7], 0)),
@@ -739,6 +868,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -748,6 +878,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             })
         );
@@ -756,6 +887,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -767,6 +899,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -779,6 +912,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[0, 2], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -791,6 +925,7 @@ mod tests {
             windows: vec![leaf(&[1], 0)],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         assert_eq!(
@@ -800,6 +935,7 @@ mod tests {
                 windows: vec![leaf(&[11], 0)],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             })
         );
@@ -809,6 +945,7 @@ mod tests {
                 windows: vec![],
                 geoms: vec![],
                 sidebar: None,
+                right: None,
                 trees: Vec::new(),
             }
             .map(in_range),
@@ -823,6 +960,7 @@ mod tests {
             windows: vec![],
             geoms: vec![],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         }
         .map(Some)
@@ -859,6 +997,7 @@ mod tests {
             windows: vec![leaf(&[8], 0), leaf(&[1], 0), leaf(&[2], 0)],
             geoms: vec![g(400.0), g(500.0), g(600.0)],
             sidebar: None,
+            right: None,
             trees: Vec::new(),
         };
         let json = serde_json::to_string(&l).unwrap();
@@ -906,8 +1045,9 @@ mod tests {
         assert_eq!(ws.insert_root(0, &b), AddRoot::AlreadyPresent);
         assert_eq!(ws.insert_root(0, &b.join("sub")), AddRoot::NotADirectory);
         assert_eq!(ws.insert_root(99, &e), AddRoot::Added);
-        assert_eq!(ws.insert_root(0, &d("a/x")), AddRoot::Nested);
-        assert_eq!(ws.roots, [a, b, c, e]);
+        let ax = d("a/x");
+        assert_eq!(ws.insert_root(0, &ax), AddRoot::Added);
+        assert_eq!(ws.roots, [ax, a, b, c, e]);
     }
 
     #[test]
@@ -927,13 +1067,14 @@ mod tests {
         );
         assert_eq!(ws.add_root(&t.path().join("file")), AddRoot::NotADirectory);
         assert_eq!(ws.add_root(&t.path().join("nope")), AddRoot::NotADirectory);
-        assert_eq!(ws.add_root(&t.path().join("a")), AddRoot::Nested);
-        std::fs::create_dir_all(a.join("inner")).unwrap();
-        assert_eq!(ws.add_root(&a.join("inner")), AddRoot::Nested);
         assert_eq!(ws.add_root(&b), AddRoot::Added);
-        assert_eq!(ws.add_root(&b.join("sub")), AddRoot::Nested);
-        assert_eq!(ws.roots.len(), 2);
-        assert_eq!(ws.root_of(&b.join("sub/x.md")), Some(1));
+        assert_eq!(ws.add_root(&b.join("sub")), AddRoot::Added);
+        assert_eq!(ws.add_root(&t.path().join("b")), AddRoot::Added);
+        assert_eq!(ws.roots.len(), 4);
+        assert_eq!(ws.root_of(&b.join("sub/x.md")), Some(2));
+        assert_eq!(ws.root_of(&b.join("x.md")), Some(1));
+        assert_eq!(ws.root_of(&t.path().join("b/x.md")), Some(3));
+        ws.roots.truncate(2);
         assert_eq!(ws.root_of(&t.path().join("zzz")), None);
         assert_eq!(ws.root_label(0), "a/notes");
         assert_eq!(ws.root_label(1), "b/notes");
@@ -997,5 +1138,59 @@ mod tests {
         );
         store.delete("Delta").unwrap();
         assert!(!store.tree_cache_file("Delta").exists());
+    }
+
+    #[test]
+    fn root_labels_round_trip_and_old_files_load_unchanged() {
+        let old: Workspace =
+            serde_json::from_str(r#"{"name":"w","roots":["/a/notes","/b/notes"]}"#).unwrap();
+        assert!(old.labels.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("labels"));
+        let mut ws = old.clone();
+        ws.set_root_label(1, "  Home  ");
+        assert_eq!(ws.root_label(1), "Home");
+        assert_eq!(ws.root_label(0), "a/notes");
+        let json = serde_json::to_string(&ws).unwrap();
+        assert!(json.contains(r#""labels":{"/b/notes":"Home"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), ws);
+        ws.set_root_label(1, "");
+        assert_eq!(ws, old);
+        ws.set_root_label(0, "notes");
+        assert_eq!(ws, old, "the folder name itself is no label");
+        ws.set_root_label(7, "x");
+        assert_eq!(ws, old);
+    }
+
+    #[test]
+    fn removing_a_root_takes_its_label_and_load_prunes_stale_ones() {
+        let t = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(&AppDirs::at(t.path()));
+        let mut ws = Workspace::new("w");
+        ws.roots = ["/a", "/b"].map(PathBuf::from).to_vec();
+        ws.set_root_label(0, "First");
+        ws.set_root_label(1, "Second");
+        assert_eq!(ws.remove_root(0).as_deref(), Some("First"));
+        assert_eq!(ws.remove_root(5), None);
+        assert_eq!(ws.labels.len(), 1);
+        ws.labels.insert(PathBuf::from("/gone"), "Old".into());
+        store.save(&ws).unwrap();
+        let back = store.load("w").unwrap();
+        assert_eq!(back.labels.keys().collect::<Vec<_>>(), [Path::new("/b")]);
+    }
+
+    #[test]
+    fn move_root_reorders_and_keeps_labels() {
+        let mut ws = Workspace::new("w");
+        ws.roots = ["/a", "/b", "/c"].map(PathBuf::from).to_vec();
+        ws.set_root_label(0, "First");
+        assert!(ws.move_root(0, 2));
+        assert_eq!(ws.roots, ["/b", "/c", "/a"].map(PathBuf::from));
+        assert_eq!(ws.root_label(2), "First");
+        assert!(ws.move_root(2, 1));
+        assert_eq!(ws.roots, ["/b", "/a", "/c"].map(PathBuf::from));
+        assert!(!ws.move_root(1, 1));
+        assert!(!ws.move_root(3, 0));
+        assert!(ws.move_root(0, 9));
+        assert_eq!(ws.roots, ["/a", "/c", "/b"].map(PathBuf::from));
     }
 }

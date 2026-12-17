@@ -10,7 +10,7 @@ pub(super) fn hooks_dir() -> Result<&'static Path, String> {
         let d = iron_sheets_core::paths::AppDirs::discover()
             .cache
             .join("git-no-hooks");
-        std::fs::create_dir_all(&d).ok().map(|_| d)
+        std::fs::create_dir_all(&d).ok().map(|()| d)
     })
     .as_deref()
     .ok_or_else(|| tr("could not create the empty hooks folder in the cache").to_string())

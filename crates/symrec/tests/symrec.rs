@@ -198,8 +198,8 @@ fn random_scribbles_are_rejected_as_often_as_without_rotations() {
                 p
             })
             .collect();
-        empty0 += r0.recognize(std::slice::from_ref(&walk), 5).is_empty() as usize;
-        empty += r.recognize(&[walk], 5).is_empty() as usize;
+        empty0 += usize::from(r0.recognize(std::slice::from_ref(&walk), 5).is_empty());
+        empty += usize::from(r.recognize(&[walk], 5).is_empty());
     }
     eprintln!("scribbles rejected: upright only {empty0}/60, with rotations {empty}/60");
     assert!(empty >= empty0, "{empty} vs {empty0}");

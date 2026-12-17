@@ -69,6 +69,7 @@ reset-all = Alles zurücksetzen
 add-then-press-enter = Eingeben und mit der Eingabetaste hinzufügen
 browse = Durchsuchen …
 cannot-open-the-file-dialog-error = Der Dateidialog lässt sich nicht öffnen: { $error }
+checking = wird geprüft…
 choose-with-the-system-file-dialog = Mit dem Dateidialog des Systems auswählen
 did-you-mean-folder = Meintest du { $folder }?
 does-not-exist = existiert nicht
@@ -180,9 +181,13 @@ sidebar = Seitenleiste
 theme = Farbschema
 zoom = Zoom
 
-## crates/ui-egui/src/newtab.rs
+## crates/ui-egui/src/newtab.rs, file_check.rs
 
-the-quotes-file-could-not-be = Die Zitatdatei konnte nicht gelesen werden
+reading-a-new-tab-file-failed = Eine Datei der Neuer-Tab-Seite konnte nicht gelesen werden
+new-tab-image-folder-folder-error = Bildordner der Neuer-Tab-Seite { $folder }: { $error }
+new-tab-background-image-file-error = Hintergrundbild der Neuer-Tab-Seite { $file }: { $error }
+no-images-in-this-folder = keine Bilder in diesem Ordner
+browse-folder = Ordner durchsuchen …
 
 ## crates/app-core/src/calendar.rs
 
@@ -225,6 +230,9 @@ the-peer-left = die Gegenseite hat die Sitzung verlassen
 the-ticket-s-address-is-damaged = die Adresse im Ticket ist beschädigt
 
 ## crates/app-core/src/collab/session.rs
+
+name-undid-your-change-in-note = { $name } hat deine Änderung in { $note } rückgängig gemacht: { $what }
+take-back = Zurücknehmen
 
 cannot-create-a-file-in-path = in { $path } kann keine Datei erstellt werden: { $error }
 cannot-create-path-error-2 = { $path } kann nicht erstellt werden: { $error }
@@ -275,10 +283,19 @@ cannot-move-to-trash-error = Verschieben in den Papierkorb nicht möglich: { $er
 cannot-open-file-manager-error = Dateimanager kann nicht geöffnet werden: { $error }
 folder-name = Ordnername
 invalid-name = Ungültiger Name
+move-n-items-to-the-trash =
+{ $n ->
+[one] { $n } Element in den Papierkorb verschieben?
+*[other] { $n } Elemente in den Papierkorb verschieben?
+}
 move-name-to-the-trash = „{ $name }“ in den Papierkorb verschieben?
 move-to-trash = In den Papierkorb verschieben
 moved-name-to-trash = { $name } in den Papierkorb verschoben
-name-add-typ-for-a-typst = Name (mit .typ für eine Typst-Notiz)
+a-folder-name-in-the-path = Ein Ordnername im Pfad ist leer
+a-name-must-not-end-with = Ein Name darf nicht mit einem Punkt oder Leerzeichen enden
+and-are-not-names = "." und ".." sind keine Namen
+not-allowed-in-a-name-chars = In einem Namen nicht erlaubt: { $chars }
+reserved-name-on-windows = Unter Windows reservierter Name
 not-a-file-extension-ext = Keine Dateiendung: { $ext }
 new-folder = Neuer Ordner
 new-name = Neuer Name
@@ -301,6 +318,7 @@ cycle-view-mode = Ansichtsmodus wechseln
 delete-workspace = Arbeitsbereich löschen …
 export-pdf = Als PDF exportieren …
 find-in-note = In Notiz suchen
+fix-spelling-at-the-caret = Rechtschreibung an der Schreibmarke korrigieren
 focus-sidebar = Seitenleiste fokussieren
 fold-all-headings = Alle Überschriften einklappen
 git-fetch = Git: Fetch
@@ -338,6 +356,8 @@ plugins-reload = Plugins: Neu laden
 preview-mode = Vorschau
 previous-tab = Vorheriger Tab
 quick-open = Schnellöffnen
+search-file-names-and-contents = Dateinamen und Inhalte durchsuchen
+search-file-names-and-note-contents = Dateinamen und Notizinhalte durchsuchen
 quit = Beenden
 reload-themes-and-snippets = Farbschemas und Snippets neu laden
 rename-file = Datei umbenennen …
@@ -398,6 +418,7 @@ zoom-out = Verkleinern
 
 ## crates/app-core/src/command/nav.rs
 
+iron-sheets-had-to-stop-error = iron sheets musste beendet werden: { $error }{"\u000A"}{"\u000A"}Wenn das bei jedem Start passiert, aktualisiere den Grafiktreiber. Einzelheiten stehen in { $path }
 cannot-open-url-error = URL kann nicht geöffnet werden: { $error }
 create = Erstellen
 create-note = Notiz erstellen
@@ -410,7 +431,6 @@ path-is-a-folder = { $path } ist ein Ordner
 ## crates/app-core/src/command/save.rs
 
 cannot-read-the-untitled-note = Die unbenannte Notiz kann nicht gelesen werden
-cannot-reload-error = Neu laden nicht möglich: { $error }
 cannot-save-path-error = { $path } kann nicht gespeichert werden: { $error }
 current-folder = Aktueller Ordner
 home-folder = Persönlicher Ordner
@@ -448,6 +468,8 @@ zoom-percent = Zoom { $percent } %
 
 ## crates/app-core/src/command/workspace.rs
 
+name-shown-in-the-workspace-the = Name im Arbeitsbereich (der Ordner auf der Festplatte behält seinen Namen)
+rename-folder-in-workspace = Ordner im Arbeitsbereich umbenennen
 a-workspace-with-that-name-exists = Es gibt bereits einen Arbeitsbereich mit diesem Namen
 added-path = { $path } hinzugefügt
 cannot-create-workspace-error = Arbeitsbereich kann nicht erstellt werden: { $error }
@@ -457,11 +479,12 @@ delete = Löschen
 delete-workspace-2 = Arbeitsbereich löschen
 delete-workspace-name-your-files-are = Arbeitsbereich „{ $name }“ löschen? Deine Dateien bleiben unverändert.
 folder-is-already-in-the-workspace = Der Ordner ist bereits im Arbeitsbereich
-folder-overlaps-with-a-folder-already = Der Ordner überschneidet sich mit einem Ordner im Arbeitsbereich
 nothing-to-undo = Nichts rückgängig zu machen
 path-is-no-longer-a-folder = { $path } ist kein Ordner mehr
 path-is-not-a-folder = { $path } ist kein Ordner
 removed-name-from-workspace = { $name } aus dem Arbeitsbereich entfernt
+moved-name = { $name } verschoben
+waiting-for-a-save-to-finish = Warten, bis eine Speicherung fertig ist …
 rescanning = Wird neu eingelesen …
 save-changes-before-deleting-this-workspace = Änderungen speichern, bevor dieser Arbeitsbereich gelöscht wird?
 save-changes-before-switching-workspace = Änderungen vor dem Wechsel des Arbeitsbereichs speichern?
@@ -677,6 +700,7 @@ enter-run-alt-enter-set-shortcut = Eingabe: ausführen  |  Alt+Eingabe: Tastenk�
 command-uses-its-default-shortcut-again = { $command } nutzt wieder sein Standard-Tastenkürzel
 press-the-new-shortcut-for-command = Neues Tastenkürzel für { $command } drücken (Esc bricht ab)
 shortcuts-of-command-removed = Tastenkürzel von { $command } entfernt
+the-search-stopped-type-to-try = Die Suche wurde abgebrochen. Tippe weiter, um es erneut zu versuchen.
 enter-search-esc-close = Eingabe: suchen  |  Esc: schließen
 indexing-n-notes =
     { $n ->
@@ -739,6 +763,7 @@ n-links =
         [one] { $n } Link
        *[other] { $n } Links
     }
+not-moved-the-workspace-changed-meanwhile = Nicht verschoben: Der Arbeitsbereich hat sich inzwischen geändert
 opened-and-edited-meanwhile-its-file = zwischendurch geöffnet und bearbeitet; die Datei wurde auf der Festplatte geändert
 read-only = schreibgeschützt
 update = Aktualisieren
@@ -1040,10 +1065,12 @@ mermaid-blocks-as-images-off-shows = ```mermaid-Blöcke als Bilder; aus: der Cod
 middle-click-pastes-the-selection = Mittelklick fügt die Auswahl ein
 minimap = Minimap
 minimap-width = {"    "}Breite der Minimap
+minimap-zoom = {"    "}Zoom der Minimap
 a-narrow-overview-of-the-whole = Eine schmale Übersicht der ganzen Notiz am rechten Rand des Quelltext- und Live-Editors; Klicken oder Ziehen scrollt dorthin
 on-each-word-is-a-small = An: jedes Wort ist ein kleiner Block in seiner Syntaxfarbe. Aus: jede Zeile ist ein Balken in ihrer Hauptfarbe
 render-characters-as-blocks = {"    "}Zeichen als Blöcke darstellen
 width-of-the-minimap-in-points = Breite der Minimap in Punkten
+size-of-the-minimap-rows-and = Größe der Zeilen und Spalten der Minimap: 1 zeichnet eine Zeile 2 Punkte hoch und ein Zeichen 1 Punkt breit
 month-grid-in-the-sidebar-clicking = Monatsansicht in der Seitenleiste; ein Klick auf einen Tag öffnet oder erstellt seine Tagesnotiz (Befehl: „Heutige Tagesnotiz öffnen“)
 mouse-back-forward-buttons = Maustasten Zurück/Vor
 mouse-buttons-4-and-5-go = Maustasten 4 und 5 gehen im Verlauf des Tabs zurück und vor
@@ -1142,7 +1169,7 @@ show-the-active-branch-and-dirty = Den aktiven Branch und die Zahl der Änderung
 shown-at-your-caret-in-shared = Erscheint an deiner Schreibmarke in geteilten Notizen; leer = „Guest“
 shown-for-the-active-note = Für die aktive Notiz gezeigt
 sidebar-views = Ansichten der Seitenleiste
-shows-and-hides-the-sidebar-left = Blendet die Seitenleiste ein und aus, links vom Menü „Datei“; Strg+B und das Menü „Ansicht“ bleiben
+shows-and-hides-the-sidebar-left-2 = Blendet die Seitenleiste ein und aus, links von den Schaltflächen „Zurück“ und „Vorwärts“ des Hauptbereichs; Strg+B und das Menü „Ansicht“ bleiben
 the-arrows-left-of-the-tabs = Die Pfeile links der Tabs; Alt+Links und Alt+Rechts bleiben
 name-hidden-show-it-again-in = { $name } ausgeblendet. Wieder einblenden unter Einstellungen > { $section }
 snippets = Snippets
@@ -1164,7 +1191,7 @@ split-button = {"    "}Geteilt-Schaltfläche
 split-view-a-mode-for-each = Geteilte Ansicht: ein Modus je Hälfte
 startup-session = Start & Sitzung
 status-bar = Statusleiste
-menu-bar-sidebar-button = Menüleiste: Schaltfläche „Seitenleiste“
+toolbar-sidebar-button = Werkzeugleiste: Schaltfläche „Seitenleiste“
 status-bar-cursor-position = Statusleiste: Position der Schreibmarke
 status-bar-note-count = Statusleiste: Anzahl der Notizen
 status-bar-save-state = Statusleiste: Speicherstatus
@@ -1205,6 +1232,7 @@ toolbar-back-and-forward-buttons = Symbolleiste: Schaltflächen „Zurück“ un
 toolbar-sync-button = Symbolleiste: Schaltfläche „Sync“
 toolbar-view-mode-buttons = Symbolleiste: Schaltflächen für den Ansichtsmodus
 top-of-viewport = Oberer Rand der Ansicht
+bottom-of-viewport = Unterer Rand der Ansicht
 trail-length-ms = Länge der Spur (ms)
 trail-opacity = Deckkraft der Spur
 trail-width-fraction-of-caret-height = Breite der Spur (Anteil der Höhe der Schreibmarke)
@@ -1231,7 +1259,7 @@ view-mode-switch-the-split-button = Ansichtsschalter: Schaltfläche „Geteilt�
 view-used-when-a-note-is = Ansicht beim Öffnen einer Notiz
 what-clicking-a-symbol-inserts = Was ein Klick auf ein Symbol einfügt
 where-pasted-images-are-saved = Wohin eingefügte Bilder gespeichert werden
-which-point-in-split-view-stays = Welcher Punkt in der geteilten Ansicht ausgerichtet bleibt: der obere Rand des Bereichs oder die Zeile der Schreibmarke
+which-point-in-split-view-stays-2 = Welcher Punkt in der geteilten Ansicht ausgerichtet bleibt: der obere Rand des Bereichs, die Zeile der Schreibmarke oder der untere Rand des Bereichs
 while-typing = Beim Tippen
 while-typing-after-a-short-pause = Beim Tippen: nach einer kurzen Pause. Beim Speichern: das letzte Bild bleibt, bis die Notiz gespeichert wird (automatisches Speichern zählt). Ein Syntaxfehler behält das letzte Bild und zeigt die Meldung darunter
 whole-line = Ganze Zeile
@@ -1266,11 +1294,8 @@ closes-the-copy-and-deletes-it = Schließt die Kopie und löscht sie aus dem get
 everyone-who-joined-is-disconnected = Alle, die beigetreten sind, werden getrennt
 hosting-you-share-this-note = Gastgeber: Du teilst diese Notiz
 joined-a-copy-of-someone-else = Beigetreten: eine Kopie der Notiz von jemand anderem
-joined-live = Live beigetreten
 nobody-has-joined-yet = noch niemand beigetreten
-role-with-names = { $role }, mit { $names }
 send-it-to-the-people-you = Schicke es den Personen, mit denen du bearbeiten willst
-shared-live-by-you = Von dir live geteilt
 the-others-have-not-said-who = (die anderen haben ihren Namen noch nicht genannt)
 the-ticket-is-a-password-everyone = Das Ticket ist ein Passwort: Alle, die es haben, können beitreten und diese Notiz bearbeiten, solange du sie teilst. Es enthält deine IP-Adressen. Nur „Teilen beenden“ macht es ungültig; „Erneut versuchen“ lässt es gültig.
 failed-why = Fehlgeschlagen: { $why }
@@ -1323,11 +1348,28 @@ move-to-the-main-area = In den Hauptbereich verschieben
 move-to-the-sidebar = In die Seitenleiste verschieben
 new-window = Neues Fenster
 not-saved-to-a-folder-yet = Noch in keinem Ordner gespeichert (Strg+S)
-release-to-move-to-the-sidebar = Loslassen, um in die Seitenleiste zu verschieben
 release-to-open-in-a-new = Loslassen, um in einem neuen Fenster zu öffnen
+split-right = Rechts teilen
+split-down = Unten teilen
+split-left = Links teilen
+split-up = Oben teilen
+focus-next-pane = Nächsten Bereich fokussieren
+focus-previous-pane = Vorherigen Bereich fokussieren
+move-tab-to-next-pane = Tab in den nächsten Bereich verschieben
+move-tab-to-previous-pane = Tab in den vorherigen Bereich verschieben
+move-tab-to-the-main-area = Tab in den Hauptbereich verschieben
+move-tab-to-the-sidebar = Tab in die Seitenleiste verschieben
+move-tab-to-the-right-sidebar = Tab in die rechte Seitenleiste verschieben
+move-tab-to-new-window = Tab in neues Fenster verschieben
+toggle-right-sidebar = Rechte Seitenleiste ein/aus
+reset-pane-layout = Bereichsaufteilung zurücksetzen
+panes = Bereiche
+move-to-the-right-sidebar = In die rechte Seitenleiste verschieben
+resize-the-panes = Größe der Bereiche ändern
+the-right-sidebar-is-empty-move = Die rechte Seitenleiste ist leer; verschiebe zuerst einen Tab oder eine Ansicht dorthin
 open-another-file-tree-in-a = Weiteren Dateibaum in neuem Fenster öffnen
-shared = geteilt
 the-tab-is-already-alone-in = Der Tab ist bereits allein in seinem Fenster
+nothing-to-move-the-tab-is = Nichts zu verschieben: Der Tab ist allein in seinem Bereich oder schon dort
 unsaved-changes-in-name-answer-in = Ungespeicherte Änderungen in { $name }: bitte im Hauptfenster antworten
 view-panel = Bereich { $view }
 
@@ -1356,6 +1398,7 @@ insert-row-below = Zeile darunter einfügen
 insert-wiki-link = Wiki-Link einfügen
 italic = Kursiv
 looking-for-suggestions = Suche nach Vorschlägen …
+no-misspelled-word-at-or-before = Kein falsch geschriebenes Wort an oder vor der Schreibmarke
 no-alignment = Keine Ausrichtung
 no-suggestions = Keine Vorschläge
 open-in-new-tab = In neuem Tab öffnen
@@ -1410,6 +1453,7 @@ column = Spalte
 drag-to-move-click-for-more = Ziehen zum Verschieben, Klicken für weitere Aktionen
 edit-source = Quelltext bearbeiten
 mermaid-diagram-could-not-be-rendered = Mermaid-Diagramm konnte nicht dargestellt werden: { $error }
+formula-too-long-to-render-size = Formel zu lang zum Darstellen ({ $size } KB, Grenze { $limit } KB)
 more = Mehr
 row = Zeile
 
@@ -1429,6 +1473,10 @@ edit-refused-error = Bearbeitung abgelehnt: { $error }
 live-preview-is-off-above-size = Die Live-Vorschau ist über { $size } KB aus (die Hervorhebungsgrenze): Die Notiz wird als Quelltext gezeigt
 note-editor = Notizeditor
 paste-refused-size-mb-is-above = Einfügen abgelehnt: { $size } MB liegt über der Grenze von { $limit } MB
+pasted = Eingefügt
+the-paste-was-dropped-the-editor = Einfügen verworfen: der Editor hat den Fokus verloren
+pasting-waiting-for-the-clipboard = Einfügen: warte auf die Zwischenablage…
+the-clipboard-did-not-answer-pasted = Die Zwischenablage hat nicht geantwortet: als reiner Text eingefügt
 that-undo-step-is-outside-this = Dieser Rückgängig-Schritt liegt außerhalb dieses eingebetteten Abschnitts: Öffne die Notiz, um ihn rückgängig zu machen
 
 ## crates/ui-egui/src/editor/wiki.rs
@@ -1677,10 +1725,13 @@ fixed-key-action = Fest: { $key } – { $action }
 id-missing = { $id } (fehlt)
 jump-to-heading = Zu { $heading } springen
 low-contrast-ratio-1 = geringer Kontrast ({ $ratio }:1)
+matches-no-note-name = passt zu keinem Notiznamen
+matches-nothing = trifft nichts
 move-name-down = { $name } nach unten verschieben
 move-name-up = { $name } nach oben verschieben
 ms-ms-to-load = {" "}(lädt in { $ms } ms)
 no-dictionary-found-in-these-folders = Kein Wörterbuch in diesen Ordnern gefunden.
+no-dictionary-used-from-this-folder = aus diesem Ordner wird kein Wörterbuch verwendet
 no-matching-command = Kein passender Befehl
 none-in-the-snippets-folder = keine im Snippet-Ordner
 not-usable-error = {" "}(nicht nutzbar: { $error })
@@ -1717,32 +1768,18 @@ unbound = nicht belegt
 
 ## crates/ui-egui/src/sidebar/calendar.rs
 
-april = April
-august = August
-december = Dezember
-february = Februar
-fr = Fr
 has-a-note = , hat eine Notiz
-january = Januar
-july = Juli
-june = Juni
-march = März
-may = Mai
-mo = Mo
 next-month-page-down = Nächster Monat (Bild ab)
-november = November
-october = Oktober
 previous-month-page-up = Vorheriger Monat (Bild auf)
-sa = Sa
-september = September
-su = So
-th = Do
 today = Heute
-tu = Di
-we = Mi
 
 ## crates/ui-egui/src/sidebar/files.rs
 
+adds-this-folder-to-the-workspace = Fügt diesen Ordner als eigenen Stammordner zum Arbeitsbereich hinzu
+changes-the-name-shown-in-the = Ändert den im Arbeitsbereich angezeigten Namen, nicht den Ordner auf der Festplatte
+move-down = Nach unten
+move-up = Nach oben
+set-as-root-folder = Als Stammordner festlegen
 add-folder = Ordner hinzufügen
 add-folder-to-workspace-2 = Ordner zum Arbeitsbereich hinzufügen
 ascending = Aufsteigend
@@ -1750,6 +1787,22 @@ can-t-read-folder-error = Ordner kann nicht gelesen werden: { $error }
 collapse-all = Alle einklappen
 collapse-all-folders-in-the-file = Alle Ordner im Dateibaum einklappen
 copy-as-file = Als Datei kopieren
+copied-n-items-paste-them-into =
+{ $n ->
+[one] { $n } Element kopiert: füge es in einen Ordner des Dateibaums ein
+*[other] { $n } Elemente kopiert: füge sie in einen Ordner des Dateibaums ein
+}
+copy-n-items =
+{ $n ->
+[one] { $n } Element kopieren
+*[other] { $n } Elemente kopieren
+}
+move-n-items-to-trash =
+{ $n ->
+[one] { $n } Element in den Papierkorb
+*[other] { $n } Elemente in den Papierkorb
+}
+nothing-to-paste-copy-files-or = Nichts zum Einfügen: kopiere zuerst Dateien oder Ordner im Dateibaum
 could-not-drag-name-out-error = { $name } konnte nicht herausgezogen werden: { $error }
 date-created = Erstellungsdatum
 date-modified = Änderungsdatum
@@ -2161,10 +2214,14 @@ vector-pages-one-file-per-page = Vektorseiten, eine Datei pro Seite, sofern nich
 an-export-of-this-note-is = Ein Export dieser Notiz läuft noch
 export-cancelled-the-note-was-closed = Export abgebrochen: die Notiz wurde geschlossen
 export-stopped-the-note-has-compile = Export angehalten: die Notiz hat Kompilierfehler (siehe Vorschau)
-the-index-is-busy-export-again = Der Index ist noch beschäftigt: bitte gleich noch einmal exportieren
 also-in-place = Auch in { $place }
 back-alt-left = Zurück (Alt+Links)
 forward-alt-right = Vorwärts (Alt+Rechts)
+hides-n-files-or-folders =
+    { $n ->
+        [one] verbirgt { $n } Datei oder Ordner
+       *[other] verbirgt { $n } Dateien oder Ordner
+    }
 typst-in-markdown-notes = Typst in Markdown-Notizen
 
 ## crates/app-core/src/command/mod.rs, settings_model.rs (view mode, new tab)
@@ -2261,6 +2318,19 @@ stopped-at-the-limit-of-max = bei der Grenze von { $max } angehalten
 cannot-open-the-iron-sheets-link = Der iron-sheets-Link lässt sich nicht öffnen: { $error }
 could-not-register-iron-sheets-links = iron-sheets-Links konnten nicht registriert werden: { $error }
 iron-sheets-links-now-open-in = iron-sheets-Links öffnen sich jetzt in diesem Programm
+could-not-unregister-iron-sheets-links = iron-sheets-Links konnten nicht abgemeldet werden: { $error }
+failed-error = Fehlgeschlagen: { $error }
+iron-sheets-links-are-no-longer = iron-sheets-Links sind nicht mehr registriert
+not-registered = Nicht registriert
+registered-for-another-program-program = Für ein anderes Programm registriert: { $program }
+registered-iron-sheets-links-open-in = Registriert: iron-sheets-Links öffnen sich in diesem Programm
+unregister = Abmelden
+registered-for-another-program-program-2 = für ein anderes Programm registriert: { $program }
+the-program-file-is-gone = die Programmdatei fehlt
+xdg-mime-not-found = xdg-mime nicht gefunden
+restart-iron-sheets = iron sheets neu starten
+cannot-restart-error = Neustart nicht möglich: { $error }
+cannot-restart-the-program-file-is = Neustart nicht möglich: die Programmdatei fehlt
 it-does-not-start-with-iron = er beginnt nicht mit iron-sheets://open?
 it-is-not-correctly-encoded = er ist nicht richtig kodiert
 it-names-no-file-path = er nennt keine Datei (path=)
@@ -2278,7 +2348,7 @@ copy-iron-sheets-link = iron-sheets-Link kopieren
 custom = Eigene
 custom-search-address = {"    "}Eigene Suchadresse
 iron-sheets-links = iron-sheets-Links
-lets-the-system-open-links-like = Lässt das System Links wie iron-sheets://open?root=Notes&path=a.md in diesem Programm öffnen. Windows: schreibt HKCU\Software\Classes\iron-sheets; Linux: schreibt ~/.local/share/applications/iron-sheets-links.desktop und ruft xdg-mime auf. Erst der Knopf schreibt etwas
+lets-the-system-open-links-like-2 = Lässt das System Links wie iron-sheets://open?root=Notes&path=a.md in diesem Programm öffnen. Windows: schreibt HKCU\Software\Classes\iron-sheets; Linux: schreibt ~/.local/share/applications/iron-sheets-links.desktop und ruft xdg-mime auf. Erst „Registrieren“ schreibt etwas; „Abmelden“ entfernt es wieder. Die Zeile darunter sagt, wo solche Links jetzt öffnen
 register-iron-sheets-links = iron-sheets-Links registrieren
 search-engine = Suchmaschine
 used-when-the-search-engine-is = Gilt, wenn die Suchmaschine „Eigene“ ist; %s steht für die Suchwörter, z. B. https://example.org/search?q=%s
@@ -2393,6 +2463,14 @@ stopped-following-could-not-open-file = Folgen beendet: { $file } ließ sich nic
 the-password-needs-at-least-n = das Passwort braucht mindestens { $n } Zeichen
 ## crates/app-core/src/change_history.rs
 
+in-a-shared-note-you-can = In einer geteilten Notiz kannst du nur deine eigenen Änderungen rückgängig machen und zurücknehmen, was der Host davon rückgängig gemacht hat
+later-changes-by-others-touched-the = Spätere Änderungen anderer betreffen denselben Text: Rückgängig geht nur zusammen mit ihren
+who-undid-name-s-change = { $who } hat die Änderung von { $name } rückgängig gemacht
+who-undid-changes-by-names = { $who } hat Änderungen von { $names } rückgängig gemacht
+who-undid-your-change = { $who } hat deine Änderung rückgängig gemacht
+you-undid-name-s-change = Du hast die Änderung von { $name } rückgängig gemacht
+you-undid-changes-by-names = Du hast Änderungen von { $names } rückgängig gemacht
+
 cannot-restore-name-error = { $name } kann nicht wiederhergestellt werden: { $error }
 collaborator = Mitarbeiter
 d = T.
@@ -2422,6 +2500,12 @@ stores-each-note-s-undo-steps = Speichert die Rückgängig-Schritte jeder Notiz 
 
 ## crates/ui-egui/src/sidebar/history.rs
 
+changes-by = Änderungen von
+everyone = Allen
+keeps-all-later-edits = Behält alle späteren Änderungen
+someone-else-s-step-only-the = Schritt einer anderen Person: nur der Host oder die Person selbst kann ihn rückgängig machen
+undo-name-s-last-change = Letzte Änderung von { $name } rückgängig machen
+
 cannot-read-the-file-history-error = Der Dateiverlauf kann nicht gelesen werden: { $error }
 cannot-rebuild-this-step = Dieser Schritt lässt sich nicht rekonstruieren.
 copies-the-added-lines = Kopiert die hinzugefügten Zeilen
@@ -2449,7 +2533,6 @@ restore-from-trash = Aus dem Papierkorb wiederherstellen
 restore-this-version = Diese Fassung wiederherstellen
 restored-name = { $name } wiederhergestellt
 restoring-from-the-trash = Wird aus dem Papierkorb wiederhergestellt…
-this-note-s-undo-steps-are = Die Rückgängig-Schritte dieser Notiz verwaltet die Zusammenarbeitssitzung.
 timeline = Zeitleiste
 undo-steps-of-the-open-note = Rückgängig-Schritte der offenen Notiz
 undo-this-step = Diesen Schritt rückgängig machen
@@ -2577,7 +2660,17 @@ the-graph-view-could-not-start-2 = Die Graphansicht konnte nicht starten
 ## ux3: find in selection, setting reset, line spacing, virtual link colour, calendar week, folder tooltips, new-tab pick
 
 calendar-also-mark-and-open-daily = Kalender: Tagesnotizen auch in Unterordnern des Tagesnotizen-Ordners markieren und öffnen (aus dem Index)
-calendar-the-column-the-weeks-start = Kalender: mit welchem Tag die Wochen beginnen; die Wochentagsnamen folgen der App-Sprache
+calendar-the-column-the-weeks-start-2 = Kalender: mit welchem Tag die Wochen beginnen
+calendar-language = {"    "}Sprache des Kalenders
+calendar-language-of-the-month-and = Kalender: Sprache der Monats- und Wochentagsnamen
+follow-the-calendar-language = Wie die Sprache des Kalenders
+new-tab-buttons = Schaltflächen im neuen Tab
+buttons-on-an-empty-tab-from = Schaltflächen in einem leeren Tab, aus allen Befehlen der Palette; die Pfeile oder Ziehen am Namen ändern die Reihenfolge
+add-a-button-search-the-palette = Schaltfläche hinzufügen: Befehle der Palette durchsuchen
+on = Ein
+current = Aktuell
+open-settings-page = Einstellungen öffnen: { $page }
+not-available-on-the-new-tab = auf der Seite „Neuer Tab“ nicht verfügbar
 daily-notes-in-subfolders = {"    "}Tagesnotizen in Unterordnern
 first-day-of-the-week = {"    "}Erster Tag der Woche
 follow-the-app-language = Wie die App-Sprache
@@ -2632,3 +2725,74 @@ theme-2 = Farbschema
 theme-overrides = Farbschema-Überschreibungen
 visual = visuell
 visual-effects = visuelle Effekte
+
+add = Hinzufügen
+add-the-folders-names-to-the =
+{ $n ->
+[one] Den Ordner { $names } zum Arbeitsbereich hinzufügen?
+*[other] Die Ordner { $names } zum Arbeitsbereich hinzufügen?
+}
+add-to-workspace = Zum Arbeitsbereich hinzufügen
+copy-into-workspace = In den Arbeitsbereich kopieren
+copy-names-into-folder-and-link =
+{ $n ->
+[one] { $names } nach { $folder } kopieren und verlinken oder die Originaldatei verlinken?
+*[other] { $names } nach { $folder } kopieren und verlinken oder die Originaldateien verlinken?
+}
+link-the-original = Original verlinken
+the-link-could-not-be-inserted = Der Link konnte nicht eingefügt werden
+the-note-is-gone-or-read = Die Notiz fehlt oder ist schreibgeschützt: Link nicht eingefügt
+ask-before-a-folder-dropped-on = Fragen, bevor ein auf das Fenster gezogener Ordner ein Arbeitsbereichsordner wird
+confirm-before-adding-a-dropped-folder = Vor dem Hinzufügen eines hineingezogenen Ordners fragen
+copy-into-the-attachment-location = In den Anhangsort kopieren
+copy-them-to-the-attachment-location = An den Anhangsort kopieren, das Original verlinken oder jedes Mal fragen
+files-dropped-into-a-note-from = Von außerhalb des Arbeitsbereichs in eine Notiz gezogene Dateien
+link-the-original-file = Originaldatei verlinken
+pulse-search-hits-when-jumping = Suchtreffer beim Springen aufblinken lassen
+a-search-hit-you-jump-to = Ein Suchtreffer, zu dem du springst, blinkt kurz auf; aus: dieselbe Markierung ohne Blinken
+reveal-active-note-in-file-tree = Aktive Notiz im Dateibaum zeigen
+reveal-the-opened-note-in-the = Geöffnete Notiz im Dateibaum zeigen
+off-the-tree-stays-where-it = Aus: Der Dateibaum bleibt, wo er ist; „Aktive Notiz im Dateibaum zeigen“ (Strg+Umschalt+R) zeigt die Notiz bei Bedarf
+editor-and-preview = Editor und Vorschau
+highlight-the-target-of-a-hovered = Ziel eines Links unter dem Mauszeiger im Dateibaum hervorheben
+outline-the-file-of-the-wiki = Umrandet die Datei des Wiki-Links unter dem Mauszeiger, im Editor, in der Vorschau oder in beiden
+the-preview-could-not-convert-this = Die Vorschau konnte diese Notiz nicht umwandeln: bearbeite sie, um es erneut zu versuchen
+
+## crates/app-core/src/settings_model.rs, state.rs, command/mod.rs, crates/ui-egui/src/settings.rs, dialogs.rs (settings per workspace, export and import)
+
+export-settings = Einstellungen exportieren...
+import-settings = Einstellungen importieren...
+export-settings-2 = Einstellungen exportieren
+import-settings-2 = Einstellungen importieren
+import-export = Import & Export
+cannot-import-settings-error = Einstellungen können nicht importiert werden: { $error }
+cannot-export-settings-error = Einstellungen können nicht exportiert werden: { $error }
+no-native-file-dialog-available = Kein nativer Dateidialog verfügbar
+replaces-your-settings-with-the-ones = Ersetzt deine Einstellungen durch die aus einer exportierten Datei (oder einer config.json); ein Arbeitsbereich-Teil ersetzt die Einstellungen dieses Arbeitsbereichs. Fensterpositionen bleiben; Schlüssel, die nicht verwendet werden können, stehen in der Statusleiste
+settings-exported-to-path = Einstellungen exportiert nach { $path }
+settings-imported = Einstellungen importiert
+settings-imported-ignored-list = Einstellungen importiert; ignoriert: { $list }
+writes-your-settings-shortcuts-included-and = Schreibt deine Einstellungen samt Tastenkürzeln und die Einstellungen dieses Arbeitsbereichs in eine JSON-Datei. Fensterpositionen und Verlaufslisten bleiben außen vor
+ignored-workspace-settings-list = Ignorierte Arbeitsbereich-Einstellungen: { $list }
+all-workspaces = Alle Arbeitsbereiche
+applies-to-all-workspaces = Gilt für alle Arbeitsbereiche
+changes-apply-to = Änderungen gelten für:
+remove-this-workspace-s-own-value = Den eigenen Wert dieses Arbeitsbereichs entfernen; die Zeile folgt wieder der Einstellung für alle Arbeitsbereiche
+set-for-this-workspace = Für diesen Arbeitsbereich gesetzt
+this-workspace-name = Diesen Arbeitsbereich ({ $name })
+use-the-value-for-all-workspaces = Wert für alle Arbeitsbereiche verwenden
+
+## crates/app-core/src/command/mod.rs, crates/ui-egui/src/dock/, sidebar/trees.rs, collab.rs (file tree instances, live-share source)
+
+open-another-file-tree = Weiteren Dateibaum öffnen
+show-only-the-active-note-s = Im Dateibaum nur den Ordner der aktiven Notiz zeigen
+shared-live-by-you-share = Von dir live geteilt: { $share }
+shared-live-by-host-share = Live geteilt von { $host }: { $share }
+joined-live-share-share = Beigetretene Live-Freigabe: { $share }
+with-names = Mit { $names }
+title-shared-live = { $title }, live geteilt
+
+remove-this-plugin-folder-and-replace = Diesen Plugin-Ordner entfernen und durch eine gewählte .wasm oder plugin.toml ersetzen
+replace-plugin-name = Plugin { $name } ersetzen
+replace-wasm = Ersetzen (.wasm)…
+replaced-plugin-old-with-name = Plugin { $old } durch { $name } ersetzt

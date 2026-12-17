@@ -1754,17 +1754,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
-name = "duplicate"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e92f10a49176cbffacaedabfaa11d51db1ea0f80a83c26e1873b43cd1742c24"
-dependencies = [
- "heck",
- "proc-macro2",
- "proc-macro2-diagnostics",
-]
-
-[[package]]
 name = "ecolor"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1868,6 +1857,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-phosphor"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "966e90c503befb165ac15d297a7b1ae6efdd57af6bed43aae1063d00eb15dd2c"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "egui-wgpu"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1909,18 +1907,6 @@ dependencies = [
  "web-time",
  "windows-sys 0.61.2",
  "winit",
-]
-
-[[package]]
-name = "egui_dock"
-version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67313f06bce15333ce98bd4dfa0a21ef13980e6f68a535493305338b54fa7802"
-dependencies = [
- "duplicate",
- "egui",
- "paste",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3959,7 +3945,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "egui",
@@ -3985,7 +3971,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-app-core"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "aho-corasick",
  "alacritty_terminal",
@@ -4024,7 +4010,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-core"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "criterion",
  "crossbeam-channel",
@@ -4047,7 +4033,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-md"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "comrak",
  "criterion",
@@ -4061,7 +4047,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-symrec"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "codex",
  "ttf-parser",
@@ -4069,7 +4055,7 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-typst"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "codex",
  "comemo",
@@ -4094,14 +4080,14 @@ dependencies = [
 
 [[package]]
 name = "iron-sheets-ui-egui"
-version = "0.2.0"
+version = "0.5.0"
 dependencies = [
  "arboard",
  "chrono",
  "crossbeam-channel",
  "eframe",
  "egui",
- "egui_dock",
+ "egui-phosphor",
  "egui_system_font_provider",
  "hayro",
  "image",
@@ -6332,18 +6318,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "proc-macro2-diagnostics"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "version_check",
 ]
 
 [[package]]

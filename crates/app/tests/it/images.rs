@@ -448,7 +448,7 @@ fn two_image_tabs_in_two_leaves_each_load_once() {
         settle(&mut h);
     }
     let first = h.state_mut().app().state.tabs.tabs[0].id;
-    h.state_mut().app().state.ui.dock.split_off(first);
+    split_off(&mut h.state_mut().app().state, first);
     settle(&mut h);
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 2);
     wait(&mut h, "both images decoded", |h| {
@@ -484,7 +484,7 @@ fn two_leaves_on_one_image_share_one_decode() {
     }
     let first = h.state_mut().app().state.tabs.tabs[0].id;
     h.state_mut().app().state.tabs.tabs[1].path = img;
-    h.state_mut().app().state.ui.dock.split_off(first);
+    split_off(&mut h.state_mut().app().state, first);
     settle(&mut h);
     assert_eq!(h.state_mut().app().state.ui.dock.leaves(), 2);
     let sizes = |h: &mut H| h.state_mut().app().state.ui.image_preview.texture_sizes();
