@@ -127,8 +127,10 @@ fn render_native(h: &mut H) {
         focused: true,
         ..Default::default()
     };
+    let woken = iron_sheets::platform_egui::wakes(&ctx);
     let mut out = ctx.run_ui(input, |ui| cb(ui));
     out.textures_delta.clear();
+    let by_worker = iron_sheets::platform_egui::wakes(&ctx) != woken;
     let again = out
         .viewport_output
         .get(&vid)
@@ -136,7 +138,8 @@ fn render_native(h: &mut H) {
     let main_asked = out
         .viewport_output
         .get(&egui::ViewportId::ROOT)
-        .is_some_and(|v| v.repaint_delay == Duration::ZERO);
+        .is_some_and(|v| v.repaint_delay == Duration::ZERO)
+        && !by_worker;
     let tree = out
         .platform_output
         .accesskit_update
@@ -169,8 +172,9 @@ fn repaint_requested(h: &H) -> bool {
 }
 
 fn nstep(h: &mut H) -> bool {
+    let woken = iron_sheets::platform_egui::wakes(&h.ctx);
     h.step();
-    let asked = repaint_requested(h);
+    let asked = repaint_requested(h) && iron_sheets::platform_egui::wakes(&h.ctx) == woken;
     let input = NATIVE.with(|n| {
         let n = n.borrow();
         n.again || !n.events.is_empty()
@@ -777,6 +781,22 @@ fn a_shortcut_is_recorded_in_the_separate_window() {
     );
 }
 
+fn config_saved(h: &mut H) {
+    let start = std::time::Instant::now();
+    loop {
+        let dirty = settings::with_lent(&mut h.state_mut().app().state, |st| {
+            st.config_dirty_at.is_some()
+        });
+        let wakes = iron_sheets::platform_egui::wakes(&h.ctx);
+        std::thread::sleep(Duration::from_millis(30));
+        nsettle(h);
+        let quiet = !dirty && iron_sheets::platform_egui::wakes(&h.ctx) == wakes;
+        if quiet || start.elapsed().as_secs() > 10 {
+            break;
+        }
+    }
+}
+
 fn main_asked() -> usize {
     NATIVE.with(|n| n.borrow().main_asked)
 }
@@ -820,6 +840,7 @@ fn no_settings_page_keeps_reporting_changes() {
     for s in Section::ALL {
         open_native(&mut h, s);
         nsettle(&mut h);
+        config_saved(&mut h);
         let asked = main_asked();
         let gen0 = settings::with_lent(&mut h.state_mut().app().state, |st| st.config_gen);
         let mut repaints = 0;
