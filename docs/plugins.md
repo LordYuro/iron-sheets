@@ -91,11 +91,12 @@ When installing from this `.wasm` file, iron sheets parses the `iron-sheets.mani
 
 Keep `plugin.toml` next to the `.wasm` file it names (`wasm = "sample_wordcount.wasm"`, or omit `wasm` to default to `"plugin.wasm"`). When installing `plugin.toml`, iron sheets validates the manifest, reads the referenced `.wasm` from the same folder, creates `<plugins>/<id>/`, and copies both files without requiring a rename to `plugin.wasm`.
 
-## 5. Install and approve
+## 5. Install, replace, and approve
 
 1. **Settings**: Open **Settings > Plugins** and click **Install plugin…**. Choose either a single `.wasm` file (carrying `iron-sheets.manifest`) or a `plugin.toml` file (with its `.wasm` next to it).
-2. **Drag-and-drop**: Drag and drop a `.wasm` or `plugin.toml` file directly onto the iron sheets window. The status bar reports success or any validation error, and reloads plugins if the Plugins module is on.
-3. **Manual install**: Copy `plugin.toml` and the `.wasm` into `<plugins>/<id>/`, then click **Reload** in **Settings > Plugins** (or run **Plugins: reload**).
+2. **Replace an existing plugin**: On any plugin row in **Settings > Plugins**, click **Replace (.wasm)…** and pick a new `.wasm` (or `plugin.toml`). Iron Sheets validates the new plugin first, removes the old plugin folder cleanly, installs the replacement, and reloads plugins automatically.
+3. **Drag-and-drop**: Drag and drop a `.wasm` or `plugin.toml` file directly onto the iron sheets window. The status bar reports success or any validation error, and reloads plugins if the Plugins module is on.
+4. **Manual install**: Copy `plugin.toml` and the `.wasm` into `<plugins>/<id>/`, then click **Reload** in **Settings > Plugins** (or run **Plugins: reload**).
 
 A newly installed plugin (or one asking for more permissions than before) waits in **not approved** state. Click **Review** on the `"1 new plugin"` toast or open **Settings > Plugins** and click **Enable**.
 

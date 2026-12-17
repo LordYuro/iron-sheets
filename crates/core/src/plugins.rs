@@ -338,7 +338,9 @@ pub fn parse(dir: &Path, text: &str) -> Result<Manifest, String> {
     Ok(m)
 }
 
-pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
+type LoadedPluginSource = (String, Vec<u8>, Manifest, Option<PathBuf>);
+
+fn read_plugin_source(src: &Path) -> Result<LoadedPluginSource, String> {
     let md = std::fs::metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if !md.is_file() {
         return Err(format!("{} is not a file", src.display()));
@@ -351,7 +353,7 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("wasm"));
-    let (text, wasm_bytes, mut manifest, asset_src) = if is_manifest {
+    if is_manifest {
         let text = read_manifest(src).map_err(|e| format!("{MANIFEST}: {e}"))?;
         let manifest = parse_manifest(&text)?;
         let src_dir = src
@@ -360,7 +362,7 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
         let wasm_bytes = read_wasm(&src_dir.join(&manifest.wasm), &manifest.wasm)?;
-        (text, wasm_bytes, manifest, Some(src_dir))
+        Ok((text, wasm_bytes, manifest, Some(src_dir)))
     } else if is_wasm {
         let label = src
             .file_name()
@@ -377,14 +379,23 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
             .map_err(|_| format!("{MANIFEST_SECTION} custom section is not valid UTF-8"))?
             .to_string();
         let manifest = parse_manifest(&text)?;
-        (text, wasm_bytes, manifest, None)
+        Ok((text, wasm_bytes, manifest, None))
     } else {
-        return Err(format!("expected {MANIFEST} or a .wasm file"));
-    };
+        Err(format!("expected {MANIFEST} or a .wasm file"))
+    }
+}
+
+fn write_plugin_files(
+    text: &str,
+    wasm_bytes: &[u8],
+    mut manifest: Manifest,
+    asset_src: Option<PathBuf>,
+    dirs: &AppDirs,
+) -> Result<Manifest, String> {
     let dest = plugins_dir(dirs).join(&manifest.id);
     std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let wasm_dest = dest.join(&manifest.wasm);
-    std::fs::write(&wasm_dest, &wasm_bytes)
+    std::fs::write(&wasm_dest, wasm_bytes)
         .map_err(|e| format!("{}: {e}", wasm_dest.display()))?;
     let manifest_dest = dest.join(MANIFEST);
     std::fs::write(&manifest_dest, text.as_bytes())
@@ -409,6 +420,32 @@ pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
     }
     manifest.dir = dest;
     Ok(manifest)
+}
+
+pub fn install_plugin(src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
+    let (text, wasm_bytes, manifest, asset_src) = read_plugin_source(src)?;
+    write_plugin_files(&text, &wasm_bytes, manifest, asset_src, dirs)
+}
+
+pub fn replace_plugin(old_id: &str, src: &Path, dirs: &AppDirs) -> Result<Manifest, String> {
+    if !valid_id(old_id) {
+        return Err(format!("invalid plugin id \"{old_id}\""));
+    }
+    let (text, wasm_bytes, manifest, asset_src) = read_plugin_source(src)?;
+    let root = plugins_dir(dirs);
+    let old_dir = root.join(old_id);
+    if old_dir.exists() {
+        std::fs::remove_dir_all(&old_dir)
+            .map_err(|e| format!("cannot remove {}: {e}", old_dir.display()))?;
+    }
+    if manifest.id != old_id {
+        let new_dir = root.join(&manifest.id);
+        if new_dir.exists() {
+            std::fs::remove_dir_all(&new_dir)
+                .map_err(|e| format!("cannot remove {}: {e}", new_dir.display()))?;
+        }
+    }
+    write_plugin_files(&text, &wasm_bytes, manifest, asset_src, dirs)
 }
 
 fn read_wasm(path: &Path, label: &str) -> Result<Vec<u8>, String> {
@@ -964,5 +1001,37 @@ when_selection = true
         .unwrap();
         let m = install_plugin(&src.path().join(MANIFEST), &dirs).unwrap();
         assert!(m.dir.join("themes/rose.toml").is_file());
+    }
+
+    #[test]
+    fn replace_plugin_removes_old_files_and_preserves_on_invalid_source() {
+        let src = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::at(home.path());
+
+        let old_sec = custom_section(MANIFEST_SECTION, GOOD.as_bytes());
+        let old_wasm = wasm_with_sections(&[(0, &old_sec)]);
+        let old_src = src.path().join("old.wasm");
+        std::fs::write(&old_src, &old_wasm).unwrap();
+        let installed = install_plugin(&old_src, &dirs).unwrap();
+        std::fs::write(installed.dir.join("stale.txt"), "old").unwrap();
+
+        // Invalid wasm must not delete the existing plugin
+        let bad_src = src.path().join("bad.wasm");
+        std::fs::write(&bad_src, b"not wasm").unwrap();
+        assert!(replace_plugin("word-count", &bad_src, &dirs).is_err());
+        assert!(installed.dir.join("stale.txt").is_file());
+
+        // Replacing with a new wasm (even with a different id) removes the old folder cleanly
+        let new_toml = GOOD.replace("word-count", "word-count-v2").replace("0.1.0", "0.2.0");
+        let new_sec = custom_section(MANIFEST_SECTION, new_toml.as_bytes());
+        let new_wasm = wasm_with_sections(&[(0, &new_sec)]);
+        let new_src = src.path().join("new.wasm");
+        std::fs::write(&new_src, &new_wasm).unwrap();
+
+        let replaced = replace_plugin("word-count", &new_src, &dirs).unwrap();
+        assert_eq!(replaced.id, "word-count-v2");
+        assert!(!installed.dir.exists());
+        assert!(replaced.dir.join("plugin.wasm").is_file());
     }
 }

@@ -1523,7 +1523,38 @@ enum PickedPlugin {
 #[derive(Clone, Default)]
 struct PluginInstallUi {
     rx: Option<crossbeam_channel::Receiver<PickedPlugin>>,
+    replace_id: Option<String>,
     feedback: Option<Result<String, String>>,
+}
+
+#[cfg(feature = "plugins")]
+fn spawn_plugin_picker(ctx: &egui::Context, title: String) -> crossbeam_channel::Receiver<PickedPlugin> {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let tx_bg = tx.clone();
+    let ctx = ctx.clone();
+    let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
+    let spawned = std::thread::Builder::new()
+        .name("iron-sheets-plugin-pick".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let picked = rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter(filter_all, &["toml", "wasm"])
+                .add_filter("plugin.toml", &["toml"])
+                .add_filter("WebAssembly", &["wasm"])
+                .pick_file();
+            let msg = match picked {
+                Some(p) => PickedPlugin::File(p),
+                None if started.elapsed().as_millis() < 150 => PickedPlugin::Unavailable,
+                None => PickedPlugin::Cancelled,
+            };
+            let _ = tx_bg.send(msg);
+            ctx.request_repaint();
+        });
+    if spawned.is_err() {
+        let _ = tx.send(PickedPlugin::Unavailable);
+    }
+    rx
 }
 
 #[cfg(feature = "spell")]
@@ -1766,9 +1797,27 @@ fn plugins_row(
         match rx.try_recv() {
             Ok(PickedPlugin::File(path)) => {
                 install.rx = None;
-                match iron_sheets_core::plugins::install_plugin(&path, dirs) {
+                let replacing = install.replace_id.take();
+                let res = match &replacing {
+                    Some(old_id) => iron_sheets_core::plugins::replace_plugin(old_id, &path, dirs),
+                    None => iron_sheets_core::plugins::install_plugin(&path, dirs),
+                };
+                match res {
                     Ok(m) => {
-                        let msg = fill(tr("Installed plugin {name}"), &[("name", &m.name)]);
+                        if let Some(old_id) = &replacing
+                            && old_id != &m.id
+                        {
+                            cfg.plugins.remove(old_id);
+                            changed = true;
+                        }
+                        let msg = if let Some(old_id) = replacing {
+                            fill(
+                                tr("Replaced plugin {old} with {name}"),
+                                &[("old", &old_id), ("name", &m.name)],
+                            )
+                        } else {
+                            fill(tr("Installed plugin {name}"), &[("name", &m.name)])
+                        };
                         status.info(msg.clone());
                         install.feedback = Some(Ok(msg));
                         if host.is_some() {
@@ -1784,6 +1833,7 @@ fn plugins_row(
             }
             Ok(PickedPlugin::Unavailable) => {
                 install.rx = None;
+                install.replace_id = None;
                 let msg = tr(
                     "No native file dialog available; drop plugin.toml or .wasm onto the window",
                 )
@@ -1793,6 +1843,7 @@ fn plugins_row(
             }
             Ok(PickedPlugin::Cancelled) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 install.rx = None;
+                install.replace_id = None;
             }
             Err(crossbeam_channel::TryRecvError::Empty) => {}
         }
@@ -1930,6 +1981,20 @@ fn plugins_row(
                             if p.failed.is_some() && ui.button(tr("Retry")).clicked() {
                                 commands.push(run(format!("{id}/@retry")));
                             }
+                            if ui
+                                .add_enabled(
+                                    install.rx.is_none(),
+                                    egui::Button::new(tr("Replace (.wasm)…")),
+                                )
+                                .on_hover_text(tr("Remove this plugin folder and replace it with a chosen .wasm or plugin.toml"))
+                                .clicked()
+                            {
+                                install.replace_id = Some(id.clone());
+                                install.rx = Some(spawn_plugin_picker(
+                                    ui.ctx(),
+                                    fill(tr("Replace plugin {name}"), &[("name", &p.name())]),
+                                ));
+                            }
                             if ui.button(tr("Open folder")).clicked() {
                                 commands.push(crate::command::Command::OpenExternal(p.dir.clone()));
                             }
@@ -1955,41 +2020,8 @@ fn plugins_row(
                 )
                 .clicked()
             {
-                let (tx, rx) = crossbeam_channel::bounded(1);
-                let ctx = ui.ctx().clone();
-                let title = tr("Install plugin").to_string();
-                let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
-                let spawned = std::thread::Builder::new()
-                    .name("iron-sheets-plugin-pick".into())
-                    .spawn(move || {
-                        let started = std::time::Instant::now();
-                        let picked = rfd::FileDialog::new()
-                            .set_title(title)
-                            .add_filter(filter_all, &["toml", "wasm"])
-                            .add_filter("plugin.toml", &["toml"])
-                            .add_filter("WebAssembly", &["wasm"])
-                            .pick_file();
-                        let msg = match picked {
-                            Some(p) => PickedPlugin::File(p),
-                            None if started.elapsed().as_millis() < 150 => {
-                                PickedPlugin::Unavailable
-                            }
-                            None => PickedPlugin::Cancelled,
-                        };
-                        let _ = tx.send(msg);
-                        ctx.request_repaint();
-                    });
-                match spawned {
-                    Ok(_) => install.rx = Some(rx),
-                    Err(e) => {
-                        let msg = fill(
-                            tr("Cannot install plugin: {error}"),
-                            &[("error", &e.to_string())],
-                        );
-                        status.error(msg.clone());
-                        install.feedback = Some(Err(msg));
-                    }
-                }
+                install.replace_id = None;
+                install.rx = Some(spawn_plugin_picker(ui.ctx(), tr("Install plugin").to_string()));
             }
             if host.is_some() && ui.button(tr("Reload")).clicked() {
                 commands.push(run("@reload".into()));
