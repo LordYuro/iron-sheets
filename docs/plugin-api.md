@@ -227,7 +227,7 @@ Plugins can register GLSL shaders, upload vertex/instance/index buffers, and att
 | `u_idle_s` | `float` | Seconds since last user input |
 | `u_dark` | `float` | `1.0` dark theme, `0.0` light theme |
 | `u_theme_bg`, `u_theme_panel`, `u_theme_text`, `u_theme_accent`, `u_theme_heading`, `u_theme_link`, `u_theme_focus` | `vec4` | Active theme colors (RGBA `0.0..1.0`) |
-| `u_tex0`..`u_tex5` | `sampler2D` | Plugin-registered textures bound via `textures: [{unit: 0..5, tex: "..."}]` |
+| `u_tex0`..`u_tex5` | `sampler2D` | Plugin-registered textures or offscreen render targets bound via `textures: [{unit: 0..5, tex: "..."}]` (use `"rt:<name>"` to sample an `output_target`) |
 | `u_prev_frame` | `sampler2D` | Texture unit `6`: previous frame output when `feedback: true` |
 | `u_screen` | `sampler2D` | Texture unit `7`: backdrop pixels copied before pass when `capture_screen: true` |
 
@@ -236,11 +236,19 @@ Plugins can register GLSL shaders, upload vertex/instance/index buffers, and att
 - `{"op":"remove_shader","id":"crt"}`
 - `{"op":"upload_buffer","id":"pts","kind":"vertex"|"instance"|"index","data_b64":"...","layout":{"stride":16,"instanced":true,"attrs":[{"location":1,"kind":"vec4","offset":0}]}}`
 - `{"op":"remove_buffer","id":"pts"}`
-- `{"op":"set_pass","id":"main","target":"window_overlay","z":10,"shader":"crt","blend":"alpha","depth_test":false,"uniforms":{"u_strength":{"t":"float","v":0.4}},"textures":[],"draw":{"kind":"fullscreen"},"capture_screen":true,"feedback":false,"animated":true,"fps":60,"enabled":true}`
+- `{"op":"set_pass","id":"main","target":"window_overlay","z":10,"shader":"crt","blend":"alpha","depth_test":false,"uniforms":{"u_strength":{"t":"float","v":0.4}},"textures":[],"draw":{"kind":"fullscreen"},"capture_screen":true,"feedback":false,"output_target":null,"resolution_scale":1.0,"animated":true,"fps":60,"enabled":true}`
 - `{"op":"remove_pass","id":"main"}`
 
 `blend` modes: `"alpha"`, `"premultiplied"`, `"additive"`, `"multiply"`, `"screen"`, `"replace"`.
 `draw` kinds: `fullscreen`, `arrays` (`vertex_buf`, `instance_buf?`, `mode`, `first`, `count`, `instances`), `elements` (`vertex_buf`, `instance_buf?`, `index_buf`, `mode`, `index_count`, `instances`).
+
+### Multi-Pass Chaining & Offscreen Render Targets (`output_target`)
+Passes can render into up to **8 named offscreen RGBA8 render targets** per plugin (`output_target: "<name>"`, `resolution_scale: 0.125..=1.0`) and subsequent passes can sample them via `textures: [{unit: 0..5, tex: "rt:<name>"}]`:
+- When `capture_screen: true` and `output_target` are combined on Pass 1, the host captures the live viewport into `u_screen` first, then binds the offscreen FBO (with `u_resolution` and `u_dpi` scaled by `resolution_scale`).
+- `output_target` and `feedback: true` cannot both be enabled on the same pass.
+- A pass cannot sample its own `output_target` (`"rt:<name>"` matching `output_target`) in the same draw.
+
+For example, a crisp **2-pass separable Gaussian bloom** sets Pass 1 (`z: 5`, `capture_screen: true`, `output_target: "bloom_h"`, `blend: "replace"`) for horizontal extraction/blur, and Pass 2 (`z: 6`, `textures: [{unit: 0, tex: "rt:bloom_h"}]`, `blend: "screen"`) for vertical blur onto the editor.
 
 ### Copy-Paste GLSL Examples
 

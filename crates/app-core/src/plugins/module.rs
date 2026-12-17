@@ -634,6 +634,19 @@ impl PluginHost {
         )
     }
 
+    pub fn gpu_live_render_targets(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (p, pass) in &self.gpu_passes {
+            if let Some(rt) = &pass.output_target {
+                let key = (p.clone(), rt.clone());
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+        }
+        out
+    }
+
     pub fn gpu_passes_for(&self, target: &LayerTarget) -> Vec<(&str, &LoadedPass)> {
         let mut out: Vec<(&str, &LoadedPass)> = self
             .gpu_passes
@@ -1506,7 +1519,21 @@ impl PluginHost {
                         }
                         ReadyShaderOp::SetPass(pass) => {
                             let id = pass.id.clone();
-                            if let Some((_, cur)) = self
+                            let rt_allowed = pass.output_target.as_ref().is_none_or(|rt| {
+                                let existing: std::collections::BTreeSet<&str> = self
+                                    .gpu_passes
+                                    .iter()
+                                    .filter(|(p, cur)| p == &plugin && cur.id != id)
+                                    .filter_map(|(_, cur)| cur.output_target.as_deref())
+                                    .collect();
+                                existing.contains(rt.as_str()) || existing.len() < super::gpu::MAX_RENDER_TARGETS
+                            });
+                            if !rt_allowed {
+                                self.log(
+                                    &plugin,
+                                    format!("pass {id:?} dropped: exceeds {} render targets", super::gpu::MAX_RENDER_TARGETS),
+                                );
+                            } else if let Some((_, cur)) = self
                                 .gpu_passes
                                 .iter_mut()
                                 .find(|(p, cur)| p == &plugin && cur.id == id)

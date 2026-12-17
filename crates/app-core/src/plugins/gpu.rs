@@ -9,6 +9,7 @@ pub const MAX_SHADER_SRC: usize = 64 << 10;
 pub const MAX_BUFFERS: usize = 32;
 pub const MAX_BUFFER_BYTES_PER_PLUGIN: usize = 16 << 20;
 pub const MAX_PASSES: usize = 16;
+pub const MAX_RENDER_TARGETS: usize = 8;
 pub const MAX_UNIFORMS: usize = 64;
 pub const MAX_VERTEX_ATTRS: usize = 8;
 
@@ -162,6 +163,10 @@ fn default_fps() -> u32 {
     60
 }
 
+fn default_one_f32() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TexBinding {
     pub unit: u8,
@@ -211,6 +216,10 @@ pub enum ShaderOp {
         #[serde(default)]
         feedback: bool,
         #[serde(default)]
+        output_target: Option<String>,
+        #[serde(default = "default_one_f32")]
+        resolution_scale: f32,
+        #[serde(default)]
         animated: bool,
         #[serde(default = "default_fps")]
         fps: u32,
@@ -252,6 +261,8 @@ pub struct LoadedPass {
     pub draw: DrawCall,
     pub capture_screen: bool,
     pub feedback: bool,
+    pub output_target: Option<String>,
+    pub resolution_scale: f32,
     pub animated: bool,
     pub fps: u32,
     pub enabled: bool,
@@ -379,12 +390,26 @@ pub fn check_shader_ops(ops: &[ShaderOp]) -> Result<(), String> {
                 uniforms,
                 textures,
                 draw,
+                feedback,
+                output_target,
+                resolution_scale,
                 ..
             } => {
                 if !valid_gpu_id(id) || !valid_gpu_id(shader) {
                     return Err("invalid pass or shader id".to_string());
                 }
                 LayerTarget::parse(target)?;
+                if let Some(rt) = output_target {
+                    if !valid_gpu_id(rt) {
+                        return Err(format!("invalid output_target id {rt:?}"));
+                    }
+                    if *feedback {
+                        return Err("output_target and feedback cannot both be enabled on the same pass".to_string());
+                    }
+                }
+                if !resolution_scale.is_finite() || !(0.125..=1.0).contains(resolution_scale) {
+                    return Err("resolution_scale must be in 0.125..=1.0".to_string());
+                }
                 if uniforms.len() > MAX_UNIFORMS {
                     return Err(format!("pass uniforms exceed limit {MAX_UNIFORMS}"));
                 }
@@ -475,12 +500,54 @@ mod tests {
                 draw: DrawCall::Fullscreen,
                 capture_screen: true,
                 feedback: false,
+                output_target: Some("bloom_h".into()),
+                resolution_scale: 0.5,
                 animated: true,
                 fps: 60,
                 enabled: true,
             },
         ];
         assert!(check_shader_ops(&ops).is_ok());
+
+        let bad_rt_feedback = vec![ShaderOp::SetPass {
+            id: "p".into(),
+            target: "window_bg".into(),
+            z: 0,
+            shader: "crt".into(),
+            blend: BlendMode::Alpha,
+            depth_test: false,
+            uniforms: BTreeMap::new(),
+            textures: vec![],
+            draw: DrawCall::Fullscreen,
+            capture_screen: false,
+            feedback: true,
+            output_target: Some("rt1".into()),
+            resolution_scale: 1.0,
+            animated: false,
+            fps: 60,
+            enabled: true,
+        }];
+        assert!(check_shader_ops(&bad_rt_feedback).is_err());
+
+        let bad_scale = vec![ShaderOp::SetPass {
+            id: "p".into(),
+            target: "window_bg".into(),
+            z: 0,
+            shader: "crt".into(),
+            blend: BlendMode::Alpha,
+            depth_test: false,
+            uniforms: BTreeMap::new(),
+            textures: vec![],
+            draw: DrawCall::Fullscreen,
+            capture_screen: false,
+            feedback: false,
+            output_target: None,
+            resolution_scale: 2.0,
+            animated: false,
+            fps: 60,
+            enabled: true,
+        }];
+        assert!(check_shader_ops(&bad_scale).is_err());
 
         let bad_unit = vec![ShaderOp::SetPass {
             id: "p".into(),
@@ -497,6 +564,8 @@ mod tests {
             draw: DrawCall::Fullscreen,
             capture_screen: false,
             feedback: false,
+            output_target: None,
+            resolution_scale: 1.0,
             animated: false,
             fps: 60,
             enabled: true,

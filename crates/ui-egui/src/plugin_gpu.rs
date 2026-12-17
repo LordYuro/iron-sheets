@@ -75,6 +75,12 @@ struct ScreenTex {
     size: [i32; 2],
 }
 
+struct OffscreenRt {
+    fbo: glow::Framebuffer,
+    tex: glow::Texture,
+    size: [i32; 2],
+}
+
 #[derive(Default)]
 pub struct PluginGpu {
     shaders_gen: u64,
@@ -85,8 +91,15 @@ pub struct PluginGpu {
     buffers: FxHashMap<(String, String), GpuBuf>,
     vaos: FxHashMap<(String, String), CachedVao>,
     feedback: FxHashMap<(String, String), PingPong>,
+    render_targets: FxHashMap<(String, String), OffscreenRt>,
     screen_tex: Option<ScreenTex>,
     pending_errors: Vec<(String, String, String)>,
+}
+
+#[derive(Clone)]
+enum TexSource {
+    Asset(egui::TextureId),
+    RenderTarget(String),
 }
 
 struct PassJob {
@@ -99,10 +112,12 @@ struct PassJob {
     blend: BlendMode,
     depth_test: bool,
     uniforms: BTreeMap<String, UniformVal>,
-    tex_bindings: Vec<(u8, egui::TextureId)>,
+    tex_bindings: Vec<(u8, TexSource)>,
     draw: PreparedDraw,
     capture_screen: bool,
     feedback: bool,
+    output_target: Option<String>,
+    resolution_scale: f32,
     rect: egui::Rect,
 }
 
@@ -341,6 +356,41 @@ fn delete_ping_pong(gl: &glow::Context, p: PingPong) {
     }
 }
 
+fn make_offscreen_rt(gl: &glow::Context, w: i32, h: i32) -> Result<OffscreenRt, String> {
+    let tex = make_rgba_tex(gl, w, h)?;
+    // SAFETY: creating offscreen FBO backed by RGBA8 texture.
+    unsafe {
+        let fbo = gl.create_framebuffer().map_err(|e| {
+            gl.delete_texture(tex);
+            format!("create_framebuffer: {e}")
+        })?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(tex),
+            0,
+        );
+        gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        gl.clear(glow::COLOR_BUFFER_BIT);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        Ok(OffscreenRt {
+            fbo,
+            tex,
+            size: [w, h],
+        })
+    }
+}
+
+fn delete_offscreen_rt(gl: &glow::Context, rt: OffscreenRt) {
+    // SAFETY: destroying GL FBO and texture owned by PluginGpu.
+    unsafe {
+        gl.delete_framebuffer(rt.fbo);
+        gl.delete_texture(rt.tex);
+    }
+}
+
 impl PluginGpu {
     pub fn take_errors(&mut self) -> Vec<(String, String, String)> {
         std::mem::take(&mut self.pending_errors)
@@ -355,6 +405,7 @@ impl PluginGpu {
         gen_id: u64,
         live_shaders: &[(String, String)],
         live_buffers: &[(String, String)],
+        live_rts: &[(String, String)],
         gl: &glow::Context,
     ) {
         if self.shaders_gen == gen_id {
@@ -385,6 +436,17 @@ impl PluginGpu {
             if let Some(gb) = self.buffers.remove(&k) {
                 // SAFETY: GL context is current and buffer is removed from cache.
                 unsafe { gl.delete_buffer(gb.buf) };
+            }
+        }
+        let dead_rts: Vec<(String, String)> = self
+            .render_targets
+            .keys()
+            .filter(|k| !live_rts.contains(k))
+            .cloned()
+            .collect();
+        for k in dead_rts {
+            if let Some(rt) = self.render_targets.remove(&k) {
+                delete_offscreen_rt(gl, rt);
             }
         }
     }
@@ -685,8 +747,39 @@ impl PluginGpu {
             }
         }
 
+        let mut offscreen_target: Option<[i32; 2]> = None;
+        if let Some(rt_name) = &job.output_target {
+            let key = (job.plugin.clone(), rt_name.clone());
+            let scale = job.resolution_scale.clamp(0.125, 1.0);
+            let rw = ((vp_px.width_px as f32 * scale).round() as i32).max(1);
+            let rh = ((vp_px.height_px as f32 * scale).round() as i32).max(1);
+            let need_realloc = self
+                .render_targets
+                .get(&key)
+                .is_none_or(|rt| rt.size != [rw, rh]);
+            if need_realloc {
+                if let Some(old) = self.render_targets.remove(&key) {
+                    delete_offscreen_rt(gl, old);
+                }
+                if let Ok(rt) = make_offscreen_rt(gl, rw, rh) {
+                    self.render_targets.insert(key.clone(), rt);
+                }
+            }
+            if let Some(rt) = self.render_targets.get(&key) {
+                // SAFETY: binding valid offscreen FBO and clearing full render target.
+                unsafe {
+                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(rt.fbo));
+                    gl.viewport(0, 0, rw, rh);
+                    gl.disable(glow::SCISSOR_TEST);
+                    gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                    gl.clear(glow::COLOR_BUFFER_BIT);
+                }
+                offscreen_target = Some([rw, rh]);
+            }
+        }
+
         let mut feedback_key: Option<(String, String)> = None;
-        if job.feedback {
+        if job.feedback && offscreen_target.is_none() {
             let key = (job.plugin.clone(), job.pass_id.clone());
             let pw = vp_px.width_px.max(1);
             let ph = vp_px.height_px.max(1);
@@ -746,13 +839,25 @@ impl PluginGpu {
                 gl.use_program(Some(prog));
                 gl.bind_vertex_array(Some(vao));
 
-                for &(unit, tex_id) in &job.tex_bindings {
-                    if let Some(nt) = painter.texture(tex_id) {
-                        gl.active_texture(glow::TEXTURE0 + u32::from(unit));
+                for (unit, src) in &job.tex_bindings {
+                    let native_tex = match src {
+                        TexSource::Asset(tex_id) => painter.texture(*tex_id),
+                        TexSource::RenderTarget(rt_name) => {
+                            if job.output_target.as_deref() == Some(rt_name.as_str()) {
+                                None
+                            } else {
+                                self.render_targets
+                                    .get(&(job.plugin.clone(), rt_name.clone()))
+                                    .map(|rt| rt.tex)
+                            }
+                        }
+                    };
+                    if let Some(nt) = native_tex {
+                        gl.active_texture(glow::TEXTURE0 + u32::from(*unit));
                         gl.bind_texture(glow::TEXTURE_2D, Some(nt));
                         let uname = format!("u_tex{unit}");
                         if let Some(loc) = gl.get_uniform_location(prog, &uname) {
-                            gl.uniform_1_i32(Some(&loc), i32::from(unit));
+                            gl.uniform_1_i32(Some(&loc), i32::from(*unit));
                         }
                     }
                 }
@@ -767,7 +872,7 @@ impl PluginGpu {
                     gl.uniform_1_i32(Some(&loc), 7);
                 }
 
-                upload_builtin_uniforms(gl, prog, info, job.rect, frame);
+                upload_builtin_uniforms(gl, prog, info, job.rect, frame, offscreen_target, job.resolution_scale);
                 for (name, val) in &job.uniforms {
                     upload_custom_uniform(gl, prog, name, val);
                 }
@@ -839,6 +944,7 @@ impl PluginGpu {
             }
         }
 
+        let had_feedback = feedback_key.is_some();
         if let Some(key) = feedback_key {
             let (front_tex, pw, ph) = {
                 let pp = self.feedback.get_mut(&key).unwrap();
@@ -875,6 +981,15 @@ impl PluginGpu {
         // SAFETY: restoring GL state captured at entry.
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
+            if offscreen_target.is_some() || had_feedback {
+                gl.viewport(vp_px.left_px, vp_px.from_bottom_px, vp_px.width_px, vp_px.height_px);
+                gl.scissor(
+                    clip_px.left_px,
+                    clip_px.from_bottom_px,
+                    clip_px.width_px.max(0),
+                    clip_px.height_px.max(0),
+                );
+            }
             if saved.0 {
                 gl.enable(glow::BLEND);
             } else {
@@ -936,6 +1051,9 @@ impl PluginGpu {
         for (_, pp) in self.feedback.drain() {
             delete_ping_pong(gl, pp);
         }
+        for (_, rt) in self.render_targets.drain() {
+            delete_offscreen_rt(gl, rt);
+        }
     }
 }
 
@@ -961,9 +1079,20 @@ unsafe fn upload_builtin_uniforms(
     info: &egui::PaintCallbackInfo,
     rect: egui::Rect,
     f: &GpuFrameInfo,
+    offscreen_target: Option<[i32; 2]>,
+    resolution_scale: f32,
 ) {
     let vp_px = info.viewport_in_pixels();
-    let res = [vp_px.width_px as f32, vp_px.height_px as f32];
+    let (res, dpi) = match offscreen_target {
+        Some([rw, rh]) => (
+            [rw as f32, rh as f32],
+            info.pixels_per_point * resolution_scale.clamp(0.125, 1.0),
+        ),
+        None => (
+            [vp_px.width_px as f32, vp_px.height_px as f32],
+            info.pixels_per_point,
+        ),
+    };
     let log = [rect.width().max(1.0), rect.height().max(1.0)];
     let (mx_norm, my_norm, mx_px, my_px) = match f.pointer {
         Some([px, py]) => (
@@ -1017,7 +1146,7 @@ unsafe fn upload_builtin_uniforms(
     }
     f2("u_resolution", res[0], res[1]);
     f2("u_logical_size", log[0], log[1]);
-    f1("u_dpi", info.pixels_per_point);
+    f1("u_dpi", dpi);
     f2("u_mouse", mx_norm, my_norm);
     f2("u_mouse_px", mx_px, my_px);
     f1("u_mouse_down", if f.pointer_down { 1.0 } else { 0.0 });
@@ -1117,7 +1246,11 @@ pub fn paint_layer(
         .gpu
         .lock()
         .needs_prune(gen_id)
-        .then(|| ctx.host.gpu_live_keys());
+        .then(|| {
+            let (s, b) = ctx.host.gpu_live_keys();
+            let rts = ctx.host.gpu_live_render_targets();
+            (s, b, rts)
+        });
     let passes = ctx.host.gpu_passes_for(target);
     if (passes.is_empty() && prune.is_none()) || !rect.is_positive() {
         return;
@@ -1134,10 +1267,14 @@ pub fn paint_layer(
             .textures
             .iter()
             .filter_map(|tb| {
-                ctx.assets
-                    .get(plugin, &tb.tex)
-                    .or_else(|| ctx.assets.get_by_key(&tb.tex))
-                    .map(|h| (tb.unit, h.id()))
+                if let Some(rt_name) = tb.tex.strip_prefix("rt:") {
+                    (!rt_name.is_empty()).then(|| (tb.unit, TexSource::RenderTarget(rt_name.to_string())))
+                } else {
+                    ctx.assets
+                        .get(plugin, &tb.tex)
+                        .or_else(|| ctx.assets.get_by_key(&tb.tex))
+                        .map(|h| (tb.unit, TexSource::Asset(h.id())))
+                }
             })
             .collect();
         jobs.push(PassJob {
@@ -1157,6 +1294,8 @@ pub fn paint_layer(
             draw,
             capture_screen: pass.capture_screen,
             feedback: pass.feedback,
+            output_target: pass.output_target.clone(),
+            resolution_scale: pass.resolution_scale,
             rect,
         });
     }
@@ -1168,8 +1307,8 @@ pub fn paint_layer(
     let cb = egui_glow::CallbackFn::new(move |info, glow_painter| {
         let mut g = gpu.lock();
         let gl = glow_painter.gl();
-        if let Some((ref live_s, ref live_b)) = prune {
-            g.prune_live_keys(gen_id, live_s, live_b, gl);
+        if let Some((ref live_s, ref live_b, ref live_rts)) = prune {
+            g.prune_live_keys(gen_id, live_s, live_b, live_rts, gl);
         }
         for job in &jobs {
             g.execute_pass(gl, glow_painter, &info, job, &frame);
