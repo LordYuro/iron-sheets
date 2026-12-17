@@ -1,4 +1,5 @@
 use super::features::Locate;
+use super::features::paste_image::{self, Saved};
 use super::gutter;
 use super::highlight::Decos;
 use super::live::{Live, LookEnv, Painting};
@@ -36,6 +37,7 @@ use iron_sheets_core::index::Indexer;
 use iron_sheets_core::scrollsync::ScrollMap;
 use iron_sheets_md::table;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct Frame {
@@ -337,13 +339,18 @@ pub(crate) fn request_plain_paste(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
 }
 
+struct Converted {
+    md: Option<String>,
+    saved: Saved,
+}
+
 #[derive(Clone)]
 struct PendingPaste {
     id: egui::Id,
     text: String,
     since: std::time::Instant,
     told: bool,
-    rx: crossbeam_channel::Receiver<Option<String>>,
+    rx: crossbeam_channel::Receiver<Option<Converted>>,
     sel: Selections,
     version: u64,
     held: Vec<egui::Event>,
@@ -386,11 +393,28 @@ struct Here<'a> {
     map: &'a dyn Fn(u64, &Selections) -> Option<Selections>,
 }
 
+fn discard(rx: crossbeam_channel::Receiver<Option<Converted>>, got: Option<Converted>) {
+    let remove = |c: Converted| {
+        for f in c.saved.files {
+            let _ = std::fs::remove_file(f);
+        }
+    };
+    std::thread::spawn(move || match got {
+        Some(c) => remove(c),
+        None => {
+            if let Ok(Some(c)) = rx.recv() {
+                remove(c);
+            }
+        }
+    });
+}
+
 fn finish_paste(
     ui: &Ui,
     here: &mut Here<'_>,
     status: &mut Status,
     fit: impl FnOnce(&str, &Selections) -> Option<String>,
+    files: &mut Vec<PathBuf>,
 ) -> bool {
     let Some(mut p) = ui.data(|d| d.get_temp::<PendingPaste>(pending_paste_id())) else {
         return false;
@@ -414,10 +438,14 @@ fn finish_paste(
                 .request_repaint_after(std::time::Duration::from_millis(15));
             return true;
         }
-        Err(_) => None,
+        Err(_) => {
+            discard(p.rx.clone(), None);
+            None
+        }
     };
     ui.data_mut(|d| d.remove::<PendingPaste>(pending_paste_id()));
     if !focused {
+        discard(p.rx.clone(), html);
         status.error(tr("The paste was dropped: the editor lost focus"));
         return p.id == here.id;
     }
@@ -430,9 +458,22 @@ fn finish_paste(
     if let Some(sel) = (here.map)(p.version, &p.sel) {
         *here.sel = sel;
     }
-    let md = html
-        .filter(|h| iron_sheets_md::html_matches_text(h, &p.text))
-        .and_then(|h| iron_sheets_md::html_to_markdown(&h))
+    let (md, saved) = html.map_or((None, Saved::default()), |c| (c.md, c.saved));
+    if saved.from_disk > 0 {
+        status.info(fill(
+            tr("Copied {count} images from your disk"),
+            &[("count", &saved.from_disk.to_string())],
+        ));
+    }
+    if let Some(e) = saved.failed.first() {
+        status.error(fill(
+            tr("{count} pasted images could not be saved: {error}"),
+            &[("count", &saved.failed.len().to_string()), ("error", e)],
+        ));
+    }
+    files.extend(saved.files);
+    let md = md
+        .or_else(|| iron_sheets_md::plain_bullets(&p.text))
         .map_or(p.text, |md| fit(&md, here.sel).unwrap_or(md));
     p.held.extend(take_typed(ui));
     if !p.held.is_empty() {
@@ -443,14 +484,17 @@ fn finish_paste(
     true
 }
 
+type ClipHtml = Option<fn() -> Option<String>>;
+
 fn rich_paste(
     ui: &Ui,
     (mut here, version, status): (Here<'_>, u64, &mut Status),
-    html: Option<fn() -> Option<String>>,
+    (html, images): (ClipHtml, Option<(PathBuf, PathBuf)>),
     as_text: impl FnOnce() -> bool,
     link: impl FnOnce(&str) -> Option<String>,
-    fit: impl FnOnce(&str, &Selections) -> Option<String>,
-) {
+    fit: impl Fn(&str, &Selections) -> Option<String>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
     type Replay = (egui::Id, Vec<egui::Event>);
     if let Some((rid, events)) = ui.data_mut(|d| {
         let r = d.get_temp::<Replay>(paste_replay_id());
@@ -460,8 +504,9 @@ fn rich_paste(
     {
         ui.input_mut(|i| i.events.splice(0..0, events).for_each(drop));
     }
-    if finish_paste(ui, &mut here, status, fit) || !ui.memory(|m| m.has_focus(here.id)) {
-        return;
+    if finish_paste(ui, &mut here, status, &fit, &mut files) || !ui.memory(|m| m.has_focus(here.id))
+    {
+        return files;
     }
     let plain_key = ui.input_mut(|i| {
         i.consume_key(
@@ -477,10 +522,10 @@ fn rich_paste(
             .iter()
             .position(|e| matches!(e, egui::Event::Paste(_)))
     }) else {
-        return;
+        return files;
     };
     let Some(egui::Event::Paste(pasted)) = ui.input(|i| i.events.get(at).cloned()) else {
-        return;
+        return files;
     };
     let now = ui.ctx().cumulative_frame_nr();
     let plain = ui
@@ -488,9 +533,14 @@ fn rich_paste(
         .is_some_and(|f| now <= f + 10);
     let md = match (!plain).then(|| link(&pasted)).flatten() {
         Some(md) => md,
+        None if plain || as_text() => return files,
         None => {
-            let Some(f) = html.filter(|_| !plain && !as_text()) else {
-                return;
+            let Some(f) = html else {
+                if let Some(md) = iron_sheets_md::plain_bullets(&pasted) {
+                    let md = fit(&md, here.sel).unwrap_or(md);
+                    ui.input_mut(|i| i.events[at] = egui::Event::Paste(md));
+                }
+                return files;
             };
             let held = ui.input_mut(|i| {
                 let tail = i.events.split_off(at);
@@ -498,19 +548,33 @@ fn rich_paste(
                 i.events.extend(rest);
                 held
             });
+            let text = pasted.clone();
+            let rx = crate::os_clip::read_async(move || {
+                let h = f()?;
+                let mut saved = Saved::default();
+                let md = iron_sheets_md::html_matches_text(&h, &text)
+                    .then(|| {
+                        iron_sheets_md::html_to_markdown_with(&h, &mut |src| {
+                            let (dir, note_dir) = images.as_ref()?;
+                            paste_image::save_source(src, dir, note_dir, &mut saved)
+                        })
+                    })
+                    .flatten();
+                Some(Converted { md, saved })
+            });
             let p = PendingPaste {
                 id: here.id,
                 text: pasted,
                 since: std::time::Instant::now(),
                 told: false,
-                rx: crate::os_clip::read_async(f),
+                rx,
                 sel: here.sel.clone(),
                 version,
                 held,
             };
             ui.data_mut(|d| d.insert_temp(pending_paste_id(), p));
             ui.ctx().request_repaint();
-            return;
+            return files;
         }
     };
     ui.input_mut(|i| {
@@ -518,6 +582,7 @@ fn rich_paste(
             t.clone_from(&md);
         }
     });
+    files
 }
 
 fn first_row_height(g: &mut Arc<Galley>, h: f32) -> Option<f32> {
@@ -1687,9 +1752,19 @@ pub(super) fn show_tab(
         status,
         #[cfg(feature = "collab")]
         collab,
+        config,
+        workspace,
+        tree,
+        indexer,
         ..
     } = state;
     let (theme, editor) = (&mut ustate.theme, &mut ustate.editor);
+    let images = (!docs.is_untitled(&tab.path)).then(|| {
+        (
+            paste_image::attachment_dir(config, &tab.path, &workspace.roots).0,
+            tab.path.parent().map(PathBuf::from).unwrap_or_default(),
+        )
+    });
     let doc = docs.get_mut(&tab.path)?;
     let read_only = doc.read_only || nested.is_some_and(|n| n.read_only);
     let mut range = nested.and_then(|n| n.range.clone());
@@ -1714,10 +1789,10 @@ pub(super) fn show_tab(
             sel: &mut tab.sel,
             map: &map,
         };
-        rich_paste(
+        let saved = rich_paste(
             ui,
             (here, doc.version, status),
-            editor.clip_html,
+            (editor.clip_html, images),
             || iron_sheets_md::paste_as_text(text, at, source),
             |p| iron_sheets_md::link_paste(text, sel.clone()?, p),
             |md, s| {
@@ -1725,6 +1800,13 @@ pub(super) fn show_tab(
                 iron_sheets_md::paste_on_line(text, one, md)
             },
         );
+        for f in saved {
+            if let Some(dir) = f.parent() {
+                tree.invalidate(dir);
+            }
+            indexer.file_changed(f.clone());
+            ustate.md_preview.images_mut().note_created(f);
+        }
         if tab.sel != before {
             tab.cursor = Some(tab.sel.primary_range());
         }
@@ -4534,6 +4616,22 @@ fn edge_scroll(ui: &Ui, pos: Pos2, pane: Rect, dt: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_paste_that_is_dropped_removes_the_images_it_saved_late() {
+        let f = std::env::temp_dir().join(format!("iron-sheets-late-{}.png", std::process::id()));
+        let _ = std::fs::write(&f, b"x");
+        let (tx, rx) = crossbeam_channel::unbounded();
+        super::discard(rx, None);
+        let mut saved = super::Saved::default();
+        saved.files.push(f.clone());
+        let _ = tx.send(Some(super::Converted { md: None, saved }));
+        let t = std::time::Instant::now();
+        while f.exists() && t.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::yield_now();
+        }
+        assert!(!f.exists(), "the late image is removed");
+    }
+
     use super::*;
     use egui::text::{LayoutSection, TextFormat};
     use egui::{Color32, FontId, pos2};

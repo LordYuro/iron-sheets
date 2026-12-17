@@ -241,6 +241,15 @@ not-allowed-in-a-name-chars = Not allowed in a name: { $chars }
 rename = Rename
 reserved-name-on-windows = Reserved name on Windows
 
+## crates/app-core/src/command/github.rs
+
+count-formulas-could-not-be-converted = { $count } formulas could not be converted to LaTeX, first: { $formula }
+made-github-compatible-count-changes-undo-2 = Made GitHub compatible: { $count } changes, Undo restores them
+the-index-is-busy-try-again = The index is busy: try again in a moment
+the-note-could-not-be-changed = The note could not be changed: { $error }
+the-note-is-already-github-compatible = The note is already GitHub compatible
+the-note-is-read-only-2 = The note is read-only
+
 ## crates/app-core/src/command/mod.rs
 
 about-iron-sheets = About iron sheets
@@ -297,6 +306,7 @@ join-shared-note = Join shared note...
 larger-editor-and-preview-font = Larger editor and preview font
 live-collaboration-panel = Live collaboration panel
 live-preview-mode = Live preview mode
+make-github-compatible = Make GitHub compatible
 move-file-to-trash = Move file to trash
 move-tab-to-new-window = Move tab to new window
 move-tab-to-next-pane = Move tab to next pane
@@ -1786,6 +1796,8 @@ the-index-is-busy-drop-the = The index is busy: drop the file again
 
 ## crates/ui-egui/src/editor/view.rs
 
+copied-count-images-from-your-disk = Copied { $count } images from your disk
+count-pasted-images-could-not-be = { $count } pasted images could not be saved: { $error }
 live-preview-is-off-above-size = Live preview is off above { $size } KB (the highlight limit): the note is shown as source
 note-editor = Note editor
 paste-refused-size-mb-is-above = Paste refused: { $size } MB is above the { $limit } MB limit

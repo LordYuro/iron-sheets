@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-type Read = (fn() -> Option<String>, Sender<Option<String>>);
+type Read = Box<dyn FnOnce() + Send>;
 
 thread_local! {
     static CLIP: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
@@ -40,9 +40,9 @@ fn spawn_reader() -> Option<(Sender<Read>, Busy)> {
     std::thread::Builder::new()
         .name("iron-sheets-clipboard".into())
         .spawn(move || {
-            for (f, tx) in rx {
+            for job in rx {
                 *b.lock() = Some(Instant::now());
-                let _ = tx.send(f());
+                job();
                 *b.lock() = None;
             }
         })
@@ -50,7 +50,9 @@ fn spawn_reader() -> Option<(Sender<Read>, Busy)> {
         .map(|_| (jobs, busy))
 }
 
-pub fn read_async(f: fn() -> Option<String>) -> Receiver<Option<String>> {
+pub fn read_async<T: Send + 'static>(
+    f: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Receiver<Option<T>> {
     static WORKER: parking_lot::Mutex<Option<(Sender<Read>, Busy)>> = parking_lot::Mutex::new(None);
     let (tx, rx) = bounded(1);
     let mut worker = WORKER.lock();
@@ -60,7 +62,10 @@ pub fn read_async(f: fn() -> Option<String>) -> Receiver<Option<String>> {
     if worker.is_none() || stuck {
         *worker = spawn_reader();
     }
-    let mut job = (f, tx);
+    let give_up = tx.clone();
+    let mut job: Read = Box::new(move || {
+        let _ = tx.send(f());
+    });
     for _ in 0..2 {
         let Some((w, _)) = worker.as_ref() else { break };
         match w.send(job) {
@@ -71,7 +76,8 @@ pub fn read_async(f: fn() -> Option<String>) -> Receiver<Option<String>> {
             }
         }
     }
-    let _ = job.1.send(None);
+    drop(job);
+    let _ = give_up.send(None);
     rx
 }
 
@@ -81,12 +87,12 @@ mod tests {
 
     #[test]
     fn a_hung_read_does_not_block_later_reads() {
-        let hung = read_async(|| {
+        let hung = read_async(|| -> Option<String> {
             std::thread::sleep(Duration::from_secs(3600));
             None
         });
         std::thread::sleep(STUCK + Duration::from_millis(200));
-        let next = read_async(|| Some("ok".into()));
+        let next = read_async(|| Some(String::from("ok")));
         assert_eq!(
             next.recv_timeout(Duration::from_secs(1)),
             Ok(Some("ok".into()))

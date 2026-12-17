@@ -2161,17 +2161,10 @@ fn paint_diagram(
     let r = Rect::from_min_size(at, d.size);
     let tex = pc
         .images
-        .texture(&d.path)
+        .tiles(&d.path)
         .or_else(|| same_shape(pc.images, d.slot, d.size));
     match tex {
-        Some(t) => {
-            ui.painter().image(
-                t.id(),
-                r,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
+        Some(t) => t.paint(ui.painter(), r),
         None => {
             ui.painter().rect_filled(r, 2.0, pc.style.code_bg);
             pc.hits.push((r, "diagram-blank".into()));
@@ -2262,10 +2255,14 @@ fn diagram_edges(ui: &egui::Ui, pc: &mut Pc, d: &DiagramBody, r: Rect, first_lin
     }
 }
 
-fn same_shape(images: &mut ImageCache, slot: u64, size: egui::Vec2) -> Option<egui::TextureHandle> {
+fn same_shape(
+    images: &mut ImageCache,
+    slot: u64,
+    size: egui::Vec2,
+) -> Option<crate::tiles::Tiled<egui::TextureHandle>> {
     let p = images.slot_path(slot)?;
-    let t = images.texture(&p)?;
-    let [w, h] = t.resolution().map(|v| v as f32);
+    let t = images.tiles(&p)?;
+    let [w, h] = t.size.map(|v| v as f32);
     let ratio = (w / h.max(1.0)) / (size.x / size.y.max(1.0));
     ((ratio - 1.0).abs() < 0.02).then_some(t)
 }
@@ -2277,17 +2274,12 @@ fn paint_excalidraw(ui: &mut egui::Ui, pc: &mut Pc, e: &ExcalidrawBody, at: Pos2
     if e.size.y > 0.0 {
         let tex = pc
             .images
-            .texture(&e.path)
+            .tiles(&e.path)
             .or_else(|| same_shape(pc.images, e.slot, e.size));
         match tex {
             Some(t) => {
                 pc.painted += 1;
-                ui.painter().image(
-                    t.id(),
-                    r,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                t.paint(ui.painter(), r);
             }
             None => {
                 ui.painter().rect_filled(r, 4.0, pc.style.code_bg);

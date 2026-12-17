@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod copy;
 mod edit;
 mod files;
+mod github;
 mod nav;
 mod save;
 mod tabs;
@@ -261,6 +262,7 @@ pub enum Command {
     Table(iron_sheets_md::table::Op),
     InsertTable,
     ConvertVirtualLink,
+    MakeGithubCompatible,
     #[cfg(feature = "git")]
     GitHunk {
         path: PathBuf,
@@ -903,6 +905,16 @@ static COMMANDS: &[CommandInfo] = &[
             .active_path()
             .filter(|p| FileKind::from_path(p) == FileKind::Markdown)
             .map(|_| Command::InsertTable)
+    ),
+    cmd!(
+        "note.github",
+        crate::tr_noop!("Make GitHub compatible"),
+        None,
+        sc(Mods::COMMAND.plus(Mods::ALT), Key::G),
+        |s| s
+            .active_path()
+            .filter(|p| FileKind::from_path(p) == FileKind::Markdown)
+            .map(|_| Command::MakeGithubCompatible)
     ),
     cmd!(
         "vlinks.convert",
@@ -1964,6 +1976,7 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         Table(op) => edit::table(state, op),
         InsertTable => edit::insert_table(state),
         ConvertVirtualLink => crate::vlinks::convert(state),
+        MakeGithubCompatible => github::make_github_compatible(state),
         ScrollToLine(l) => edit::scroll_to_line(state, l),
         Fold(op) => crate::fold::run(state, op),
         cmd => view::execute(state, cmd),

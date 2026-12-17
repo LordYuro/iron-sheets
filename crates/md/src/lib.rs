@@ -14,6 +14,7 @@ pub mod edit;
 #[cfg(feature = "excalidraw")]
 pub mod excalidraw;
 mod from_html;
+pub mod github;
 pub mod highlight;
 mod html;
 mod html_block;
@@ -30,7 +31,7 @@ pub mod table;
 pub mod typst_out;
 
 pub use edit::*;
-pub use from_html::{html_matches_text, html_to_markdown};
+pub use from_html::{html_matches_text, html_to_markdown, html_to_markdown_with, plain_bullets};
 pub use highlight::{
     HlSpan, IncrementalHighlighter, Tok, WindowHighlighter, diff_texts, highlight,
 };

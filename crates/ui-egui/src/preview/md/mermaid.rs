@@ -25,6 +25,7 @@ pub struct Label {
     pub link: Option<Link>,
     pub shape: Option<egui::Rect>,
     pub node: Option<String>,
+    pub edge: Option<usize>,
 }
 
 #[derive(Debug)]

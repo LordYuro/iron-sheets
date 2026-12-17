@@ -7,7 +7,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_SIDE: f32 = 2048.0;
+const MAX_PIXELS: f32 = 8.0 * 1024.0 * 1024.0;
 const ZOOM_SIDE: f32 = crate::tiles::ZOOM_SIDE as f32;
 const ZOOM_PIXELS: f32 = crate::tiles::ZOOM_PIXELS;
 const MAX_LABELS: usize = 600;
@@ -98,10 +98,14 @@ fn node_boxes(
     v
 }
 
-fn collect_labels(g: &resvg::usvg::Group, nodes: &[NodeBox], out: &mut Vec<Label>) {
+fn collect_labels(
+    g: &resvg::usvg::Group,
+    (nodes, anchors): (&[NodeBox], &[Option<egui::Pos2>]),
+    out: &mut Vec<Label>,
+) {
     for n in g.children() {
         match n {
-            resvg::usvg::Node::Group(g) => collect_labels(g, nodes, out),
+            resvg::usvg::Node::Group(g) => collect_labels(g, (nodes, anchors), out),
             resvg::usvg::Node::Text(t) if out.len() < MAX_LABELS => {
                 let lines: Vec<&str> = t
                     .chunks()
@@ -132,6 +136,15 @@ fn collect_labels(g: &resvg::usvg::Group, nodes: &[NodeBox], out: &mut Vec<Label
                         .iter()
                         .find(|n| n.label == t && n.rect.intersects(rect))
                 });
+                let edge = node.is_none().then(|| {
+                    anchors
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, a)| Some((k, (*a)?.distance(rect.center()))))
+                        .filter(|(_, d)| *d < rect.height().max(rect.width()))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(k, _)| k)
+                });
                 out.push(Label {
                     rect,
                     text,
@@ -139,6 +152,7 @@ fn collect_labels(g: &resvg::usvg::Group, nodes: &[NodeBox], out: &mut Vec<Label
                     link: node.and_then(|n| n.link.clone()),
                     shape: inside.filter(|n| n.link.is_some()).map(|n| n.rect),
                     node: node.map(|n| n.id.clone()),
+                    edge: edge.flatten(),
                 });
             }
             _ => {}
@@ -146,9 +160,13 @@ fn collect_labels(g: &resvg::usvg::Group, nodes: &[NodeBox], out: &mut Vec<Label
     }
 }
 
-fn labels(tree: &resvg::usvg::Tree, nodes: &[NodeBox]) -> Vec<Label> {
+fn labels(
+    tree: &resvg::usvg::Tree,
+    nodes: &[NodeBox],
+    anchors: &[Option<egui::Pos2>],
+) -> Vec<Label> {
     let mut v = Vec::new();
-    collect_labels(tree.root(), nodes, &mut v);
+    collect_labels(tree.root(), (nodes, anchors), &mut v);
     let row = |l: &Label| {
         (
             (l.rect.center().y / (l.size * 1.2).max(1.0)).round() as i64,
@@ -185,30 +203,93 @@ fn content_bounds(tree: &resvg::usvg::Tree) -> Option<resvg::usvg::Rect> {
     }))
 }
 
-fn edges(layout: &mermaid_rs_renderer::layout::Layout) -> Vec<Edge> {
+type Edges = (Vec<Edge>, Vec<Option<egui::Pos2>>);
+
+fn edges(layout: &mermaid_rs_renderer::layout::Layout) -> Edges {
     layout
         .edges
         .iter()
         .filter(|e| e.points.len() >= 2)
-        .map(|e| Edge {
-            from: e.from.clone(),
-            to: e.to.clone(),
-            points: e.points.iter().map(|&(x, y)| egui::pos2(x, y)).collect(),
+        .map(|e| {
+            (
+                Edge {
+                    from: e.from.clone(),
+                    to: e.to.clone(),
+                    points: e.points.iter().map(|&(x, y)| egui::pos2(x, y)).collect(),
+                },
+                e.label
+                    .as_ref()
+                    .and(e.label_anchor)
+                    .map(|(x, y)| egui::pos2(x, y)),
+            )
         })
-        .collect()
+        .unzip()
+}
+
+struct Deco<'a> {
+    title: Option<&'a str>,
+    theme: &'a mermaid_rs_renderer::Theme,
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn titled(
+    svg: &str,
+    tree: &resvg::usvg::Tree,
+    title: &str,
+    theme: &mermaid_rs_renderer::Theme,
+) -> Option<String> {
+    let b = content_bounds(tree)?;
+    let size = theme.font_size * 1.25;
+    let text = format!(
+        "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{size}\" font-weight=\"bold\" fill=\"{}\">{}</text>",
+        b.x() + b.width() / 2.0,
+        b.y() - size * 0.8,
+        xml(&theme.font_family),
+        xml(&theme.text_color),
+        xml(title),
+    );
+    let end = svg.rfind("</svg>")?;
+    Some(format!("{}{text}{}", &svg[..end], &svg[end..]))
+}
+
+fn hex_color(s: &str) -> Option<resvg::tiny_skia::Color> {
+    let h = s.trim().strip_prefix('#')?;
+    let v = |i: usize, n: usize| u8::from_str_radix(h.get(i..i + n)?, 16).ok();
+    let (r, g, b) = match h.len() {
+        3 | 4 => (v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17),
+        6 | 8 => (v(0, 2)?, v(2, 2)?, v(4, 2)?),
+        _ => return None,
+    };
+    Some(resvg::tiny_skia::Color::from_rgba8(r, g, b, 255))
 }
 
 fn rasterise(
     svg: &str,
     fonts: Arc<resvg::usvg::fontdb::Database>,
-    job: &Job,
-    (nodes, mut edges): (&[NodeBox], Vec<Edge>),
+    (job, deco): (&Job, Option<Deco>),
+    (nodes, (mut edges, anchors)): (&[NodeBox], Edges),
 ) -> Result<Rendered, String> {
     let opts = usvg_options(fonts);
-    let tree = resvg::usvg::Tree::from_str(svg, &opts).map_err(|e| e.to_string())?;
+    let mut tree = resvg::usvg::Tree::from_str(svg, &opts).map_err(|e| e.to_string())?;
+    let pad_of = |b: resvg::usvg::Rect| b.x().min(b.y()).max(0.0);
+    let pad = content_bounds(&tree).map(pad_of);
+    if let Some(Deco {
+        title: Some(t),
+        theme,
+    }) = &deco
+        && let Some(svg) = titled(svg, &tree, t, theme)
+    {
+        tree = resvg::usvg::Tree::from_str(&svg, &opts).map_err(|e| e.to_string())?;
+    }
     let (ox, oy, nw, nh) = match content_bounds(&tree) {
         Some(b) => {
-            let pad = b.x().min(b.y()).max(0.0);
+            let pad = pad.unwrap_or_else(|| pad_of(b));
             (
                 b.x() - pad,
                 b.y() - pad,
@@ -229,11 +310,15 @@ fn rasterise(
             .min(ZOOM_SIDE / nh)
             .min((ZOOM_PIXELS / (nw * nh)).sqrt()),
         None => ((job.w_pts / nw).min(1.0) * job.ppp)
-            .min(MAX_SIDE / nw)
-            .min(MAX_SIDE / nh),
+            .min(ZOOM_SIDE / nw)
+            .min(ZOOM_SIDE / nh)
+            .min((MAX_PIXELS / (nw * nh)).sqrt()),
     };
     let (pw, ph) = ((nw * scale).ceil() as u32, (nh * scale).ceil() as u32);
     let mut pm = Pixmap::new(pw.max(1), ph.max(1)).ok_or("diagram too large")?;
+    if let Some(c) = deco.and_then(|d| hex_color(&d.theme.background)) {
+        pm.fill(c);
+    }
     resvg::render(
         &tree,
         Transform::from_translate(-ox, -oy).post_scale(scale, scale),
@@ -242,7 +327,7 @@ fn rasterise(
     let image =
         ColorImage::from_rgba_premultiplied([pm.width() as usize, pm.height() as usize], pm.data());
     let d = egui::vec2(-ox, -oy);
-    let mut labels = labels(&tree, nodes);
+    let mut labels = labels(&tree, nodes, &anchors);
     for l in &mut labels {
         l.rect = l.rect.translate(d);
         l.shape = l.shape.map(|r| r.translate(d));
@@ -262,24 +347,187 @@ fn rasterise(
     })
 }
 
+struct Front {
+    title: Option<String>,
+    config: Option<serde_json::Value>,
+}
+
+fn front_matter(src: &str) -> Front {
+    let mut lines = src.lines().skip_while(|l| l.trim().is_empty());
+    let mut yaml = String::new();
+    let closed = lines.next().is_some_and(|l| l.trim() == "---")
+        && lines.any(|l| {
+            let end = l.trim() == "---";
+            if !end {
+                yaml.push_str(l);
+                yaml.push('\n');
+            }
+            end
+        });
+    let v: serde_json::Value = if closed {
+        serde_yaml::from_str(&yaml).unwrap_or_default()
+    } else {
+        serde_json::Value::Null
+    };
+    Front {
+        title: v
+            .get("title")
+            .and_then(|t| t.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
+        config: v.get("config").cloned(),
+    }
+}
+
+fn apply_config(
+    c: &serde_json::Value,
+    theme: &mut mermaid_rs_renderer::Theme,
+    layout: &mut mermaid_rs_renderer::LayoutConfig,
+) {
+    if let Some(t) = c
+        .get("theme")
+        .and_then(|t| t.as_str())
+        .and_then(mermaid_rs_renderer::Theme::from_name)
+    {
+        *theme = t;
+    }
+    if let Some(v) = c.get("themeVariables") {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        for (k, f) in [
+            ("primaryColor", &mut theme.primary_color),
+            ("primaryTextColor", &mut theme.primary_text_color),
+            ("primaryBorderColor", &mut theme.primary_border_color),
+            ("lineColor", &mut theme.line_color),
+            ("secondaryColor", &mut theme.secondary_color),
+            ("tertiaryColor", &mut theme.tertiary_color),
+            ("textColor", &mut theme.text_color),
+            ("background", &mut theme.background),
+            ("edgeLabelBackground", &mut theme.edge_label_background),
+            ("clusterBkg", &mut theme.cluster_background),
+            ("clusterBorder", &mut theme.cluster_border),
+            ("fontFamily", &mut theme.font_family),
+        ] {
+            if let Some(x) = s(k) {
+                *f = x;
+            }
+        }
+        if let Some(px) = v.get("fontSize").and_then(|x| {
+            x.as_f64()
+                .or_else(|| x.as_str()?.trim_end_matches("px").parse().ok())
+        }) {
+            theme.font_size = (px as f32).clamp(6.0, 48.0);
+        }
+    }
+    let f = c.get("flowchart");
+    let num = |k: &str| f?.get(k)?.as_f64().map(|x| (x as f32).clamp(4.0, 400.0));
+    if let Some(n) = num("nodeSpacing") {
+        layout.node_spacing = n;
+    }
+    if let Some(n) = num("rankSpacing") {
+        layout.rank_spacing = n;
+    }
+}
+
+fn layout_graph(
+    g: &mermaid_rs_renderer::ir::Graph,
+    theme: &mermaid_rs_renderer::Theme,
+    config: &mermaid_rs_renderer::LayoutConfig,
+) -> mermaid_rs_renderer::layout::Layout {
+    use mermaid_rs_renderer::ir::{DiagramKind, EdgeStyle};
+    let dotted =
+        g.kind == DiagramKind::Flowchart && g.edges.iter().any(|e| e.style == EdgeStyle::Dotted);
+    if !dotted {
+        let mut l = mermaid_rs_renderer::compute_layout(g, theme, config);
+        tidy_edges(&mut l, g);
+        return l;
+    }
+    let mut solid = g.clone();
+    for e in &mut solid.edges {
+        if e.style == EdgeStyle::Dotted {
+            e.style = EdgeStyle::Solid;
+        }
+    }
+    let mut l = mermaid_rs_renderer::compute_layout(&solid, theme, config);
+    if l.edges.len() == g.edges.len() {
+        for (le, ge) in l.edges.iter_mut().zip(&g.edges) {
+            if ge.style == EdgeStyle::Dotted && le.from == ge.from && le.to == ge.to {
+                le.style = EdgeStyle::Dotted;
+            }
+        }
+    }
+    tidy_edges(&mut l, g);
+    l
+}
+
+fn tidy_edges(l: &mut mermaid_rs_renderer::layout::Layout, g: &mermaid_rs_renderer::ir::Graph) {
+    use mermaid_rs_renderer::ir::{DiagramKind, Direction};
+    if g.kind != DiagramKind::Flowchart {
+        return;
+    }
+    let (vertical, sign) = match g.direction {
+        Direction::TopDown => (true, 1.0),
+        Direction::BottomTop => (true, -1.0),
+        Direction::LeftRight => (false, 1.0),
+        Direction::RightLeft => (false, -1.0),
+    };
+    let main = |p: (f32, f32)| if vertical { p.1 } else { p.0 };
+    let at = |m: f32, c: f32| if vertical { (c, m) } else { (m, c) };
+    for e in &mut l.edges {
+        let (Some(a), Some(b)) = (l.nodes.get(&e.from), l.nodes.get(&e.to)) else {
+            continue;
+        };
+        let span = |n: &mermaid_rs_renderer::layout::NodeLayout| {
+            if vertical {
+                (n.y, n.y + n.height, n.x + n.width / 2.0)
+            } else {
+                (n.x, n.x + n.width, n.y + n.height / 2.0)
+            }
+        };
+        let ((a0, a1, ac), (b0, b1, bc)) = (span(a), span(b));
+        let (from, to) = if sign > 0.0 { (a1, b0) } else { (a0, b1) };
+        let back = e
+            .points
+            .windows(2)
+            .any(|w| (main(w[1]) - main(w[0])) * sign < -1.0);
+        if (to - from) * sign < 8.0 || !back {
+            continue;
+        }
+        let mid = (from + to) / 2.0;
+        e.points = if (ac - bc).abs() < 1.0 {
+            vec![at(from, ac), at(to, ac)]
+        } else {
+            vec![at(from, ac), at(mid, ac), at(mid, bc), at(to, bc)]
+        };
+        if e.label_anchor.is_some() {
+            e.label_anchor = Some(at(mid, (ac + bc) / 2.0));
+        }
+    }
+}
+
 fn render_now(job: &Job, fonts: Arc<resvg::usvg::fontdb::Database>) -> Result<Rendered, String> {
-    let theme = if job.dark {
+    let mut theme = if job.dark {
         mermaid_rs_renderer::Theme::dark()
     } else {
         mermaid_rs_renderer::Theme::modern()
     };
-    let opts = mermaid_rs_renderer::RenderOptions {
-        theme,
-        ..Default::default()
-    };
+    let mut config = mermaid_rs_renderer::LayoutConfig::default();
+    let front = front_matter(&job.source);
     let parsed =
         mermaid_rs_renderer::parse_mermaid_strict(&job.source).map_err(|e| e.to_string())?;
-    let layout = mermaid_rs_renderer::compute_layout(&parsed.graph, &opts.theme, &opts.layout);
-    let svg = mermaid_rs_renderer::render_svg(&layout, &opts.theme, &opts.layout);
+    for c in [&front.config, &parsed.init_config].into_iter().flatten() {
+        apply_config(c, &mut theme, &mut config);
+    }
+    let layout = layout_graph(&parsed.graph, &theme, &config);
+    let svg = mermaid_rs_renderer::render_svg(&layout, &theme, &config);
+    let deco = Deco {
+        title: front.title.as_deref(),
+        theme: &theme,
+    };
     rasterise(
         &svg,
         fonts,
-        job,
+        (job, Some(deco)),
         (&node_boxes(&parsed.graph, &layout), edges(&layout)),
     )
 }
@@ -507,6 +755,82 @@ mod tests {
     }
 
     #[test]
+    fn tall_diagrams_stay_sharp_at_their_shown_size() {
+        let chain: String = (0..30)
+            .map(|i| format!("  N{i} --> N{}\n", i + 1))
+            .collect();
+        let r = render(&job(&format!("flowchart TD\n{chain}"))).unwrap();
+        let [w, h] = r.image.resolution();
+        assert!(
+            r.dims[1] > 2048 / 2,
+            "the test needs a tall diagram: {:?}",
+            r.dims
+        );
+        assert!(
+            h as f32 >= r.dims[1] as f32 * 2.0 * 0.99 && w as f32 >= r.dims[0] as f32 * 1.98,
+            "{w}x{h} for {:?} at 2 px per point",
+            r.dims
+        );
+    }
+
+    #[test]
+    fn front_matter_title_and_theme_are_honoured() {
+        let src = "---\ntitle: Order flow\nconfig:\n  theme: forest\n---\nflowchart LR\n  A[Cart] --> B[Pay]\n";
+        let r = render(&job(src)).unwrap();
+        let title = r
+            .text
+            .labels
+            .iter()
+            .find(|l| l.text == "Order flow")
+            .expect("title");
+        let cart = r
+            .text
+            .labels
+            .iter()
+            .find(|l| l.text == "Cart")
+            .expect("node");
+        assert!(
+            title.rect.max.y < cart.rect.min.y && title.rect.min.y > 1.0,
+            "{title:?}"
+        );
+        let plain = render(&job("flowchart LR\n  A[Cart] --> B[Pay]\n")).unwrap();
+        assert_ne!(
+            r.image.pixels()[r.image.width() * 30 + 3],
+            plain.image.pixels()[0],
+            "forest is a light theme"
+        );
+        let f = front_matter("---\ntitle: x\n---\nflowchart LR\n");
+        assert_eq!(f.title.as_deref(), Some("x"));
+        assert!(front_matter("flowchart LR\n---\n").title.is_none());
+        let odd = "---\ntitle: a <b> & \"c\"\nconfig:\n  themeVariables:\n    fontFamily: 'x\" onload=\"y'\n---\nflowchart LR\n  A --> B\n";
+        let r = render(&job(odd)).expect("odd theme values still render");
+        assert!(r.text.labels.iter().any(|l| l.text == "a <b> & \"c\""));
+    }
+
+    #[test]
+    fn dotted_edges_rank_their_target_below_the_source() {
+        let src = "flowchart TD\n  A[Top] --> B[Mid]\n  B --> C[Low]\n  C -.-> D[Side]\n";
+        let t = render(&job(src)).unwrap().text;
+        let y = |s: &str| t.labels.iter().find(|l| l.text == s).unwrap().rect.min.y;
+        assert!(y("Side") > y("Low"), "Side {} Low {}", y("Side"), y("Low"));
+    }
+
+    #[test]
+    fn forward_edges_never_run_backwards() {
+        let src = "flowchart TD\n  A[Christmas] -->|Get money| B(Go shopping)\n  B --> C{Let me think}\n  C -->|One| D[Laptop]\n  C -->|Two| E[iPhone]\n  C -->|Three| F[fa:fa-car Car]\n  D --> G[Store]\n  E --> G\n  F --> G\n";
+        let t = render(&job(src)).unwrap().text;
+        for e in &t.edges {
+            assert!(
+                e.points.windows(2).all(|w| w[1].y >= w[0].y - 1.0),
+                "{} -> {}: {:?}",
+                e.from,
+                e.to,
+                e.points
+            );
+        }
+    }
+
+    #[test]
     fn garbage_is_an_error() {
         assert!(!render(&job("not a diagram at all")).unwrap_err().transient);
     }
@@ -539,7 +863,7 @@ mod tests {
                 .children()
                 .is_empty()
         );
-        assert!(rasterise(&svg, fonts(), &job(""), (&[], vec![])).is_ok());
+        assert!(rasterise(&svg, fonts(), (&job(""), None), (&[], (vec![], vec![]))).is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 
