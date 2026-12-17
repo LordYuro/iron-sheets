@@ -185,6 +185,16 @@ fn nsettle(h: &mut H) {
     for _ in 0..8 {
         nstep(h);
     }
+    for _ in wait_frames() {
+        if !h.state_mut().app().state.ui.newtab.loading_lists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        nstep(h);
+    }
+    for _ in 0..4 {
+        nstep(h);
+    }
 }
 
 fn open_native(h: &mut H, s: Section) {
@@ -801,6 +811,12 @@ fn no_settings_page_keeps_reporting_changes() {
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.ctx.set_embed_viewports(false);
     settle(&mut h);
+    h.state_mut()
+        .app()
+        .state
+        .indexer
+        .wait_idle(Duration::from_secs(10));
+    wait_background_idle(&mut h);
     for s in Section::ALL {
         open_native(&mut h, s);
         nsettle(&mut h);

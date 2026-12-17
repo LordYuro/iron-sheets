@@ -150,6 +150,14 @@ impl NewTabUi {
     pub fn textures(&self) -> usize {
         self.images.loaded()
     }
+
+    pub fn loading_lists(&self) -> bool {
+        #[cfg(feature = "quotes")]
+        if self.quotes.rx.is_some() {
+            return true;
+        }
+        self.list.rx.is_some()
+    }
 }
 
 const IMAGE_DOMAIN: u64 = 0x1a6e;
