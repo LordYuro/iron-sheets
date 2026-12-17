@@ -1,8 +1,8 @@
 pub const NO_GROUP: u32 = u32::MAX;
 pub const ALPHA_MIN: f32 = 0.002;
 const ALPHA_DECAY: f32 = 0.0205;
-const WANDER_ALPHA: f32 = 0.05;
-const WANDER_KICK: f32 = 0.6;
+const DRIFT_ALPHA: f32 = 0.1;
+const DRIFT_PUSH: f32 = 0.04;
 const MAX_DEPTH: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,13 +150,15 @@ impl Layout {
         }
     }
 
-    pub fn wander(&mut self, tick: u64) {
-        let rest = std::mem::replace(&mut self.alpha, WANDER_ALPHA);
+    pub fn drift(&mut self, t: f32) {
+        let rest = std::mem::replace(&mut self.alpha, DRIFT_ALPHA);
+        let unit = |s: u64| (s & 0xffff) as f32 / 65535.0;
         for (i, v) in self.vel.iter_mut().enumerate() {
-            let h = mix(tick.wrapping_mul(0x9e37_79b9) ^ i as u64);
-            let kick = |s: u64| ((s & 0xffff) as f32 / 65535.0 - 0.5) * WANDER_KICK;
-            v[0] += kick(h);
-            v[1] += kick(h >> 16);
+            let h = mix(i as u64 ^ 0x5eed);
+            let wave =
+                |s: u64| (t * (0.2 + 0.25 * unit(s)) + std::f32::consts::TAU * unit(s >> 16)).sin();
+            v[0] += wave(h) * DRIFT_PUSH;
+            v[1] += wave(h >> 32) * DRIFT_PUSH;
         }
         self.step();
         self.alpha = rest;
@@ -393,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn wandering_moves_a_settled_layout_but_keeps_its_shape_and_place() {
+    fn drifting_moves_a_settled_layout_smoothly_but_keeps_its_shape_and_place() {
         let mut l = ring(12, 3);
         while !l.settled() {
             l.step();
@@ -408,17 +410,20 @@ mod tests {
             |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
         let link = |p: &[[f32; 2]]| dist(p[0], p[1]);
         let (c0, l0) = (center(&rest), link(&rest));
-        let mut moved = 0.0f32;
+        let (mut moved, mut prev, mut jump) = (0.0f32, rest[0], 0.0f32);
         for t in 0..3000 {
-            l.wander(t);
-            assert!(l.settled(), "wandering never reheats the layout");
+            l.drift(t as f32 / 60.0);
+            assert!(l.settled(), "drifting never reheats the layout");
+            jump = jump.max(dist(l.pos[0], prev));
+            prev = l.pos[0];
             moved = moved.max(dist(l.pos[0], rest[0]));
             let c = dist(center(&l.pos), c0);
             assert!(c < 5.0, "the graph drifted {c} at {t}");
             let k = link(&l.pos) / l0;
             assert!((0.5..1.5).contains(&k), "a link stretched to {k} at {t}");
         }
-        assert!(moved > 0.5, "visible motion: {moved}");
+        assert!(moved > 3.0, "visible motion: {moved}");
+        assert!(jump < 0.5, "smooth steps: {jump}");
     }
 
     #[test]

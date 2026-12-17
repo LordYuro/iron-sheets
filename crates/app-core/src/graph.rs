@@ -340,6 +340,7 @@ pub struct Worker {
 }
 
 const SEND_EVERY: Duration = Duration::from_millis(33);
+const FRAME: Duration = Duration::from_millis(16);
 const SLICE: Duration = Duration::from_millis(12);
 const SHOWN_FOR: u64 = 500;
 const SEED: u64 = 0x1505;
@@ -478,7 +479,7 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
     let mut layout: Option<Layout> = None;
     let mut known = Known::default();
     let mut sent = Instant::now();
-    let (mut animate, mut tick) = (false, 0u64);
+    let mut animate = false;
     loop {
         let idle = layout.as_ref().is_none_or(Layout::settled);
         let shown = sh
@@ -487,7 +488,7 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
             <= SHOWN_FOR;
         let wander = idle && animate && layout.is_some();
         let first = if wander && shown {
-            match rx.recv_timeout(SEND_EVERY) {
+            match rx.recv_timeout(FRAME) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -552,8 +553,7 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
         let snap = match layout.as_mut() {
             Some(l) => {
                 if wander && l.settled() {
-                    tick += 1;
-                    l.wander(tick);
+                    l.drift(sh.epoch.elapsed().as_secs_f32());
                 }
                 let t = Instant::now();
                 while !l.settled() && t.elapsed() < SLICE {

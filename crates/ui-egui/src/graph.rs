@@ -37,6 +37,8 @@ pub struct GraphUi {
     rect: Option<Rect>,
     failed: bool,
     mesh: Option<MeshCache>,
+    eased: Vec<[f32; 2]>,
+    eased_at: Option<f64>,
 }
 
 type MeshKey = (
@@ -89,6 +91,7 @@ impl GraphUi {
     fn reset(&mut self) {
         (self.worker, self.sent, self.seen, self.hover, self.drag) = (None, None, None, None, None);
         (self.adj, self.mesh, self.fit_key, self.auto_fit) = (None, None, None, true);
+        self.eased.clear();
     }
 
     fn to_screen(&self, p: [f32; 2]) -> Pos2 {
@@ -314,6 +317,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let adj = g.adj.take().map(|a| a.1).unwrap_or_default();
     let snap_pos = pos.clone();
     let mut pos = pos.to_vec();
+    let animate = state.config.graph_animate;
+    if animate {
+        ease(ui, &mut g, &mut pos);
+    }
     let drag = drag_index(&g, &graph);
     if let Some((i, at)) = drag {
         if let Some(p) = pos.get_mut(i as usize) {
@@ -340,7 +347,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         colors,
     );
     let mesh = match &g.mesh {
-        Some((p, k, m)) if Arc::ptr_eq(p, &snap_pos) && *k == key => m.clone(),
+        Some((p, k, m)) if !animate && Arc::ptr_eq(p, &snap_pos) && *k == key => m.clone(),
         _ => Arc::new(mesh(ui, &g, &graph, &adj, &pos, &pinned)),
     };
     g.mesh = Some((snap_pos, key, mesh.clone()));
@@ -365,6 +372,23 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     }
     g.adj = Some((graph.clone(), adj));
     state.ui.graph = g;
+}
+
+fn ease(ui: &egui::Ui, g: &mut GraphUi, pos: &mut [[f32; 2]]) {
+    let now = ui.input(|i| i.time);
+    let dt = g.eased_at.map_or(1.0, |t| (now - t) as f32);
+    g.eased_at = Some(now);
+    if g.eased.len() == pos.len() {
+        let k = 1.0 - (-dt * 20.0).exp();
+        for (e, p) in g.eased.iter_mut().zip(pos.iter_mut()) {
+            e[0] += (p[0] - e[0]) * k;
+            e[1] += (p[1] - e[1]) * k;
+            *p = *e;
+        }
+    } else {
+        g.eased = pos.to_vec();
+    }
+    ui.ctx().request_repaint();
 }
 
 fn empty_text(state: &AppState, g: &GraphUi, gr: &Graph) -> &'static str {
