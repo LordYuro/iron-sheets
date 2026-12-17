@@ -7,8 +7,9 @@ mod tests;
 mod worker;
 
 pub use abi::{
-    EditorStylePatch, SettingControl, SettingKind, TexFilter, TexWrap, ThemeOverridePatch,
-    ThemeSnapshot,
+    EditorSnapshot, EditorStylePatch, Event, HoveredLink, SettingControl, SettingKind, TabSnapshot,
+    TexFilter, TexWrap, ThemeOverridePatch, ThemeSnapshot, VisibleCallout, VisibleCodeBlock,
+    VisibleHeading,
 };
 pub use host::{Failure, Host, NoHost, Plugin};
 pub(crate) use module::run;
@@ -17,5 +18,5 @@ pub use module::{
     PluginHost, PluginInfo, PluginState, SLOW_MS, report,
 };
 pub use worker::{
-    DOC_DEBOUNCE, INDEX_DEBOUNCE, LoadedPluginFont, LoadedPluginTexture, TextureData,
+    DOC_DEBOUNCE, INDEX_DEBOUNCE, LoadedPluginFont, LoadedPluginTexture, TextureData, TickData,
 };

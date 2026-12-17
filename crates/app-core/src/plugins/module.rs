@@ -1,10 +1,10 @@
 use super::abi::{
-    Active, EditorStylePatch, MAX_TOAST, Mark, SettingControl, ThemeOverridePatch, ThemeSnapshot,
-    TintScopeSpec,
+    Active, EditorSnapshot, EditorStylePatch, Event, MAX_TOAST, Mark, SettingControl,
+    ThemeOverridePatch, ThemeSnapshot, TintScopeSpec,
 };
 use super::worker::{
     self, AppInfoSnap, Edits, Grants, Job, LoadedPluginFont, LoadedPluginTexture, Msg, Snapshot,
-    Snapshots, Spawn, cap, granted, runnable,
+    Snapshots, Spawn, TickData, cap, granted, runnable,
 };
 use crate::command::Command;
 use crate::docs::Doc;
@@ -221,6 +221,11 @@ pub struct PluginHost {
     fonts_gen: u64,
     textures: Vec<LoadedPluginTexture>,
     textures_gen: u64,
+    active_tick_hz: u32,
+    wants_input: bool,
+    wants_viewport: bool,
+    last_editor_snap: Option<EditorSnapshot>,
+    last_tick_sent: Option<std::time::Instant>,
 }
 
 fn edit_tx(
@@ -412,6 +417,55 @@ impl PluginHost {
 
     pub fn textures_gen(&self) -> u64 {
         self.textures_gen
+    }
+
+    pub fn active_tick_hz(&self) -> u32 {
+        self.active_tick_hz
+    }
+
+    pub fn wants_input(&self) -> bool {
+        self.wants_input
+    }
+
+    pub fn wants_viewport(&self) -> bool {
+        self.wants_viewport
+    }
+
+    pub fn send_editor_snap(&mut self, snap: EditorSnapshot) {
+        if self.last_editor_snap.as_ref() != Some(&snap) {
+            self.last_editor_snap = Some(snap.clone());
+            self.send(Job::EditorSnap(snap));
+        }
+    }
+
+    pub fn send_tick(&mut self, tick: TickData) {
+        let hz = self.active_tick_hz;
+        if hz > 0 {
+            let now = std::time::Instant::now();
+            let period = std::time::Duration::from_secs_f64(1.0 / f64::from(hz));
+            if self
+                .last_tick_sent
+                .is_none_or(|t| now.saturating_duration_since(t) >= period)
+            {
+                self.last_tick_sent = Some(now);
+                self.send(Job::Tick(tick));
+            }
+        } else if self.wants_input {
+            let now = std::time::Instant::now();
+            if self
+                .last_tick_sent
+                .is_none_or(|t| now.saturating_duration_since(t) >= std::time::Duration::from_millis(250))
+            {
+                self.last_tick_sent = Some(now);
+                self.send(Job::Tick(tick));
+            }
+        }
+    }
+
+    pub fn send_input_event(&mut self, ev: Event) {
+        if self.wants_input {
+            self.send(Job::InputEvent(ev));
+        }
     }
 
     pub fn set_index(&mut self, ix: &Arc<RwLock<Index>>) {
@@ -1079,8 +1133,21 @@ impl PluginHost {
                 }
                 self.textures_gen += 1;
             }
+            Msg::HostFlags {
+                tick_hz,
+                wants_input,
+                wants_viewport,
+            } => {
+                self.active_tick_hz = tick_hz;
+                self.wants_input = wants_input;
+                self.wants_viewport = wants_viewport;
+            }
             Msg::Invalidate => self.invalidate(),
-            m @ (Msg::Edit { .. } | Msg::Insert { .. } | Msg::Open { .. }) => self.acts.push(m),
+            m @ (Msg::Edit { .. }
+            | Msg::Insert { .. }
+            | Msg::Open { .. }
+            | Msg::ScrollTo { .. }
+            | Msg::SetSelection(_)) => self.acts.push(m),
             #[cfg(test)]
             Msg::Pong => {}
         }
@@ -1382,6 +1449,31 @@ pub fn report<U>(state: &mut AppState<U>) {
                 new_tab: false,
                 line,
             }),
+            Msg::ScrollTo { line, offset } => {
+                if let Some(tab) = state.tabs.active_tab_mut() {
+                    if line.is_some() {
+                        tab.pending_line = line;
+                    }
+                    if let Some(y) = offset {
+                        tab.editor_scroll.force = Some(y.max(0.0));
+                    }
+                }
+            }
+            Msg::SetSelection([a, b]) => {
+                if let Some(tab) = state.tabs.active_tab_mut() {
+                    if let Some(doc) = state.docs.get(&tab.path) {
+                        let clamp = |pos: usize| {
+                            let mut p = pos.min(doc.text.len());
+                            while p > 0 && !doc.text.is_char_boundary(p) {
+                                p -= 1;
+                            }
+                            p
+                        };
+                        let (s, e) = (clamp(a), clamp(b));
+                        tab.pending_cursor = Some(s.min(e)..s.max(e));
+                    }
+                }
+            }
             _ => {}
         }
     }

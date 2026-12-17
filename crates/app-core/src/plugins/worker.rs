@@ -1,21 +1,23 @@
 use super::abi::{
-    self, Active, Answer, Create, DecoItem, Decorations, EditorStylePatch, Event, FontReg,
-    HostError, HostReq, MAX_ASSET, MAX_FONT_BYTES, MAX_KV_KEYS, MAX_NOTE, MAX_STATE,
-    MAX_TEX_BYTES, NoteEntry, Reply, SettingControl, Span, Style, TexFilter, TexWrap, TextureReg,
-    TextureSource, ThemeOverridePatch, ThemeSnapshot,
+    self, Active, Answer, Create, DecoItem, DecoSpan, Decorations, EditorSnapshot,
+    EditorStylePatch, Event, FontReg, GraphNode, HostError, HostReq, MAX_ASSET, MAX_FONT_BYTES,
+    MAX_KV_KEYS, MAX_NOTE, MAX_STATE, MAX_TEX_BYTES, NoteEntry, Reply, SearchHitEntry,
+    SettingControl, Span, Style, TexFilter, TexWrap, TextureReg, TextureSource, ThemeOverridePatch,
+    ThemeSnapshot,
 };
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
 use super::network::{
     HttpOutcome, MAX_ASYNC_TIMEOUT_MS, MAX_SYNC_TIMEOUT_MS, RateLimiter, execute_http,
 };
-use crate::modules::{Deco, DecoStyle};
+use crate::modules::{Deco, DecoExtra, DecoStyle, InlineTag};
 use crate::platform::Waker;
 use chrono::Timelike;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use iron_sheets_core::config::PluginGrant;
 use iron_sheets_core::index::Index;
 use iron_sheets_core::plugins::{API, Manifest, Permissions, discover, valid_rel_asset_path};
+use iron_sheets_core::search::{SearchQuery, search_files};
 use iron_sheets_core::textio::{BoundedLoadError, load_text_bounded};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -97,6 +99,9 @@ pub enum Job {
     Index(Arc<RwLock<Index>>),
     AppInfo(AppInfoSnap),
     ThemeChanged(ThemeSnapshot),
+    EditorSnap(EditorSnapshot),
+    Tick(TickData),
+    InputEvent(Event),
     HttpDone {
         plugin: String,
         id: String,
@@ -115,6 +120,20 @@ pub struct AppInfoSnap {
     pub dark: bool,
     pub professional: bool,
     pub animations: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TickData {
+    pub time_s: f64,
+    pub dt_s: f32,
+    pub frame: u64,
+    pub viewport: [f32; 2],
+    pub pointer: Option<[f32; 2]>,
+    pub pointer_down: bool,
+    pub scroll_delta: [f32; 2],
+    pub idle_ms: u64,
+    pub focused: bool,
+    pub caret: Option<[f32; 4]>,
 }
 
 pub type Edits = Vec<(Range<usize>, String)>;
@@ -205,6 +224,16 @@ pub enum Msg {
     },
     RegisterFont(LoadedPluginFont),
     RegisterTexture(LoadedPluginTexture),
+    ScrollTo {
+        line: Option<u32>,
+        offset: Option<f32>,
+    },
+    SetSelection(Span),
+    HostFlags {
+        tick_hz: u32,
+        wants_input: bool,
+        wants_viewport: bool,
+    },
     #[cfg(test)]
     Pong,
 }
@@ -235,6 +264,7 @@ pub(super) struct Env {
     pub(super) reads: Vec<(PathBuf, u64)>,
     pub(super) app_info: AppInfoSnap,
     pub(super) theme: Option<ThemeSnapshot>,
+    pub(super) editor: EditorSnapshot,
 }
 
 fn fold(p: &Path, case: fn(&str) -> String) -> PathBuf {
@@ -378,8 +408,109 @@ impl Host for Bridge {
             HostReq::ListNotes { under } => list_notes(&env, under.as_deref()),
             HostReq::Links { path } => links(&env, &path, false),
             HostReq::Backlinks { path } => links(&env, &path, true),
+            HostReq::EditorState => Ok(Answer::EditorState(env.editor.clone())),
+            HostReq::WorkspaceGraph => workspace_graph(&env),
+            HostReq::QueryTags => query_tags(&env),
+            HostReq::SearchNotes { query, limit } => search_notes(&env, &query, limit),
         }
     }
+}
+
+fn workspace_graph(env: &Env) -> Result<Answer, HostError> {
+    const MAX_GRAPH_NODES: usize = 10_000;
+    const MAX_GRAPH_EDGES: usize = 50_000;
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut metas: Vec<_> = ix.notes().take(MAX_GRAPH_NODES).collect();
+    metas.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut id_to_idx: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut nodes = Vec::with_capacity(metas.len());
+    for (idx, m) in metas.iter().enumerate() {
+        id_to_idx.insert(m.id, idx);
+        nodes.push(GraphNode {
+            path: m.path.clone(),
+            title: m.title.clone().unwrap_or_else(|| m.stem.clone()),
+            tags: m.tags.clone(),
+            headings: m.headings.iter().map(|h| h.text.clone()).collect(),
+        });
+    }
+    let mut seen_edges: FxHashSet<(usize, usize)> = FxHashSet::default();
+    let mut edges = Vec::new();
+    for (from_idx, m) in metas.iter().enumerate() {
+        for l in &m.links {
+            if edges.len() >= MAX_GRAPH_EDGES {
+                break;
+            }
+            if let Some(target_id) = ix.resolve(&l.target, Some(&m.path)) {
+                if let Some(&to_idx) = id_to_idx.get(&target_id) {
+                    if seen_edges.insert((from_idx, to_idx)) {
+                        edges.push([from_idx, to_idx]);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Answer::Graph { nodes, edges })
+}
+
+fn query_tags(env: &Env) -> Result<Answer, HostError> {
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut map: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for m in ix.notes() {
+        for t in &m.tags {
+            map.entry(t.clone()).or_default().push(m.path.clone());
+        }
+    }
+    for paths in map.values_mut() {
+        paths.sort();
+        paths.dedup();
+    }
+    Ok(Answer::Tags(map))
+}
+
+fn search_notes(env: &Env, query: &str, limit: Option<usize>) -> Result<Answer, HostError> {
+    let q_str = query.trim();
+    if q_str.is_empty() || q_str.len() > 256 {
+        return Err(HostError::BadRequest);
+    }
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut titles: FxHashMap<PathBuf, String> = FxHashMap::default();
+    for m in ix.notes() {
+        if env.roots.iter().any(|r| m.path.starts_with(r)) {
+            titles.insert(
+                m.path.clone(),
+                m.title.clone().unwrap_or_else(|| m.stem.clone()),
+            );
+            paths.push(m.path.clone());
+        }
+    }
+    drop(ix);
+    let q = SearchQuery {
+        text: q_str.to_string(),
+        case_sensitive: false,
+        whole_word: false,
+        regex: false,
+    };
+    let cancel = AtomicBool::new(false);
+    let cap = limit.unwrap_or(50).clamp(1, 200);
+    let hits = search_files(&paths, &q, &cancel, cap);
+    let out = hits
+        .into_iter()
+        .map(|h| {
+            let path = h.path.to_path_buf();
+            let title = titles.get(&path).cloned().unwrap_or_default();
+            SearchHitEntry {
+                path,
+                title,
+                line: h.line,
+                snippet: h.line_text,
+            }
+        })
+        .collect();
+    Ok(Answer::SearchHits(out))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
@@ -589,6 +720,61 @@ fn style(s: Style) -> DecoStyle {
         Style::Squiggle => DecoStyle::Squiggle,
         Style::Underline => DecoStyle::Underline,
         Style::Highlight => DecoStyle::Highlight,
+        Style::Custom => DecoStyle::Custom,
+    }
+}
+
+fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
+    let tag = |t: &Option<abi::InlineTagSpec>| {
+        t.as_ref().map(|x| InlineTag {
+            text: cap(&x.text, 64),
+            color: x.color.as_deref().and_then(abi::color_rgba),
+            bg: x.bg.as_deref().and_then(abi::color_rgba),
+            cmd: x
+                .cmd
+                .as_ref()
+                .map(|c| if c.contains('/') { c.clone() } else { format!("{plugin}/{c}") }),
+        })
+    };
+    let fg = s.fg.as_deref().and_then(abi::color_rgba);
+    let bg = s.bg.as_deref().and_then(abi::color_rgba);
+    let underline_color = s.underline_color.as_deref().and_then(abi::color_rgba);
+    let border_color = s.border_color.as_deref().and_then(abi::color_rgba);
+    let glow_color = s.glow_color.as_deref().and_then(abi::color_rgba);
+    let glow_radius = s.glow_radius.unwrap_or(0.0).clamp(0.0, 32.0);
+    let inline_before = tag(&s.inline_before);
+    let inline_after = tag(&s.inline_after);
+    let glyph_replace = s.glyph_replace.as_deref().map(|g| cap(g, 64));
+    let has_extra = fg.is_some()
+        || bg.is_some()
+        || underline_color.is_some()
+        || border_color.is_some()
+        || glow_color.is_some()
+        || s.bold
+        || s.italic
+        || s.strikethrough
+        || inline_before.is_some()
+        || inline_after.is_some()
+        || glyph_replace.is_some();
+    Deco {
+        range: s.range[0]..s.range[1],
+        style: style(s.style),
+        extra: has_extra.then(|| {
+            Box::new(DecoExtra {
+                fg,
+                bg,
+                underline_color,
+                border_color,
+                glow_color,
+                glow_radius,
+                bold: s.bold,
+                italic: s.italic,
+                strikethrough: s.strikethrough,
+                inline_before,
+                inline_after,
+                glyph_replace,
+            })
+        }),
     }
 }
 
@@ -618,6 +804,34 @@ fn without_paths(ev: &Event) -> Event {
             version,
         },
         Event::PaneOpen { pane, .. } => Event::PaneOpen { pane, active: None },
+        Event::TabSwitch { tab_id, .. } => Event::TabSwitch {
+            from: None,
+            to: None,
+            tab_id,
+        },
+        Event::Tick {
+            time_s,
+            dt_s,
+            frame,
+            viewport,
+            pointer,
+            pointer_down,
+            scroll_delta,
+            idle_ms,
+            focused,
+            ..
+        } => Event::Tick {
+            time_s,
+            dt_s,
+            frame,
+            viewport,
+            pointer,
+            pointer_down,
+            scroll_delta,
+            idle_ms,
+            focused,
+            caret: None,
+        },
         e => e,
     }
 }
@@ -628,6 +842,10 @@ struct Slot {
     failed: bool,
     panel: u64,
     panes: Vec<PaneSeq>,
+    tick_hz: Option<u32>,
+    last_tick: Option<Instant>,
+    idle_threshold_ms: u64,
+    was_idle: bool,
 }
 
 struct PaneSeq {
@@ -668,6 +886,7 @@ struct Worker {
     snapshots: Snapshots,
     fired: FxHashMap<PathBuf, u64>,
     started_at: Instant,
+    last_host_flags: (u32, bool, bool),
     #[cfg(test)]
     pong: bool,
 }
@@ -687,15 +906,53 @@ impl Worker {
             .iter()
             .filter_map(|r| r.as_ref().ok())
             .map(|m| Slot {
+                tick_hz: m.events.tick_hz,
                 m: m.clone(),
                 plugin: None,
                 failed: false,
                 panel: 0,
                 panes: Vec::new(),
+                last_tick: None,
+                idle_threshold_ms: 60_000,
+                was_idle: false,
             })
             .collect();
         self.send(Msg::Listed(found));
         self.start_startup();
+        self.emit_host_flags();
+    }
+
+    fn emit_host_flags(&mut self) {
+        let mut tick_hz = 0u32;
+        let mut wants_input = false;
+        let mut wants_viewport = false;
+        for s in &self.slots {
+            if !s.failed && runnable(&s.m, self.grants.get(&s.m.id)) {
+                if s.m.permissions.input {
+                    if let Some(hz) = s.tick_hz {
+                        tick_hz = tick_hz.max(hz);
+                    }
+                    if s.m.events.input
+                        || s.m.events.tab_switch
+                        || s.tick_hz.is_some_and(|h| h > 0)
+                    {
+                        wants_input = true;
+                    }
+                }
+                if s.m.permissions.read && s.m.events.viewport {
+                    wants_viewport = true;
+                }
+            }
+        }
+        let next = (tick_hz, wants_input, wants_viewport);
+        if next != self.last_host_flags {
+            self.last_host_flags = next;
+            self.send(Msg::HostFlags {
+                tick_hz,
+                wants_input,
+                wants_viewport,
+            });
+        }
     }
 
     fn start_startup(&mut self) {
@@ -721,6 +978,7 @@ impl Worker {
             }
         }
         self.start_startup();
+        self.emit_host_flags();
     }
 
     fn dispatch(&mut self, ev: &Event, wants: impl Fn(&Manifest) -> bool) {
@@ -821,6 +1079,7 @@ impl Worker {
         if result.is_err() && !host_side {
             s.plugin = None;
             s.failed = true;
+            self.emit_host_flags();
         }
         if just_loaded && result.is_ok() {
             if !manifest_fonts.is_empty() {
@@ -970,6 +1229,38 @@ impl Worker {
                 self.log(plugin, denied("register_textures", "visual"));
             } else {
                 self.register_textures(plugin, plugin_dir, r.register_textures);
+            }
+        }
+        if let Some(st) = r.scroll_to {
+            if !perms.read {
+                self.log(plugin, denied("scroll_to", "read"));
+            } else {
+                self.send(Msg::ScrollTo {
+                    line: st.line,
+                    offset: st.offset,
+                });
+            }
+        }
+        if let Some(sel) = r.set_selection {
+            if !perms.write {
+                self.log(plugin, denied("set_selection", "write"));
+            } else {
+                self.send(Msg::SetSelection(sel));
+            }
+        }
+        if let Some(hz) = r.set_tick_hz {
+            if !perms.input {
+                self.log(plugin, denied("set_tick_hz", "input"));
+            } else if let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) {
+                s.tick_hz = Some(hz.min(iron_sheets_core::plugins::MAX_TICK_HZ));
+                self.emit_host_flags();
+            }
+        }
+        if let Some(ms) = r.idle_threshold_ms {
+            if !perms.input {
+                self.log(plugin, denied("idle_threshold_ms", "input"));
+            } else if let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) {
+                s.idle_threshold_ms = ms.clamp(1_000, 3_600_000);
             }
         }
         if !r.http_requests.is_empty() && !perms.network {
@@ -1272,15 +1563,12 @@ impl Worker {
             };
             let mut got: FxHashMap<u64, Vec<Deco>> = FxHashMap::default();
             for i in 0..self.slots.len() {
-                let m = &self.slots[i].m;
-                if m.events.decorate && m.permissions.read {
+                let plugin_id = self.slots[i].m.id.clone();
+                if self.slots[i].m.events.decorate && self.slots[i].m.permissions.read {
                     for d in self.call(i, &ev) {
                         got.entry(d.key)
                             .or_default()
-                            .extend(d.decos.iter().map(|s| Deco {
-                                range: s.range[0]..s.range[1],
-                                style: style(s.style),
-                            }));
+                            .extend(d.decos.iter().map(|s| build_deco(&plugin_id, s)));
                     }
                 }
             }
@@ -1337,6 +1625,7 @@ impl Worker {
                         api: API,
                     };
                     self.call(i, &ev);
+                    self.emit_host_flags();
                 }
             }
             Job::Panels => {
@@ -1418,6 +1707,19 @@ impl Worker {
                     m.events.theme_changed && (m.permissions.theme || m.permissions.visual)
                 });
             }
+            Job::EditorSnap(snap) => self.handle_editor_snap(snap),
+            Job::Tick(tick) => self.handle_tick(tick),
+            Job::InputEvent(ev) => match &ev {
+                Event::Key { .. } | Event::Pointer { .. } | Event::Focus { .. } => {
+                    self.dispatch(&ev, |m| m.permissions.input && m.events.input);
+                }
+                Event::TabSwitch { .. } => {
+                    self.dispatch(&ev, |m| {
+                        m.permissions.input && (m.events.tab_switch || m.events.input)
+                    });
+                }
+                _ => {}
+            },
             Job::HttpDone {
                 plugin,
                 id,
@@ -1477,6 +1779,64 @@ impl Worker {
             }
             Some(_) => self.log(plugin, format!("panel {what} dropped: the panel changed")),
             None => {}
+        }
+    }
+
+    fn handle_editor_snap(&mut self, snap: EditorSnapshot) {
+        self.env.lock().editor = snap.clone();
+        let ev = Event::ViewportChanged(snap);
+        self.dispatch(&ev, |m| m.permissions.read && m.events.viewport);
+    }
+
+    fn handle_tick(&mut self, tick: TickData) {
+        let now = Instant::now();
+        for i in 0..self.slots.len() {
+            let (want_input, hz, last, thresh, was_idle) = {
+                let s = &self.slots[i];
+                if s.failed || !runnable(&s.m, self.grants.get(&s.m.id)) || !s.m.permissions.input
+                {
+                    continue;
+                }
+                (
+                    s.m.events.input,
+                    s.tick_hz.unwrap_or(0),
+                    s.last_tick,
+                    s.idle_threshold_ms,
+                    s.was_idle,
+                )
+            };
+            if want_input {
+                let is_idle = tick.idle_ms >= thresh;
+                if is_idle != was_idle {
+                    self.slots[i].was_idle = is_idle;
+                    self.call(
+                        i,
+                        &Event::Idle {
+                            idle_ms: tick.idle_ms,
+                            active: is_idle,
+                        },
+                    );
+                }
+            }
+            if hz > 0 {
+                let period = Duration::from_secs_f64(1.0 / f64::from(hz));
+                if last.is_none_or(|t| now.saturating_duration_since(t) >= period) {
+                    self.slots[i].last_tick = Some(now);
+                    let ev = Event::Tick {
+                        time_s: tick.time_s,
+                        dt_s: tick.dt_s,
+                        frame: tick.frame,
+                        viewport: tick.viewport,
+                        pointer: tick.pointer,
+                        pointer_down: tick.pointer_down,
+                        scroll_delta: tick.scroll_delta,
+                        idle_ms: tick.idle_ms,
+                        focused: tick.focused,
+                        caret: tick.caret,
+                    };
+                    self.call(i, &ev);
+                }
+            }
         }
     }
 
@@ -1543,6 +1903,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             reads: Vec::new(),
             app_info: AppInfoSnap::default(),
             theme: None,
+            editor: EditorSnapshot::default(),
         })),
         rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
         jobs_tx: sp.jobs_tx,
@@ -1557,6 +1918,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
         snapshots: sp.snapshots,
         fired: FxHashMap::default(),
         started_at: Instant::now(),
+        last_host_flags: (0, false, false),
         #[cfg(test)]
         pong: false,
     };
@@ -1575,22 +1937,36 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             Err(RecvTimeoutError::Disconnected) => return,
         };
         batch.extend(rx.try_iter());
+        let mut last_snap: Option<EditorSnapshot> = None;
+        let mut last_tick: Option<TickData> = None;
         for j in batch {
             if sp.stop.load(Ordering::Relaxed) {
                 return;
             }
-            let counted = matches!(
-                j,
-                Job::Command { .. }
-                    | Job::Retry(_)
-                    | Job::PanelRow { .. }
-                    | Job::PanelCell { .. }
-                    | Job::PaneOpen { .. }
-            );
-            w.handle(j);
-            if counted {
-                sp.busy.fetch_sub(1, Ordering::Relaxed);
+            match j {
+                Job::EditorSnap(s) => last_snap = Some(s),
+                Job::Tick(t) => last_tick = Some(t),
+                j => {
+                    let counted = matches!(
+                        j,
+                        Job::Command { .. }
+                            | Job::Retry(_)
+                            | Job::PanelRow { .. }
+                            | Job::PanelCell { .. }
+                            | Job::PaneOpen { .. }
+                    );
+                    w.handle(j);
+                    if counted {
+                        sp.busy.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
             }
+        }
+        if let Some(snap) = last_snap {
+            w.handle_editor_snap(snap);
+        }
+        if let Some(tick) = last_tick {
+            w.handle_tick(tick);
         }
         w.fire_due(Instant::now());
         w.decorate(&sp.stop);

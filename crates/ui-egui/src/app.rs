@@ -314,6 +314,19 @@ impl App {
                 soonest(Duration::from_millis(500))
             }
         }
+        #[cfg(feature = "plugins")]
+        {
+            if let Some(hz) = st
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+                .map(|h| h.active_tick_hz())
+                .filter(|&hz| hz > 0)
+            {
+                soonest(Duration::from_secs_f64(1.0 / f64::from(hz)));
+            }
+        }
         if let Some(w) = wait {
             ctx.request_repaint_after(w + Duration::from_millis(5));
         }
@@ -588,6 +601,7 @@ impl App {
                         host.set_theme(snap);
                     }
                 }
+                Self::forward_plugin_inputs(st, ctx);
                 let mut assets = std::mem::take(&mut st.ui.plugin_assets);
                 assets.sync(
                     ctx,
@@ -891,6 +905,272 @@ impl App {
             && ctx.global_style().animation_time > 0.0
         {
             ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        #[cfg(feature = "plugins")]
+        Self::forward_plugin_viewport_and_tick(st, ctx);
+    }
+
+    #[cfg(feature = "plugins")]
+    fn forward_plugin_inputs(st: &mut AppState, ctx: &egui::Context) {
+        use iron_sheets_app_core::plugins::{Event, PluginHost};
+        let now = Instant::now();
+        let active_tab = st.tabs.active_tab().map(|t| {
+            (
+                t.id,
+                (!t.is_empty() && !t.path.as_os_str().is_empty()).then(|| t.path.clone()),
+            )
+        });
+        let tab_changed = if active_tab != st.ui.plugin_rt.last_tab {
+            let from = st.ui.plugin_rt.last_tab.as_ref().and_then(|x| x.1.clone());
+            st.ui.plugin_rt.last_tab = active_tab.clone();
+            active_tab.map(|(tab_id, to)| Event::TabSwitch { from, to, tab_id })
+        } else {
+            None
+        };
+        let focus_changed = if st.had_focus != st.ui.plugin_rt.last_focus {
+            st.ui.plugin_rt.last_focus = st.had_focus;
+            Some(Event::Focus {
+                focused: st.had_focus,
+            })
+        } else {
+            None
+        };
+        let wants_input = st
+            .modules
+            .get::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+            .is_some_and(|h| h.wants_input());
+        if !wants_input && tab_changed.is_none() && focus_changed.is_none() {
+            return;
+        }
+        let mut activity = false;
+        let mut events = Vec::new();
+        if wants_input {
+            ctx.input(|inp| {
+                for ev in &inp.events {
+                    match ev {
+                        egui::Event::Key {
+                            key,
+                            modifiers,
+                            pressed,
+                            repeat,
+                            ..
+                        } => {
+                            activity = true;
+                            events.push(Event::Key {
+                                key: format!("{key:?}"),
+                                text: None,
+                                ctrl: modifiers.ctrl,
+                                alt: modifiers.alt,
+                                shift: modifiers.shift,
+                                meta: modifiers.mac_cmd || modifiers.command,
+                                pressed: *pressed,
+                                repeat: *repeat,
+                            });
+                        }
+                        egui::Event::Text(_) | egui::Event::Touch { .. } | egui::Event::Zoom(_) => {
+                            activity = true;
+                        }
+                        egui::Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            ..
+                        } => {
+                            activity = true;
+                            events.push(Event::Pointer {
+                                kind: if *pressed { "down" } else { "up" }.to_string(),
+                                pos: [pos.x, pos.y],
+                                delta: [0.0, 0.0],
+                                button: Some(format!("{button:?}").to_lowercase()),
+                                pane: None,
+                                norm: None,
+                            });
+                        }
+                        egui::Event::PointerMoved(pos) => {
+                            activity = true;
+                            let allow_move = st
+                                .ui
+                                .plugin_rt
+                                .last_pointer_sent
+                                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(16));
+                            if allow_move {
+                                st.ui.plugin_rt.last_pointer_sent = Some(now);
+                                events.push(Event::Pointer {
+                                    kind: "move".to_string(),
+                                    pos: [pos.x, pos.y],
+                                    delta: [inp.pointer.delta().x, inp.pointer.delta().y],
+                                    button: None,
+                                    pane: None,
+                                    norm: None,
+                                });
+                            }
+                        }
+                        egui::Event::MouseWheel { delta, .. } => {
+                            activity = true;
+                            let pos = inp.pointer.latest_pos().unwrap_or(egui::Pos2::ZERO);
+                            events.push(Event::Pointer {
+                                kind: "scroll".to_string(),
+                                pos: [pos.x, pos.y],
+                                delta: [delta.x, delta.y],
+                                button: None,
+                                pane: None,
+                                norm: None,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        } else {
+            activity = ctx.input(|inp| !inp.events.is_empty());
+        }
+        if activity {
+            st.ui.plugin_rt.last_activity = now;
+        }
+        if let Some(host) = st
+            .modules
+            .get_mut::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+        {
+            if let Some(ev) = tab_changed {
+                host.send_input_event(ev);
+            }
+            if let Some(ev) = focus_changed {
+                host.send_input_event(ev);
+            }
+            for ev in events {
+                host.send_input_event(ev);
+            }
+        }
+    }
+
+    #[cfg(feature = "plugins")]
+    fn forward_plugin_viewport_and_tick(st: &mut AppState, ctx: &egui::Context) {
+        use iron_sheets_app_core::plugins::{EditorSnapshot, PluginHost, TabSnapshot, TickData};
+        st.ui.plugin_rt.frame_count = st.ui.plugin_rt.frame_count.wrapping_add(1);
+        let (wants_input, wants_viewport) = st
+            .modules
+            .get::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+            .map_or((false, false), |h| (h.wants_input(), h.wants_viewport()));
+        if !wants_input && !wants_viewport {
+            return;
+        }
+        let now = Instant::now();
+        let (vp_size, dt_s, pointer, pointer_down, scroll_delta) = ctx.input(|inp| {
+            let r = inp.viewport_rect();
+            (
+                [r.width(), r.height()],
+                inp.stable_dt,
+                inp.pointer.latest_pos().map(|p| [p.x, p.y]),
+                inp.pointer.any_down(),
+                [inp.smooth_scroll_delta.x, inp.smooth_scroll_delta.y],
+            )
+        });
+        let esnap = st.ui.editor.plugin_snap.clone();
+        let tick = wants_input.then(|| TickData {
+            time_s: now.saturating_duration_since(st.ui.plugin_rt.app_start).as_secs_f64(),
+            dt_s,
+            frame: st.ui.plugin_rt.frame_count,
+            viewport: vp_size,
+            pointer,
+            pointer_down,
+            scroll_delta,
+            idle_ms: now
+                .saturating_duration_since(st.ui.plugin_rt.last_activity)
+                .as_millis()
+                .min(u64::MAX as u128) as u64,
+            focused: st.had_focus,
+            caret: esnap.as_ref().and_then(|s| s.caret_rect),
+        });
+        let snap = wants_viewport.then(|| {
+            let active_idx = st.tabs.active;
+            let open_tabs = st
+                .tabs
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(idx, t)| {
+                    let path = (!t.is_empty() && !t.path.as_os_str().is_empty())
+                        .then(|| t.path.clone());
+                    let dirty = path
+                        .as_ref()
+                        .and_then(|p| st.docs.get(p))
+                        .is_some_and(|d| d.is_dirty());
+                    TabSnapshot {
+                        id: t.id,
+                        path,
+                        title: crate::tab_ui::shown_title(st, t).into_owned(),
+                        active: Some(idx) == active_idx,
+                        dirty,
+                        pane: t.pane.clone(),
+                    }
+                })
+                .collect();
+            let active = st.tabs.active_tab();
+            let active_path = active
+                .filter(|t| !t.is_empty() && !t.path.as_os_str().is_empty())
+                .map(|t| t.path.clone());
+            let doc = active_path.as_ref().and_then(|p| st.docs.get(p));
+            let sel = active.map(|t| {
+                let r = t.sel.primary_range();
+                [r.start, r.end]
+            });
+            let carets = active
+                .map(|t| t.sel.ranges().iter().map(|s| [s.anchor, s.head]).collect())
+                .unwrap_or_default();
+            let view_mode = active
+                .map(|t| match t.view {
+                    iron_sheets_core::config::ViewMode::Source => "source",
+                    iron_sheets_core::config::ViewMode::Live => "live",
+                    iron_sheets_core::config::ViewMode::Split => "split",
+                    iron_sheets_core::config::ViewMode::Preview => "preview",
+                })
+                .unwrap_or("")
+                .to_string();
+            EditorSnapshot {
+                active_tab_id: active.map(|t| t.id),
+                path: active_path,
+                version: doc.map(|d| d.version),
+                view_mode,
+                dirty: doc.is_some_and(|d| d.is_dirty()),
+                read_only: doc.is_some_and(|d| d.read_only),
+                selection: sel,
+                carets,
+                caret_rect: esnap.as_ref().and_then(|s| s.caret_rect),
+                editor_rect: esnap.as_ref().map(|s| s.editor_rect),
+                window_size: vp_size,
+                scroll_offset: esnap
+                    .as_ref()
+                    .map_or_else(|| active.map_or(0.0, |t| t.editor_scroll.offset), |s| s.scroll_offset),
+                scroll_delta,
+                viewport_h: esnap.as_ref().map_or(0.0, |s| s.viewport_h),
+                content_h: esnap.as_ref().map_or(0.0, |s| s.content_h),
+                visible_lines: esnap.as_ref().map_or([0, 0], |s| s.visible_lines),
+                visible_headings: esnap
+                    .as_ref()
+                    .map(|s| s.visible_headings.clone())
+                    .unwrap_or_default(),
+                visible_code_blocks: esnap
+                    .as_ref()
+                    .map(|s| s.visible_code_blocks.clone())
+                    .unwrap_or_default(),
+                visible_callouts: esnap
+                    .as_ref()
+                    .map(|s| s.visible_callouts.clone())
+                    .unwrap_or_default(),
+                hovered_link: esnap.as_ref().and_then(|s| s.hovered_link.clone()),
+                open_tabs,
+            }
+        });
+        if let Some(host) = st
+            .modules
+            .get_mut::<PluginHost>(iron_sheets_app_core::modules::PLUGINS)
+        {
+            if let Some(s) = snap {
+                host.send_editor_snap(s);
+            }
+            if let Some(t) = tick {
+                host.send_tick(t);
+            }
         }
     }
 

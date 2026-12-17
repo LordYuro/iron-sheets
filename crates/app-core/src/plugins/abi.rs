@@ -74,6 +74,116 @@ pub enum Event {
         error: Option<String>,
     },
     ThemeChanged(ThemeSnapshot),
+    Tick {
+        time_s: f64,
+        dt_s: f32,
+        frame: u64,
+        viewport: [f32; 2],
+        pointer: Option<[f32; 2]>,
+        pointer_down: bool,
+        scroll_delta: [f32; 2],
+        idle_ms: u64,
+        focused: bool,
+        caret: Option<[f32; 4]>,
+    },
+    Key {
+        key: String,
+        text: Option<String>,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+        pressed: bool,
+        repeat: bool,
+    },
+    Pointer {
+        kind: String,
+        pos: [f32; 2],
+        delta: [f32; 2],
+        button: Option<String>,
+        pane: Option<String>,
+        norm: Option<[f32; 2]>,
+    },
+    Idle {
+        idle_ms: u64,
+        active: bool,
+    },
+    TabSwitch {
+        from: Option<PathBuf>,
+        to: Option<PathBuf>,
+        tab_id: u64,
+    },
+    Focus {
+        focused: bool,
+    },
+    ViewportChanged(EditorSnapshot),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleHeading {
+    pub line: usize,
+    pub level: u8,
+    pub text: String,
+    pub rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleCodeBlock {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub lang: String,
+    pub rect: [f32; 4],
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleCallout {
+    pub line: usize,
+    pub kind: String,
+    pub rect: [f32; 4],
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HoveredLink {
+    pub target: String,
+    pub rect: [f32; 4],
+    pub dwell_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabSnapshot {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    pub title: String,
+    pub active: bool,
+    pub dirty: bool,
+    pub pane: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditorSnapshot {
+    pub active_tab_id: Option<u64>,
+    pub path: Option<PathBuf>,
+    pub version: Option<u64>,
+    pub view_mode: String,
+    pub dirty: bool,
+    pub read_only: bool,
+    pub selection: Option<Span>,
+    pub carets: Vec<Span>,
+    pub caret_rect: Option<[f32; 4]>,
+    pub editor_rect: Option<[f32; 4]>,
+    pub window_size: [f32; 2],
+    pub scroll_offset: f32,
+    pub scroll_delta: [f32; 2],
+    pub viewport_h: f32,
+    pub content_h: f32,
+    pub visible_lines: [usize; 2],
+    pub visible_headings: Vec<VisibleHeading>,
+    pub visible_code_blocks: Vec<VisibleCodeBlock>,
+    pub visible_callouts: Vec<VisibleCallout>,
+    pub hovered_link: Option<HoveredLink>,
+    pub open_tabs: Vec<TabSnapshot>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -148,6 +258,14 @@ pub enum HostReq {
     Clock,
     AppInfo,
     GetTheme,
+    EditorState,
+    WorkspaceGraph,
+    QueryTags,
+    SearchNotes {
+        query: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     HttpRequest(HttpRequest),
 }
 
@@ -223,7 +341,30 @@ pub enum Answer {
         truncated: bool,
     },
     Theme(ThemeSnapshot),
+    EditorState(EditorSnapshot),
+    Graph {
+        nodes: Vec<GraphNode>,
+        edges: Vec<[usize; 2]>,
+    },
+    Tags(BTreeMap<String, Vec<PathBuf>>),
+    SearchHits(Vec<SearchHitEntry>),
     Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GraphNode {
+    pub path: PathBuf,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub headings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SearchHitEntry {
+    pub path: PathBuf,
+    pub title: String,
+    pub line: u32,
+    pub snippet: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -264,7 +405,18 @@ pub struct Reply {
     pub editor_style: Option<EditorStylePatch>,
     pub register_fonts: Vec<FontReg>,
     pub register_textures: Vec<TextureReg>,
+    pub scroll_to: Option<ScrollTarget>,
+    pub set_selection: Option<Span>,
+    pub set_tick_hz: Option<u32>,
+    pub idle_threshold_ms: Option<u64>,
     pub invalidate_decorations: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ScrollTarget {
+    pub line: Option<u32>,
+    pub offset: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -402,24 +554,62 @@ pub struct PaneReply {
     pub panel: Panel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Decorations {
     pub key: u64,
     pub decos: Vec<DecoSpan>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct DecoSpan {
     pub range: Span,
+    #[serde(default)]
     pub style: Style,
+    #[serde(default)]
+    pub fg: Option<String>,
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub underline_color: Option<String>,
+    #[serde(default)]
+    pub border_color: Option<String>,
+    #[serde(default)]
+    pub glow_color: Option<String>,
+    #[serde(default)]
+    pub glow_radius: Option<f32>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    #[serde(default)]
+    pub inline_before: Option<InlineTagSpec>,
+    #[serde(default)]
+    pub inline_after: Option<InlineTagSpec>,
+    #[serde(default)]
+    pub glyph_replace: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InlineTagSpec {
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub cmd: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Style {
     Squiggle,
     Underline,
     Highlight,
+    #[default]
+    Custom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -801,6 +991,24 @@ impl Reply {
                 }
             }
         }
+        if let Some(st) = &self.scroll_to {
+            if st.offset.is_some_and(|o| !o.is_finite() || o < 0.0) {
+                return Err("scroll_to offset must be finite and non-negative".to_string());
+            }
+        }
+        if let Some([a, b]) = self.set_selection {
+            if a > b {
+                return Err("set_selection range is reversed".to_string());
+            }
+        }
+        if let Some(hz) = self.set_tick_hz {
+            if hz > iron_sheets_core::plugins::MAX_TICK_HZ {
+                return Err(format!(
+                    "set_tick_hz {hz} exceeds max {}",
+                    iron_sheets_core::plugins::MAX_TICK_HZ
+                ));
+            }
+        }
         let items: &[DecoItem] = match event {
             Event::Decorate { items } => items,
             _ => &[],
@@ -821,6 +1029,40 @@ impl Reply {
                 .find(|i| i.key == d.key)
                 .ok_or_else(|| format!("decorations for unknown key {}", d.key))?;
             check_spans(&item.text, d.decos.iter().map(|s| s.range))?;
+            for s in &d.decos {
+                for c in [
+                    &s.fg,
+                    &s.bg,
+                    &s.underline_color,
+                    &s.border_color,
+                    &s.glow_color,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if color_rgba(c).is_none() {
+                        return Err(format!("invalid decoration colour {c:?}"));
+                    }
+                }
+                if s.glow_radius
+                    .is_some_and(|r| !r.is_finite() || !(0.0..=32.0).contains(&r))
+                {
+                    return Err("glow_radius must be in 0..=32".to_string());
+                }
+                if s.glyph_replace.as_ref().is_some_and(|g| g.chars().count() > 64) {
+                    return Err("glyph_replace exceeds 64 characters".to_string());
+                }
+                for tag in [&s.inline_before, &s.inline_after].into_iter().flatten() {
+                    if tag.text.chars().count() > 64 {
+                        return Err("inline tag text exceeds 64 characters".to_string());
+                    }
+                    for c in [&tag.color, &tag.bg].into_iter().flatten() {
+                        if color_rgba(c).is_none() {
+                            return Err(format!("invalid inline tag colour {c:?}"));
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }

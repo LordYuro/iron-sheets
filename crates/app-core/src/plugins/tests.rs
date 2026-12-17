@@ -204,7 +204,8 @@ fn decorate_fixture_squiggles_the_first_four_bytes() {
             d.decos,
             [DecoSpan {
                 range: [0, 4],
-                style: Style::Squiggle
+                style: Style::Squiggle,
+                ..DecoSpan::default()
             }]
         );
     }
@@ -1508,10 +1509,7 @@ mod running {
         settle(&mut h);
         assert!(h.epoch() > e0);
         let (pending, outs) = ask(&h, &paras);
-        let squiggle = Deco {
-            range: 0..4,
-            style: DecoStyle::Squiggle,
-        };
+        let squiggle = Deco::new(0..4, DecoStyle::Squiggle);
         assert_eq!(pending, 0);
         assert!(
             outs.iter().all(|o| o == std::slice::from_ref(&squiggle)),
@@ -2581,5 +2579,202 @@ mod running {
         assert!(msgs.iter().any(|m| matches!(m, Msg::EditorStyle { plugin, patch } if plugin == "thm" && patch.hide_chrome == Some(true))));
         assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterFont(f) if f.plugin == "thm" && f.id == "f1")));
         assert!(msgs.iter().any(|m| matches!(m, Msg::RegisterTexture(t) if t.plugin == "thm" && t.id == "t1")));
+    }
+
+    #[test]
+    fn rich_deco_span_validation_and_build() {
+        let ev = Event::Decorate {
+            items: vec![DecoItem {
+                key: 7,
+                text: "hello world".into(),
+                skip: vec![],
+            }],
+        };
+        let ok_json = r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"fg":"#ff00aa","bg":"#11223344","underline_color":"#00ff00","border_color":"#abcdef","glow_color":"#ffffff80","glow_radius":6.0,"bold":true,"italic":true,"strikethrough":true,"inline_before":{"text":"[pre]","color":"#111111","bg":"#eeeeee","cmd":"act"},"inline_after":{"text":"[post]"},"glyph_replace":"★"}]}]}"##;
+        let r = crate::plugins::abi::decode_reply(ok_json.as_bytes(), &ev).unwrap();
+        let span = &r.decorations[0].decos[0];
+        assert_eq!(span.style, Style::Custom);
+        assert_eq!(span.glow_radius, Some(6.0));
+        assert!(span.bold && span.italic && span.strikethrough);
+        assert_eq!(span.glyph_replace.as_deref(), Some("★"));
+        assert_eq!(span.inline_before.as_ref().unwrap().cmd.as_deref(), Some("act"));
+
+        let bad_cases = [
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"fg":"nothex"}]}]}"##,
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"glow_radius":99.0}]}]}"##,
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"inline_before":{"text":"a","color":"bad"}}]}]}"##,
+        ];
+        for b in bad_cases {
+            assert!(
+                crate::plugins::abi::decode_reply(b.as_bytes(), &ev).is_err(),
+                "{b}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_graph_tags_search_and_editor_state_host_reqs() {
+        use crate::plugins::network::RateLimiter;
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+
+        let (_d, state) = crate::test_support::state_with(&[
+            ("alpha.md", "# Alpha\n\nLink to [[beta]] #rust\n"),
+            ("beta.md", "# Beta\n\nBack home #wiki\n"),
+        ]);
+        state.indexer.start_now();
+        let a_path = state.vault_path("alpha.md");
+        let b_path = state.vault_path("beta.md");
+        state
+            .indexer
+            .update_from_text(&a_path, "# Alpha\n\nLink to [[beta]] #rust\n");
+        state
+            .indexer
+            .update_from_text(&b_path, "# Beta\n\nBack home #wiki\n");
+        assert!(state.indexer.wait_idle(Duration::from_secs(5)));
+
+        let mut snap = crate::plugins::abi::EditorSnapshot::default();
+        snap.path = Some(a_path.clone());
+        snap.visible_lines = [1, 3];
+
+        let env = Arc::new(Mutex::new(Env {
+            roots: state.workspace.roots.clone(),
+            index: Some(state.indexer.index()),
+            app_info: AppInfoSnap::default(),
+            editor: snap.clone(),
+            ..Env::default()
+        }));
+
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = unbounded();
+        let mut perms_read = iron_sheets_core::plugins::Permissions::default();
+        perms_read.read = true;
+        let mut b_read = Bridge {
+            id: "r".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: perms_read,
+            tx: tx.clone(),
+            env: env.clone(),
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+
+        let es = b_read.request(HostReq::EditorState).unwrap();
+        assert_eq!(es, Answer::EditorState(snap));
+
+        let g = b_read.request(HostReq::WorkspaceGraph).unwrap();
+        match g {
+            Answer::Graph { nodes, edges } => {
+                assert_eq!(nodes.len(), 2);
+                assert_eq!(edges, vec![[0, 1]]);
+            }
+            other => panic!("unexpected graph: {other:?}"),
+        }
+
+        let tags = b_read.request(HostReq::QueryTags).unwrap();
+        match tags {
+            Answer::Tags(map) => {
+                assert_eq!(map.get("rust").unwrap(), &vec![a_path.clone()]);
+                assert_eq!(map.get("wiki").unwrap(), &vec![b_path.clone()]);
+            }
+            other => panic!("unexpected tags: {other:?}"),
+        }
+
+        let hits = b_read
+            .request(HostReq::SearchNotes {
+                query: "Beta".into(),
+                limit: Some(10),
+            })
+            .unwrap();
+        match hits {
+            Answer::SearchHits(list) => assert!(!list.is_empty()),
+            other => panic!("unexpected hits: {other:?}"),
+        }
+
+        let mut b_blind = Bridge {
+            id: "blind".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: iron_sheets_core::plugins::Permissions::default(),
+            tx,
+            env,
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+        assert_eq!(b_blind.request(HostReq::EditorState), Err(HostError::Denied));
+        assert_eq!(
+            b_blind.request(HostReq::WorkspaceGraph),
+            Err(HostError::Denied)
+        );
+        assert_eq!(b_blind.request(HostReq::QueryTags), Err(HostError::Denied));
+        assert_eq!(
+            b_blind.request(HostReq::SearchNotes {
+                query: "Beta".into(),
+                limit: None,
+            }),
+            Err(HostError::Denied)
+        );
+    }
+
+    #[test]
+    fn scroll_to_set_selection_and_tick_hz_lifecycle() {
+        let toml = "[permissions]\nread = true\nwrite = true\ninput = true\n[events]\nstartup = true\ninput = true\n";
+        let reply = r#"{"scroll_to":{"line":12,"offset":48.5},"set_selection":[2,6],"set_tick_hz":30,"idle_threshold_ms":500}"#;
+        let wasm = module("", &[(0, reply)], &reply_const(0, reply));
+        let (_d, mut state) = crate::test_support::state_with(&[("a.md", "héllo wörld\nline2")]);
+        crate::test_support::activate_tab(&mut state, "a.md");
+        let p = state.vault_path("a.md");
+        state.docs.open(&p).unwrap();
+        let grant = PluginGrant {
+            read: true,
+            write: true,
+            input: true,
+            ..ON
+        };
+        let plugins_dir = iron_sheets_core::plugins::plugins_dir(&state.dirs);
+        let mut grants = crate::plugins::worker::Grants::new();
+        grants.insert("inp".into(), grant);
+        put(&plugins_dir, "inp", toml, &wasm);
+        state
+            .modules
+            .get_mut::<PluginHost>(PLUGINS)
+            .unwrap()
+            .configure(plugins_dir, grants);
+        state.modules.go_live(&mut ModuleCx {
+            waker: &state.waker,
+            commands: &mut state.commands,
+        });
+        fn host(s: &mut crate::state::AppState) -> &mut PluginHost {
+            s.modules.get_mut::<PluginHost>(PLUGINS).unwrap()
+        }
+        let t = Instant::now();
+        while host(&mut state).active_tick_hz() == 0 {
+            state.modules.frame(None);
+            assert!(t.elapsed() < DEADLINE);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(host(&mut state).active_tick_hz(), 30);
+        assert!(host(&mut state).wants_input());
+
+        state.commands.clear();
+        super::super::report(&mut state);
+        let tab = state.tabs.active_tab().unwrap();
+        assert_eq!(tab.pending_line, Some(12));
+        assert_eq!(tab.editor_scroll.force, Some(48.5));
+        assert_eq!(tab.pending_cursor, Some(1..6));
+
+        let no_input_toml = "[permissions]\nread = true\n[events]\ninput = true\n";
+        let tick_w = worker(
+            &[("muted", no_input_toml, recorder())],
+            &[("muted", PluginGrant { read: true, ..ON })],
+        );
+        tick_w
+            .jobs
+            .send(Job::InputEvent(Event::Focus { focused: true }))
+            .unwrap();
+        let msgs = collect(&tick_w);
+        assert!(
+            toasts(&msgs).is_empty(),
+            "input event must not fire without input perm: {msgs:?}"
+        );
     }
 }
