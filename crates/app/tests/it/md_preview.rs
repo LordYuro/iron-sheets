@@ -1266,3 +1266,224 @@ fn two_preview_panes_over_the_layout_budget_keep_each_others_layouts() {
         "repaints of two panes lay out nothing new"
     );
 }
+
+#[test]
+fn list_markers_scale_with_the_text_size() {
+    let mut seen = Vec::new();
+    for font in [15.0f32, 30.0] {
+        let fx = Fx::new();
+        write(
+            &fx,
+            "Lists.md",
+            "- [bullet](https://e.org/a)\n- [ ] [task](https://e.org/b)\n\n> [quoted](https://e.org/c)\n\n- ## [heading](https://e.org/d)\n",
+        );
+        let mut o = fx.opts(vec![fx.notes()]);
+        o.config.preview_font_size = font;
+        let mut h = harness(o);
+        {
+            let st = &mut h.state_mut().app().state;
+            st.commands.push(Command::OpenPath {
+                path: fx.notes().join("Lists.md"),
+                new_tab: true,
+                line: None,
+            });
+            st.commands.push(Command::SetViewMode(ViewMode::Preview));
+        }
+        settle(&mut h);
+        wait_idle(&mut h);
+        shot(&mut h, &format!("md-list-markers-{font}"));
+        let hits = prev(&mut h).hits.clone();
+        let rect = |p: &str| {
+            hits.iter()
+                .find(|(_, l)| l.starts_with(p))
+                .map_or_else(|| panic!("{p} painted"), |(r, _)| *r)
+        };
+        let row = rect("link:https://e.org/a");
+        let task = rect("task:");
+        let quote = rect("link:https://e.org/c");
+        let head = rect("link:https://e.org/d");
+        let img = {
+            let _g = GPU_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            h.render().expect("render")
+        };
+        let ink = |x0: f32, x1: f32, y0: f32, y1: f32| {
+            let bg = img.get_pixel(x0 as u32, y0 as u32).0;
+            let mut xs = Vec::new();
+            for y in y0 as u32..y1 as u32 {
+                for x in x0 as u32..x1 as u32 {
+                    let p = img.get_pixel(x, y).0;
+                    let d: i32 = (0..3)
+                        .map(|i| (i32::from(p[i]) - i32::from(bg[i])).abs())
+                        .sum();
+                    if d > 120 {
+                        xs.push(x);
+                    }
+                }
+            }
+            xs.iter().max().unwrap_or(&0) - xs.iter().min().unwrap_or(&0) + 1
+        };
+        let bullet = ink(
+            row.min.x - font * 1.6,
+            row.min.x - 1.0,
+            row.min.y,
+            row.max.y,
+        );
+        let bar = ink(
+            quote.min.x - font * 1.4,
+            quote.min.x - 1.0,
+            quote.min.y,
+            quote.max.y,
+        );
+        let h_row = row.height();
+        let big = ink(
+            head.min.x - font * 1.6,
+            head.min.x - 1.0,
+            head.min.y,
+            head.max.y,
+        );
+        let in_heading = big as f32 / head.height();
+        assert!(
+            (in_heading / (bullet as f32 / h_row) - 1.0).abs() < 0.3,
+            "a bullet before a heading grows with it: {in_heading} vs {}",
+            bullet as f32 / h_row
+        );
+        seen.push((
+            font,
+            bullet as f32 / h_row,
+            task.height() / h_row,
+            bar as f32 / h_row,
+        ));
+    }
+    eprintln!("(font, bullet/row, task/row, quote bar/row): {seen:?}");
+    let (a, b) = (seen[0], seen[1]);
+    for (what, x, y) in [
+        ("bullet", a.1, b.1),
+        ("task box", a.2, b.2),
+        ("quote bar", a.3, b.3),
+    ] {
+        assert!(
+            (x / y - 1.0).abs() < 0.3,
+            "{what} relative to the line height at {}px {x} vs at {}px {y}",
+            a.0,
+            b.0
+        );
+    }
+}
+
+#[cfg(feature = "system-fonts")]
+#[test]
+fn emoji_are_drawn_in_colour_in_tree_tab_editor_and_preview() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    let p = write(
+        &fx,
+        "\u{1F680} Launch.md",
+        "# Party \u{1F389}\n\nFamily \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} ok \u{263A}\u{FE0F} \u{1F44D}\u{1F3FD} \u{1F1E9}\u{1F1EA} \u{1F980} \u{1F525}\u{1F525}\n",
+    );
+    {
+        let st = &mut h.state_mut().app().state;
+        st.commands.push(Command::OpenPath {
+            path: p,
+            new_tab: true,
+            line: None,
+        });
+        st.commands.push(Command::SetViewMode(ViewMode::Split));
+    }
+    let t = Instant::now();
+    let rocket = |h: &mut Harness<'static, Slot>| {
+        h.ctx
+            .fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), '\u{1F680}'))
+    };
+    while !rocket(&mut h) && t.elapsed() < Duration::from_secs(20) {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let system_has_one = cfg!(windows)
+        || std::process::Command::new("fc-list")
+            .arg(":charset=1f680")
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty());
+    if !system_has_one {
+        eprintln!("skipped: no system emoji font");
+        return;
+    }
+    assert!(rocket(&mut h), "the system emoji font was not picked up");
+    wait_idle(&mut h);
+    shot(&mut h, "emoji-colour");
+    let img = {
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        h.render().expect("render")
+    };
+    let warm = |x0: u32, x1: u32, y0: u32, y1: u32| {
+        let mut n = 0;
+        for y in y0..y1.min(img.height()) {
+            for x in x0..x1.min(img.width()) {
+                let [r, g, b, _] = img.get_pixel(x, y).0;
+                if r > 170 && i32::from(r) - i32::from(b) > 90 && g > 40 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let mid = (276 + 1084) / 2;
+    let seen = [
+        ("tree", warm(0, 268, 90, 680)),
+        ("tab", warm(268, 1100, 38, 68)),
+        ("editor", warm(276, mid, 68, 680)),
+        ("preview", warm(mid, 1100, 68, 680)),
+    ];
+    eprintln!("warm emoji pixels: {seen:?}");
+    for (what, n) in seen {
+        assert!(n > 15, "{what}: no colour emoji pixels ({n})");
+    }
+}
+
+#[test]
+fn list_numbers_before_a_heading_stay_inside_the_list_column() {
+    let fx = Fx::new();
+    write(
+        &fx,
+        "H.md",
+        "10. [plain](https://e.org/a)\n\ntext\n\n10. # [Ten](https://e.org/n)\n",
+    );
+    let mut h = open(&fx, "H.md", ViewMode::Preview);
+    wait_idle(&mut h);
+    shot(&mut h, "md-number-before-heading");
+    let hits = prev(&mut h).hits.clone();
+    let at = |p: &str| {
+        hits.iter()
+            .find(|(_, l)| l.starts_with(p))
+            .map_or_else(|| panic!("{p} painted"), |(r, _)| *r)
+    };
+    let column = at("link:https://e.org/a").min.x - 28.0;
+    let row = at("link:https://e.org/n");
+    let img = {
+        let _g = GPU_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        h.render().expect("render")
+    };
+    let bg = img.get_pixel(column as u32 - 30, row.center().y as u32).0;
+    let left = (column as u32 - 30..row.min.x as u32 - 1)
+        .find(|&x| {
+            (row.min.y as u32..row.max.y as u32).any(|y| {
+                let p = img.get_pixel(x, y).0;
+                (0..3)
+                    .map(|i| (i32::from(p[i]) - i32::from(bg[i])).abs())
+                    .sum::<i32>()
+                    > 120
+            })
+        })
+        .expect("a number is painted");
+    assert!(
+        left as f32 >= column - 1.0,
+        "\"10.\" starts at {left}, left of the list column {column}"
+    );
+}
