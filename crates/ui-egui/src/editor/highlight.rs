@@ -400,6 +400,30 @@ fn overlay(secs: &mut Vec<LayoutSection>, decos: &mut [Deco], fmts: &Formats) {
                         DecoStyle::Underline => format.underline = Stroke::new(1.0, link),
                         DecoStyle::VirtualLink => format.underline = Stroke::new(1.0, vlink),
                         DecoStyle::Highlight => format.background = tint,
+                        DecoStyle::Custom => {}
+                    }
+                    if let Some(ex) = &d.extra {
+                        let c32 = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+                        if let Some(fg) = ex.fg {
+                            format.color = c32(fg);
+                        }
+                        if let Some(bg) = ex.bg {
+                            format.background = c32(bg);
+                        }
+                        if let Some(uc) = ex.underline_color {
+                            format.underline = Stroke::new(1.5, c32(uc));
+                        }
+                        if ex.strikethrough {
+                            format.strikethrough = Stroke::new(1.0, format.color);
+                        }
+                        if ex.italic {
+                            format.italics = true;
+                        }
+                        if ex.bold
+                            && matches!(&format.font_id.family, egui::FontFamily::Name(n) if n.as_ref() == "editor")
+                        {
+                            format.font_id.family = egui::FontFamily::Name("mono-bold".into());
+                        }
                     }
                 }
             }
@@ -1278,7 +1302,7 @@ pub fn typst_in_math(text: &str, cursor: usize) -> bool {
         .unwrap_or_else(|| iron_sheets_typst::in_math(text, cursor))
 }
 
-#[cfg(feature = "spell")]
+#[cfg(any(feature = "spell", feature = "plugins"))]
 pub(super) fn skip_ranges_at(
     text: &str,
     big: Option<&iron_sheets_md::WindowHighlighter>,
@@ -2670,10 +2694,7 @@ mod tests {
             byte_range: ByteIndex(a)..ByteIndex(b),
             format: f.clone(),
         };
-        let deco = |a: usize, b: usize| Deco {
-            range: a..b,
-            style: DecoStyle::Squiggle,
-        };
+        let deco = |a: usize, b: usize| Deco::new(a..b, DecoStyle::Squiggle);
         let mut secs = vec![sec(0, 5), sec(5, 9), sec(9, 9), sec(9, 12), sec(12, 14)];
         overlay(&mut secs, &mut [], &fm);
         assert_eq!(secs.len(), 5, "no decorations: untouched");
@@ -2716,7 +2737,7 @@ mod tests {
             byte_range: ByteIndex(0)..ByteIndex(4),
             format: f,
         }];
-        let d = |a: usize, b: usize, style| Deco { range: a..b, style };
+        let d = |a: usize, b: usize, style| Deco::new(a..b, style);
         overlay(
             &mut secs,
             &mut [
@@ -2739,7 +2760,7 @@ mod tests {
             byte_range: ByteIndex(0)..ByteIndex(10),
             format: f,
         }];
-        let d = |a: usize, b: usize, style| Deco { range: a..b, style };
+        let d = |a: usize, b: usize, style| Deco::new(a..b, style);
         overlay(
             &mut secs,
             &mut [
@@ -2800,10 +2821,7 @@ mod tests {
                 out.extend(
                     text.match_indices("bad")
                         .filter(|(i, _)| !skip.iter().any(|s| s.contains(i)))
-                        .map(|(i, _)| Deco {
-                            range: i..i + 3,
-                            style: DecoStyle::Squiggle,
-                        }),
+                        .map(|(i, _)| Deco::new(i..i + 3, DecoStyle::Squiggle)),
                 );
                 false
             }

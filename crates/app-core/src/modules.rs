@@ -14,12 +14,48 @@ pub enum DecoStyle {
     Underline,
     Highlight,
     VirtualLink,
+    Custom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineTag {
+    pub text: String,
+    pub color: Option<[u8; 4]>,
+    pub bg: Option<[u8; 4]>,
+    pub cmd: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DecoExtra {
+    pub fg: Option<[u8; 4]>,
+    pub bg: Option<[u8; 4]>,
+    pub underline_color: Option<[u8; 4]>,
+    pub border_color: Option<[u8; 4]>,
+    pub glow_color: Option<[u8; 4]>,
+    pub glow_radius: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub strikethrough: bool,
+    pub inline_before: Option<InlineTag>,
+    pub inline_after: Option<InlineTag>,
+    pub glyph_replace: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Deco {
     pub range: Range<usize>,
     pub style: DecoStyle,
+    pub extra: Option<Box<DecoExtra>>,
+}
+
+impl Deco {
+    pub fn new(range: Range<usize>, style: DecoStyle) -> Self {
+        Self {
+            range,
+            style,
+            extra: None,
+        }
+    }
 }
 
 pub fn skipped(tok: Tok) -> bool {
@@ -470,10 +506,7 @@ mod tests {
                 _: &[Range<usize>],
                 out: &mut Vec<Deco>,
             ) -> bool {
-                out.push(Deco {
-                    range: 0..text.len(),
-                    style: DecoStyle::Squiggle,
-                });
+                out.push(Deco::new(0..text.len(), DecoStyle::Squiggle));
                 true
             }
             fn epoch(&self) -> u64 {

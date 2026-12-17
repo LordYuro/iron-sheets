@@ -1234,10 +1234,7 @@ impl Module for SpellModule {
                 let mut flagged = self.flagged.borrow_mut();
                 for (r, w) in bad.iter().filter_map(|r| Some((r, text.get(r.clone())?))) {
                     flagged.insert(w.replace('\u{2019}', "'"));
-                    out.push(Deco {
-                        range: r.clone(),
-                        style: DecoStyle::Squiggle,
-                    });
+                    out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
                 }
             }
             return false;
@@ -1255,10 +1252,7 @@ impl Module for SpellModule {
                 flagged.contains(w)
             };
             if known {
-                out.push(Deco {
-                    range: r.clone(),
-                    style: DecoStyle::Squiggle,
-                });
+                out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
             }
         }
         drop(flagged);
