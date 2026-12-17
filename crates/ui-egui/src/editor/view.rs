@@ -1662,6 +1662,9 @@ struct Env<'a> {
     view_h: f32,
     end_pad: f32,
     block_w: f32,
+    plugin_center_caret_y: Option<f32>,
+    #[cfg(feature = "plugins")]
+    plugin_ctx: Option<crate::plugin_gpu::PluginRenderCtx<'a>>,
 }
 
 impl Env<'_> {
@@ -1729,6 +1732,8 @@ struct Painted {
     open_pdf: Option<super::live::OpenPdf>,
     #[cfg(feature = "collab")]
     comment: Option<(u64, u64)>,
+    #[cfg(feature = "plugins")]
+    plugin_cmds: Vec<(String, String)>,
 }
 
 pub(super) fn show_tab(
@@ -1867,15 +1872,34 @@ pub(super) fn show_tab(
         take_focus,
     );
 
+    let (plugin_col_w, plugin_center_caret_y) = {
+        #[cfg(feature = "plugins")]
+        {
+            modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+                .map_or((None, None), |h| {
+                    let s = h.editor_style();
+                    (s.column_max_width, s.center_caret_y)
+                })
+        }
+        #[cfg(not(feature = "plugins"))]
+        {
+            (None::<f32>, None::<f32>)
+        }
+    };
     let config = &state.config;
     let avail_w = ui.available_width();
     let col_w = avail_w - entry.view.wrap_delta - gutter_w;
-    let inset = if config.editor_wrap
-        && nested.is_none()
-        && config.editor_readable_width
-        && !config.preview_full_width
-    {
-        readable_inset(col_w)
+    let inset = if config.editor_wrap && nested.is_none() {
+        if let Some(max_w) = plugin_col_w {
+            ((col_w - max_w) * 0.5).max(0.0)
+        } else if config.editor_readable_width && !config.preview_full_width {
+            readable_inset(col_w)
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
@@ -1897,8 +1921,18 @@ pub(super) fn show_tab(
             0.0
         }
     };
-    let end_pad = pad(config.end_space);
-    entry.lines.set_top(pad(config.top_space).round());
+    let end_f = if plugin_center_caret_y.is_some() {
+        config.end_space.max(0.5)
+    } else {
+        config.end_space
+    };
+    let top_f = if plugin_center_caret_y.is_some() {
+        config.top_space.max(0.5)
+    } else {
+        config.top_space
+    };
+    let end_pad = pad(end_f);
+    entry.lines.set_top(pad(top_f).round());
     super::highlight::set_math_syntax(config.math_in_markdown.then_some(config.math_syntax));
     let env = Env {
         id,
@@ -1955,6 +1989,18 @@ pub(super) fn show_tab(
         view_h,
         end_pad,
         block_w: if wrap.is_finite() { wrap } else { view_w },
+        plugin_center_caret_y,
+        #[cfg(feature = "plugins")]
+        plugin_ctx: modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            )
+            .map(|host| crate::plugin_gpu::PluginRenderCtx {
+                host,
+                assets: &ustate.plugin_assets,
+                gpu: &ustate.plugin_gpu,
+                frame: &ustate.gpu_frame,
+            }),
     };
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
@@ -2014,6 +2060,7 @@ pub(super) fn show_tab(
         tab,
         &mut scroll,
         (&peers, &notes),
+        decos,
     );
     #[cfg(feature = "collab")]
     if let Some((s, c)) = p.comment.take() {
@@ -2143,6 +2190,38 @@ pub(super) fn show_tab(
         &p,
         typed.edited(),
     );
+    #[cfg(feature = "plugins")]
+    {
+        for (cmd_id, arg) in std::mem::take(&mut p.plugin_cmds) {
+            state
+                .commands
+                .push(iron_sheets_app_core::command::Command::Plugin {
+                    id: Arc::from(cmd_id),
+                    arg,
+                });
+        }
+        if nested.is_none()
+            && modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+                .is_some_and(|h| h.wants_viewport() || h.wants_input())
+        {
+            editor.plugin_snap = Some(collect_plugin_snap(
+                ui,
+                tab,
+                doc,
+                entry,
+                &p,
+                cursor_rect,
+                content_h,
+                &mut editor.link_hover,
+            ));
+        } else if nested.is_none() {
+            editor.plugin_snap = None;
+            editor.link_hover = None;
+        }
+    }
     let span = match nested.and(range.as_ref()) {
         Some(r) => span_of(&entry.lines, r).map_or(0.0, |(t, b)| b - t),
         None => content_h,
@@ -3065,7 +3144,11 @@ fn lay_out(
         shift += refocus(entry, ui, &view, kind, style, code_hl, decos).unwrap_or_default();
     }
     let mut jumped = false;
-    let typewriter = env.nested.is_none() && env.config.typewriter;
+    let tw_height = env
+        .plugin_center_caret_y
+        .unwrap_or(env.config.typewriter_height);
+    let typewriter =
+        env.nested.is_none() && (env.config.typewriter || env.plugin_center_caret_y.is_some());
     if let Some(target) = pending {
         let margin = DRAG_SCROLL_EDGE.min(view.h / 4.0);
         let aim = |entry: &Cached| {
@@ -3115,7 +3198,7 @@ fn lay_out(
                 (entry.view.x_offset, view.y),
                 (env.view_w, view.h),
                 max_y,
-                typewriter.then_some(env.config.typewriter_height),
+                typewriter.then_some(tw_height),
             );
             if typewriter {
                 scroll.follow = None;
@@ -3128,7 +3211,7 @@ fn lay_out(
                 let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
                 if typewriter && let Some(r2) = caret(entry) {
                     let max_y = entry.lines.content_height() + env.end_pad - view.h;
-                    view.y = typewriter_y(r2, view.h, env.config.typewriter_height, max_y);
+                    view.y = typewriter_y(r2, view.h, tw_height, max_y);
                 }
                 scroll.force = Some(view.y);
             }
@@ -3458,6 +3541,7 @@ fn pane(
     tab: &Tab,
     scroll: &mut PaneScroll,
     peers: (&[RemoteCaret<'_>], &[CommentMark]),
+    decos: Option<Decos<'_>>,
 ) -> (Painted, f32, (f32, f32), Rect) {
     let base_h = if entry.lines.len() == 0 {
         env.style.line_height.max(1.0)
@@ -3491,6 +3575,8 @@ fn pane(
         open_pdf: None,
         #[cfg(feature = "collab")]
         comment: None,
+        #[cfg(feature = "plugins")]
+        plugin_cmds: Vec::new(),
     };
     let ((), inner_rect, x_offset) = scroll_pane_viewport(
         ui,
@@ -3508,6 +3594,7 @@ fn pane(
                 &tab.sel,
                 content_h,
                 peers,
+                decos,
                 &mut p,
             );
         },
@@ -3531,16 +3618,20 @@ fn paint(
     sel: &Selections,
     content_h: f32,
     (peers, notes): (&[RemoteCaret<'_>], &[CommentMark]),
+    decos: Option<Decos<'_>>,
     out: &mut Painted,
 ) {
     let text = doc.text.as_str();
     let (id, style, gutter_w, inset) = (env.id, &env.style, env.gutter_w, env.inset);
     #[cfg(not(feature = "collab"))]
     let _ = (peers, notes);
+    #[cfg(not(feature = "plugins"))]
+    let _ = decos;
     let Cached {
         lines,
         view: vs,
         live,
+        big,
         ..
     } = entry;
     let full = ui.clip_rect();
@@ -3597,6 +3688,12 @@ fn paint(
         sel.clone()
     };
     let painter = ui.painter_at(clip);
+    #[cfg(feature = "plugins")]
+    if let Some(pctx) = env.plugin_ctx {
+        let target = iron_sheets_app_core::plugins::LayerTarget::EditorUnderlay;
+        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
+        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
+    }
     let memo = std::mem::take(&mut vs.sel_galleys);
     let mut sel_galleys = Vec::new();
     let mut blocks = live.as_ref().map(|_| Painting {
@@ -3670,6 +3767,29 @@ fn paint(
         }
     }
     vs.sel_galleys = sel_galleys;
+    #[cfg(feature = "plugins")]
+    if let Some(decos) = decos {
+        paint_extra_decos(
+            ui,
+            &painter,
+            &canvas,
+            decos,
+            text,
+            big.as_ref(),
+            visible.clone(),
+            style,
+            id,
+            &mut out.plugin_cmds,
+        );
+    }
+    #[cfg(feature = "plugins")]
+    if let Some(pctx) = env.plugin_ctx {
+        let target = iron_sheets_app_core::plugins::LayerTarget::EditorOverlay;
+        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
+        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
+    }
+    #[cfg(not(feature = "plugins"))]
+    let _ = big;
     if let Some(p) = blocks {
         if p.waiting {
             p.images.poll(ui.ctx());
@@ -4612,6 +4732,345 @@ fn edge_scroll(ui: &Ui, pos: Pos2, pane: Rect, dt: f32) -> Option<f32> {
     };
     ui.ctx().request_repaint();
     Some(over.clamp(-1.0, 1.0) * DRAG_SCROLL_MAX * dt)
+}
+
+#[cfg(feature = "plugins")]
+#[allow(clippy::too_many_arguments)]
+fn paint_extra_decos(
+    ui: &Ui,
+    painter: &egui::Painter,
+    canvas: &Canvas<'_>,
+    decos: Decos<'_>,
+    text: &str,
+    big: Option<&iron_sheets_md::WindowHighlighter>,
+    visible: Range<usize>,
+    style: &EditorStyle,
+    id: egui::Id,
+    plugin_cmds: &mut Vec<(String, String)>,
+) {
+    let c32 = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
+    let bg_fill = ui.visuals().panel_fill;
+    let mut para_decos = Vec::new();
+    for i in visible {
+        if canvas.lines.hidden(i) || canvas.lines.replaced(i) {
+            continue;
+        }
+        let Some((y, g)) = canvas.lines.paragraph(i) else {
+            continue;
+        };
+        let Some(r) = canvas.lines.range(i) else {
+            continue;
+        };
+        if r.is_empty() {
+            continue;
+        }
+        let skip = super::highlight::skip_ranges_at(text, big, r.start, r.end).unwrap_or_default();
+        para_decos.clear();
+        let callout = || iron_sheets_md::live::in_quote_callout(text, r.start);
+        decos.reg.decorate_all(
+            decos.path,
+            &text[r.clone()],
+            &skip,
+            &callout,
+            &mut para_decos,
+        );
+        if para_decos.iter().all(|d| d.extra.is_none()) {
+            continue;
+        }
+        let unit = &text[r.clone()];
+        let at = canvas.origin + egui::Vec2::Y * y;
+        for d in &para_decos {
+            let Some(ex) = &d.extra else {
+                continue;
+            };
+            let a = floor_boundary(unit, d.range.start.min(unit.len()));
+            let b = floor_boundary(unit, d.range.end.min(unit.len()));
+            if a >= b {
+                continue;
+            }
+            let c0 = unit[..a].chars().count();
+            let c1 = unit[..b].chars().count();
+            let p0 = g.pos_from_cursor(CCursor::new(c0));
+            let p1 = g.pos_from_cursor(CCursor::new(c1));
+            let span_rect = if (p0.min.y - p1.min.y).abs() < 1.0 {
+                Rect::from_min_max(
+                    egui::pos2(p0.min.x, p0.min.y),
+                    egui::pos2(p1.max.x.max(p0.min.x + 2.0), p1.max.y),
+                )
+            } else {
+                Rect::from_min_max(egui::pos2(0.0, p0.min.y), egui::pos2(g.size().x, p1.max.y))
+            }
+            .translate(at.to_vec2());
+            if let Some(gc) = ex.glow_color {
+                let rad = ex.glow_radius.clamp(1.0, 32.0);
+                let base = c32(gc);
+                for (frac, alpha) in [(1.0_f32, 0.08_f32), (0.66, 0.16), (0.33, 0.28)] {
+                    painter.rect_filled(
+                        span_rect.expand(rad * frac),
+                        4.0,
+                        base.gamma_multiply(alpha),
+                    );
+                }
+            }
+            if let Some(bc) = ex.border_color {
+                painter.rect_stroke(
+                    span_rect.expand(1.0),
+                    2.0,
+                    egui::Stroke::new(1.0, c32(bc)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if let Some(gr) = &ex.glyph_replace {
+                painter.rect_filled(span_rect, 1.0, bg_fill);
+                painter.text(
+                    span_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    gr,
+                    style.font_id.clone(),
+                    ex.fg.map_or(style.text, c32),
+                );
+            }
+            for (before, tag_opt) in [(true, &ex.inline_before), (false, &ex.inline_after)] {
+                let Some(tag) = tag_opt else {
+                    continue;
+                };
+                let font = egui::FontId::proportional((style.font_id.size * 0.8).max(9.0));
+                let fg = tag
+                    .color
+                    .map_or_else(|| ui.visuals().strong_text_color(), c32);
+                let bg = tag
+                    .bg
+                    .map_or_else(|| ui.visuals().widgets.inactive.bg_fill, c32);
+                let galley = painter.layout_no_wrap(tag.text.clone(), font, fg);
+                let pad = egui::vec2(4.0, 1.0);
+                let pill_size = galley.size() + pad * 2.0;
+                let pill_y = span_rect.center().y - pill_size.y * 0.5;
+                let pill_x = if before {
+                    span_rect.left() - pill_size.x - 3.0
+                } else {
+                    span_rect.right() + 3.0
+                };
+                let pill_rect = Rect::from_min_size(egui::pos2(pill_x, pill_y), pill_size);
+                painter.rect_filled(pill_rect, 3.0, bg);
+                painter.galley(pill_rect.min + pad, galley, fg);
+                if let Some(cmd) = &tag.cmd {
+                    let resp = ui.interact(
+                        pill_rect,
+                        id.with(("deco_tag", r.start, d.range.start, before)),
+                        Sense::click(),
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        plugin_cmds.push((cmd.clone(), String::new()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "plugins")]
+#[allow(clippy::too_many_arguments)]
+fn collect_plugin_snap(
+    ui: &Ui,
+    tab: &Tab,
+    doc: &Doc,
+    entry: &Cached,
+    p: &Painted,
+    cursor_rect: Option<Rect>,
+    content_h: f32,
+    link_hover: &mut Option<(String, std::time::Instant)>,
+) -> super::PluginEditorSnap {
+    use iron_sheets_app_core::plugins::{
+        HoveredLink, VisibleCallout, VisibleCodeBlock, VisibleHeading,
+    };
+    const MAX_ITEMS: usize = 64;
+    let first_line = if p.visible.is_empty() {
+        0
+    } else {
+        entry.lines.line_of_unit(p.visible.start)
+    };
+    let last_line = if p.visible.is_empty() {
+        0
+    } else {
+        entry.lines.line_of_unit(p.visible.end.saturating_sub(1))
+    };
+    let mut visible_headings = Vec::new();
+    let mut visible_code_blocks = Vec::new();
+    let mut visible_callouts = Vec::new();
+    let ptr = ui
+        .ctx()
+        .pointer_latest_pos()
+        .filter(|pt| p.viewport.contains(*pt));
+    let mut open_fence: Option<(usize, String, f32)> = None;
+    for u in p.visible.clone() {
+        let Some((y, g)) = entry.lines.paragraph(u) else {
+            continue;
+        };
+        let Some(r) = entry.lines.range(u) else {
+            continue;
+        };
+        let line_text = &doc.text[r];
+        let line_num = entry.lines.line_of_unit(u);
+        let h = entry
+            .lines
+            .paragraph(u + 1)
+            .map_or(g.rect.height(), |(ny, _)| (ny - y).max(g.rect.height()));
+        let rect_px = [p.origin.x, p.origin.y + y, p.viewport.width(), h];
+        let trimmed = line_text.trim_start();
+        if let Some((start_l, ref lang, top_y)) = open_fence {
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                if visible_code_blocks.len() < MAX_ITEMS {
+                    let bot_y = p.origin.y + y + h;
+                    let rect = [
+                        p.origin.x,
+                        top_y,
+                        p.viewport.width(),
+                        (bot_y - top_y).max(1.0),
+                    ];
+                    let hovered = ptr.is_some_and(|pt| {
+                        Rect::from_min_size(
+                            egui::pos2(rect[0], rect[1]),
+                            egui::vec2(rect[2], rect[3]),
+                        )
+                        .contains(pt)
+                    });
+                    visible_code_blocks.push(VisibleCodeBlock {
+                        start_line: start_l,
+                        end_line: line_num,
+                        lang: lang.clone(),
+                        rect,
+                        hovered,
+                    });
+                }
+                open_fence = None;
+                continue;
+            }
+        } else if let Some(rest) = trimmed
+            .strip_prefix("```")
+            .or_else(|| trimmed.strip_prefix("~~~"))
+        {
+            let lang = rest.split_whitespace().next().unwrap_or("").to_string();
+            open_fence = Some((line_num, lang, p.origin.y + y));
+            continue;
+        }
+        let hashes = line_text.bytes().take_while(|&b| b == b'#').count();
+        if (1..=6).contains(&hashes)
+            && line_text
+                .as_bytes()
+                .get(hashes)
+                .is_some_and(|b| *b == b' ' || *b == b'\t')
+            && visible_headings.len() < MAX_ITEMS
+        {
+            visible_headings.push(VisibleHeading {
+                line: line_num,
+                level: hashes as u8,
+                text: line_text[hashes..].trim().to_string(),
+                rect: rect_px,
+            });
+        }
+        if let Some(after_gt) = trimmed.strip_prefix("> [!")
+            && let Some(end_k) = after_gt.find(']')
+            && visible_callouts.len() < MAX_ITEMS
+        {
+            let hovered = ptr.is_some_and(|pt| {
+                Rect::from_min_size(
+                    egui::pos2(rect_px[0], rect_px[1]),
+                    egui::vec2(rect_px[2], rect_px[3]),
+                )
+                .contains(pt)
+            });
+            visible_callouts.push(VisibleCallout {
+                line: line_num,
+                kind: after_gt[..end_k].trim().to_string(),
+                rect: rect_px,
+                hovered,
+            });
+        }
+    }
+    if let Some((start_l, lang, top_y)) = open_fence
+        && visible_code_blocks.len() < MAX_ITEMS
+    {
+        let bot_y = p.viewport.bottom();
+        let rect = [
+            p.origin.x,
+            top_y,
+            p.viewport.width(),
+            (bot_y - top_y).max(1.0),
+        ];
+        let hovered = ptr.is_some_and(|pt| {
+            Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
+                .contains(pt)
+        });
+        visible_code_blocks.push(VisibleCodeBlock {
+            start_line: start_l,
+            end_line: last_line,
+            lang,
+            rect,
+            hovered,
+        });
+    }
+    let hovered_link = ptr.and_then(|pos| {
+        let canvas = Canvas {
+            lines: &entry.lines,
+            text: &doc.text,
+            origin: p.origin,
+            live: entry.live.as_ref(),
+        };
+        let b = canvas.byte_at(pos)?;
+        let link = super::features::link_at(&doc.text, b)
+            .or_else(|| super::features::md_link_at(&doc.text, b))?;
+        let target = match link {
+            super::features::Link::Wiki { note, heading } => match heading {
+                Some(h) if !h.is_empty() => format!("{note}#{h}"),
+                _ => note,
+            },
+            super::features::Link::Url(u) => u,
+        };
+        let cr = canvas
+            .caret_rect(b)
+            .unwrap_or_else(|| Rect::from_min_size(pos, egui::vec2(8.0, 16.0)));
+        let now = std::time::Instant::now();
+        let dwell_ms = match link_hover {
+            Some((prev, started)) if *prev == target => {
+                now.saturating_duration_since(*started)
+                    .as_millis()
+                    .min(u128::from(u64::MAX)) as u64
+            }
+            _ => {
+                *link_hover = Some((target.clone(), now));
+                0
+            }
+        };
+        Some(HoveredLink {
+            target,
+            rect: [cr.left(), cr.top(), cr.width().max(8.0), cr.height()],
+            dwell_ms,
+        })
+    });
+    if hovered_link.is_none() {
+        *link_hover = None;
+    }
+    super::PluginEditorSnap {
+        tab_id: tab.id,
+        caret_rect: cursor_rect.map(|r| [r.left(), r.top(), r.width(), r.height()]),
+        editor_rect: [
+            p.viewport.left(),
+            p.viewport.top(),
+            p.viewport.width(),
+            p.viewport.height(),
+        ],
+        scroll_offset: tab.editor_scroll.offset,
+        viewport_h: p.viewport.height(),
+        content_h,
+        visible_lines: [first_line, last_line],
+        visible_headings,
+        visible_code_blocks,
+        visible_callouts,
+        hovered_link,
+    }
 }
 
 #[cfg(test)]

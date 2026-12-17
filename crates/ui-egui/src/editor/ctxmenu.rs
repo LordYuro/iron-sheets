@@ -108,6 +108,8 @@ struct Picked {
     comment: bool,
     #[cfg(feature = "spell")]
     add_word: Option<String>,
+    #[cfg(feature = "plugins")]
+    plugin_ctx: Option<(String, String, String, String)>,
 }
 
 fn item(ui: &mut egui::Ui, on: bool, label: &str, short: String) -> bool {
@@ -249,8 +251,62 @@ pub fn show(
                         String::new(),
                     );
             }
+            #[cfg(feature = "plugins")]
+            if let Some(host) = state
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+            {
+                let items: Vec<_> = host
+                    .context_menu_items()
+                    .into_iter()
+                    .filter(|(_, c)| {
+                        matches!(c.target.as_str(), "" | "editor" | "all")
+                            && (!c.when_selection || has_sel)
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    ui.separator();
+                    for (plugin, it) in items {
+                        if item(ui, true, &it.label, String::new()) {
+                            p.plugin_ctx = Some((
+                                plugin.to_string(),
+                                it.id.clone(),
+                                it.cmd.clone(),
+                                it.arg.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
         },
     );
+    #[cfg(feature = "plugins")]
+    if let Some((plugin, item_id, cmd, arg)) = p.plugin_ctx.take() {
+        if let Some(host) = state
+            .modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            )
+        {
+            let sel_text = (!sel.is_empty())
+                .then(|| doc.text.get(sel.clone()).unwrap_or_default().to_string());
+            host.send_context_menu(
+                &plugin,
+                &item_id,
+                Some(path.clone()),
+                Some([sel.start, sel.end]),
+                sel_text,
+            );
+        }
+        if !cmd.is_empty() {
+            state.commands.push(Command::Plugin {
+                id: std::sync::Arc::from(format!("{plugin}/{cmd}")),
+                arg,
+            });
+        }
+    }
     if let Some((range, t)) = vlink.filter(|_| convert) {
         let edit = iron_sheets_app_core::vlinks::convert_edit(&path, &doc.text, range, &t);
         state.commands.push(edit);

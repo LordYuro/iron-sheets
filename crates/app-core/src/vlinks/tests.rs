@@ -370,13 +370,7 @@ fn the_module_builds_off_thread_decorates_and_finds_the_hit_under_a_position() {
     assert!(m.generation() > g0 && m.in_flight() == 0);
     let line = "a rust b";
     assert!(!m.decorate(p, line, &[], &mut out));
-    assert_eq!(
-        out,
-        [Deco {
-            range: 2..6,
-            style: DecoStyle::VirtualLink
-        }]
-    );
+    assert_eq!(out, [Deco::new(2..6, DecoStyle::VirtualLink)]);
     let text = format!("x\n{line}\n");
     let (r, t) = m.link_in(p, &text, 7).expect("hit on the last letter");
     assert_eq!((r, t.note.as_str()), (4..8, "Rust"));

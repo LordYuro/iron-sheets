@@ -1,6 +1,18 @@
-use super::abi::{Active, MAX_TOAST, Mark};
+use super::abi::{
+    Active, EditorSnapshot, EditorStylePatch, Event, MAX_TOAST, Mark, SettingControl,
+    ThemeOverridePatch, ThemeSnapshot, TintScopeSpec,
+};
+use super::draw::{
+    ContextMenuItem, HudWidget, LayerPatch, LayerTarget, MAX_HUDS, MAX_LAYERS_PER_PLUGIN,
+    StatusItem, ToolbarButton, ToolbarLocation, UiWidget,
+};
+use super::gpu::{
+    LoadedBuffer, LoadedPass, LoadedShader, MAX_BUFFER_BYTES_PER_PLUGIN, MAX_BUFFERS, MAX_PASSES,
+    MAX_SHADERS, ReadyShaderOp,
+};
 use super::worker::{
-    self, Edits, Grants, Job, Msg, Snapshot, Snapshots, Spawn, cap, granted, runnable,
+    self, AppInfoSnap, Edits, Grants, Job, LoadedPluginFont, LoadedPluginTexture, Msg, Snapshot,
+    Snapshots, Spawn, TickData, cap, granted, runnable,
 };
 use crate::command::Command;
 use crate::docs::Doc;
@@ -30,6 +42,7 @@ pub const MAX_CACHED: usize = 20_000;
 const MAX_NAME: usize = 40;
 const MAX_CMD_TITLE: usize = 80;
 const MAX_REASON: usize = 300;
+pub type GpuLiveKeys = (Vec<(String, String)>, Vec<(String, String)>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginCmd {
@@ -47,13 +60,15 @@ pub enum PluginState {
     Slow(u32),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PanelModel {
     pub title: String,
     pub rows: Vec<PanelRow>,
     pub seq: u64,
     pub cols: usize,
     pub cells: Vec<GridCell>,
+    pub widgets: Vec<UiWidget>,
+    pub canvas: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +79,7 @@ pub struct GridCell {
     pub mark: Option<Mark>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PaneState<'a> {
     Off,
     Loading,
@@ -144,6 +159,7 @@ pub struct PluginInfo {
     pub log: VecDeque<String>,
     pub panel: Option<PanelModel>,
     pub panes: Vec<(String, PanelModel)>,
+    pub settings: Vec<SettingControl>,
 }
 
 impl PluginInfo {
@@ -204,6 +220,33 @@ pub struct PluginHost {
     live: bool,
     pub(super) live_sent: FxHashMap<PathBuf, u64>,
     pub(super) snapshots: Snapshots,
+    dark_mode: bool,
+    last_app_info: Option<AppInfoSnap>,
+    last_theme: Option<ThemeSnapshot>,
+    theme_overrides: Vec<(String, ThemeOverridePatch)>,
+    theme_override_gen: u64,
+    editor_styles: Vec<(String, EditorStylePatch)>,
+    merged_editor_style: EditorStylePatch,
+    editor_style_gen: u64,
+    fonts: Vec<LoadedPluginFont>,
+    fonts_gen: u64,
+    textures: Vec<LoadedPluginTexture>,
+    textures_gen: u64,
+    active_tick_hz: u32,
+    wants_input: bool,
+    wants_viewport: bool,
+    last_editor_snap: Option<EditorSnapshot>,
+    last_tick_sent: Option<std::time::Instant>,
+    draw_layers: Vec<(String, LayerPatch)>,
+    status_items: Vec<(String, StatusItem)>,
+    toolbar_buttons: Vec<(String, ToolbarButton)>,
+    context_menu: Vec<(String, ContextMenuItem)>,
+    huds: Vec<(String, HudWidget)>,
+    gpu_shaders: Vec<(String, LoadedShader)>,
+    gpu_buffers: Vec<(String, LoadedBuffer)>,
+    gpu_passes: Vec<(String, LoadedPass)>,
+    shaders_gen: u64,
+    next_gpu_rev: u64,
 }
 
 fn edit_tx(
@@ -247,13 +290,454 @@ impl PluginHost {
         if grants != self.grants {
             self.grants = grants.clone();
             self.send(Job::Grants(grants));
+            if let Some(list) = &mut self.plugins {
+                for p in list.iter_mut() {
+                    let ok = p.failed.is_none()
+                        && p.manifest
+                            .as_ref()
+                            .is_ok_and(|m| runnable(m, self.grants.get(&m.id)));
+                    if !ok {
+                        p.settings.clear();
+                    }
+                }
+            }
             self.panels_asked = false;
             self.panes_asked.clear();
             self.panel_gen += 1;
+            self.prune_visual_assets();
             self.recompute();
             self.invalidate();
         }
         self.spawn();
+    }
+
+    fn prune_visual_assets(&mut self) {
+        let Some(list) = &self.plugins else { return };
+        let keep: FxHashSet<String> = list
+            .iter()
+            .filter(|p| {
+                p.manifest
+                    .as_ref()
+                    .is_ok_and(|m| runnable(m, self.grants.get(&m.id)) && p.failed.is_none())
+            })
+            .map(PluginInfo::id)
+            .collect();
+        let before_t = self.theme_overrides.len();
+        self.theme_overrides.retain(|(p, _)| keep.contains(p));
+        if self.theme_overrides.len() != before_t {
+            self.theme_override_gen += 1;
+        }
+        let before_e = self.editor_styles.len();
+        self.editor_styles.retain(|(p, _)| keep.contains(p));
+        if self.editor_styles.len() != before_e {
+            self.rebuild_editor_style();
+        }
+        let before_f = self.fonts.len();
+        self.fonts.retain(|f| keep.contains(&f.plugin));
+        if self.fonts.len() != before_f {
+            self.fonts_gen += 1;
+        }
+        let before_x = self.textures.len();
+        self.textures.retain(|t| keep.contains(&t.plugin));
+        if self.textures.len() != before_x {
+            self.textures_gen += 1;
+        }
+        self.draw_layers.retain(|(p, _)| keep.contains(p));
+        self.status_items.retain(|(p, _)| keep.contains(p));
+        self.toolbar_buttons.retain(|(p, _)| keep.contains(p));
+        self.context_menu.retain(|(p, _)| keep.contains(p));
+        self.huds.retain(|(p, _)| keep.contains(p));
+        let before_g = self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len();
+        self.gpu_shaders.retain(|(p, _)| keep.contains(p));
+        self.gpu_buffers.retain(|(p, _)| keep.contains(p));
+        self.gpu_passes.retain(|(p, _)| keep.contains(p));
+        if self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len() != before_g {
+            self.shaders_gen += 1;
+        }
+    }
+
+    fn clear_all_visuals(&mut self) {
+        if !self.theme_overrides.is_empty() {
+            self.theme_overrides.clear();
+            self.theme_override_gen += 1;
+        }
+        if !self.editor_styles.is_empty() {
+            self.editor_styles.clear();
+            self.rebuild_editor_style();
+        }
+        if !self.fonts.is_empty() {
+            self.fonts.clear();
+            self.fonts_gen += 1;
+        }
+        if !self.textures.is_empty() {
+            self.textures.clear();
+            self.textures_gen += 1;
+        }
+        self.draw_layers.clear();
+        self.status_items.clear();
+        self.toolbar_buttons.clear();
+        self.context_menu.clear();
+        self.huds.clear();
+        if !self.gpu_shaders.is_empty()
+            || !self.gpu_buffers.is_empty()
+            || !self.gpu_passes.is_empty()
+        {
+            self.gpu_shaders.clear();
+            self.gpu_buffers.clear();
+            self.gpu_passes.clear();
+            self.shaders_gen += 1;
+        }
+    }
+
+    fn clear_plugin_visuals(&mut self, plugin: &str) {
+        let mut t_changed = false;
+        self.theme_overrides.retain(|(p, _)| {
+            let keep = p != plugin;
+            t_changed |= !keep;
+            keep
+        });
+        if t_changed {
+            self.theme_override_gen += 1;
+        }
+        let before_e = self.editor_styles.len();
+        self.editor_styles.retain(|(p, _)| p != plugin);
+        if self.editor_styles.len() != before_e {
+            self.rebuild_editor_style();
+        }
+        let before_f = self.fonts.len();
+        self.fonts.retain(|f| f.plugin != plugin);
+        if self.fonts.len() != before_f {
+            self.fonts_gen += 1;
+        }
+        let before_x = self.textures.len();
+        self.textures.retain(|t| t.plugin != plugin);
+        if self.textures.len() != before_x {
+            self.textures_gen += 1;
+        }
+        self.draw_layers.retain(|(p, _)| p != plugin);
+        self.status_items.retain(|(p, _)| p != plugin);
+        self.toolbar_buttons.retain(|(p, _)| p != plugin);
+        self.context_menu.retain(|(p, _)| p != plugin);
+        self.huds.retain(|(p, _)| p != plugin);
+        let before_g = self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len();
+        self.gpu_shaders.retain(|(p, _)| p != plugin);
+        self.gpu_buffers.retain(|(p, _)| p != plugin);
+        self.gpu_passes.retain(|(p, _)| p != plugin);
+        if self.gpu_shaders.len() + self.gpu_buffers.len() + self.gpu_passes.len() != before_g {
+            self.shaders_gen += 1;
+        }
+    }
+
+    fn rebuild_editor_style(&mut self) {
+        let mut out = EditorStylePatch::default();
+        for (_, patch) in &self.editor_styles {
+            if let Some(ff) = &patch.font_family {
+                out.font_family = Some(ff.clone());
+            }
+            if let Some(d) = patch.font_size_delta {
+                out.font_size_delta = Some(d.clamp(-6.0, 16.0));
+            }
+            if let Some(s) = patch.line_height_scale {
+                out.line_height_scale = Some(s.clamp(0.8, 2.5));
+            }
+            if let Some(w) = patch.column_max_width {
+                out.column_max_width = Some(w.clamp(320.0, 2400.0));
+            }
+            if let Some(y) = patch.center_caret_y {
+                out.center_caret_y = Some(y.clamp(0.15, 0.85));
+            }
+            if let Some(h) = patch.hide_chrome {
+                out.hide_chrome = Some(h);
+            }
+        }
+        self.merged_editor_style = out;
+        self.editor_style_gen += 1;
+    }
+
+    pub fn set_theme(&mut self, snap: ThemeSnapshot) {
+        if self.last_theme.as_ref() != Some(&snap) {
+            self.last_theme = Some(snap.clone());
+            self.send(Job::ThemeChanged(snap));
+        }
+    }
+
+    pub fn theme_overrides_gen(&self) -> u64 {
+        self.theme_override_gen
+    }
+
+    pub fn apply_theme_overrides(&self, model: &mut crate::theme_model::ThemeModel) {
+        for (_, patch) in &self.theme_overrides {
+            if !patch.tokens.is_empty() {
+                model.apply_overrides(&patch.tokens);
+            }
+            if let Some(tint) = &patch.tint {
+                if let Some(c) = crate::theme_model::parse_hex(&tint.color) {
+                    let scope = match tint.scope {
+                        TintScopeSpec::All => crate::theme_model::TintScope::All,
+                        TintScopeSpec::Ui => crate::theme_model::TintScope::Ui,
+                        TintScopeSpec::Editor => crate::theme_model::TintScope::Editor,
+                        TintScopeSpec::Accent => crate::theme_model::TintScope::Accent,
+                    };
+                    model.apply_tint(c, tint.strength, scope);
+                }
+            }
+        }
+    }
+
+    pub fn editor_style(&self) -> &EditorStylePatch {
+        &self.merged_editor_style
+    }
+
+    pub fn editor_style_gen(&self) -> u64 {
+        self.editor_style_gen
+    }
+
+    pub fn fonts(&self) -> &[LoadedPluginFont] {
+        &self.fonts
+    }
+
+    pub fn fonts_gen(&self) -> u64 {
+        self.fonts_gen
+    }
+
+    pub fn textures(&self) -> &[LoadedPluginTexture] {
+        &self.textures
+    }
+
+    pub fn textures_gen(&self) -> u64 {
+        self.textures_gen
+    }
+
+    pub fn active_tick_hz(&self) -> u32 {
+        self.active_tick_hz
+    }
+
+    pub fn wants_input(&self) -> bool {
+        self.wants_input
+    }
+
+    pub fn wants_viewport(&self) -> bool {
+        self.wants_viewport
+    }
+
+    pub fn send_editor_snap(&mut self, snap: EditorSnapshot) {
+        if self.last_editor_snap.as_ref() != Some(&snap) {
+            self.last_editor_snap = Some(snap.clone());
+            self.send(Job::EditorSnap(Box::new(snap)));
+        }
+    }
+
+    pub fn send_tick(&mut self, tick: TickData) {
+        let hz = self.active_tick_hz;
+        if hz > 0 {
+            let now = std::time::Instant::now();
+            let period = std::time::Duration::from_secs_f64(1.0 / f64::from(hz));
+            if self
+                .last_tick_sent
+                .is_none_or(|t| now.saturating_duration_since(t) >= period)
+            {
+                self.last_tick_sent = Some(now);
+                self.send(Job::Tick(tick));
+            }
+        } else if self.wants_input {
+            let now = std::time::Instant::now();
+            if self.last_tick_sent.is_none_or(|t| {
+                now.saturating_duration_since(t) >= std::time::Duration::from_millis(250)
+            }) {
+                self.last_tick_sent = Some(now);
+                self.send(Job::Tick(tick));
+            }
+        }
+    }
+
+    pub fn send_input_event(&mut self, ev: Event) {
+        if self.wants_input {
+            self.send(Job::InputEvent(ev));
+        }
+    }
+
+    pub fn draw_layers_for(&self, target: &LayerTarget) -> Vec<(&str, &LayerPatch)> {
+        let mut out: Vec<(&str, &LayerPatch)> = self
+            .draw_layers
+            .iter()
+            .filter_map(|(p, l)| {
+                LayerTarget::parse(&l.target)
+                    .ok()
+                    .filter(|t| t == target)
+                    .map(|_| (p.as_str(), l))
+            })
+            .collect();
+        out.sort_by(|(pa, la), (pb, lb)| {
+            la.z.cmp(&lb.z)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| la.id.cmp(&lb.id))
+        });
+        out
+    }
+
+    pub fn status_items(&self) -> Vec<(&str, &StatusItem)> {
+        let mut out: Vec<(&str, &StatusItem)> = self
+            .status_items
+            .iter()
+            .map(|(p, it)| (p.as_str(), it))
+            .collect();
+        out.sort_by(|(pa, a), (pb, b)| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn toolbar_buttons(&self, loc: ToolbarLocation) -> Vec<(&str, &ToolbarButton)> {
+        self.toolbar_buttons
+            .iter()
+            .filter(|(_, b)| b.location == loc)
+            .map(|(p, b)| (p.as_str(), b))
+            .collect()
+    }
+
+    pub fn context_menu_items(&self) -> Vec<(&str, &ContextMenuItem)> {
+        self.context_menu
+            .iter()
+            .map(|(p, c)| (p.as_str(), c))
+            .collect()
+    }
+
+    pub fn huds(&self) -> Vec<(&str, &HudWidget)> {
+        self.huds.iter().map(|(p, h)| (p.as_str(), h)).collect()
+    }
+
+    pub fn send_widget_click(&self, plugin: &str, surface: &str, id: &str) {
+        self.send_widget_action(plugin, surface, id, serde_json::Value::Null);
+    }
+
+    pub fn send_widget_bool(&self, plugin: &str, surface: &str, id: &str, value: bool) {
+        self.send_widget_action(plugin, surface, id, serde_json::Value::Bool(value));
+    }
+
+    pub fn send_widget_f32(&self, plugin: &str, surface: &str, id: &str, value: f32) {
+        if let Some(n) = serde_json::Number::from_f64(f64::from(value)) {
+            self.send_widget_action(plugin, surface, id, serde_json::Value::Number(n));
+        }
+    }
+
+    pub fn send_widget_string(&self, plugin: &str, surface: &str, id: &str, value: &str) {
+        self.send_widget_action(
+            plugin,
+            surface,
+            id,
+            serde_json::Value::String(value.to_string()),
+        );
+    }
+
+    pub fn send_widget_action(
+        &self,
+        plugin: &str,
+        surface: &str,
+        id: &str,
+        value: serde_json::Value,
+    ) {
+        self.send(Job::WidgetAction {
+            plugin: plugin.to_string(),
+            surface: surface.to_string(),
+            id: id.to_string(),
+            value,
+        });
+    }
+
+    pub fn send_context_menu(
+        &self,
+        plugin: &str,
+        item: &str,
+        path: Option<PathBuf>,
+        selection: Option<[usize; 2]>,
+        text: Option<String>,
+    ) {
+        self.send(Job::ContextMenu {
+            plugin: plugin.to_string(),
+            item: item.to_string(),
+            path,
+            selection,
+            text,
+        });
+    }
+
+    pub fn shaders_gen(&self) -> u64 {
+        self.shaders_gen
+    }
+
+    pub fn gpu_live_keys(&self) -> GpuLiveKeys {
+        (
+            self.gpu_shaders
+                .iter()
+                .map(|(p, s)| (p.clone(), s.id.clone()))
+                .collect(),
+            self.gpu_buffers
+                .iter()
+                .map(|(p, b)| (p.clone(), b.id.clone()))
+                .collect(),
+        )
+    }
+
+    pub fn gpu_live_render_targets(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (p, pass) in &self.gpu_passes {
+            if let Some(rt) = &pass.output_target {
+                let key = (p.clone(), rt.clone());
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn gpu_passes_for(&self, target: &LayerTarget) -> Vec<(&str, &LoadedPass)> {
+        let mut out: Vec<(&str, &LoadedPass)> = self
+            .gpu_passes
+            .iter()
+            .filter(|(_, p)| p.enabled && &p.target == target)
+            .map(|(plugin, p)| (plugin.as_str(), p))
+            .collect();
+        out.sort_by(|(pa, a), (pb, b)| {
+            a.z.cmp(&b.z)
+                .then_with(|| pa.cmp(pb))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    pub fn gpu_shader(&self, plugin: &str, id: &str) -> Option<&LoadedShader> {
+        self.gpu_shaders
+            .iter()
+            .find(|(p, s)| p == plugin && s.id == id)
+            .map(|(_, s)| s)
+    }
+
+    pub fn gpu_buffer(&self, plugin: &str, id: &str) -> Option<&LoadedBuffer> {
+        self.gpu_buffers
+            .iter()
+            .find(|(p, b)| p == plugin && b.id == id)
+            .map(|(_, b)| b)
+    }
+
+    pub fn any_animated_fps(&self) -> u32 {
+        self.gpu_passes
+            .iter()
+            .filter(|(_, p)| p.enabled && p.animated)
+            .map(|(_, p)| p.fps.clamp(1, iron_sheets_core::plugins::MAX_TICK_HZ))
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn report_shader_error(&self, plugin: &str, shader: &str, error: &str) {
+        self.send(Job::ShaderError {
+            plugin: plugin.to_string(),
+            shader: shader.to_string(),
+            error: cap(error, MAX_REASON),
+        });
     }
 
     pub fn set_index(&mut self, ix: &Arc<RwLock<Index>>) {
@@ -300,6 +784,7 @@ impl PluginHost {
                 self.snapshots = Snapshots::default();
                 self.snapshots.clone()
             },
+            jobs_tx: Some(jtx.clone()),
         };
         self.busy.store(0, Ordering::Relaxed);
         self.live_sent.clear();
@@ -396,6 +881,11 @@ impl PluginHost {
                     title: cap(&c.title, MAX_CMD_TITLE),
                     plugin: p.name(),
                 }));
+                cmds.extend(m.views.iter().map(|v| PluginCmd {
+                    id: format!("{}/@view/{}", m.id, v.id).into(),
+                    title: cap(&v.title, MAX_CMD_TITLE),
+                    plugin: p.name(),
+                }));
             }
         }
         self.commands = cmds;
@@ -440,13 +930,19 @@ impl PluginHost {
         }
     }
 
+    pub fn set_dark_mode(&mut self, dark: bool) {
+        self.dark_mode = dark;
+    }
+
     pub fn retry(&mut self, id: &str) {
         if self.send_counted(Job::Retry(id.to_string())) {
             if let Some(p) = self.info_mut(id) {
                 p.failed = None;
                 p.panel = None;
                 p.panes.clear();
+                p.settings.clear();
             }
+            self.clear_plugin_visuals(id);
             let prefix = format!("{id}/");
             self.panes_asked.retain(|k| !k.starts_with(&prefix));
             self.panel_gen += 1;
@@ -463,7 +959,23 @@ impl PluginHost {
         active: Option<Active>,
     ) -> bool {
         let id = format!("{plugin}/{cmd}");
-        self.commands.iter().any(|c| *c.id == id)
+        let allowed = self.commands.iter().any(|c| *c.id == id)
+            || self
+                .info(plugin)
+                .is_some_and(|(p, _)| self.runs(p) && p.settings.iter().any(|s| s.cmd == cmd))
+            || self
+                .toolbar_buttons
+                .iter()
+                .any(|(p, b)| p == plugin && b.cmd == cmd)
+            || self
+                .context_menu
+                .iter()
+                .any(|(p, c)| p == plugin && c.cmd == cmd)
+            || self
+                .status_items
+                .iter()
+                .any(|(p, s)| p == plugin && s.cmd.as_deref() == Some(cmd));
+        allowed
             && self.send_counted(Job::Command {
                 plugin: plugin.to_string(),
                 cmd: cmd.to_string(),
@@ -592,8 +1104,18 @@ impl PluginHost {
 
     pub fn pane_title(&self, plugin: &str, pane: &str) -> Option<String> {
         let (_, m) = self.info(plugin)?;
-        let t = m.panes.iter().find(|p| p.id == pane)?;
-        Some(cap(&t.title, MAX_CMD_TITLE))
+        let title = m
+            .panes
+            .iter()
+            .find(|p| p.id == pane)
+            .map(|p| p.title.as_str())
+            .or_else(|| {
+                m.views
+                    .iter()
+                    .find(|v| v.id == pane)
+                    .map(|v| v.title.as_str())
+            })?;
+        Some(cap(title, MAX_CMD_TITLE))
     }
 
     pub fn pane(&self, plugin: &str, pane: &str) -> PaneState<'_> {
@@ -603,10 +1125,9 @@ impl PluginHost {
         if self.plugins.is_none() {
             return PaneState::Loading;
         }
-        let Some((p, m)) = self
-            .info(plugin)
-            .filter(|(_, m)| m.panes.iter().any(|x| x.id == pane))
-        else {
+        let Some((p, m)) = self.info(plugin).filter(|(_, m)| {
+            m.panes.iter().any(|x| x.id == pane) || m.views.iter().any(|v| v.id == pane)
+        }) else {
             return PaneState::Missing;
         };
         match (
@@ -743,6 +1264,7 @@ impl PluginHost {
                     log,
                     panel: None,
                     panes: Vec::new(),
+                    settings: Vec::new(),
                 }
             })
             .collect();
@@ -754,6 +1276,7 @@ impl PluginHost {
         self.panels_asked = false;
         self.panes_asked.clear();
         self.panel_gen += 1;
+        self.clear_all_visuals();
         self.recompute();
         self.invalidate();
         if new > 0 && !self.reviewed {
@@ -784,7 +1307,9 @@ impl PluginHost {
                 let name = self.name_of(&plugin);
                 if let Some(p) = self.info_mut(&plugin) {
                     p.failed = Some(reason.clone());
+                    p.settings.clear();
                 }
+                self.clear_plugin_visuals(&plugin);
                 self.panel_gen += 1;
                 self.recompute();
                 self.invalidate();
@@ -828,8 +1353,305 @@ impl PluginHost {
                     self.epoch += 1;
                 }
             }
+            Msg::Settings { plugin, controls } => {
+                if let Some(p) = self.info_mut(&plugin) {
+                    p.settings = controls;
+                }
+            }
+            Msg::ThemeOverride { plugin, patch } => {
+                if patch.clear {
+                    self.theme_overrides.retain(|(p, _)| p != &plugin);
+                }
+                if !patch.tokens.is_empty() || patch.tint.is_some() {
+                    match self.theme_overrides.iter_mut().find(|(p, _)| p == &plugin) {
+                        Some(entry) => {
+                            if patch.clear {
+                                entry.1 = patch;
+                            } else {
+                                entry.1.tokens.extend(patch.tokens);
+                                if patch.tint.is_some() {
+                                    entry.1.tint = patch.tint;
+                                }
+                            }
+                        }
+                        None => self.theme_overrides.push((plugin, patch)),
+                    }
+                }
+                self.theme_override_gen += 1;
+            }
+            Msg::EditorStyle { plugin, patch } => {
+                if patch.clear {
+                    self.editor_styles.retain(|(p, _)| p != &plugin);
+                }
+                let has_any = patch.font_family.is_some()
+                    || patch.font_size_delta.is_some()
+                    || patch.line_height_scale.is_some()
+                    || patch.column_max_width.is_some()
+                    || patch.center_caret_y.is_some()
+                    || patch.hide_chrome.is_some();
+                if has_any {
+                    match self.editor_styles.iter_mut().find(|(p, _)| p == &plugin) {
+                        Some(entry) => {
+                            if patch.clear {
+                                entry.1 = patch;
+                            } else {
+                                if patch.font_family.is_some() {
+                                    entry.1.font_family = patch.font_family;
+                                }
+                                if patch.font_size_delta.is_some() {
+                                    entry.1.font_size_delta = patch.font_size_delta;
+                                }
+                                if patch.line_height_scale.is_some() {
+                                    entry.1.line_height_scale = patch.line_height_scale;
+                                }
+                                if patch.column_max_width.is_some() {
+                                    entry.1.column_max_width = patch.column_max_width;
+                                }
+                                if patch.center_caret_y.is_some() {
+                                    entry.1.center_caret_y = patch.center_caret_y;
+                                }
+                                if patch.hide_chrome.is_some() {
+                                    entry.1.hide_chrome = patch.hide_chrome;
+                                }
+                            }
+                        }
+                        None => self.editor_styles.push((plugin, patch)),
+                    }
+                }
+                self.rebuild_editor_style();
+            }
+            Msg::RegisterFont(f) => {
+                match self
+                    .fonts
+                    .iter_mut()
+                    .find(|x| x.plugin == f.plugin && x.id == f.id)
+                {
+                    Some(x) => *x = f,
+                    None => self.fonts.push(f),
+                }
+                self.fonts_gen += 1;
+            }
+            Msg::RegisterTexture(t) => {
+                match self
+                    .textures
+                    .iter_mut()
+                    .find(|x| x.plugin == t.plugin && x.id == t.id)
+                {
+                    Some(x) => *x = t,
+                    None => self.textures.push(t),
+                }
+                self.textures_gen += 1;
+            }
+            Msg::HostFlags {
+                tick_hz,
+                wants_input,
+                wants_viewport,
+            } => {
+                self.active_tick_hz = tick_hz;
+                self.wants_input = wants_input;
+                self.wants_viewport = wants_viewport;
+            }
+            Msg::DrawLayers { plugin, layers } => {
+                for l in layers {
+                    if l.clear {
+                        self.draw_layers
+                            .retain(|(p, x)| !(p == &plugin && x.id == l.id));
+                        if l.cmds.is_empty() {
+                            continue;
+                        }
+                    }
+                    if let Some((_, cur)) = self
+                        .draw_layers
+                        .iter_mut()
+                        .find(|(p, x)| p == &plugin && x.id == l.id)
+                    {
+                        *cur = l;
+                    } else if self
+                        .draw_layers
+                        .iter()
+                        .filter(|(p, _)| p == &plugin)
+                        .count()
+                        < MAX_LAYERS_PER_PLUGIN
+                    {
+                        self.draw_layers.push((plugin.clone(), l));
+                    }
+                }
+            }
+            Msg::StatusItems { plugin, items } => {
+                self.status_items.retain(|(p, _)| p != &plugin);
+                self.status_items
+                    .extend(items.into_iter().map(|it| (plugin.clone(), it)));
+            }
+            Msg::ToolbarButtons { plugin, buttons } => {
+                self.toolbar_buttons.retain(|(p, _)| p != &plugin);
+                self.toolbar_buttons
+                    .extend(buttons.into_iter().map(|b| (plugin.clone(), b)));
+            }
+            Msg::ContextMenuItems { plugin, items } => {
+                self.context_menu.retain(|(p, _)| p != &plugin);
+                self.context_menu
+                    .extend(items.into_iter().map(|c| (plugin.clone(), c)));
+            }
+            Msg::Huds { plugin, huds } => {
+                for h in huds {
+                    if h.clear {
+                        self.huds.retain(|(p, x)| !(p == &plugin && x.id == h.id));
+                        if h.widgets.is_empty() {
+                            continue;
+                        }
+                    }
+                    if let Some((_, cur)) = self
+                        .huds
+                        .iter_mut()
+                        .find(|(p, x)| p == &plugin && x.id == h.id)
+                    {
+                        *cur = h;
+                    } else if self.huds.iter().filter(|(p, _)| p == &plugin).count() < MAX_HUDS {
+                        self.huds.push((plugin.clone(), h));
+                    }
+                }
+            }
+            Msg::ShaderOps { plugin, ops } => {
+                for op in ops {
+                    self.next_gpu_rev += 1;
+                    let rev = self.next_gpu_rev;
+                    match op {
+                        ReadyShaderOp::RegisterShader { id, vert, frag } => {
+                            if let Some((_, cur)) = self
+                                .gpu_shaders
+                                .iter_mut()
+                                .find(|(p, s)| p == &plugin && s.id == id)
+                            {
+                                *cur = LoadedShader {
+                                    id,
+                                    vert,
+                                    frag,
+                                    rev,
+                                };
+                            } else if self
+                                .gpu_shaders
+                                .iter()
+                                .filter(|(p, _)| p == &plugin)
+                                .count()
+                                < MAX_SHADERS
+                            {
+                                self.gpu_shaders.push((
+                                    plugin.clone(),
+                                    LoadedShader {
+                                        id,
+                                        vert,
+                                        frag,
+                                        rev,
+                                    },
+                                ));
+                            }
+                        }
+                        ReadyShaderOp::RemoveShader { id } => {
+                            self.gpu_shaders
+                                .retain(|(p, s)| !(p == &plugin && s.id == id));
+                        }
+                        ReadyShaderOp::UploadBuffer {
+                            id,
+                            kind,
+                            data,
+                            layout,
+                        } => {
+                            let existing_idx = self
+                                .gpu_buffers
+                                .iter()
+                                .position(|(p, b)| p == &plugin && b.id == id);
+                            let other_bytes: usize = self
+                                .gpu_buffers
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, (p, _))| p == &plugin && Some(*i) != existing_idx)
+                                .map(|(_, (_, b))| b.data.len())
+                                .sum();
+                            if other_bytes.saturating_add(data.len()) <= MAX_BUFFER_BYTES_PER_PLUGIN
+                            {
+                                if let Some(idx) = existing_idx {
+                                    self.gpu_buffers[idx].1 = LoadedBuffer {
+                                        id,
+                                        kind,
+                                        data,
+                                        layout,
+                                        rev,
+                                    };
+                                } else if self
+                                    .gpu_buffers
+                                    .iter()
+                                    .filter(|(p, _)| p == &plugin)
+                                    .count()
+                                    < MAX_BUFFERS
+                                {
+                                    self.gpu_buffers.push((
+                                        plugin.clone(),
+                                        LoadedBuffer {
+                                            id,
+                                            kind,
+                                            data,
+                                            layout,
+                                            rev,
+                                        },
+                                    ));
+                                }
+                            } else {
+                                self.log(
+                                    &plugin,
+                                    format!("buffer {id:?} dropped: total plugin buffer memory exceeds 16 MB"),
+                                );
+                            }
+                        }
+                        ReadyShaderOp::RemoveBuffer { id } => {
+                            self.gpu_buffers
+                                .retain(|(p, b)| !(p == &plugin && b.id == id));
+                        }
+                        ReadyShaderOp::SetPass(pass) => {
+                            let id = pass.id.clone();
+                            let rt_allowed = pass.output_target.as_ref().is_none_or(|rt| {
+                                let existing: std::collections::BTreeSet<&str> = self
+                                    .gpu_passes
+                                    .iter()
+                                    .filter(|(p, cur)| p == &plugin && cur.id != id)
+                                    .filter_map(|(_, cur)| cur.output_target.as_deref())
+                                    .collect();
+                                existing.contains(rt.as_str())
+                                    || existing.len() < super::gpu::MAX_RENDER_TARGETS
+                            });
+                            if !rt_allowed {
+                                self.log(
+                                    &plugin,
+                                    format!(
+                                        "pass {id:?} dropped: exceeds {} render targets",
+                                        super::gpu::MAX_RENDER_TARGETS
+                                    ),
+                                );
+                            } else if let Some((_, cur)) = self
+                                .gpu_passes
+                                .iter_mut()
+                                .find(|(p, cur)| p == &plugin && cur.id == id)
+                            {
+                                *cur = pass;
+                            } else if self.gpu_passes.iter().filter(|(p, _)| p == &plugin).count()
+                                < MAX_PASSES
+                            {
+                                self.gpu_passes.push((plugin.clone(), pass));
+                            }
+                        }
+                        ReadyShaderOp::RemovePass { id } => {
+                            self.gpu_passes
+                                .retain(|(p, cur)| !(p == &plugin && cur.id == id));
+                        }
+                    }
+                }
+                self.shaders_gen += 1;
+            }
             Msg::Invalidate => self.invalidate(),
-            m @ (Msg::Edit { .. } | Msg::Insert { .. } | Msg::Open { .. }) => self.acts.push(m),
+            m @ (Msg::Edit { .. }
+            | Msg::Insert { .. }
+            | Msg::Open { .. }
+            | Msg::ScrollTo { .. }
+            | Msg::SetSelection(_)) => self.acts.push(m),
             #[cfg(test)]
             Msg::Pong => {}
         }
@@ -908,6 +1730,15 @@ impl Module for PluginHost {
         if dead {
             self.tx = None;
             self.rx = None;
+            if let Some(list) = &mut self.plugins {
+                for p in list.iter_mut() {
+                    p.settings.clear();
+                }
+            }
+            self.clear_all_visuals();
+            self.active_tick_hz = 0;
+            self.wants_input = false;
+            self.wants_viewport = false;
             self.invalidate();
             self.notices.push((
                 tr("Plugins stopped").to_string(),
@@ -1019,8 +1850,11 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
             Some((Ok(row), Ok(seq))) => host.panel_row(p, row, seq),
             _ => false,
         },
-        (_, Some((p, c))) if c.starts_with("@pane/") => {
-            let pane = &c["@pane/".len()..];
+        (_, Some((p, c))) if c.starts_with("@pane/") || c.starts_with("@view/") => {
+            let pane = c
+                .strip_prefix("@pane/")
+                .or_else(|| c.strip_prefix("@view/"))
+                .unwrap_or("");
             let ok = host.open_pane(p, pane, active);
             if ok {
                 let key = format!("{p}/{pane}");
@@ -1062,9 +1896,22 @@ pub(crate) fn run(state: &mut CoreMut<'_>, id: &str, arg: String) {
 }
 
 pub fn report<U>(state: &mut AppState<U>) {
+    let dark = state
+        .modules
+        .get::<PluginHost>(PLUGINS)
+        .is_some_and(|h| h.dark_mode);
+    let info = AppInfoSnap {
+        dark,
+        professional: state.config.professional,
+        animations: state.config.animations,
+    };
     let Some(host) = state.modules.get_mut::<PluginHost>(PLUGINS) else {
         return;
     };
+    if host.last_app_info != Some(info) {
+        host.last_app_info = Some(info);
+        host.send(Job::AppInfo(info));
+    }
     host.set_index(&state.indexer.index());
     if host.live {
         let docs = &state.docs;
@@ -1123,6 +1970,31 @@ pub fn report<U>(state: &mut AppState<U>) {
                 new_tab: false,
                 line,
             }),
+            Msg::ScrollTo { line, offset } => {
+                if let Some(tab) = state.tabs.active_tab_mut() {
+                    if line.is_some() {
+                        tab.pending_line = line;
+                    }
+                    if let Some(y) = offset {
+                        tab.editor_scroll.force = Some(y.max(0.0));
+                    }
+                }
+            }
+            Msg::SetSelection([a, b]) => {
+                if let Some(tab) = state.tabs.active_tab_mut() {
+                    if let Some(doc) = state.docs.get(&tab.path) {
+                        let clamp = |pos: usize| {
+                            let mut p = pos.min(doc.text.len());
+                            while p > 0 && !doc.text.is_char_boundary(p) {
+                                p -= 1;
+                            }
+                            p
+                        };
+                        let (s, e) = (clamp(a), clamp(b));
+                        tab.pending_cursor = Some(s.min(e)..s.max(e));
+                    }
+                }
+            }
             _ => {}
         }
     }

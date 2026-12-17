@@ -204,7 +204,8 @@ fn decorate_fixture_squiggles_the_first_four_bytes() {
             d.decos,
             [DecoSpan {
                 range: [0, 4],
-                style: Style::Squiggle
+                style: Style::Squiggle,
+                ..DecoSpan::default()
             }]
         );
     }
@@ -581,6 +582,11 @@ mod running {
         enabled: true,
         read: false,
         write: false,
+        visual: false,
+        theme: false,
+        input: false,
+        network: false,
+        network_domains: Vec::new(),
     };
     const CMD: &str = "[[commands]]\nid = \"go\"\ntitle = \"Go\"\n";
 
@@ -626,13 +632,17 @@ mod running {
         let snapshots = worker::Snapshots::default();
         let sp = Spawn {
             dir: dir.clone(),
-            grants: grants.iter().map(|(k, g)| (k.to_string(), *g)).collect(),
+            grants: grants
+                .iter()
+                .map(|(k, g)| (k.to_string(), g.clone()))
+                .collect(),
             roots: vec![t.path().join("root")],
             index: None,
             wakes: Arc::new(AtomicUsize::new(0)),
             busy: Arc::new(AtomicUsize::new(0)),
             stop: Arc::default(),
             snapshots: snapshots.clone(),
+            jobs_tx: Some(jobs.clone()),
         };
         let waker: Arc<dyn Waker> = Arc::new(NoopWaker);
         std::thread::spawn(move || worker::run(jrx, mtx, waker, sp));
@@ -714,6 +724,11 @@ mod running {
             enabled,
             read,
             write,
+            visual: false,
+            theme: false,
+            input: false,
+            network: false,
+            network_domains: Vec::new(),
         };
         assert!(
             granted(&m, None).is_none() && !runnable(&m, None),
@@ -900,7 +915,10 @@ mod running {
         assert!(!h.running(), "no thread before the folder is known");
         h.configure(
             dir.to_path_buf(),
-            grants.iter().map(|(k, g)| (k.to_string(), *g)).collect(),
+            grants
+                .iter()
+                .map(|(k, g)| (k.to_string(), g.clone()))
+                .collect(),
         );
         assert!(h.running());
         let t = Instant::now();
@@ -1273,7 +1291,7 @@ mod running {
                 ("none", CMD, on_command(ACTS)),
                 ("evil", &rw, on_command(EVIL)),
             ],
-            &[("rw", both), ("none", ON), ("evil", both)],
+            &[("rw", both.clone()), ("none", ON), ("evil", both)],
         );
         let root = w.dir.parent().unwrap().join("root");
         std::fs::create_dir_all(&root).unwrap();
@@ -1492,10 +1510,7 @@ mod running {
         settle(&mut h);
         assert!(h.epoch() > e0);
         let (pending, outs) = ask(&h, &paras);
-        let squiggle = Deco {
-            range: 0..4,
-            style: DecoStyle::Squiggle,
-        };
+        let squiggle = Deco::new(0..4, DecoStyle::Squiggle);
         assert_eq!(pending, 0);
         assert!(
             outs.iter().all(|o| o == std::slice::from_ref(&squiggle)),
@@ -2008,7 +2023,11 @@ mod running {
                 ("stale", &rw, host_then_reply(live, &edit(6))),
                 ("saved", &rw, host_then_reply(saved, &edit(7))),
             ],
-            &[("live", grant), ("stale", grant), ("saved", grant)],
+            &[
+                ("live", grant.clone()),
+                ("stale", grant.clone()),
+                ("saved", grant),
+            ],
         );
         let root = w.dir.parent().unwrap().join("root");
         std::fs::create_dir_all(&root).unwrap();
@@ -2381,5 +2400,724 @@ mod running {
                 .map(|m| &m.text)
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn state_kv_assets_clock_and_app_info_requests_work() {
+        use crate::plugins::network::RateLimiter;
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("assets/hello.txt"), "hello world").unwrap();
+        std::fs::write(dir.path().join("assets/bin.dat"), [0xff_u8, 0x00, 0x7f]).unwrap();
+
+        let (tx, _rx) = unbounded();
+        let env = Arc::new(Mutex::new(Env {
+            app_info: AppInfoSnap {
+                dark: true,
+                professional: false,
+                animations: true,
+            },
+            ..Env::default()
+        }));
+        let mut b = Bridge {
+            id: "p".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: iron_sheets_core::plugins::Permissions::default(),
+            tx,
+            env,
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+        assert_eq!(
+            b.request(HostReq::LoadState),
+            Ok(Answer::Text(String::new()))
+        );
+        assert_eq!(
+            b.request(HostReq::SaveState {
+                data: "{\"ok\":1}".into()
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::LoadState),
+            Ok(Answer::Text("{\"ok\":1}".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::KvSet {
+                key: "count".into(),
+                value: serde_json::json!(42)
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::KvGet {
+                key: "count".into()
+            }),
+            Ok(Answer::Json(serde_json::json!(42)))
+        );
+        assert_eq!(
+            b.request(HostReq::KvList),
+            Ok(Answer::Json(serde_json::json!(["count"])))
+        );
+        assert_eq!(
+            b.request(HostReq::KvSet {
+                key: "count".into(),
+                value: serde_json::Value::Null
+            }),
+            Ok(Answer::Done)
+        );
+        assert_eq!(
+            b.request(HostReq::KvGet {
+                key: "count".into()
+            }),
+            Ok(Answer::Json(serde_json::Value::Null))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAsset {
+                path: "assets/hello.txt".into()
+            }),
+            Ok(Answer::Text("hello world".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAssetBase64 {
+                path: "assets/bin.dat".into()
+            }),
+            Ok(Answer::Text("/wB/".into()))
+        );
+        assert_eq!(
+            b.request(HostReq::ReadAsset {
+                path: "../secret.txt".into()
+            }),
+            Err(HostError::Denied)
+        );
+        assert!(matches!(
+            b.request(HostReq::Clock),
+            Ok(Answer::Clock { local_hour, .. }) if local_hour < 24
+        ));
+        assert_eq!(
+            b.request(HostReq::AppInfo),
+            Ok(Answer::AppInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                api: iron_sheets_core::plugins::API,
+                dark: true,
+                professional: false,
+                animations: true,
+                os: std::env::consts::OS.to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn startup_plugins_start_automatically_and_settings_commands_run() {
+        let reply = r#"{"toast":"started","settings":[{"group":"FX","label":"Glow","cmd":"toggle-glow","kind":"toggle","checked":true},{"group":"FX","label":"Gain","cmd":"set-gain","kind":"slider","value":0.5,"min":0.0,"max":1.0}]}"#;
+        let startup_toml = "[events]\nstartup = true\n";
+        let wasm = module("", &[(0, reply)], &reply_const(0, reply));
+        let w = worker(&[("boot", startup_toml, wasm)], &[("boot", ON)]);
+        let msgs = collect(&w);
+        assert!(
+            toasts(&msgs)
+                .iter()
+                .any(|(p, t)| p == "boot" && t == "started"),
+            "{msgs:?}"
+        );
+        assert!(msgs.iter().any(|m| matches!(m, Msg::Settings { plugin, controls } if plugin == "boot" && controls.len() == 2)));
+    }
+
+    #[test]
+    fn network_url_validation_and_rate_limiter() {
+        use crate::plugins::network::{MAX_REQS_PER_MIN, RateLimiter, validate_url};
+        let allow = vec![
+            "api.open-meteo.com".to_string(),
+            "*.github.com".to_string(),
+            "127.0.0.1".to_string(),
+        ];
+        assert!(validate_url("https://api.open-meteo.com/v1/forecast", &allow).is_ok());
+        assert!(validate_url("https://raw.github.com/a/b", &allow).is_ok());
+        assert!(validate_url("http://127.0.0.1:8080/ok", &allow).is_ok());
+        for bad in [
+            "http://api.open-meteo.com/v1",
+            "https://evil-github.com/a",
+            "https://user:pass@api.open-meteo.com/",
+            "file:///etc/passwd",
+            "https://example.com/",
+        ] {
+            assert_eq!(validate_url(bad, &allow), Err(HostError::Denied), "{bad}");
+        }
+        let mut rl = RateLimiter::default();
+        let t0 = Instant::now();
+        for _ in 0..MAX_REQS_PER_MIN {
+            assert!(rl.try_sync("p", t0).is_ok());
+        }
+        assert_eq!(rl.try_sync("p", t0), Err(HostError::Unavailable));
+        assert!(rl.try_sync("p", t0 + Duration::from_secs(61)).is_ok());
+    }
+
+    #[test]
+    fn network_sync_and_async_http_round_trip_on_loopback() {
+        use crate::plugins::network::RateLimiter;
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"temp":21}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{}/wx", addr.port());
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = unbounded();
+        let perms = iron_sheets_core::plugins::Permissions {
+            network: true,
+            network_domains: vec!["127.0.0.1".into()],
+            ..Default::default()
+        };
+        let mut b = Bridge {
+            id: "syncp".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms,
+            tx,
+            env: Arc::new(Mutex::new(Env {
+                app_info: AppInfoSnap::default(),
+                ..Env::default()
+            })),
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+        let ans = b
+            .request(HostReq::HttpRequest(crate::plugins::abi::HttpRequest {
+                method: crate::plugins::abi::HttpMethod::Get,
+                url: url.clone(),
+                headers: Default::default(),
+                body: None,
+                timeout_ms: Some(2000),
+            }))
+            .unwrap();
+        assert!(
+            matches!(ans, Answer::HttpResponse { status: 200, body, .. } if body == r#"{"temp":21}"#)
+        );
+
+        let net_toml =
+            format!("[permissions]\nnetwork = true\nnetwork_domains = [\"127.0.0.1\"]\n{CMD}");
+        let grant = PluginGrant {
+            network: true,
+            network_domains: vec!["127.0.0.1".into()],
+            ..ON
+        };
+        let async_reply =
+            format!(r#"{{"http_requests":[{{"id":"wx1","method":"GET","url":"{url}"}}]}}"#);
+        let wasm_body = format!(
+            r#"(local $i i32) (local $c i32) (local $n i32)
+    (call $args (i32.const 4096))
+    (if (i32.eq (i32.load8_u (i32.const 4105)) (i32.const 99))
+      (then (call $reply (i32.const 65536) (i32.const {})))
+      (else
+        (local.set $n (select (i32.const 180) (local.get $len) (i32.gt_u (local.get $len) (i32.const 180))))
+        (block $d (loop $l
+          (br_if $d (i32.ge_u (local.get $i) (local.get $n)))
+          (local.set $c (i32.load8_u (i32.add (i32.const 4096) (local.get $i))))
+          (local.set $c (select (i32.const 32) (local.get $c) (i32.eq (local.get $c) (i32.const 92))))
+          (i32.store8 (i32.add (i32.const 10) (local.get $i))
+            (select (i32.const 39) (local.get $c) (i32.eq (local.get $c) (i32.const 34))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $l)))
+        (i32.store16 (i32.add (i32.const 10) (local.get $n)) (i32.const 32034))
+        (call $reply (i32.const 0) (i32.add (local.get $n) (i32.const 12)))))
+    (i32.const 0)"#,
+            async_reply.len()
+        );
+        let wasm = module(
+            "",
+            &[(0, r#"{"toast":""#), (65536, &async_reply)],
+            &wasm_body,
+        );
+        let w = worker(&[("asyncp", &net_toml, wasm)], &[("asyncp", grant)]);
+        w.jobs.send(command("asyncp")).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        let mut saw_async = false;
+        while Instant::now() < deadline && !saw_async {
+            while let Ok(m) = w.msgs.try_recv() {
+                if let Msg::Toast { plugin, text } = &m {
+                    if plugin == "asyncp"
+                        && text.contains("http_response")
+                        && text.contains("wx1")
+                        && text.contains("200")
+                    {
+                        saw_async = true;
+                    }
+                }
+                seen.push(m);
+            }
+            if !saw_async {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let _ = srv.join();
+        assert!(
+            saw_async,
+            "async HTTP response event should reach plugin: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn theme_overrides_editor_style_fonts_and_textures_lifecycle() {
+        let toml = "[permissions]\nvisual = true\ntheme = true\n[events]\ntheme_changed = true\n";
+        let font_b64 = crate::plugins::abi::b64_encode(b"\0\x01\0\0dummyttf");
+        let rgba_b64 = crate::plugins::abi::b64_encode(&[255, 0, 128, 255]);
+        let reply = format!(
+            r##"{{"theme_overrides":{{"tokens":{{"editor_bg":"#110022"}},"tint":{{"color":"#ff0080","strength":0.25,"scope":"accent"}}}},"editor_style":{{"font_family":"plugin:thm/f1","font_size_delta":2.0,"line_height_scale":1.2,"column_max_width":720.0,"center_caret_y":0.5,"hide_chrome":true}},"register_fonts":[{{"id":"f1","bytes_b64":"{font_b64}"}}],"register_textures":[{{"id":"t1","kind":"rgba8","width":1,"height":1,"data_b64":"{rgba_b64}"}}]}}"##
+        );
+        let wasm = module("", &[(0, &reply)], &reply_const(0, &reply));
+        let grant = PluginGrant {
+            visual: true,
+            theme: true,
+            ..ON
+        };
+        let w = worker(&[("thm", toml, wasm)], &[("thm", grant)]);
+        let snap = crate::plugins::abi::ThemeSnapshot {
+            id: "rose".into(),
+            name: "Rosé".into(),
+            dark: true,
+            high_contrast: false,
+            colors: Default::default(),
+            extra: serde_json::json!({"glow": true}),
+        };
+        w.jobs.send(Job::ThemeChanged(snap)).unwrap();
+        let msgs = collect(&w);
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::ThemeOverride { plugin, .. } if plugin == "thm"))
+        );
+        assert!(msgs.iter().any(|m| matches!(m, Msg::EditorStyle { plugin, patch } if plugin == "thm" && patch.hide_chrome == Some(true))));
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::RegisterFont(f) if f.plugin == "thm" && f.id == "f1"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::RegisterTexture(t) if t.plugin == "thm" && t.id == "t1"))
+        );
+    }
+
+    #[test]
+    fn rich_deco_span_validation_and_build() {
+        let ev = Event::Decorate {
+            items: vec![DecoItem {
+                key: 7,
+                text: "hello world".into(),
+                skip: vec![],
+            }],
+        };
+        let ok_json = r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"fg":"#ff00aa","bg":"#11223344","underline_color":"#00ff00","border_color":"#abcdef","glow_color":"#ffffff80","glow_radius":6.0,"bold":true,"italic":true,"strikethrough":true,"inline_before":{"text":"[pre]","color":"#111111","bg":"#eeeeee","cmd":"act"},"inline_after":{"text":"[post]"},"glyph_replace":"★"}]}]}"##;
+        let r = crate::plugins::abi::decode_reply(ok_json.as_bytes(), &ev).unwrap();
+        let span = &r.decorations[0].decos[0];
+        assert_eq!(span.style, Style::Custom);
+        assert_eq!(span.glow_radius, Some(6.0));
+        assert!(span.bold && span.italic && span.strikethrough);
+        assert_eq!(span.glyph_replace.as_deref(), Some("★"));
+        assert_eq!(
+            span.inline_before.as_ref().unwrap().cmd.as_deref(),
+            Some("act")
+        );
+
+        let bad_cases = [
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"fg":"nothex"}]}]}"##,
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"glow_radius":99.0}]}]}"##,
+            r##"{"decorations":[{"key":7,"decos":[{"range":[0,5],"inline_before":{"text":"a","color":"bad"}}]}]}"##,
+        ];
+        for b in bad_cases {
+            assert!(
+                crate::plugins::abi::decode_reply(b.as_bytes(), &ev).is_err(),
+                "{b}"
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_graph_tags_search_and_editor_state_host_reqs() {
+        use crate::plugins::network::RateLimiter;
+        use crate::plugins::worker::{AppInfoSnap, Bridge, Env};
+        use parking_lot::Mutex;
+
+        let (_d, state) = crate::test_support::state_with(&[
+            ("alpha.md", "# Alpha\n\nLink to [[beta]] #rust\n"),
+            ("beta.md", "# Beta\n\nBack home #wiki\n"),
+        ]);
+        state.indexer.start_now();
+        let a_path = state.vault_path("alpha.md");
+        let b_path = state.vault_path("beta.md");
+        state
+            .indexer
+            .update_from_text(&a_path, "# Alpha\n\nLink to [[beta]] #rust\n");
+        state
+            .indexer
+            .update_from_text(&b_path, "# Beta\n\nBack home #wiki\n");
+        assert!(state.indexer.wait_idle(Duration::from_secs(5)));
+
+        let snap = crate::plugins::abi::EditorSnapshot {
+            path: Some(a_path.clone()),
+            visible_lines: [1, 3],
+            ..Default::default()
+        };
+
+        let env = Arc::new(Mutex::new(Env {
+            roots: state.workspace.roots.clone(),
+            index: Some(state.indexer.index()),
+            app_info: AppInfoSnap::default(),
+            editor: snap.clone(),
+            ..Env::default()
+        }));
+
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = unbounded();
+        let perms_read = iron_sheets_core::plugins::Permissions {
+            read: true,
+            ..Default::default()
+        };
+        let mut b_read = Bridge {
+            id: "r".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: perms_read,
+            tx: tx.clone(),
+            env: env.clone(),
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+
+        let es = b_read.request(HostReq::EditorState).unwrap();
+        assert_eq!(es, Answer::EditorState(Box::new(snap)));
+
+        let g = b_read.request(HostReq::WorkspaceGraph).unwrap();
+        match g {
+            Answer::Graph { nodes, edges } => {
+                assert_eq!(nodes.len(), 2);
+                assert_eq!(edges, vec![[0, 1]]);
+            }
+            other => panic!("unexpected graph: {other:?}"),
+        }
+
+        let tags = b_read.request(HostReq::QueryTags).unwrap();
+        match tags {
+            Answer::Tags(map) => {
+                assert_eq!(map.get("rust").unwrap(), &vec![a_path]);
+                assert_eq!(map.get("wiki").unwrap(), &vec![b_path]);
+            }
+            other => panic!("unexpected tags: {other:?}"),
+        }
+
+        let hits = b_read
+            .request(HostReq::SearchNotes {
+                query: "Beta".into(),
+                limit: Some(10),
+            })
+            .unwrap();
+        match hits {
+            Answer::SearchHits(list) => assert!(!list.is_empty()),
+            other => panic!("unexpected hits: {other:?}"),
+        }
+
+        let mut b_blind = Bridge {
+            id: "blind".into(),
+            plugin_dir: dir.path().to_path_buf(),
+            perms: iron_sheets_core::plugins::Permissions::default(),
+            tx,
+            env,
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            started_at: Instant::now(),
+        };
+        assert_eq!(
+            b_blind.request(HostReq::EditorState),
+            Err(HostError::Denied)
+        );
+        assert_eq!(
+            b_blind.request(HostReq::WorkspaceGraph),
+            Err(HostError::Denied)
+        );
+        assert_eq!(b_blind.request(HostReq::QueryTags), Err(HostError::Denied));
+        assert_eq!(
+            b_blind.request(HostReq::SearchNotes {
+                query: "Beta".into(),
+                limit: None,
+            }),
+            Err(HostError::Denied)
+        );
+    }
+
+    #[test]
+    fn scroll_to_set_selection_and_tick_hz_lifecycle() {
+        let toml = "[permissions]\nread = true\nwrite = true\ninput = true\n[events]\nstartup = true\ninput = true\n";
+        let reply = r#"{"scroll_to":{"line":12,"offset":48.5},"set_selection":[2,6],"set_tick_hz":30,"idle_threshold_ms":500}"#;
+        let wasm = module("", &[(0, reply)], &reply_const(0, reply));
+        let (_d, mut state) = crate::test_support::state_with(&[("a.md", "héllo wörld\nline2")]);
+        crate::test_support::activate_tab(&mut state, "a.md");
+        let p = state.vault_path("a.md");
+        state.docs.open(&p).unwrap();
+        let grant = PluginGrant {
+            read: true,
+            write: true,
+            input: true,
+            ..ON
+        };
+        let plugins_dir = iron_sheets_core::plugins::plugins_dir(&state.dirs);
+        let mut grants = crate::plugins::worker::Grants::new();
+        grants.insert("inp".into(), grant);
+        put(&plugins_dir, "inp", toml, &wasm);
+        state
+            .modules
+            .get_mut::<PluginHost>(PLUGINS)
+            .unwrap()
+            .configure(plugins_dir, grants);
+        state.modules.go_live(&mut ModuleCx {
+            waker: &state.waker,
+            commands: &mut state.commands,
+        });
+        fn host(s: &mut crate::state::AppState) -> &mut PluginHost {
+            s.modules.get_mut::<PluginHost>(PLUGINS).unwrap()
+        }
+        let t = Instant::now();
+        while host(&mut state).active_tick_hz() == 0 {
+            state.modules.frame(None);
+            assert!(t.elapsed() < DEADLINE);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(host(&mut state).active_tick_hz(), 30);
+        assert!(host(&mut state).wants_input());
+
+        state.commands.clear();
+        super::super::report(&mut state);
+        let tab = state.tabs.active_tab().unwrap();
+        assert_eq!(tab.pending_line, Some(12));
+        assert_eq!(tab.editor_scroll.force, Some(48.5));
+        assert_eq!(tab.pending_cursor, Some(1..6));
+
+        let no_input_toml = "[permissions]\nread = true\n[events]\ninput = true\n";
+        let tick_w = worker(
+            &[("muted", no_input_toml, recorder())],
+            &[("muted", PluginGrant { read: true, ..ON })],
+        );
+        tick_w
+            .jobs
+            .send(Job::InputEvent(Event::Focus { focused: true }))
+            .unwrap();
+        let msgs = collect(&tick_w);
+        assert!(
+            toasts(&msgs).is_empty(),
+            "input event must not fire without input perm: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn draw_list_and_widget_validation() {
+        let ev = cmd();
+        let ok = r##"{"draw_layers":[{"id":"bg","target":"window_bg","z":-1,"space":"norm","cmds":[{"op":"rect","x":0.0,"y":0.0,"w":1.0,"h":1.0,"fill":"#10102080"},{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0],[0.5,1.0]],"indices":[0,1,2]}]}],"huds":[{"id":"hud1","anchor":"top_right","offset":[-8.0,8.0],"widgets":[{"kind":"row","children":[{"kind":"label","text":"FPS"},{"kind":"sparkline","values":[1.0,2.0,3.0]}]}]}]}"##;
+        let r = crate::plugins::abi::decode_reply(ok.as_bytes(), &ev).unwrap();
+        assert_eq!(r.draw_layers.len(), 1);
+        assert_eq!(r.huds.len(), 1);
+
+        let bad_mesh = r#"{"draw_layers":[{"id":"m","target":"window_bg","cmds":[{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0],[0.5,1.0]],"indices":[0,1,9]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(bad_mesh.as_bytes(), &ev).is_err());
+
+        let bad_indices = r#"{"draw_layers":[{"id":"m","target":"window_bg","cmds":[{"op":"mesh","verts":[[0.0,0.0],[1.0,0.0]],"indices":[0,1]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(bad_indices.as_bytes(), &ev).is_err());
+
+        let deep = r#"{"huds":[{"id":"h","widgets":[{"kind":"column","children":[{"kind":"row","children":[{"kind":"column","children":[{"kind":"row","children":[{"kind":"separator"}]}]}]}]}]}]}"#;
+        assert!(crate::plugins::abi::decode_reply(deep.as_bytes(), &ev).is_err());
+    }
+
+    #[test]
+    fn ui_surfaces_and_visual_permission_lifecycle() {
+        let vis_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n[[views]]\nid = \"galaxy\"\ntitle = \"Galaxy View\"\n";
+        let vis_reply = r##"{"draw_layers":[{"id":"stars","target":"window_bg","z":0,"cmds":[{"op":"circle","cx":10.0,"cy":20.0,"r":2.0,"fill":"#ffffff"}]}],"status_items":[{"id":"st","text":"Larp On","side":"right","cmd":"act"}],"toolbar_buttons":[{"id":"tb","label":"FX","location":"tab_bar","cmd":"act"}],"context_menu":[{"id":"cm","label":"Inspect","cmd":"act"}],"huds":[{"id":"h","anchor":"top_right","widgets":[{"kind":"button","id":"b","label":"Go"}]}]}"##;
+        let wasm = module("", &[(0, vis_reply)], &reply_const(0, vis_reply));
+        let blind_toml = "[events]\nstartup = true\n";
+        let blind_wasm = module("", &[(0, vis_reply)], &reply_const(0, vis_reply));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", vis_toml, &wasm);
+        put(t.path(), "blind", blind_toml, &blind_wasm);
+
+        let mut h = live_host(
+            t.path(),
+            &[("vis", PluginGrant { visual: true, ..ON }), ("blind", ON)],
+        );
+        let deadline = Instant::now() + DEADLINE;
+        while h.status_items().is_empty() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settle(&mut h);
+
+        assert_eq!(
+            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
+            1
+        );
+        assert_eq!(h.status_items().len(), 1);
+        assert_eq!(
+            h.toolbar_buttons(crate::plugins::ToolbarLocation::TabBar)
+                .len(),
+            1
+        );
+        assert_eq!(h.context_menu_items().len(), 1);
+        assert_eq!(h.huds().len(), 1);
+        assert!(h.commands().iter().any(|c| &*c.id == "vis/@view/galaxy"));
+        assert_eq!(
+            h.pane_title("vis", "galaxy").as_deref(),
+            Some("Galaxy View")
+        );
+
+        h.retry("vis");
+        assert!(
+            h.draw_layers_for(&crate::plugins::LayerTarget::WindowBg)
+                .is_empty()
+        );
+        assert!(h.status_items().is_empty());
+        assert!(h.huds().is_empty());
+    }
+
+    #[test]
+    fn gpu_shader_buffer_pass_lifecycle_and_permissions() {
+        let vis_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let buf_b64 = crate::plugins::abi::b64_encode(&[0u8; 24]);
+        let vis_reply = format!(
+            r##"{{"shaders":[{{"op":"register_shader","id":"s1","frag":"out vec4 o; void main() {{ o = vec4(1.0); }}"}},{{"op":"upload_buffer","id":"vb","kind":"vertex","data_b64":"{buf_b64}","layout":{{"stride":12,"attrs":[{{"location":0,"kind":"vec3","offset":0}}]}}}},{{"op":"set_pass","id":"p1","target":"window_bg","z":-5,"shader":"s1","blend":"additive","uniforms":{{"u_val":{{"t":"float","v":0.75}}}},"draw":{{"kind":"arrays","vertex_buf":"vb","mode":"triangles","first":0,"count":2,"instances":1}},"capture_screen":false,"feedback":true,"animated":true,"fps":45,"enabled":true}}]}}"##
+        );
+        let wasm = module("", &[(0, &vis_reply)], &reply_const(0, &vis_reply));
+        let blind_toml = "[events]\nstartup = true\n";
+        let blind_wasm = module("", &[(0, &vis_reply)], &reply_const(0, &vis_reply));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", vis_toml, &wasm);
+        put(t.path(), "blind", blind_toml, &blind_wasm);
+
+        let mut h = live_host(
+            t.path(),
+            &[("vis", PluginGrant { visual: true, ..ON }), ("blind", ON)],
+        );
+        let deadline = Instant::now() + DEADLINE;
+        while h.any_animated_fps() == 0 {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.any_animated_fps(), 45);
+        assert!(h.shaders_gen() > 0);
+        assert!(h.gpu_shader("vis", "s1").is_some());
+        assert!(h.gpu_buffer("vis", "vb").is_some());
+        assert_eq!(
+            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
+            1
+        );
+        assert!(h.gpu_shader("blind", "s1").is_none());
+
+        let rec_toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let w = worker(
+            &[("rec", rec_toml, recorder())],
+            &[("rec", PluginGrant { visual: true, ..ON })],
+        );
+        w.jobs
+            .send(Job::ShaderError {
+                plugin: "rec".into(),
+                shader: "s1".into(),
+                error: "syntax error".into(),
+            })
+            .unwrap();
+        let msgs = collect(&w);
+        assert!(
+            toasts(&msgs).iter().any(|(p, t)| p == "rec"
+                && t.contains("shader_error")
+                && t.contains("syntax error")),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn reload_clears_stale_gpu_passes_and_shaders() {
+        let toml = "[permissions]\nvisual = true\n[events]\nstartup = true\n";
+        let r1 = r#"{"shaders":[{"op":"register_shader","id":"s1","frag":"out vec4 o; void main() { o = vec4(1.0); }"},{"op":"set_pass","id":"p1","target":"window_bg","z":0,"shader":"s1","blend":"alpha","enabled":true}]}"#;
+        let r2 = r#"{"shaders":[{"op":"register_shader","id":"s2","frag":"out vec4 o; void main() { o = vec4(0.5); }"},{"op":"set_pass","id":"p2","target":"window_bg","z":0,"shader":"s2","blend":"alpha","enabled":true}]}"#;
+        let wasm1 = module("", &[(0, r1)], &reply_const(0, r1));
+        let wasm2 = module("", &[(0, r2)], &reply_const(0, r2));
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "vis", toml, &wasm1);
+        let mut h = live_host(t.path(), &[("vis", PluginGrant { visual: true, ..ON })]);
+        let deadline = Instant::now() + DEADLINE;
+        while h.gpu_shader("vis", "s1").is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg)
+                .len(),
+            1
+        );
+
+        put(t.path(), "vis", toml, &wasm2);
+        h.reload();
+        let deadline = Instant::now() + DEADLINE;
+        while h.gpu_shader("vis", "s2").is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            h.gpu_shader("vis", "s1").is_none(),
+            "stale shader must be cleared on @reload"
+        );
+        let passes = h.gpu_passes_for(&crate::plugins::LayerTarget::WindowBg);
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].1.id, "p2");
+    }
+
+    #[test]
+    fn failure_clears_plugin_settings_and_disables_commands() {
+        let toml = "[events]\nstartup = true\n[[commands]]\nid = \"ok\"\ntitle = \"Ok\"\n";
+        let set_reply =
+            r#"{"settings":[{"group":"G","label":"Ok","cmd":"ok","kind":"button","text":"Go"}]}"#;
+        let extra = "(global $calls (mut i32) (i32.const 0))";
+        let body = format!(
+            "(if (i32.eqz (global.get $calls)) (then (global.set $calls (i32.const 1)) (call $reply (i32.const 0) (i32.const {})) (return (i32.const 0)))) (i32.const 1)",
+            set_reply.len()
+        );
+        let wasm = module(extra, &[(0, set_reply)], &body);
+
+        let t = tempfile::tempdir().unwrap();
+        put(t.path(), "f", toml, &wasm);
+        let mut h = live_host(t.path(), &[("f", ON)]);
+        let deadline = Instant::now() + DEADLINE;
+        while h.plugins().unwrap()[0].settings.is_empty() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(h.command("f", "ok", String::new(), None));
+        let deadline = Instant::now() + DEADLINE;
+        while h.plugins().unwrap()[0].failed.is_none() {
+            h.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let p = &h.plugins().unwrap()[0];
+        assert!(p.settings.is_empty(), "settings must clear on Msg::Failed");
+        assert!(!h.command("f", "ok", String::new(), None));
     }
 }

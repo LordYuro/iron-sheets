@@ -330,6 +330,29 @@ impl Dock {
             let mut right = controls_ui(ui, inner.with_min_x(inner.right() - old.right), bar);
             right.spacing_mut().item_spacing.x = CLUSTER_GAP;
             crate::tab_ui::view_controls(&mut right, state, i, compact, &mut out);
+            #[cfg(feature = "plugins")]
+            if let Some(host) = state
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                )
+            {
+                for (plugin, btn) in
+                    host.toolbar_buttons(iron_sheets_app_core::plugins::ToolbarLocation::TabBar)
+                {
+                    let r = right.add(egui::Button::selectable(btn.active, &btn.label));
+                    let r = match &btn.tooltip {
+                        Some(tip) => r.on_hover_text(tip),
+                        None => r,
+                    };
+                    if r.clicked() {
+                        out.push(Command::Plugin {
+                            id: format!("{plugin}/{}", btn.cmd).into(),
+                            arg: btn.arg.clone(),
+                        });
+                    }
+                }
+            }
             right_w = right.min_rect().width() + 2.0;
         }
         let right_edge = inner.right() - if note.is_some() { old.right } else { 0.0 };

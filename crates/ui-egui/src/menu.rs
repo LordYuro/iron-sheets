@@ -103,6 +103,36 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         if state.config.custom_title_bar {
             crate::titlebar::show(ui, &mut out);
         }
+        #[cfg(feature = "plugins")]
+        if let Some(host) = state
+            .modules
+            .get::<iron_sheets_app_core::plugins::PluginHost>(
+                iron_sheets_app_core::modules::PLUGINS,
+            )
+        {
+            for (plugin, btn) in
+                host.toolbar_buttons(iron_sheets_app_core::plugins::ToolbarLocation::MenuBar)
+            {
+                let mut b = egui::Button::selectable(btn.active, &btn.label);
+                if let Some(tip) = &btn.tooltip {
+                    let r = ui.add(b).on_hover_text(tip);
+                    if r.clicked() {
+                        out.push(Command::Plugin {
+                            id: format!("{plugin}/{}", btn.cmd).into(),
+                            arg: btn.arg.clone(),
+                        });
+                    }
+                } else {
+                    b = egui::Button::selectable(btn.active, &btn.label);
+                    if ui.add(b).clicked() {
+                        out.push(Command::Plugin {
+                            id: format!("{plugin}/{}", btn.cmd).into(),
+                            arg: btn.arg.clone(),
+                        });
+                    }
+                }
+            }
+        }
     });
     state.commands.extend(out);
 }

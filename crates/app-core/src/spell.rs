@@ -1249,10 +1249,7 @@ impl Module for SpellModule {
                 let mut flagged = self.flagged.borrow_mut();
                 for r in bad.iter().filter(|r| text.get((*r).clone()).is_some()) {
                     flagged.insert(ctx_hash(text, r));
-                    out.push(Deco {
-                        range: r.clone(),
-                        style: DecoStyle::Squiggle,
-                    });
+                    out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
                 }
             }
             return false;
@@ -1264,10 +1261,7 @@ impl Module for SpellModule {
         let flagged = self.flagged.borrow();
         for r in words.iter().filter(|_| !flagged.is_empty()) {
             if flagged.contains(&ctx_hash(text, r)) {
-                out.push(Deco {
-                    range: r.clone(),
-                    style: DecoStyle::Squiggle,
-                });
+                out.push(Deco::new(r.clone(), DecoStyle::Squiggle));
             }
         }
         drop(flagged);

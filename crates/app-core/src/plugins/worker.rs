@@ -1,20 +1,33 @@
 use super::abi::{
-    self, Active, Answer, Create, DecoItem, Decorations, Event, HostError, HostReq, MAX_NOTE,
-    NoteEntry, Reply, Span, Style,
+    self, Active, Answer, Create, DecoItem, DecoSpan, Decorations, EditorSnapshot,
+    EditorStylePatch, Event, FontReg, GraphNode, HostError, HostReq, MAX_ASSET, MAX_FONT_BYTES,
+    MAX_KV_KEYS, MAX_NOTE, MAX_STATE, MAX_TEX_BYTES, NoteEntry, Reply, SearchHitEntry,
+    SettingControl, Span, Style, TexFilter, TexWrap, TextureReg, TextureSource, ThemeOverridePatch,
+    ThemeSnapshot,
 };
+use super::draw::{
+    ContextMenuItem, HudWidget, LayerPatch, LayerTarget, StatusItem, ToolbarButton, ToolbarLocation,
+};
+use super::gpu::{LoadedPass, MAX_BUFFER_BYTES_PER_PLUGIN, ReadyShaderOp, ShaderOp};
 use super::host::{Failure, Host, Plugin};
 use super::module::{GridCell, PanelModel, PanelRow};
-use crate::modules::{Deco, DecoStyle};
+use super::network::{
+    HttpOutcome, MAX_ASYNC_TIMEOUT_MS, MAX_SYNC_TIMEOUT_MS, RateLimiter, execute_http,
+};
+use crate::modules::{Deco, DecoExtra, DecoStyle, InlineTag};
 use crate::platform::Waker;
+use chrono::Timelike;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use iron_sheets_core::config::PluginGrant;
 use iron_sheets_core::index::Index;
-use iron_sheets_core::plugins::{API, Manifest, Permissions, discover};
+use iron_sheets_core::plugins::{API, Manifest, Permissions, discover, valid_rel_asset_path};
+use iron_sheets_core::search::{SearchQuery, search_files};
 use iron_sheets_core::textio::{BoundedLoadError, load_text_bounded};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
@@ -33,8 +46,21 @@ pub type Listing = Vec<Result<Manifest, (PathBuf, String)>>;
 
 pub fn granted(m: &Manifest, g: Option<&PluginGrant>) -> Option<Permissions> {
     let g = g?;
-    let p = m.permissions;
-    (g.read >= p.read && g.write >= p.write).then_some(p)
+    let p = &m.permissions;
+    let domains_ok = !p.network
+        || p.network_domains.iter().all(|d| {
+            g.network_domains
+                .iter()
+                .any(|gd| gd.eq_ignore_ascii_case(d))
+        });
+    (g.read >= p.read
+        && g.write >= p.write
+        && g.visual >= p.visual
+        && g.theme >= p.theme
+        && g.input >= p.input
+        && g.network >= p.network
+        && domains_ok)
+        .then(|| p.clone())
 }
 
 pub fn runnable(m: &Manifest, g: Option<&PluginGrant>) -> bool {
@@ -77,6 +103,34 @@ pub enum Job {
     DocChanged(PathBuf, u64),
     FsChanged,
     Index(Arc<RwLock<Index>>),
+    AppInfo(AppInfoSnap),
+    ThemeChanged(ThemeSnapshot),
+    EditorSnap(Box<EditorSnapshot>),
+    Tick(TickData),
+    InputEvent(Event),
+    WidgetAction {
+        plugin: String,
+        surface: String,
+        id: String,
+        value: serde_json::Value,
+    },
+    ContextMenu {
+        plugin: String,
+        item: String,
+        path: Option<PathBuf>,
+        selection: Option<Span>,
+        text: Option<String>,
+    },
+    ShaderError {
+        plugin: String,
+        shader: String,
+        error: String,
+    },
+    HttpDone {
+        plugin: String,
+        id: String,
+        outcome: Result<HttpOutcome, HostError>,
+    },
     Decorate {
         generation: u64,
         key: u64,
@@ -85,11 +139,58 @@ pub enum Job {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppInfoSnap {
+    pub dark: bool,
+    pub professional: bool,
+    pub animations: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TickData {
+    pub time_s: f64,
+    pub dt_s: f32,
+    pub frame: u64,
+    pub viewport: [f32; 2],
+    pub pointer: Option<[f32; 2]>,
+    pub pointer_down: bool,
+    pub scroll_delta: [f32; 2],
+    pub idle_ms: u64,
+    pub focused: bool,
+    pub caret: Option<[f32; 4]>,
+}
+
 pub type Edits = Vec<(Range<usize>, String)>;
 pub type Snapshot = Option<(u64, Arc<str>, bool)>;
 pub type Snapshots = Arc<Mutex<FxHashMap<PathBuf, Snapshot>>>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedPluginFont {
+    pub plugin: String,
+    pub id: String,
+    pub bytes: Arc<[u8]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextureData {
+    Encoded(Arc<[u8]>),
+    Rgba8 {
+        width: u32,
+        height: u32,
+        pixels: Arc<[u8]>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedPluginTexture {
+    pub plugin: String,
+    pub id: String,
+    pub data: TextureData,
+    pub filter: TexFilter,
+    pub wrap: TexWrap,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Msg {
     Listed(Listing),
     Toast {
@@ -133,6 +234,54 @@ pub enum Msg {
         pane: Option<String>,
         panel: PanelModel,
     },
+    Settings {
+        plugin: String,
+        controls: Vec<SettingControl>,
+    },
+    ThemeOverride {
+        plugin: String,
+        patch: ThemeOverridePatch,
+    },
+    EditorStyle {
+        plugin: String,
+        patch: EditorStylePatch,
+    },
+    RegisterFont(LoadedPluginFont),
+    RegisterTexture(LoadedPluginTexture),
+    ScrollTo {
+        line: Option<u32>,
+        offset: Option<f32>,
+    },
+    SetSelection(Span),
+    HostFlags {
+        tick_hz: u32,
+        wants_input: bool,
+        wants_viewport: bool,
+    },
+    DrawLayers {
+        plugin: String,
+        layers: Vec<LayerPatch>,
+    },
+    StatusItems {
+        plugin: String,
+        items: Vec<StatusItem>,
+    },
+    ToolbarButtons {
+        plugin: String,
+        buttons: Vec<ToolbarButton>,
+    },
+    ContextMenuItems {
+        plugin: String,
+        items: Vec<ContextMenuItem>,
+    },
+    Huds {
+        plugin: String,
+        huds: Vec<HudWidget>,
+    },
+    ShaderOps {
+        plugin: String,
+        ops: Vec<ReadyShaderOp>,
+    },
     #[cfg(test)]
     Pong,
 }
@@ -161,6 +310,9 @@ pub(super) struct Env {
     pub(super) deny: Option<PathBuf>,
     pub(super) live: FxHashMap<PathBuf, (u64, Arc<str>)>,
     pub(super) reads: Vec<(PathBuf, u64)>,
+    pub(super) app_info: AppInfoSnap,
+    pub(super) theme: Option<ThemeSnapshot>,
+    pub(super) editor: EditorSnapshot,
 }
 
 fn fold(p: &Path, case: fn(&str) -> String) -> PathBuf {
@@ -218,17 +370,41 @@ impl Env {
     }
 }
 
-struct Bridge {
-    id: String,
-    perms: Permissions,
-    tx: Sender<Msg>,
-    env: Arc<Mutex<Env>>,
+pub(super) struct Bridge {
+    pub(super) id: String,
+    pub(super) plugin_dir: PathBuf,
+    pub(super) perms: Permissions,
+    pub(super) tx: Sender<Msg>,
+    pub(super) env: Arc<Mutex<Env>>,
+    pub(super) rate_limiter: Arc<Mutex<RateLimiter>>,
+    pub(super) started_at: Instant,
 }
 
 impl Host for Bridge {
     fn request(&mut self, req: HostReq) -> Result<Answer, HostError> {
+        if let HostReq::HttpRequest(http_req) = req {
+            if !self.perms.network {
+                return Err(HostError::Denied);
+            }
+            self.rate_limiter
+                .lock()
+                .try_sync(&self.id, Instant::now())?;
+            let out = execute_http(
+                &self.id,
+                &http_req,
+                &self.perms.network_domains,
+                MAX_SYNC_TIMEOUT_MS,
+            )?;
+            return Ok(Answer::HttpResponse {
+                status: out.status,
+                headers: out.headers,
+                body: out.body,
+                truncated: out.truncated,
+            });
+        }
         let mut env = self.env.lock();
         match req {
+            HostReq::HttpRequest(_) => unreachable!(),
             HostReq::Log { text } => {
                 let _ = self.tx.send(Msg::Log {
                     plugin: self.id.clone(),
@@ -236,13 +412,275 @@ impl Host for Bridge {
                 });
                 Ok(Answer::Done)
             }
+            HostReq::LoadState => load_state(&self.plugin_dir),
+            HostReq::SaveState { data } => save_state(&self.plugin_dir, &data),
+            HostReq::KvGet { key } => kv_get(&self.plugin_dir, &key),
+            HostReq::KvSet { key, value } => kv_set(&self.plugin_dir, &key, value),
+            HostReq::KvList => kv_list(&self.plugin_dir),
+            HostReq::ReadAsset { path } => read_asset(&self.plugin_dir, &path, false),
+            HostReq::ReadAssetBase64 { path } => read_asset(&self.plugin_dir, &path, true),
+            HostReq::Clock => {
+                let now = chrono::Local::now();
+                Ok(Answer::Clock {
+                    unix_ms: now.timestamp_millis(),
+                    local_hour: now.hour() as u8,
+                    local_minute: now.minute() as u8,
+                    local_second: now.second() as u8,
+                    utc_offset_s: now.offset().local_minus_utc(),
+                    uptime_ms: self
+                        .started_at
+                        .elapsed()
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64,
+                })
+            }
+            HostReq::AppInfo => Ok(Answer::AppInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                api: API,
+                dark: env.app_info.dark,
+                professional: env.app_info.professional,
+                animations: env.app_info.animations,
+                os: std::env::consts::OS.to_string(),
+            }),
+            HostReq::GetTheme => {
+                if !self.perms.theme && !self.perms.visual {
+                    return Err(HostError::Denied);
+                }
+                env.theme
+                    .clone()
+                    .map(Answer::Theme)
+                    .ok_or(HostError::Unavailable)
+            }
             _ if !self.perms.read => Err(HostError::Denied),
             HostReq::ReadNote { path, live: false } => read_note(&env, &path),
             HostReq::ReadNote { path, live: true } => read_live(&mut env, &path),
             HostReq::ListNotes { under } => list_notes(&env, under.as_deref()),
             HostReq::Links { path } => links(&env, &path, false),
             HostReq::Backlinks { path } => links(&env, &path, true),
+            HostReq::EditorState => Ok(Answer::EditorState(Box::new(env.editor.clone()))),
+            HostReq::WorkspaceGraph => workspace_graph(&env),
+            HostReq::QueryTags => query_tags(&env),
+            HostReq::SearchNotes { query, limit } => search_notes(&env, &query, limit),
         }
+    }
+}
+
+fn workspace_graph(env: &Env) -> Result<Answer, HostError> {
+    const MAX_GRAPH_NODES: usize = 10_000;
+    const MAX_GRAPH_EDGES: usize = 50_000;
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut metas: Vec<_> = ix.notes().take(MAX_GRAPH_NODES).collect();
+    metas.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut id_to_idx: FxHashMap<u32, usize> = FxHashMap::default();
+    let mut nodes = Vec::with_capacity(metas.len());
+    for (idx, m) in metas.iter().enumerate() {
+        id_to_idx.insert(m.id, idx);
+        nodes.push(GraphNode {
+            path: m.path.clone(),
+            title: m.title.clone().unwrap_or_else(|| m.stem.clone()),
+            tags: m.tags.clone(),
+            headings: m.headings.iter().map(|h| h.text.clone()).collect(),
+        });
+    }
+    let mut seen_edges: FxHashSet<(usize, usize)> = FxHashSet::default();
+    let mut edges = Vec::new();
+    for (from_idx, m) in metas.iter().enumerate() {
+        for l in &m.links {
+            if edges.len() >= MAX_GRAPH_EDGES {
+                break;
+            }
+            if let Some(target_id) = ix.resolve(&l.target, Some(&m.path)) {
+                if let Some(&to_idx) = id_to_idx.get(&target_id) {
+                    if seen_edges.insert((from_idx, to_idx)) {
+                        edges.push([from_idx, to_idx]);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Answer::Graph { nodes, edges })
+}
+
+fn query_tags(env: &Env) -> Result<Answer, HostError> {
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut map: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for m in ix.notes() {
+        for t in &m.tags {
+            map.entry(t.clone()).or_default().push(m.path.clone());
+        }
+    }
+    for paths in map.values_mut() {
+        paths.sort();
+        paths.dedup();
+    }
+    Ok(Answer::Tags(map))
+}
+
+fn search_notes(env: &Env, query: &str, limit: Option<usize>) -> Result<Answer, HostError> {
+    let q_str = query.trim();
+    if q_str.is_empty() || q_str.len() > 256 {
+        return Err(HostError::BadRequest);
+    }
+    let index = env.index.as_ref().ok_or(HostError::Unavailable)?;
+    let ix = index.try_read().ok_or(HostError::Unavailable)?;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut titles: FxHashMap<PathBuf, String> = FxHashMap::default();
+    for m in ix.notes() {
+        if env.roots.iter().any(|r| m.path.starts_with(r)) {
+            titles.insert(
+                m.path.clone(),
+                m.title.clone().unwrap_or_else(|| m.stem.clone()),
+            );
+            paths.push(m.path.clone());
+        }
+    }
+    drop(ix);
+    let q = SearchQuery {
+        text: q_str.to_string(),
+        case_sensitive: false,
+        whole_word: false,
+        regex: false,
+    };
+    let cancel = AtomicBool::new(false);
+    let cap = limit.unwrap_or(50).clamp(1, 200);
+    let hits = search_files(&paths, &q, &cancel, cap);
+    let out = hits
+        .into_iter()
+        .map(|h| {
+            let path = h.path.to_path_buf();
+            let title = titles.get(&path).cloned().unwrap_or_default();
+            SearchHitEntry {
+                path,
+                title,
+                line: h.line,
+                snippet: h.line_text,
+            }
+        })
+        .collect();
+    Ok(Answer::SearchHits(out))
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| HostError::Unavailable)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|_| HostError::Unavailable)?;
+    std::fs::rename(&tmp, path).map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        HostError::Unavailable
+    })
+}
+
+fn read_bounded(path: &Path, cap: usize) -> Result<Vec<u8>, HostError> {
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(HostError::NotFound),
+        Err(_) => return Err(HostError::Unavailable),
+    };
+    let md = f.metadata().map_err(|_| HostError::Unavailable)?;
+    if !md.is_file() {
+        return Err(HostError::Denied);
+    }
+    if md.len() > cap as u64 {
+        return Err(HostError::TooLarge);
+    }
+    let mut buf = Vec::new();
+    f.take(cap as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| HostError::Unavailable)?;
+    if buf.len() > cap {
+        return Err(HostError::TooLarge);
+    }
+    Ok(buf)
+}
+
+fn load_state(dir: &Path) -> Result<Answer, HostError> {
+    match read_bounded(&dir.join("state.json"), MAX_STATE) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Answer::Text)
+            .map_err(|_| HostError::Unavailable),
+        Err(HostError::NotFound) => Ok(Answer::Text(String::new())),
+        Err(e) => Err(e),
+    }
+}
+
+fn save_state(dir: &Path, data: &str) -> Result<Answer, HostError> {
+    if data.len() > MAX_STATE {
+        return Err(HostError::TooLarge);
+    }
+    atomic_write(&dir.join("state.json"), data.as_bytes())?;
+    Ok(Answer::Done)
+}
+
+fn load_kv_map(dir: &Path) -> Result<BTreeMap<String, serde_json::Value>, HostError> {
+    match read_bounded(&dir.join("kv.json"), MAX_STATE) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| HostError::Unavailable),
+        Err(HostError::NotFound) => Ok(BTreeMap::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn kv_get(dir: &Path, key: &str) -> Result<Answer, HostError> {
+    if key.is_empty() || key.len() > 128 {
+        return Err(HostError::BadRequest);
+    }
+    let map = load_kv_map(dir)?;
+    Ok(Answer::Json(
+        map.get(key).cloned().unwrap_or(serde_json::Value::Null),
+    ))
+}
+
+fn kv_set(dir: &Path, key: &str, value: serde_json::Value) -> Result<Answer, HostError> {
+    if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) {
+        return Err(HostError::BadRequest);
+    }
+    let mut map = load_kv_map(dir)?;
+    if value.is_null() {
+        map.remove(key);
+    } else {
+        if !map.contains_key(key) && map.len() >= MAX_KV_KEYS {
+            return Err(HostError::TooLarge);
+        }
+        map.insert(key.to_string(), value);
+    }
+    let bytes = serde_json::to_vec(&map).map_err(|_| HostError::BadRequest)?;
+    if bytes.len() > MAX_STATE {
+        return Err(HostError::TooLarge);
+    }
+    atomic_write(&dir.join("kv.json"), &bytes)?;
+    Ok(Answer::Done)
+}
+
+fn kv_list(dir: &Path) -> Result<Answer, HostError> {
+    let map = load_kv_map(dir)?;
+    Ok(Answer::Json(serde_json::Value::Array(
+        map.into_keys().map(serde_json::Value::String).collect(),
+    )))
+}
+
+fn read_asset(dir: &Path, rel: &str, base64: bool) -> Result<Answer, HostError> {
+    if !valid_rel_asset_path(rel) {
+        return Err(HostError::Denied);
+    }
+    let Ok(base) = std::path::absolute(dir) else {
+        return Err(HostError::Unavailable);
+    };
+    let Ok(full) = std::path::absolute(base.join(rel)) else {
+        return Err(HostError::Denied);
+    };
+    if !full.starts_with(&base) {
+        return Err(HostError::Denied);
+    }
+    let bytes = read_bounded(&full, MAX_ASSET)?;
+    if base64 {
+        Ok(Answer::Text(abi::b64_encode(&bytes)))
+    } else {
+        String::from_utf8(bytes)
+            .map(Answer::Text)
+            .map_err(|_| HostError::BadRequest)
     }
 }
 
@@ -329,6 +767,64 @@ fn style(s: Style) -> DecoStyle {
         Style::Squiggle => DecoStyle::Squiggle,
         Style::Underline => DecoStyle::Underline,
         Style::Highlight => DecoStyle::Highlight,
+        Style::Custom => DecoStyle::Custom,
+    }
+}
+
+fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
+    let tag = |t: &Option<abi::InlineTagSpec>| {
+        t.as_ref().map(|x| InlineTag {
+            text: cap(&x.text, 64),
+            color: x.color.as_deref().and_then(abi::color_rgba),
+            bg: x.bg.as_deref().and_then(abi::color_rgba),
+            cmd: x.cmd.as_ref().map(|c| {
+                if c.contains('/') {
+                    c.clone()
+                } else {
+                    format!("{plugin}/{c}")
+                }
+            }),
+        })
+    };
+    let fg = s.fg.as_deref().and_then(abi::color_rgba);
+    let bg = s.bg.as_deref().and_then(abi::color_rgba);
+    let underline_color = s.underline_color.as_deref().and_then(abi::color_rgba);
+    let border_color = s.border_color.as_deref().and_then(abi::color_rgba);
+    let glow_color = s.glow_color.as_deref().and_then(abi::color_rgba);
+    let glow_radius = s.glow_radius.unwrap_or(0.0).clamp(0.0, 32.0);
+    let inline_before = tag(&s.inline_before);
+    let inline_after = tag(&s.inline_after);
+    let glyph_replace = s.glyph_replace.as_deref().map(|g| cap(g, 64));
+    let has_extra = fg.is_some()
+        || bg.is_some()
+        || underline_color.is_some()
+        || border_color.is_some()
+        || glow_color.is_some()
+        || s.bold
+        || s.italic
+        || s.strikethrough
+        || inline_before.is_some()
+        || inline_after.is_some()
+        || glyph_replace.is_some();
+    Deco {
+        range: s.range[0]..s.range[1],
+        style: style(s.style),
+        extra: has_extra.then(|| {
+            Box::new(DecoExtra {
+                fg,
+                bg,
+                underline_color,
+                border_color,
+                glow_color,
+                glow_radius,
+                bold: s.bold,
+                italic: s.italic,
+                strikethrough: s.strikethrough,
+                inline_before,
+                inline_after,
+                glyph_replace,
+            })
+        }),
     }
 }
 
@@ -358,6 +854,34 @@ fn without_paths(ev: &Event) -> Event {
             version,
         },
         Event::PaneOpen { pane, .. } => Event::PaneOpen { pane, active: None },
+        Event::TabSwitch { tab_id, .. } => Event::TabSwitch {
+            from: None,
+            to: None,
+            tab_id,
+        },
+        Event::Tick {
+            time_s,
+            dt_s,
+            frame,
+            viewport,
+            pointer,
+            pointer_down,
+            scroll_delta,
+            idle_ms,
+            focused,
+            ..
+        } => Event::Tick {
+            time_s,
+            dt_s,
+            frame,
+            viewport,
+            pointer,
+            pointer_down,
+            scroll_delta,
+            idle_ms,
+            focused,
+            caret: None,
+        },
         e => e,
     }
 }
@@ -368,6 +892,10 @@ struct Slot {
     failed: bool,
     panel: u64,
     panes: Vec<PaneSeq>,
+    tick_hz: Option<u32>,
+    last_tick: Option<Instant>,
+    idle_threshold_ms: u64,
+    was_idle: bool,
 }
 
 struct PaneSeq {
@@ -394,6 +922,8 @@ struct Worker {
     dir: PathBuf,
     grants: Grants,
     env: Arc<Mutex<Env>>,
+    rate_limiter: Arc<Mutex<RateLimiter>>,
+    jobs_tx: Option<Sender<Job>>,
     slots: Vec<Slot>,
     tx: Sender<Msg>,
     sent: bool,
@@ -404,6 +934,8 @@ struct Worker {
     panel_seq: u64,
     snapshots: Snapshots,
     fired: FxHashMap<PathBuf, u64>,
+    started_at: Instant,
+    last_host_flags: (u32, bool, bool),
     #[cfg(test)]
     pong: bool,
 }
@@ -423,14 +955,66 @@ impl Worker {
             .iter()
             .filter_map(|r| r.as_ref().ok())
             .map(|m| Slot {
+                tick_hz: m.events.tick_hz,
                 m: m.clone(),
                 plugin: None,
                 failed: false,
                 panel: 0,
                 panes: Vec::new(),
+                last_tick: None,
+                idle_threshold_ms: 60_000,
+                was_idle: false,
             })
             .collect();
         self.send(Msg::Listed(found));
+        self.start_startup();
+        self.emit_host_flags();
+    }
+
+    fn emit_host_flags(&mut self) {
+        let mut tick_hz = 0u32;
+        let mut wants_input = false;
+        let mut wants_viewport = false;
+        for s in &self.slots {
+            if !s.failed && runnable(&s.m, self.grants.get(&s.m.id)) {
+                if s.m.permissions.input {
+                    if let Some(hz) = s.tick_hz {
+                        tick_hz = tick_hz.max(hz);
+                    }
+                    if s.m.events.input || s.m.events.tab_switch || s.tick_hz.is_some_and(|h| h > 0)
+                    {
+                        wants_input = true;
+                    }
+                }
+                if s.m.permissions.read && s.m.events.viewport {
+                    wants_viewport = true;
+                }
+            }
+        }
+        let next = (tick_hz, wants_input, wants_viewport);
+        if next != self.last_host_flags {
+            self.last_host_flags = next;
+            self.send(Msg::HostFlags {
+                tick_hz,
+                wants_input,
+                wants_viewport,
+            });
+        }
+    }
+
+    fn start_startup(&mut self) {
+        let roots = self.roots();
+        let ev = Event::Start { roots, api: API };
+        for i in 0..self.slots.len() {
+            let s = &self.slots[i];
+            if s.m.events.startup
+                && s.plugin.is_none()
+                && !s.failed
+                && runnable(&s.m, self.grants.get(&s.m.id))
+            {
+                self.call(i, &ev);
+            }
+        }
     }
 
     fn set_grants(&mut self, grants: Grants) {
@@ -440,6 +1024,8 @@ impl Worker {
                 s.plugin = None;
             }
         }
+        self.start_startup();
+        self.emit_host_flags();
     }
 
     fn dispatch(&mut self, ev: &Event, wants: impl Fn(&Manifest) -> bool) {
@@ -471,20 +1057,84 @@ impl Worker {
         let shared = self.env.clone();
         shared.lock().reads.clear();
         let reads = || std::mem::take(&mut shared.lock().reads);
+        let started_at = self.started_at;
+        let rate_limiter = self.rate_limiter.clone();
         let s = &mut self.slots[i];
+        let mut just_loaded = false;
+        let mut manifest_fonts = Vec::new();
+        let mut manifest_textures = Vec::new();
+        let mut manifest_toolbar: Vec<ToolbarButton> = Vec::new();
+        let mut manifest_ctx: Vec<ContextMenuItem> = Vec::new();
+        let plugin_dir_for_assets = s.m.dir.clone();
         let mut replies = Vec::new();
         let result = catch_unwind(AssertUnwindSafe(|| {
             if s.plugin.is_none() {
                 let bridge = Bridge {
                     id: s.m.id.clone(),
-                    perms,
+                    plugin_dir: s.m.dir.clone(),
+                    perms: perms.clone(),
                     tx,
                     env,
+                    rate_limiter,
+                    started_at,
                 };
                 let mut p = Plugin::load(&s.m, Box::new(bridge))?;
                 let r = p.call(&start);
                 if r.is_ok() || !p.failed() {
                     s.plugin = Some(p);
+                    just_loaded = true;
+                    if perms.visual {
+                        manifest_fonts =
+                            s.m.fonts
+                                .iter()
+                                .map(|f| FontReg {
+                                    id: f.id.clone(),
+                                    file: Some(f.file.clone()),
+                                    bytes_b64: None,
+                                })
+                                .collect();
+                        manifest_textures =
+                            s.m.textures
+                                .iter()
+                                .map(|t| TextureReg {
+                                    id: t.id.clone(),
+                                    source: TextureSource::File {
+                                        path: t.file.clone(),
+                                    },
+                                    filter: TexFilter::Linear,
+                                    wrap: TexWrap::Clamp,
+                                })
+                                .collect();
+                        manifest_toolbar =
+                            s.m.toolbar
+                                .iter()
+                                .map(|tb| ToolbarButton {
+                                    id: tb.id.clone(),
+                                    label: tb.title.clone(),
+                                    icon: tb.icon.clone(),
+                                    tooltip: None,
+                                    location: match tb.location.as_deref() {
+                                        Some("tab_bar") => ToolbarLocation::TabBar,
+                                        _ => ToolbarLocation::MenuBar,
+                                    },
+                                    active: false,
+                                    cmd: tb.cmd.clone(),
+                                    arg: String::new(),
+                                })
+                                .collect();
+                        manifest_ctx =
+                            s.m.context_menu
+                                .iter()
+                                .map(|cm| ContextMenuItem {
+                                    id: cm.id.clone(),
+                                    label: cm.title.clone(),
+                                    target: cm.target.clone().unwrap_or_else(|| "editor".into()),
+                                    when_selection: cm.when_selection,
+                                    cmd: cm.cmd.clone(),
+                                    arg: String::new(),
+                                })
+                                .collect();
+                    }
                 }
                 replies.push((r?, reads()));
                 if matches!(*ev, Event::Start { .. }) {
@@ -505,13 +1155,34 @@ impl Worker {
         if result.is_err() && !host_side {
             s.plugin = None;
             s.failed = true;
+            self.emit_host_flags();
+        }
+        if just_loaded && result.is_ok() {
+            if !manifest_fonts.is_empty() {
+                self.register_fonts(&plugin, &plugin_dir_for_assets, manifest_fonts);
+            }
+            if !manifest_textures.is_empty() {
+                self.register_textures(&plugin, &plugin_dir_for_assets, manifest_textures);
+            }
+            if !manifest_toolbar.is_empty() {
+                self.send(Msg::ToolbarButtons {
+                    plugin: plugin.clone(),
+                    buttons: manifest_toolbar,
+                });
+            }
+            if !manifest_ctx.is_empty() {
+                self.send(Msg::ContextMenuItems {
+                    plugin: plugin.clone(),
+                    items: manifest_ctx,
+                });
+            }
         }
         let mut decos = Vec::new();
         let decorating = matches!(*ev, Event::Decorate { .. });
         for (mut r, reads) in replies {
             decos.append(&mut r.decorations);
             r.invalidate_decorations &= !decorating;
-            self.effects(&plugin, perms, r, &reads);
+            self.effects(&plugin, &plugin_dir_for_assets, &perms, r, &reads);
         }
         match result {
             Ok(()) => {
@@ -533,7 +1204,14 @@ impl Worker {
         });
     }
 
-    fn effects(&mut self, plugin: &str, perms: Permissions, r: Reply, reads: &[(PathBuf, u64)]) {
+    fn effects(
+        &mut self,
+        plugin: &str,
+        plugin_dir: &Path,
+        perms: &Permissions,
+        r: Reply,
+        reads: &[(PathBuf, u64)],
+    ) {
         if let Some(text) = r.toast {
             self.send(Msg::Toast {
                 plugin: plugin.to_string(),
@@ -542,6 +1220,12 @@ impl Worker {
         }
         if r.invalidate_decorations {
             self.send(Msg::Invalidate);
+        }
+        if let Some(controls) = r.settings {
+            self.send(Msg::Settings {
+                plugin: plugin.to_string(),
+                controls,
+            });
         }
         let denied =
             |what: &str, perm: &str| format!("{what} denied: the plugin has no {perm} permission");
@@ -601,16 +1285,391 @@ impl Worker {
             },
             None => {}
         }
+        if let Some(patch) = r.theme_overrides {
+            if !perms.theme {
+                self.log(plugin, denied("theme_overrides", "theme"));
+            } else {
+                self.send(Msg::ThemeOverride {
+                    plugin: plugin.to_string(),
+                    patch,
+                });
+            }
+        }
+        if let Some(patch) = r.editor_style {
+            if !perms.visual {
+                self.log(plugin, denied("editor_style", "visual"));
+            } else {
+                self.send(Msg::EditorStyle {
+                    plugin: plugin.to_string(),
+                    patch,
+                });
+            }
+        }
+        if !r.register_fonts.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("register_fonts", "visual"));
+            } else {
+                self.register_fonts(plugin, plugin_dir, r.register_fonts);
+            }
+        }
+        if !r.register_textures.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("register_textures", "visual"));
+            } else {
+                self.register_textures(plugin, plugin_dir, r.register_textures);
+            }
+        }
+        if let Some(st) = r.scroll_to {
+            if !perms.read {
+                self.log(plugin, denied("scroll_to", "read"));
+            } else {
+                self.send(Msg::ScrollTo {
+                    line: st.line,
+                    offset: st.offset,
+                });
+            }
+        }
+        if let Some(sel) = r.set_selection {
+            if !perms.write {
+                self.log(plugin, denied("set_selection", "write"));
+            } else {
+                self.send(Msg::SetSelection(sel));
+            }
+        }
+        if let Some(hz) = r.set_tick_hz {
+            if !perms.input {
+                self.log(plugin, denied("set_tick_hz", "input"));
+            } else if let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) {
+                s.tick_hz = Some(hz.min(iron_sheets_core::plugins::MAX_TICK_HZ));
+                self.emit_host_flags();
+            }
+        }
+        if let Some(ms) = r.idle_threshold_ms {
+            if !perms.input {
+                self.log(plugin, denied("idle_threshold_ms", "input"));
+            } else if let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) {
+                s.idle_threshold_ms = ms.clamp(1_000, 3_600_000);
+            }
+        }
+        if !r.draw_layers.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("draw_layers", "visual"));
+            } else {
+                self.send(Msg::DrawLayers {
+                    plugin: plugin.to_string(),
+                    layers: r.draw_layers,
+                });
+            }
+        }
+        if let Some(items) = r.status_items {
+            if !perms.visual {
+                self.log(plugin, denied("status_items", "visual"));
+            } else {
+                self.send(Msg::StatusItems {
+                    plugin: plugin.to_string(),
+                    items,
+                });
+            }
+        }
+        if let Some(buttons) = r.toolbar_buttons {
+            if !perms.visual {
+                self.log(plugin, denied("toolbar_buttons", "visual"));
+            } else {
+                self.send(Msg::ToolbarButtons {
+                    plugin: plugin.to_string(),
+                    buttons,
+                });
+            }
+        }
+        if let Some(items) = r.context_menu {
+            if !perms.visual {
+                self.log(plugin, denied("context_menu", "visual"));
+            } else {
+                self.send(Msg::ContextMenuItems {
+                    plugin: plugin.to_string(),
+                    items,
+                });
+            }
+        }
+        if !r.huds.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("huds", "visual"));
+            } else {
+                self.send(Msg::Huds {
+                    plugin: plugin.to_string(),
+                    huds: r.huds,
+                });
+            }
+        }
+        if !r.shaders.is_empty() {
+            if !perms.visual {
+                self.log(plugin, denied("shaders", "visual"));
+            } else {
+                let mut ops = Vec::with_capacity(r.shaders.len());
+                for op in r.shaders {
+                    match op {
+                        ShaderOp::RegisterShader { id, vert, frag } => {
+                            ops.push(ReadyShaderOp::RegisterShader { id, vert, frag });
+                        }
+                        ShaderOp::RemoveShader { id } => {
+                            ops.push(ReadyShaderOp::RemoveShader { id });
+                        }
+                        ShaderOp::UploadBuffer {
+                            id,
+                            kind,
+                            data_b64,
+                            layout,
+                        } => match abi::b64_decode(&data_b64) {
+                            Ok(data) if data.len() <= MAX_BUFFER_BYTES_PER_PLUGIN => {
+                                ops.push(ReadyShaderOp::UploadBuffer {
+                                    id,
+                                    kind,
+                                    data: Arc::new(data),
+                                    layout,
+                                });
+                            }
+                            _ => self.log(
+                                plugin,
+                                format!("buffer {id:?} dropped: invalid base64 or over 16 MB"),
+                            ),
+                        },
+                        ShaderOp::RemoveBuffer { id } => {
+                            ops.push(ReadyShaderOp::RemoveBuffer { id });
+                        }
+                        ShaderOp::SetPass {
+                            id,
+                            target,
+                            z,
+                            shader,
+                            blend,
+                            depth_test,
+                            uniforms,
+                            textures,
+                            draw,
+                            capture_screen,
+                            feedback,
+                            output_target,
+                            resolution_scale,
+                            animated,
+                            fps,
+                            enabled,
+                        } => {
+                            if let Ok(target) = LayerTarget::parse(&target) {
+                                ops.push(ReadyShaderOp::SetPass(LoadedPass {
+                                    id,
+                                    target,
+                                    z,
+                                    shader,
+                                    blend,
+                                    depth_test,
+                                    uniforms,
+                                    textures,
+                                    draw,
+                                    capture_screen,
+                                    feedback,
+                                    output_target,
+                                    resolution_scale: resolution_scale.clamp(0.125, 1.0),
+                                    animated,
+                                    fps: fps.clamp(1, iron_sheets_core::plugins::MAX_TICK_HZ),
+                                    enabled,
+                                }));
+                            }
+                        }
+                        ShaderOp::RemovePass { id } => ops.push(ReadyShaderOp::RemovePass { id }),
+                    }
+                }
+                if !ops.is_empty() {
+                    self.send(Msg::ShaderOps {
+                        plugin: plugin.to_string(),
+                        ops,
+                    });
+                }
+            }
+        }
+        if !r.http_requests.is_empty() && !perms.network {
+            self.log(plugin, denied("http_requests", "network"));
+        } else if !r.http_requests.is_empty() {
+            for hreq in r.http_requests {
+                let Some(jobs_tx) = self.jobs_tx.clone() else {
+                    self.log(
+                        plugin,
+                        "http_request dropped: worker queue unavailable".into(),
+                    );
+                    continue;
+                };
+                if self
+                    .rate_limiter
+                    .lock()
+                    .try_start_async(plugin, Instant::now())
+                    .is_err()
+                {
+                    let _ = jobs_tx.send(Job::HttpDone {
+                        plugin: plugin.to_string(),
+                        id: hreq.id,
+                        outcome: Err(HostError::Unavailable),
+                    });
+                    continue;
+                }
+                let plugin_id = plugin.to_string();
+                let domains = perms.network_domains.clone();
+                let limiter = self.rate_limiter.clone();
+                let tx_done = jobs_tx.clone();
+                let req_id = hreq.id.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("iron-sheets-plugin-http".into())
+                    .spawn(move || {
+                        let outcome =
+                            execute_http(&plugin_id, &hreq.req, &domains, MAX_ASYNC_TIMEOUT_MS);
+                        limiter.lock().finish_async(&plugin_id);
+                        let _ = tx_done.send(Job::HttpDone {
+                            plugin: plugin_id,
+                            id: req_id,
+                            outcome,
+                        });
+                    });
+                if spawned.is_err() {
+                    self.rate_limiter.lock().finish_async(plugin);
+                    let _ = jobs_tx.send(Job::HttpDone {
+                        plugin: plugin.to_string(),
+                        id: hreq.id,
+                        outcome: Err(HostError::Unavailable),
+                    });
+                }
+            }
+        }
     }
 
-    fn panel(&mut self, plugin: &str, perms: Permissions, panel: abi::Panel, pane: Option<String>) {
+    fn register_fonts(&mut self, plugin: &str, plugin_dir: &Path, fonts: Vec<FontReg>) {
+        let Ok(base) = std::path::absolute(plugin_dir) else {
+            return;
+        };
+        for f in fonts {
+            let bytes = match (&f.file, &f.bytes_b64) {
+                (Some(rel), None) => {
+                    if !valid_rel_asset_path(rel) {
+                        self.log(plugin, format!("font {:?} dropped: invalid path", f.id));
+                        continue;
+                    }
+                    let Ok(full) = std::path::absolute(base.join(rel)) else {
+                        continue;
+                    };
+                    if !full.starts_with(&base) {
+                        continue;
+                    }
+                    match read_bounded(&full, MAX_FONT_BYTES) {
+                        Ok(b) => b,
+                        Err(_) => {
+                            self.log(
+                                plugin,
+                                format!("font {:?} dropped: cannot read {rel}", f.id),
+                            );
+                            continue;
+                        }
+                    }
+                }
+                (None, Some(b64)) => match abi::b64_decode(b64) {
+                    Ok(b) if b.len() <= MAX_FONT_BYTES => b,
+                    _ => {
+                        self.log(
+                            plugin,
+                            format!("font {:?} dropped: invalid or oversized base64", f.id),
+                        );
+                        continue;
+                    }
+                },
+                _ => continue,
+            };
+            if !matches!(
+                bytes.get(..4),
+                Some([0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf")
+            ) {
+                self.log(plugin, format!("font {:?} dropped: not TTF or OTF", f.id));
+                continue;
+            }
+            self.send(Msg::RegisterFont(LoadedPluginFont {
+                plugin: plugin.to_string(),
+                id: f.id,
+                bytes: bytes.into(),
+            }));
+        }
+    }
+
+    fn register_textures(&mut self, plugin: &str, plugin_dir: &Path, textures: Vec<TextureReg>) {
+        let Ok(base) = std::path::absolute(plugin_dir) else {
+            return;
+        };
+        for t in textures {
+            let data = match t.source {
+                TextureSource::File { path: rel } => {
+                    if !valid_rel_asset_path(&rel) {
+                        self.log(plugin, format!("texture {:?} dropped: invalid path", t.id));
+                        continue;
+                    }
+                    let Ok(full) = std::path::absolute(base.join(&rel)) else {
+                        continue;
+                    };
+                    if !full.starts_with(&base) {
+                        continue;
+                    }
+                    match read_bounded(&full, MAX_FONT_BYTES) {
+                        Ok(b) => TextureData::Encoded(b.into()),
+                        Err(_) => {
+                            self.log(
+                                plugin,
+                                format!("texture {:?} dropped: cannot read {rel}", t.id),
+                            );
+                            continue;
+                        }
+                    }
+                }
+                TextureSource::Rgba8 {
+                    width,
+                    height,
+                    data_b64,
+                } => {
+                    let want = (width as usize) * (height as usize) * 4;
+                    if want > MAX_TEX_BYTES {
+                        continue;
+                    }
+                    match abi::b64_decode(&data_b64) {
+                        Ok(b) if b.len() == want => TextureData::Rgba8 {
+                            width,
+                            height,
+                            pixels: b.into(),
+                        },
+                        _ => {
+                            self.log(
+                                plugin,
+                                format!("texture {:?} dropped: rgba8 size mismatch", t.id),
+                            );
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.send(Msg::RegisterTexture(LoadedPluginTexture {
+                plugin: plugin.to_string(),
+                id: t.id,
+                data,
+                filter: t.filter,
+                wrap: t.wrap,
+            }));
+        }
+    }
+
+    fn panel(
+        &mut self,
+        plugin: &str,
+        perms: &Permissions,
+        panel: abi::Panel,
+        pane: Option<String>,
+    ) {
         let Some(s) = self.slots.iter_mut().find(|s| s.m.id == plugin) else {
             return;
         };
-        if pane
-            .as_ref()
-            .is_some_and(|id| !s.m.panes.iter().any(|p| &p.id == id))
-        {
+        if pane.as_ref().is_some_and(|id| {
+            !s.m.panes.iter().any(|p| &p.id == id) && !s.m.views.iter().any(|v| &v.id == id)
+        }) {
             let id = pane.unwrap_or_default();
             return self.log(
                 plugin,
@@ -691,6 +1750,16 @@ impl Worker {
                 mark: c.mark,
             })
             .collect();
+        let (widgets, canvas) =
+            if (!panel.widgets.is_empty() || panel.canvas.is_some()) && !perms.visual {
+                self.log(
+                    plugin,
+                    "panel widgets/canvas denied: the plugin has no visual permission".into(),
+                );
+                (Vec::new(), None)
+            } else {
+                (panel.widgets, panel.canvas)
+            };
         self.send(Msg::Panel {
             plugin: plugin.to_string(),
             pane,
@@ -700,6 +1769,8 @@ impl Worker {
                 seq,
                 cols: panel.cols,
                 cells,
+                widgets,
+                canvas,
             },
         });
     }
@@ -749,15 +1820,12 @@ impl Worker {
             };
             let mut got: FxHashMap<u64, Vec<Deco>> = FxHashMap::default();
             for i in 0..self.slots.len() {
-                let m = &self.slots[i].m;
-                if m.events.decorate && m.permissions.read {
+                let plugin_id = self.slots[i].m.id.clone();
+                if self.slots[i].m.events.decorate && self.slots[i].m.permissions.read {
                     for d in self.call(i, &ev) {
                         got.entry(d.key)
                             .or_default()
-                            .extend(d.decos.iter().map(|s| Deco {
-                                range: s.range[0]..s.range[1],
-                                style: style(s.style),
-                            }));
+                            .extend(d.decos.iter().map(|s| build_deco(&plugin_id, s)));
                     }
                 }
             }
@@ -792,6 +1860,7 @@ impl Worker {
                         self.call(i, &ev);
                     }
                 }
+                self.start_startup();
             }
             Job::Command {
                 plugin,
@@ -813,6 +1882,7 @@ impl Worker {
                         api: API,
                     };
                     self.call(i, &ev);
+                    self.emit_host_flags();
                 }
             }
             Job::Panels => {
@@ -862,10 +1932,11 @@ impl Worker {
                 pane,
                 active,
             } => {
-                let i = self
-                    .slots
-                    .iter()
-                    .position(|s| s.m.id == plugin && s.m.panes.iter().any(|p| p.id == pane));
+                let i = self.slots.iter().position(|s| {
+                    s.m.id == plugin
+                        && (s.m.panes.iter().any(|p| p.id == pane)
+                            || s.m.views.iter().any(|v| v.id == pane))
+                });
                 if let Some(i) = i {
                     self.call(i, &Event::PaneOpen { pane, active });
                 }
@@ -899,6 +1970,104 @@ impl Worker {
                 self.index.get_or_insert(Instant::now() + INDEX_DEBOUNCE);
             }
             Job::Index(ix) => self.env.lock().index = Some(ix),
+            Job::AppInfo(info) => self.env.lock().app_info = info,
+            Job::ThemeChanged(snap) => {
+                self.env.lock().theme = Some(snap.clone());
+                let ev = Event::ThemeChanged(snap);
+                self.dispatch(&ev, |m| {
+                    m.events.theme_changed && (m.permissions.theme || m.permissions.visual)
+                });
+            }
+            Job::EditorSnap(snap) => self.handle_editor_snap(*snap),
+            Job::Tick(tick) => self.handle_tick(tick),
+            Job::InputEvent(ev) => match &ev {
+                Event::Key { .. } | Event::Pointer { .. } | Event::Focus { .. } => {
+                    self.dispatch(&ev, |m| m.permissions.input && m.events.input);
+                }
+                Event::TabSwitch { .. } => {
+                    self.dispatch(&ev, |m| {
+                        m.permissions.input && (m.events.tab_switch || m.events.input)
+                    });
+                }
+                _ => {}
+            },
+            Job::WidgetAction {
+                plugin,
+                surface,
+                id,
+                value,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &Event::WidgetAction { surface, id, value });
+                }
+            }
+            Job::ContextMenu {
+                plugin,
+                item,
+                path,
+                selection,
+                text,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    let read = self.slots[i].m.permissions.read;
+                    self.call(
+                        i,
+                        &Event::ContextMenu {
+                            item,
+                            path: if read { path } else { None },
+                            selection: if read { selection } else { None },
+                            text: if read { text } else { None },
+                        },
+                    );
+                }
+            }
+            Job::ShaderError {
+                plugin,
+                shader,
+                error,
+            } => {
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &Event::ShaderError { shader, error });
+                }
+            }
+            Job::HttpDone {
+                plugin,
+                id,
+                outcome,
+            } => {
+                let ev = match outcome {
+                    Ok(out) => Event::HttpResponse {
+                        id,
+                        ok: true,
+                        status: Some(out.status),
+                        headers: out.headers,
+                        body: out.body,
+                        truncated: out.truncated,
+                        error: None,
+                    },
+                    Err(e) => {
+                        let msg = match e {
+                            HostError::BadRequest => "bad request",
+                            HostError::Denied => "denied",
+                            HostError::Unavailable => "unavailable",
+                            HostError::NotFound => "not found",
+                            HostError::TooLarge => "too large",
+                        };
+                        Event::HttpResponse {
+                            id,
+                            ok: false,
+                            status: None,
+                            headers: BTreeMap::new(),
+                            body: String::new(),
+                            truncated: false,
+                            error: Some(msg.to_string()),
+                        }
+                    }
+                };
+                if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
+                    self.call(i, &ev);
+                }
+            }
             #[cfg(test)]
             Job::Ping => self.pong = true,
             Job::Decorate {
@@ -920,6 +2089,63 @@ impl Worker {
             }
             Some(_) => self.log(plugin, format!("panel {what} dropped: the panel changed")),
             None => {}
+        }
+    }
+
+    fn handle_editor_snap(&mut self, snap: EditorSnapshot) {
+        self.env.lock().editor = snap.clone();
+        let ev = Event::ViewportChanged(Box::new(snap));
+        self.dispatch(&ev, |m| m.permissions.read && m.events.viewport);
+    }
+
+    fn handle_tick(&mut self, tick: TickData) {
+        let now = Instant::now();
+        for i in 0..self.slots.len() {
+            let (want_input, hz, last, thresh, was_idle) = {
+                let s = &self.slots[i];
+                if s.failed || !runnable(&s.m, self.grants.get(&s.m.id)) || !s.m.permissions.input {
+                    continue;
+                }
+                (
+                    s.m.events.input,
+                    s.tick_hz.unwrap_or(0),
+                    s.last_tick,
+                    s.idle_threshold_ms,
+                    s.was_idle,
+                )
+            };
+            if want_input {
+                let is_idle = tick.idle_ms >= thresh;
+                if is_idle != was_idle {
+                    self.slots[i].was_idle = is_idle;
+                    self.call(
+                        i,
+                        &Event::Idle {
+                            idle_ms: tick.idle_ms,
+                            active: is_idle,
+                        },
+                    );
+                }
+            }
+            if hz > 0 {
+                let period = Duration::from_secs_f64(1.0 / f64::from(hz));
+                if last.is_none_or(|t| now.saturating_duration_since(t) >= period) {
+                    self.slots[i].last_tick = Some(now);
+                    let ev = Event::Tick {
+                        time_s: tick.time_s,
+                        dt_s: tick.dt_s,
+                        frame: tick.frame,
+                        viewport: tick.viewport,
+                        pointer: tick.pointer,
+                        pointer_down: tick.pointer_down,
+                        scroll_delta: tick.scroll_delta,
+                        idle_ms: tick.idle_ms,
+                        focused: tick.focused,
+                        caret: tick.caret,
+                    };
+                    self.call(i, &ev);
+                }
+            }
         }
     }
 
@@ -970,6 +2196,7 @@ pub struct Spawn {
     pub busy: Arc<AtomicUsize>,
     pub stop: Arc<AtomicBool>,
     pub snapshots: Snapshots,
+    pub jobs_tx: Option<Sender<Job>>,
 }
 
 pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn) {
@@ -983,7 +2210,12 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             deny,
             live: FxHashMap::default(),
             reads: Vec::new(),
+            app_info: AppInfoSnap::default(),
+            theme: None,
+            editor: EditorSnapshot::default(),
         })),
+        rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+        jobs_tx: sp.jobs_tx,
         slots: Vec::new(),
         tx,
         sent: false,
@@ -994,6 +2226,8 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
         panel_seq: 0,
         snapshots: sp.snapshots,
         fired: FxHashMap::default(),
+        started_at: Instant::now(),
+        last_host_flags: (0, false, false),
         #[cfg(test)]
         pong: false,
     };
@@ -1012,22 +2246,36 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             Err(RecvTimeoutError::Disconnected) => return,
         };
         batch.extend(rx.try_iter());
+        let mut last_snap: Option<EditorSnapshot> = None;
+        let mut last_tick: Option<TickData> = None;
         for j in batch {
             if sp.stop.load(Ordering::Relaxed) {
                 return;
             }
-            let counted = matches!(
-                j,
-                Job::Command { .. }
-                    | Job::Retry(_)
-                    | Job::PanelRow { .. }
-                    | Job::PanelCell { .. }
-                    | Job::PaneOpen { .. }
-            );
-            w.handle(j);
-            if counted {
-                sp.busy.fetch_sub(1, Ordering::Relaxed);
+            match j {
+                Job::EditorSnap(s) => last_snap = Some(*s),
+                Job::Tick(t) => last_tick = Some(t),
+                j => {
+                    let counted = matches!(
+                        j,
+                        Job::Command { .. }
+                            | Job::Retry(_)
+                            | Job::PanelRow { .. }
+                            | Job::PanelCell { .. }
+                            | Job::PaneOpen { .. }
+                    );
+                    w.handle(j);
+                    if counted {
+                        sp.busy.fetch_sub(1, Ordering::Relaxed);
+                    }
+                }
             }
+        }
+        if let Some(snap) = last_snap {
+            w.handle_editor_snap(snap);
+        }
+        if let Some(tick) = last_tick {
+            w.handle_tick(tick);
         }
         w.fire_due(Instant::now());
         w.decorate(&sp.stop);

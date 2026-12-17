@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 pub const MAX_MSG: usize = 1 << 20;
@@ -12,10 +13,20 @@ pub const MAX_EDITS: usize = 1_000;
 pub const MAX_CELLS: usize = 4_096;
 pub const MAX_COLS: usize = 64;
 pub const MAX_CELL_TEXT: usize = 8;
+pub const MAX_STATE: usize = 256 << 10;
+pub const MAX_KV_KEYS: usize = 256;
+pub const MAX_ASSET: usize = 1 << 20;
+pub const MAX_SETTINGS: usize = 128;
+pub const MAX_SELECT_OPTIONS: usize = 64;
+pub const MAX_HTTP_REQS: usize = 4;
+pub const MAX_FONT_BYTES: usize = 8 << 20;
+pub const MAX_TEX_DIM: u32 = 2048;
+pub const MAX_TEX_BYTES: usize = 16 << 20;
+pub const MAX_THEME_TOKENS: usize = 128;
 
 pub type Span = [usize; 2];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Start {
@@ -53,6 +64,176 @@ pub enum Event {
         pane: String,
         active: Option<Active>,
     },
+    HttpResponse {
+        id: String,
+        ok: bool,
+        status: Option<u16>,
+        headers: BTreeMap<String, String>,
+        body: String,
+        truncated: bool,
+        error: Option<String>,
+    },
+    ThemeChanged(ThemeSnapshot),
+    Tick {
+        time_s: f64,
+        dt_s: f32,
+        frame: u64,
+        viewport: [f32; 2],
+        pointer: Option<[f32; 2]>,
+        pointer_down: bool,
+        scroll_delta: [f32; 2],
+        idle_ms: u64,
+        focused: bool,
+        caret: Option<[f32; 4]>,
+    },
+    Key {
+        key: String,
+        text: Option<String>,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+        pressed: bool,
+        repeat: bool,
+    },
+    Pointer {
+        kind: String,
+        pos: [f32; 2],
+        delta: [f32; 2],
+        button: Option<String>,
+        pane: Option<String>,
+        norm: Option<[f32; 2]>,
+    },
+    Idle {
+        idle_ms: u64,
+        active: bool,
+    },
+    TabSwitch {
+        from: Option<PathBuf>,
+        to: Option<PathBuf>,
+        tab_id: u64,
+    },
+    Focus {
+        focused: bool,
+    },
+    ViewportChanged(Box<EditorSnapshot>),
+    WidgetAction {
+        surface: String,
+        id: String,
+        value: serde_json::Value,
+    },
+    ContextMenu {
+        item: String,
+        path: Option<PathBuf>,
+        selection: Option<Span>,
+        text: Option<String>,
+    },
+    ShaderError {
+        shader: String,
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleHeading {
+    pub line: usize,
+    pub level: u8,
+    pub text: String,
+    pub rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleCodeBlock {
+    pub start_line: usize,
+    pub end_line: usize,
+    pub lang: String,
+    pub rect: [f32; 4],
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct VisibleCallout {
+    pub line: usize,
+    pub kind: String,
+    pub rect: [f32; 4],
+    pub hovered: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HoveredLink {
+    pub target: String,
+    pub rect: [f32; 4],
+    pub dwell_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabSnapshot {
+    pub id: u64,
+    pub path: Option<PathBuf>,
+    pub title: String,
+    pub active: bool,
+    pub dirty: bool,
+    pub pane: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditorSnapshot {
+    pub active_tab_id: Option<u64>,
+    pub path: Option<PathBuf>,
+    pub version: Option<u64>,
+    pub view_mode: String,
+    pub dirty: bool,
+    pub read_only: bool,
+    pub selection: Option<Span>,
+    pub carets: Vec<Span>,
+    pub caret_rect: Option<[f32; 4]>,
+    pub editor_rect: Option<[f32; 4]>,
+    pub window_size: [f32; 2],
+    pub scroll_offset: f32,
+    pub scroll_delta: [f32; 2],
+    pub viewport_h: f32,
+    pub content_h: f32,
+    pub visible_lines: [usize; 2],
+    pub visible_headings: Vec<VisibleHeading>,
+    pub visible_code_blocks: Vec<VisibleCodeBlock>,
+    pub visible_callouts: Vec<VisibleCallout>,
+    pub hovered_link: Option<HoveredLink>,
+    pub open_tabs: Vec<TabSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeSnapshot {
+    pub id: String,
+    pub name: String,
+    pub dark: bool,
+    pub high_contrast: bool,
+    pub colors: BTreeMap<String, String>,
+    #[serde(default)]
+    pub extra: serde_json::Value,
+}
+
+impl ThemeSnapshot {
+    pub fn from_parts(
+        id: String,
+        name: String,
+        dark: bool,
+        high_contrast: bool,
+        colors: BTreeMap<String, String>,
+        extra: Option<&BTreeMap<String, serde_json::Value>>,
+    ) -> Self {
+        let extra = extra.map_or_else(
+            || serde_json::Value::Object(Default::default()),
+            |m| serde_json::Value::Object(m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+        );
+        Self {
+            id,
+            name,
+            dark,
+            high_contrast,
+            colors,
+            extra,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,25 +270,137 @@ pub enum HostReq {
     Log {
         text: String,
     },
+    LoadState,
+    SaveState {
+        data: String,
+    },
+    KvGet {
+        key: String,
+    },
+    KvSet {
+        key: String,
+        value: serde_json::Value,
+    },
+    KvList,
+    ReadAsset {
+        path: String,
+    },
+    ReadAssetBase64 {
+        path: String,
+    },
+    Clock,
+    AppInfo,
+    GetTheme,
+    EditorState,
+    WorkspaceGraph,
+    QueryTags,
+    SearchNotes {
+        query: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    HttpRequest(HttpRequest),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum HttpMethod {
+    #[default]
+    Get,
+    Post,
+    Put,
+    Delete,
+    Head,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HttpRequest {
+    #[serde(default)]
+    pub method: HttpMethod,
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AsyncHttpRequest {
+    pub id: String,
+    #[serde(flatten)]
+    pub req: HttpRequest,
 }
 
 impl HostReq {
     pub fn answer_cap(&self) -> usize {
         match self {
             Self::ReadNote { .. } => MAX_NOTE,
+            Self::ReadAssetBase64 { .. } => (MAX_ASSET * 4 / 3) + 64,
             _ => MAX_MSG,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Answer {
     Text(String),
     Notes(Vec<NoteEntry>),
     Paths(Vec<PathBuf>),
-    Live { text: String, version: Option<u64> },
+    Live {
+        text: String,
+        version: Option<u64>,
+    },
+    Json(serde_json::Value),
+    Clock {
+        unix_ms: i64,
+        local_hour: u8,
+        local_minute: u8,
+        local_second: u8,
+        utc_offset_s: i32,
+        uptime_ms: u64,
+    },
+    AppInfo {
+        version: String,
+        api: u32,
+        dark: bool,
+        professional: bool,
+        animations: bool,
+        os: String,
+    },
+    HttpResponse {
+        status: u16,
+        headers: BTreeMap<String, String>,
+        body: String,
+        truncated: bool,
+    },
+    Theme(ThemeSnapshot),
+    EditorState(Box<EditorSnapshot>),
+    Graph {
+        nodes: Vec<GraphNode>,
+        edges: Vec<[usize; 2]>,
+    },
+    Tags(BTreeMap<String, Vec<PathBuf>>),
+    SearchHits(Vec<SearchHitEntry>),
     Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GraphNode {
+    pub path: PathBuf,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub headings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SearchHitEntry {
+    pub path: PathBuf,
+    pub title: String,
+    pub line: u32,
+    pub snippet: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -131,7 +424,7 @@ impl HostError {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Reply {
     pub decorations: Vec<Decorations>,
@@ -142,34 +435,229 @@ pub struct Reply {
     pub toast: Option<String>,
     pub panel: Option<Panel>,
     pub pane: Option<PaneReply>,
+    pub settings: Option<Vec<SettingControl>>,
+    pub http_requests: Vec<AsyncHttpRequest>,
+    pub theme_overrides: Option<ThemeOverridePatch>,
+    pub editor_style: Option<EditorStylePatch>,
+    pub register_fonts: Vec<FontReg>,
+    pub register_textures: Vec<TextureReg>,
+    pub scroll_to: Option<ScrollTarget>,
+    pub set_selection: Option<Span>,
+    pub set_tick_hz: Option<u32>,
+    pub idle_threshold_ms: Option<u64>,
+    pub draw_layers: Vec<super::draw::LayerPatch>,
+    pub status_items: Option<Vec<super::draw::StatusItem>>,
+    pub toolbar_buttons: Option<Vec<super::draw::ToolbarButton>>,
+    pub context_menu: Option<Vec<super::draw::ContextMenuItem>>,
+    pub huds: Vec<super::draw::HudWidget>,
+    pub shaders: Vec<super::gpu::ShaderOp>,
     pub invalidate_decorations: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ScrollTarget {
+    pub line: Option<u32>,
+    pub offset: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TintScopeSpec {
+    #[default]
+    All,
+    Ui,
+    Editor,
+    Accent,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ThemeTint {
+    pub color: String,
+    pub strength: f32,
+    #[serde(default)]
+    pub scope: TintScopeSpec,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ThemeOverridePatch {
+    pub clear: bool,
+    pub tokens: BTreeMap<String, String>,
+    pub tint: Option<ThemeTint>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct EditorStylePatch {
+    pub clear: bool,
+    pub font_family: Option<String>,
+    pub font_size_delta: Option<f32>,
+    pub line_height_scale: Option<f32>,
+    pub column_max_width: Option<f32>,
+    pub center_caret_y: Option<f32>,
+    pub hide_chrome: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FontReg {
+    pub id: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub bytes_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TexFilter {
+    #[default]
+    Linear,
+    Nearest,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TexWrap {
+    #[default]
+    Clamp,
+    Repeat,
+    MirroredRepeat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TextureSource {
+    File {
+        path: String,
+    },
+    Rgba8 {
+        width: u32,
+        height: u32,
+        data_b64: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TextureReg {
+    pub id: String,
+    #[serde(flatten)]
+    pub source: TextureSource,
+    #[serde(default)]
+    pub filter: TexFilter,
+    #[serde(default)]
+    pub wrap: TexWrap,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SettingControl {
+    pub group: String,
+    pub label: String,
+    pub cmd: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SettingKind {
+    Toggle {
+        checked: bool,
+    },
+    Slider {
+        value: f32,
+        min: f32,
+        max: f32,
+        #[serde(default)]
+        step: Option<f32>,
+        #[serde(default)]
+        suffix: Option<String>,
+    },
+    Select {
+        value: String,
+        options: Vec<String>,
+    },
+    Text {
+        value: String,
+        #[serde(default)]
+        placeholder: Option<String>,
+    },
+    Color {
+        value: String,
+    },
+    Button {
+        text: String,
+    },
+    Label {
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PaneReply {
     pub id: String,
     #[serde(flatten)]
     pub panel: Panel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Decorations {
     pub key: u64,
     pub decos: Vec<DecoSpan>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct DecoSpan {
     pub range: Span,
+    #[serde(default)]
     pub style: Style,
+    #[serde(default)]
+    pub fg: Option<String>,
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub underline_color: Option<String>,
+    #[serde(default)]
+    pub border_color: Option<String>,
+    #[serde(default)]
+    pub glow_color: Option<String>,
+    #[serde(default)]
+    pub glow_radius: Option<f32>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+    #[serde(default)]
+    pub inline_before: Option<InlineTagSpec>,
+    #[serde(default)]
+    pub inline_after: Option<InlineTagSpec>,
+    #[serde(default)]
+    pub glyph_replace: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InlineTagSpec {
+    pub text: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub cmd: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Style {
     Squiggle,
     Underline,
     Highlight,
+    #[default]
+    Custom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -194,7 +682,7 @@ pub struct Open {
     pub line: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Panel {
     pub title: String,
     #[serde(default)]
@@ -203,6 +691,10 @@ pub struct Panel {
     pub cols: usize,
     #[serde(default)]
     pub cells: Vec<Cell>,
+    #[serde(default)]
+    pub widgets: Vec<super::draw::UiWidget>,
+    #[serde(default)]
+    pub canvas: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -228,6 +720,86 @@ pub fn color(s: &str) -> Option<[u8; 3]> {
     Some([at(0)?, at(2)?, at(4)?])
 }
 
+pub fn color_rgba(s: &str) -> Option<[u8; 4]> {
+    let hex = s.strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) {
+        return None;
+    }
+    let at = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    let a = if hex.len() == 8 { at(6)? } else { 255 };
+    Some([at(0)?, at(2)?, at(4)?, a])
+}
+
+pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !bytes.len().is_multiple_of(4) {
+        return Err("base64 length must be a multiple of 4".to_string());
+    }
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    for (ci, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let last = ci + 1 == bytes.len() / 4;
+        let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return Err("invalid base64 padding".to_string());
+        }
+        let a = val(chunk[0]).ok_or_else(|| "invalid base64 character".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "invalid base64 character".to_string())?;
+        let c = if pad >= 2 {
+            0
+        } else {
+            val(chunk[2]).ok_or_else(|| "invalid base64 character".to_string())?
+        };
+        let d = if pad >= 1 {
+            0
+        } else {
+            val(chunk[3]).ok_or_else(|| "invalid base64 character".to_string())?
+        };
+        let n = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn b64_encode(bytes: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TBL[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TBL[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TBL[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TBL[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 impl Panel {
     fn check(&self, pane: bool) -> Result<(), String> {
         if self.rows.len() > MAX_ROWS {
@@ -245,6 +817,18 @@ impl Panel {
             .any(|r| r.text.chars().count() > MAX_ROW_TEXT)
         {
             return Err(format!("a panel row is over {MAX_ROW_TEXT} characters"));
+        }
+        if !self.widgets.is_empty() {
+            let mut count = 0usize;
+            super::draw::check_widgets(&self.widgets, 1, &mut count)?;
+        }
+        if self.canvas.is_some() && !pane {
+            return Err("panel canvas is shown only in a pane".to_string());
+        }
+        if let Some(c) = &self.canvas {
+            if c.is_empty() || c.len() > 64 {
+                return Err("panel canvas id must be 1..=64 chars".to_string());
+            }
         }
         if self.cells.is_empty() && self.cols == 0 {
             return Ok(());
@@ -328,6 +912,170 @@ impl Reply {
                 e.range[0], e.range[1]
             ));
         }
+        if self.http_requests.len() > MAX_HTTP_REQS {
+            return Err(format!(
+                "{} http_requests, the limit is {MAX_HTTP_REQS}",
+                self.http_requests.len()
+            ));
+        }
+        for r in &self.http_requests {
+            if r.id.is_empty() || r.id.len() > 64 {
+                return Err("http_request id must be 1..=64 characters".to_string());
+            }
+            if r.req.headers.len() > 16 {
+                return Err("http_request headers exceed limit of 16".to_string());
+            }
+            if r.req.body.as_ref().is_some_and(|b| b.len() > (256 << 10)) {
+                return Err("http_request body exceeds 256 KB limit".to_string());
+            }
+        }
+        if let Some(patch) = &self.theme_overrides {
+            if patch.tokens.len() > MAX_THEME_TOKENS {
+                return Err(format!(
+                    "theme_overrides has {} tokens, limit is {MAX_THEME_TOKENS}",
+                    patch.tokens.len()
+                ));
+            }
+            for (k, v) in &patch.tokens {
+                if k.is_empty() || color_rgba(v).is_none() {
+                    return Err(format!("invalid theme override {k:?} = {v:?}"));
+                }
+            }
+            if let Some(t) = &patch.tint {
+                if color_rgba(&t.color).is_none() || !t.strength.is_finite() {
+                    return Err("invalid theme tint".to_string());
+                }
+            }
+        }
+        if let Some(es) = &self.editor_style {
+            for v in [
+                es.font_size_delta,
+                es.line_height_scale,
+                es.column_max_width,
+                es.center_caret_y,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if !v.is_finite() {
+                    return Err("non-finite float in editor_style".to_string());
+                }
+            }
+        }
+        if self.register_fonts.len() > 8 {
+            return Err("too many register_fonts in one reply".to_string());
+        }
+        for f in &self.register_fonts {
+            if !iron_sheets_core::plugins::valid_id(&f.id) {
+                return Err(format!("invalid font id {:?}", f.id));
+            }
+            match (&f.file, &f.bytes_b64) {
+                (Some(path), None) => {
+                    if !iron_sheets_core::plugins::valid_rel_asset_path(path) {
+                        return Err(format!("invalid font path {path:?}"));
+                    }
+                }
+                (None, Some(b64)) => {
+                    if b64.len() > MAX_FONT_BYTES * 2 {
+                        return Err("font base64 exceeds limit".to_string());
+                    }
+                }
+                _ => {
+                    return Err(
+                        "font registration needs exactly one of file or bytes_b64".to_string()
+                    );
+                }
+            }
+        }
+        if self.register_textures.len() > 16 {
+            return Err("too many register_textures in one reply".to_string());
+        }
+        for t in &self.register_textures {
+            if !iron_sheets_core::plugins::valid_id(&t.id) {
+                return Err(format!("invalid texture id {:?}", t.id));
+            }
+            match &t.source {
+                TextureSource::File { path } => {
+                    if !iron_sheets_core::plugins::valid_rel_asset_path(path) {
+                        return Err(format!("invalid texture path {path:?}"));
+                    }
+                }
+                TextureSource::Rgba8 {
+                    width,
+                    height,
+                    data_b64,
+                } => {
+                    if !(1..=MAX_TEX_DIM).contains(width) || !(1..=MAX_TEX_DIM).contains(height) {
+                        return Err("texture dimensions must be 1..=2048".to_string());
+                    }
+                    let want = (*width as usize) * (*height as usize) * 4;
+                    if want > MAX_TEX_BYTES || data_b64.len() > want * 2 + 16 {
+                        return Err("texture exceeds 16 MB RGBA8 limit".to_string());
+                    }
+                }
+            }
+        }
+        if let Some(settings) = &self.settings {
+            if settings.len() > MAX_SETTINGS {
+                return Err(format!(
+                    "{} settings controls, the limit is {MAX_SETTINGS}",
+                    settings.len()
+                ));
+            }
+            for s in settings {
+                match &s.kind {
+                    SettingKind::Slider {
+                        value,
+                        min,
+                        max,
+                        step,
+                        ..
+                    } => {
+                        if !value.is_finite()
+                            || !min.is_finite()
+                            || !max.is_finite()
+                            || *min >= *max
+                            || step.is_some_and(|st| !st.is_finite() || st <= 0.0)
+                        {
+                            return Err(format!("invalid slider bounds in setting {:?}", s.label));
+                        }
+                    }
+                    SettingKind::Select { options, .. } => {
+                        if options.len() > MAX_SELECT_OPTIONS {
+                            return Err(format!(
+                                "setting {:?} has more than {MAX_SELECT_OPTIONS} options",
+                                s.label
+                            ));
+                        }
+                    }
+                    SettingKind::Color { value } if color_rgba(value).is_none() => {
+                        return Err(format!(
+                            "setting {:?} color {value:?} is not #rrggbb or #rrggbbaa",
+                            s.label
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(st) = &self.scroll_to {
+            if st.offset.is_some_and(|o| !o.is_finite() || o < 0.0) {
+                return Err("scroll_to offset must be finite and non-negative".to_string());
+            }
+        }
+        if let Some([a, b]) = self.set_selection {
+            if a > b {
+                return Err("set_selection range is reversed".to_string());
+            }
+        }
+        if let Some(hz) = self.set_tick_hz {
+            if hz > iron_sheets_core::plugins::MAX_TICK_HZ {
+                return Err(format!(
+                    "set_tick_hz {hz} exceeds max {}",
+                    iron_sheets_core::plugins::MAX_TICK_HZ
+                ));
+            }
+        }
         let items: &[DecoItem] = match event {
             Event::Decorate { items } => items,
             _ => &[],
@@ -348,6 +1096,61 @@ impl Reply {
                 .find(|i| i.key == d.key)
                 .ok_or_else(|| format!("decorations for unknown key {}", d.key))?;
             check_spans(&item.text, d.decos.iter().map(|s| s.range))?;
+            for s in &d.decos {
+                for c in [
+                    &s.fg,
+                    &s.bg,
+                    &s.underline_color,
+                    &s.border_color,
+                    &s.glow_color,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if color_rgba(c).is_none() {
+                        return Err(format!("invalid decoration colour {c:?}"));
+                    }
+                }
+                if s.glow_radius
+                    .is_some_and(|r| !r.is_finite() || !(0.0..=32.0).contains(&r))
+                {
+                    return Err("glow_radius must be in 0..=32".to_string());
+                }
+                if s.glyph_replace
+                    .as_ref()
+                    .is_some_and(|g| g.chars().count() > 64)
+                {
+                    return Err("glyph_replace exceeds 64 characters".to_string());
+                }
+                for tag in [&s.inline_before, &s.inline_after].into_iter().flatten() {
+                    if tag.text.chars().count() > 64 {
+                        return Err("inline tag text exceeds 64 characters".to_string());
+                    }
+                    for c in [&tag.color, &tag.bg].into_iter().flatten() {
+                        if color_rgba(c).is_none() {
+                            return Err(format!("invalid inline tag colour {c:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        if !self.draw_layers.is_empty() {
+            super::draw::check_draw_layers(&self.draw_layers)?;
+        }
+        if let Some(items) = &self.status_items {
+            super::draw::check_status_items(items)?;
+        }
+        if let Some(btns) = &self.toolbar_buttons {
+            super::draw::check_toolbar_buttons(btns)?;
+        }
+        if let Some(items) = &self.context_menu {
+            super::draw::check_context_menu(items)?;
+        }
+        if !self.huds.is_empty() {
+            super::draw::check_huds(&self.huds)?;
+        }
+        if !self.shaders.is_empty() {
+            super::gpu::check_shader_ops(&self.shaders)?;
         }
         Ok(())
     }

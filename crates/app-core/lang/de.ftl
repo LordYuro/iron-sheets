@@ -2733,6 +2733,15 @@ no-repository-in-the-folders-this = Kein Repository in den Ordnern, in denen die
 set-the-author-in-settings-extensions = Den Autor legst du in Einstellungen, Erweiterungen, Git fest
 user-email-from-git = user.email aus Git
 user-name-from-git = user.name aus Git
+input = Eingabe
+input-tick-events = Eingabe- und Tick-Ereignisse
+network-domains = Netzwerk ({ $domains })
+plugin-settings = Plugin-Einstellungen
+theme-2 = Farbschema
+theme-overrides = Farbschema-Überschreibungen
+visual = visuell
+visual-effects = visuelle Effekte
+
 add = Hinzufügen
 add-the-folders-names-to-the =
 { $n ->
@@ -2799,3 +2808,8 @@ joined-live-share-share = Beigetretene Live-Freigabe: { $share }
 with-names = Mit { $names }
 title-shared-live = { $title }, live geteilt
 reading-the-notes = Notizen werden gelesen…
+
+remove-this-plugin-folder-and-replace = Diesen Plugin-Ordner entfernen und durch eine gewählte .wasm oder plugin.toml ersetzen
+replace-plugin-name = Plugin { $name } ersetzen
+replace-wasm = Ersetzen (.wasm)…
+replaced-plugin-old-with-name = Plugin { $old } durch { $name } ersetzt

@@ -2,7 +2,7 @@
 
 A plugin is a WebAssembly module plus a `plugin.toml` manifest inside `<plugins>/<id>/`. The host sends it one event at a time as JSON and acts on the JSON it answers with. A plugin never runs on a frame, never paints, and never touches files directly: it asks the host, which checks every request against the permissions you approved.
 
-Design and decisions: [plans/plugins.md](plans/plugins.md), [adr/appcore-plugins-host.md](adr/appcore-plugins-host.md); open limits: [issues/appcore-plugins-unstated-contracts.md](issues/appcore-plugins-unstated-contracts.md).
+Design and decisions: [plans/plugins.md](plans/plugins.md), [adr/appcore-plugins-host.md](adr/appcore-plugins-host.md), [adr/plugins-extensible-api.md](adr/plugins-extensible-api.md). Complete extensible API reference (GPU shaders, draw lists, UI surfaces, theme/assets, network, editor queries, input events): **[plugin-api.md](plugin-api.md)**; open limits: [issues/appcore-plugins-unstated-contracts.md](issues/appcore-plugins-unstated-contracts.md).
 
 ## 1. Enable the `plugins` build feature
 
@@ -91,11 +91,12 @@ When installing from this `.wasm` file, iron sheets parses the `iron-sheets.mani
 
 Keep `plugin.toml` next to the `.wasm` file it names (`wasm = "sample_wordcount.wasm"`, or omit `wasm` to default to `"plugin.wasm"`). When installing `plugin.toml`, iron sheets validates the manifest, reads the referenced `.wasm` from the same folder, creates `<plugins>/<id>/`, and copies both files without requiring a rename to `plugin.wasm`.
 
-## 5. Install and approve
+## 5. Install, replace, and approve
 
 1. **Settings**: Open **Settings > Plugins** and click **Install plugin…**. Choose either a single `.wasm` file (carrying `iron-sheets.manifest`) or a `plugin.toml` file (with its `.wasm` next to it).
-2. **Drag-and-drop**: Drag and drop a `.wasm` or `plugin.toml` file directly onto the iron sheets window. The status bar reports success or any validation error, and reloads plugins if the Plugins module is on.
-3. **Manual install**: Copy `plugin.toml` and the `.wasm` into `<plugins>/<id>/`, then click **Reload** in **Settings > Plugins** (or run **Plugins: reload**).
+2. **Replace an existing plugin**: On any plugin row in **Settings > Plugins**, click **Replace (.wasm)…** and pick a new `.wasm` (or `plugin.toml`). Iron Sheets validates the new plugin first, removes the old plugin folder cleanly, installs the replacement, and reloads plugins automatically.
+3. **Drag-and-drop**: Drag and drop a `.wasm` or `plugin.toml` file directly onto the iron sheets window. The status bar reports success or any validation error, and reloads plugins if the Plugins module is on.
+4. **Manual install**: Copy `plugin.toml` and the `.wasm` into `<plugins>/<id>/`, then click **Reload** in **Settings > Plugins** (or run **Plugins: reload**).
 
 A newly installed plugin (or one asking for more permissions than before) waits in **not approved** state. Click **Review** on the `"1 new plugin"` toast or open **Settings > Plugins** and click **Enable**.
 
@@ -109,11 +110,22 @@ api = 1                      # any other value is refused ("needs a newer iron s
 wasm = "plugin.wasm"         # default; a plain file name in the folder, at most 8 MB
 
 [permissions]
-read = false                 # notes, the index, paths in events, panel rows that open notes
-write = false                # edits, insert at the caret, new notes
-network = false              # true is refused
+read = false                 # notes, index, graph, tags, search, paths in events, open/scroll_to
+write = false                # edits, insert at caret, new notes, set_selection
+visual = false               # GPU shaders, draw_layers, HUDs, toolbar, statusbar, widgets, assets, editor_style
+theme = false                # theme_overrides / tints + theme_changed & get_theme
+input = false                # tick_hz, keyboard, pointer, scroll, focus, tab_switch, idle
+network = false              # HTTP to declared network_domains
+network_domains = []         # e.g. ["api.open-meteo.com", "*.github.com"]
 
 [events]                     # the host sends only what you subscribe to
+startup = false
+tick_hz = 0                  # 0..=60 Hz opt-in frame tick
+input = false
+tab_switch = false
+theme_changed = false
+viewport = false
+context_menu = false
 save = false
 doc_changed = false
 index = false
@@ -282,5 +294,7 @@ For debugging:
 - **Slow calls**: A plugin whose last call took over 100 ms is marked `"slow: N ms per call"` in **Settings > Plugins**.
 - **Edit-rebuild-retry loop**: **Retry** (from the toast, panel, or **Settings > Plugins**) reloads the `.wasm` file from disk, so rebuilding and pressing **Retry** is the fast edit loop. **Reload** (**Settings > Plugins** or palette **Plugins: reload**) re-reads every `plugin.toml` manifest; there is no file watcher on the plugins folder. If you packaged a single-file `.wasm` with `iron-sheets.manifest` and changed its manifest, reinstall the `.wasm` (via **Install plugin…** or drag-and-drop) so the updated `plugin.toml` is extracted.
 - **Per-plugin folder**: Click **Open folder** on any plugin row in **Settings > Plugins** to inspect its installed `plugin.toml` and `.wasm` directly.
+
+See [plugin-api.md](plugin-api.md) for all extended `Event`, `HostReq`, `Reply`, `draw_layers`, `UiWidget`, `theme_overrides`, `network`, and GLSL shader APIs.
 
 Work that scans many notes (the sample's panel reads up to 200 notes per event) must stay within one call's fuel; split it over several events if it grows.

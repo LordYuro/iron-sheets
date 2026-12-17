@@ -64,6 +64,22 @@ pub struct LayoutStats {
     pub overlapping: usize,
 }
 
+#[cfg(feature = "plugins")]
+#[derive(Clone, Debug, Default)]
+pub struct PluginEditorSnap {
+    pub tab_id: u64,
+    pub caret_rect: Option<[f32; 4]>,
+    pub editor_rect: [f32; 4],
+    pub scroll_offset: f32,
+    pub viewport_h: f32,
+    pub content_h: f32,
+    pub visible_lines: [usize; 2],
+    pub visible_headings: Vec<iron_sheets_app_core::plugins::VisibleHeading>,
+    pub visible_code_blocks: Vec<iron_sheets_app_core::plugins::VisibleCodeBlock>,
+    pub visible_callouts: Vec<iron_sheets_app_core::plugins::VisibleCallout>,
+    pub hovered_link: Option<iron_sheets_app_core::plugins::HoveredLink>,
+}
+
 #[derive(Default)]
 pub struct EditorState {
     cache: FxHashMap<u64, Cached>,
@@ -80,6 +96,10 @@ pub struct EditorState {
     focused_embed: Option<std::path::PathBuf>,
     pub clip_html: Option<fn() -> Option<String>>,
     ghost: Option<Ghost>,
+    #[cfg(feature = "plugins")]
+    pub plugin_snap: Option<PluginEditorSnap>,
+    #[cfg(feature = "plugins")]
+    link_hover: Option<(String, std::time::Instant)>,
 }
 
 fn paint_ghost(ui: &egui::Ui, area: egui::Rect, caret: egui::Rect, text: &str) {

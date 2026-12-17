@@ -10,6 +10,31 @@ use crate::sidebar::{
 use crate::theme::Theme;
 pub use iron_sheets_app_core::state::*;
 
+#[cfg(feature = "plugins")]
+pub struct PluginRuntime {
+    pub app_start: std::time::Instant,
+    pub last_activity: std::time::Instant,
+    pub last_tab: Option<(u64, Option<std::path::PathBuf>)>,
+    pub last_focus: bool,
+    pub last_pointer_sent: Option<std::time::Instant>,
+    pub frame_count: u64,
+}
+
+#[cfg(feature = "plugins")]
+impl Default for PluginRuntime {
+    fn default() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            app_start: now,
+            last_activity: now,
+            last_tab: None,
+            last_focus: true,
+            last_pointer_sent: None,
+            frame_count: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct EguiUi {
     pub theme: Theme,
@@ -29,6 +54,16 @@ pub struct EguiUi {
     pub calendar: iron_sheets_app_core::calendar::CalendarModel,
     #[cfg(feature = "plugins")]
     pub plugins: crate::sidebar::plugins::PluginsPanel,
+    #[cfg(feature = "plugins")]
+    pub plugin_assets: crate::plugin_assets::PluginAssets,
+    #[cfg(feature = "plugins")]
+    pub last_theme_sent_gen: u64,
+    #[cfg(feature = "plugins")]
+    pub plugin_rt: PluginRuntime,
+    #[cfg(feature = "plugins")]
+    pub plugin_gpu: std::sync::Arc<parking_lot::Mutex<crate::plugin_gpu::PluginGpu>>,
+    #[cfg(feature = "plugins")]
+    pub gpu_frame: crate::plugin_gpu::GpuFrameInfo,
     pub palette: Palette,
     pub md_preview: MarkdownPreview,
     pub page_popup: crate::preview::popup::PagePopup,

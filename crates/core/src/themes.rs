@@ -13,6 +13,7 @@ pub struct ThemeFile {
     pub colors_dark: BTreeMap<String, String>,
     pub colors_light: BTreeMap<String, String>,
     pub derived: BTreeMap<String, String>,
+    pub extra: BTreeMap<String, serde_json::Value>,
     pub problems: Vec<String>,
 }
 
@@ -42,6 +43,8 @@ struct Raw {
     base: Option<String>,
     #[serde(default)]
     colors: toml::Table,
+    #[serde(flatten)]
+    extra: toml::Table,
 }
 
 fn put(
@@ -56,6 +59,27 @@ fn put(
             map.insert(key, s);
         }
         _ => problems.push(format!("{at}{key} is not a string")),
+    }
+}
+
+fn toml_to_json(v: toml::Value) -> serde_json::Value {
+    match v {
+        toml::Value::String(s) => serde_json::Value::String(s),
+        toml::Value::Integer(i) => serde_json::Value::Number(i.into()),
+        toml::Value::Float(f) => serde_json::Number::from_f64(f)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        toml::Value::Boolean(b) => serde_json::Value::Bool(b),
+        toml::Value::Datetime(dt) => serde_json::Value::String(dt.to_string()),
+        toml::Value::Array(a) => {
+            serde_json::Value::Array(a.into_iter().map(toml_to_json).collect())
+        }
+        toml::Value::Table(t) => {
+            let mut m = serde_json::Map::new();
+            for (k, val) in t {
+                m.insert(k, toml_to_json(val));
+            }
+            serde_json::Value::Object(m)
+        }
     }
 }
 
@@ -140,6 +164,11 @@ pub fn parse(id: &str, text: &str) -> Result<ThemeFile, String> {
         id: id.to_string(),
         name: raw.name.unwrap_or_else(|| id.to_string()),
         dark,
+        extra: raw
+            .extra
+            .into_iter()
+            .map(|(k, v)| (k, toml_to_json(v)))
+            .collect(),
         ..ThemeFile::default()
     };
     let mut seen = [false; 2];
@@ -259,7 +288,38 @@ fn read(dir: PathBuf, id: &str) -> Option<Result<ThemeFile, String>> {
     }
 }
 
+fn load_plugin_theme(dirs: &AppDirs, id: &str) -> Result<ThemeFile, String> {
+    let rest = id
+        .strip_prefix("plugin:")
+        .ok_or_else(|| format!("theme \"{id}\" not found"))?;
+    let (plugin_id, theme_id) = rest
+        .split_once('/')
+        .ok_or_else(|| format!("theme \"{id}\" not found"))?;
+    if !crate::plugins::valid_id(plugin_id) || !crate::plugins::valid_id(theme_id) {
+        return Err(format!("theme \"{id}\" not found"));
+    }
+    let dir = crate::plugins::plugins_dir(dirs).join(plugin_id);
+    let manifest_text = std::fs::read_to_string(dir.join(crate::plugins::MANIFEST))
+        .map_err(|_| format!("theme \"{id}\" not found"))?;
+    let manifest = crate::plugins::parse(&dir, &manifest_text)?;
+    let entry = manifest
+        .themes
+        .iter()
+        .find(|t| t.id == theme_id)
+        .ok_or_else(|| format!("theme \"{id}\" not found"))?;
+    let path = dir.join(&entry.file);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{id}: {e}"))?;
+    let mut t = parse(id, &text)?;
+    if let Some(name) = &entry.name {
+        t.name = name.clone();
+    }
+    Ok(t)
+}
+
 pub fn load(dirs: &AppDirs, id: &str) -> Result<ThemeFile, String> {
+    if id.starts_with("plugin:") {
+        return load_plugin_theme(dirs, id);
+    }
     if let Some(r) = read(themes_dir(dirs), id) {
         return r;
     }
@@ -313,6 +373,21 @@ pub fn list(dirs: &AppDirs) -> Vec<(String, String)> {
         match out.iter_mut().find(|(i, _)| *i == id) {
             Some(slot) => slot.1 = name,
             None => out.push((id, name)),
+        }
+    }
+    for m in crate::plugins::discover(&crate::plugins::plugins_dir(dirs))
+        .into_iter()
+        .flatten()
+    {
+        for t in m.themes {
+            let id = format!("plugin:{}/{}", m.id, t.id);
+            let name = t.name.unwrap_or_else(|| {
+                std::fs::read_to_string(m.dir.join(&t.file))
+                    .ok()
+                    .and_then(|txt| parse(&id, &txt).ok())
+                    .map_or_else(|| format!("{} ({})", t.id, m.name), |f| f.name)
+            });
+            out.push((id, name));
         }
     }
     out
@@ -465,5 +540,42 @@ mod tests {
                 .contains("not found")
         );
         assert!(load_snippet(&dirs, "../b").is_err());
+    }
+
+    #[test]
+    fn extra_metadata_and_plugin_shipped_themes_load_and_list() {
+        let rose = parse(
+            "rose",
+            "name = \"Rosé\"\nbase = \"dark\"\nglow = true\nglow_color = \"#7300ff\"\n[circadian]\nnight = \"#7300ff\"\n[colors.dark]\nlink = \"#f2c14e\"\n",
+        )
+        .unwrap();
+        assert_eq!(rose.extra["glow"], serde_json::json!(true));
+        assert_eq!(rose.extra["glow_color"], serde_json::json!("#7300ff"));
+        assert_eq!(
+            rose.extra["circadian"]["night"],
+            serde_json::json!("#7300ff")
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::at(tmp.path());
+        let pdir = crate::plugins::plugins_dir(&dirs).join("larp");
+        std::fs::create_dir_all(pdir.join("themes")).unwrap();
+        std::fs::write(pdir.join("plugin.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(
+            pdir.join(crate::plugins::MANIFEST),
+            "id = \"larp\"\nname = \"Larp\"\napi = 1\n[[themes]]\nid = \"rose\"\nfile = \"themes/rose.toml\"\nname = \"Rosé\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pdir.join("themes/rose.toml"),
+            "name = \"Rosé\"\nbase = \"dark\"\n[colors]\nlink = \"#f2c14e\"\n",
+        )
+        .unwrap();
+
+        let listed = list(&dirs);
+        assert!(listed.contains(&("plugin:larp/rose".to_string(), "Rosé".to_string())));
+        let loaded = load(&dirs, "plugin:larp/rose").unwrap();
+        assert_eq!(loaded.name, "Rosé");
+        assert_eq!(loaded.colors["link"], "#f2c14e");
     }
 }

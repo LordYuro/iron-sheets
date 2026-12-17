@@ -299,8 +299,36 @@ fn live_sig(state: &AppState, h: &mut impl Hasher) {
         .modules
         .get::<iron_sheets_app_core::plugins::PluginHost>(iron_sheets_app_core::modules::PLUGINS)
     {
+        use iron_sheets_app_core::plugins::SettingKind;
         for p in host.plugins().unwrap_or_default() {
-            (p.id(), host.state(p), p.log.len()).hash(h);
+            (p.id(), host.state(p), p.log.len(), p.settings.len()).hash(h);
+            for s in &p.settings {
+                (&s.group, &s.label, &s.cmd, &s.description).hash(h);
+                std::mem::discriminant(&s.kind).hash(h);
+                match &s.kind {
+                    SettingKind::Toggle { checked } => checked.hash(h),
+                    SettingKind::Slider {
+                        value,
+                        min,
+                        max,
+                        step,
+                        suffix,
+                    } => {
+                        (
+                            value.to_bits(),
+                            min.to_bits(),
+                            max.to_bits(),
+                            step.map(f32::to_bits),
+                            suffix,
+                        )
+                            .hash(h);
+                    }
+                    SettingKind::Select { value, options } => (value, options).hash(h),
+                    SettingKind::Text { value, placeholder } => (value, placeholder).hash(h),
+                    SettingKind::Color { value } => value.hash(h),
+                    SettingKind::Button { text } | SettingKind::Label { text } => text.hash(h),
+                }
+            }
         }
     }
     #[cfg(feature = "git")]
@@ -2275,7 +2303,38 @@ enum PickedPlugin {
 #[derive(Clone, Default)]
 struct PluginInstallUi {
     rx: Option<crossbeam_channel::Receiver<PickedPlugin>>,
+    replace_id: Option<String>,
     feedback: Option<Result<String, String>>,
+}
+
+#[cfg(feature = "plugins")]
+fn spawn_plugin_picker(
+    ctx: &egui::Context,
+    title: String,
+) -> Result<crossbeam_channel::Receiver<PickedPlugin>, std::io::Error> {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let ctx = ctx.clone();
+    let vid = ctx.viewport_id();
+    let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
+    std::thread::Builder::new()
+        .name("iron-sheets-plugin-pick".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            let picked = rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter(filter_all, &["toml", "wasm"])
+                .add_filter("plugin.toml", &["toml"])
+                .add_filter("WebAssembly", &["wasm"])
+                .pick_file();
+            let msg = match picked {
+                Some(p) => PickedPlugin::File(p),
+                None if started.elapsed().as_millis() < 150 => PickedPlugin::Unavailable,
+                None => PickedPlugin::Cancelled,
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint_of(vid);
+        })?;
+    Ok(rx)
 }
 
 #[cfg(feature = "spell")]
@@ -2542,9 +2601,27 @@ fn plugins_row(
         match rx.try_recv() {
             Ok(PickedPlugin::File(path)) => {
                 install.rx = None;
-                match iron_sheets_core::plugins::install_plugin(&path, dirs) {
+                let replacing = install.replace_id.take();
+                let res = match &replacing {
+                    Some(old_id) => iron_sheets_core::plugins::replace_plugin(old_id, &path, dirs),
+                    None => iron_sheets_core::plugins::install_plugin(&path, dirs),
+                };
+                match res {
                     Ok(m) => {
-                        let msg = fill(tr("Installed plugin {name}"), &[("name", &m.name)]);
+                        if let Some(old_id) = &replacing
+                            && old_id != &m.id
+                        {
+                            cfg.plugins.remove(old_id);
+                            changed = true;
+                        }
+                        let msg = if let Some(old_id) = replacing {
+                            fill(
+                                tr("Replaced plugin {old} with {name}"),
+                                &[("old", &old_id), ("name", &m.name)],
+                            )
+                        } else {
+                            fill(tr("Installed plugin {name}"), &[("name", &m.name)])
+                        };
                         status.info(msg.clone());
                         install.feedback = Some(Ok(msg));
                         if host.is_some() {
@@ -2560,6 +2637,7 @@ fn plugins_row(
             }
             Ok(PickedPlugin::Unavailable) => {
                 install.rx = None;
+                install.replace_id = None;
                 let msg = tr(
                     "No native file dialog available; drop plugin.toml or .wasm onto the window",
                 )
@@ -2569,6 +2647,7 @@ fn plugins_row(
             }
             Ok(PickedPlugin::Cancelled) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
                 install.rx = None;
+                install.replace_id = None;
             }
             Err(crossbeam_channel::TryRecvError::Empty) => {}
         }
@@ -2610,14 +2689,29 @@ fn plugins_row(
                         });
                         ui.horizontal_wrapped(|ui| {
                             if let Ok(m) = &p.manifest {
-                                let want = m.permissions;
-                                let g = cfg.plugins.get(&id).copied();
+                                let want = &m.permissions;
+                                let g = cfg.plugins.get(&id).cloned();
                                 if plugin_state == PluginState::New {
-                                    let asks = [(want.read, tr("read")), (want.write, tr("write"))]
-                                        .into_iter()
-                                        .filter_map(|(on, s)| on.then_some(s))
-                                        .collect::<Vec<_>>()
-                                        .join(", ");
+                                    let net_label = if want.network {
+                                        let doms = want.network_domains.join(", ");
+                                        Some(fill(tr("network ({domains})"), &[("domains", &doms)]))
+                                    } else {
+                                        None
+                                    };
+                                    let mut asks: Vec<&str> = [
+                                        (want.read, tr("read")),
+                                        (want.write, tr("write")),
+                                        (want.visual, tr("visual")),
+                                        (want.theme, tr("theme")),
+                                        (want.input, tr("input")),
+                                    ]
+                                    .into_iter()
+                                    .filter_map(|(on, s)| on.then_some(s))
+                                    .collect();
+                                    if let Some(ref nl) = net_label {
+                                        asks.push(nl);
+                                    }
+                                    let asks = asks.join(", ");
                                     if !asks.is_empty() {
                                         ui.label(fill(
                                             tr("wants: {permissions}"),
@@ -2629,6 +2723,11 @@ fn plugins_row(
                                             enabled: true,
                                             read: want.read,
                                             write: want.write,
+                                            visual: want.visual,
+                                            theme: want.theme,
+                                            input: want.input,
+                                            network: want.network,
+                                            network_domains: want.network_domains.clone(),
                                         };
                                         cfg.plugins.insert(id.clone(), grant);
                                         changed = true;
@@ -2645,13 +2744,37 @@ fn plugins_row(
                                         changed = true;
                                     }
                                 } else if let Some(g) = g {
-                                    let mut n = g;
+                                    let mut n = g.clone();
                                     ui.checkbox(&mut n.enabled, tr("Enabled"));
                                     if want.read || n.read {
                                         ui.checkbox(&mut n.read, tr("read notes"));
                                     }
                                     if want.write || n.write {
                                         ui.checkbox(&mut n.write, tr("write notes"));
+                                    }
+                                    if want.visual || n.visual {
+                                        ui.checkbox(&mut n.visual, tr("visual effects"));
+                                    }
+                                    if want.theme || n.theme {
+                                        ui.checkbox(&mut n.theme, tr("theme overrides"));
+                                    }
+                                    if want.input || n.input {
+                                        ui.checkbox(&mut n.input, tr("input & tick events"));
+                                    }
+                                    if want.network || n.network {
+                                        let doms = want.network_domains.join(", ");
+                                        let label = fill(
+                                            tr("network ({domains})"),
+                                            &[("domains", &doms)],
+                                        );
+                                        ui.checkbox(&mut n.network, label);
+                                        if n.network && n.network_domains != want.network_domains {
+                                            for d in &want.network_domains {
+                                                if !n.network_domains.contains(d) {
+                                                    n.network_domains.push(d.clone());
+                                                }
+                                            }
+                                        }
                                     }
                                     if n != g {
                                         cfg.plugins.insert(id.clone(), n);
@@ -2662,10 +2785,42 @@ fn plugins_row(
                             if p.failed.is_some() && ui.button(tr("Retry")).clicked() {
                                 commands.push(run(format!("{id}/@retry")));
                             }
+                            if ui
+                                .add_enabled(
+                                    install.rx.is_none(),
+                                    egui::Button::new(tr("Replace (.wasm)…")),
+                                )
+                                .on_hover_text(tr("Remove this plugin folder and replace it with a chosen .wasm or plugin.toml"))
+                                .clicked()
+                            {
+                                match spawn_plugin_picker(
+                                    ui.ctx(),
+                                    fill(tr("Replace plugin {name}"), &[("name", &p.name())]),
+                                ) {
+                                    Ok(rx) => {
+                                        install.replace_id = Some(id.clone());
+                                        install.rx = Some(rx);
+                                    }
+                                    Err(e) => {
+                                        let msg = fill(
+                                            tr("Cannot install plugin: {error}"),
+                                            &[("error", &e.to_string())],
+                                        );
+                                        status.error(msg.clone());
+                                        install.feedback = Some(Err(msg));
+                                        install.replace_id = None;
+                                    }
+                                }
+                            }
                             if ui.button(tr("Open folder")).clicked() {
                                 commands.push(crate::command::Command::OpenExternal(p.dir.clone()));
                             }
                         });
+                        if matches!(plugin_state, PluginState::Enabled | PluginState::Slow(_))
+                            && !p.settings.is_empty()
+                        {
+                            plugin_settings_ui(ui, &id, &p.settings, commands);
+                        }
                         for line in &p.log {
                             ui.label(RichText::new(line).small().monospace().weak());
                         }
@@ -2684,33 +2839,11 @@ fn plugins_row(
                 )
                 .clicked()
             {
-                let (tx, rx) = crossbeam_channel::bounded(1);
-                let ctx = ui.ctx().clone();
-                let vid = ctx.viewport_id();
-                let title = tr("Install plugin").to_string();
-                let filter_all = tr("Plugin (plugin.toml, *.wasm)").to_string();
-                let spawned = std::thread::Builder::new()
-                    .name("iron-sheets-plugin-pick".into())
-                    .spawn(move || {
-                        let started = std::time::Instant::now();
-                        let picked = rfd::FileDialog::new()
-                            .set_title(title)
-                            .add_filter(filter_all, &["toml", "wasm"])
-                            .add_filter("plugin.toml", &["toml"])
-                            .add_filter("WebAssembly", &["wasm"])
-                            .pick_file();
-                        let msg = match picked {
-                            Some(p) => PickedPlugin::File(p),
-                            None if started.elapsed().as_millis() < 150 => {
-                                PickedPlugin::Unavailable
-                            }
-                            None => PickedPlugin::Cancelled,
-                        };
-                        let _ = tx.send(msg);
-                        ctx.request_repaint_of(vid);
-                    });
-                match spawned {
-                    Ok(_) => install.rx = Some(rx),
+                match spawn_plugin_picker(ui.ctx(), tr("Install plugin").to_string()) {
+                    Ok(rx) => {
+                        install.replace_id = None;
+                        install.rx = Some(rx);
+                    }
                     Err(e) => {
                         let msg = fill(
                             tr("Cannot install plugin: {error}"),
@@ -2718,6 +2851,7 @@ fn plugins_row(
                         );
                         status.error(msg.clone());
                         install.feedback = Some(Err(msg));
+                        install.replace_id = None;
                     }
                 }
             }
@@ -2741,6 +2875,161 @@ fn plugins_row(
     });
     ui.ctx().data_mut(|d| d.insert_temp(install_id, install));
     changed
+}
+
+#[cfg(feature = "plugins")]
+fn plugin_settings_ui(
+    ui: &mut egui::Ui,
+    plugin_id: &str,
+    controls: &[iron_sheets_app_core::plugins::SettingControl],
+    commands: &mut Vec<crate::command::Command>,
+) {
+    use iron_sheets_app_core::plugins::SettingKind;
+    let send = |commands: &mut Vec<crate::command::Command>, cmd: &str, arg: String| {
+        commands.push(crate::command::Command::Plugin {
+            id: format!("{plugin_id}/{cmd}").into(),
+            arg,
+        });
+    };
+    egui::CollapsingHeader::new(tr("Plugin settings"))
+        .id_salt(("plugin_settings", plugin_id))
+        .default_open(true)
+        .show(ui, |ui| {
+            let mut last_group: Option<&str> = None;
+            for (idx, c) in controls.iter().enumerate() {
+                if !c.group.is_empty() && last_group != Some(c.group.as_str()) {
+                    if last_group.is_some() {
+                        ui.add_space(4.0);
+                    }
+                    ui.strong(&c.group);
+                    last_group = Some(c.group.as_str());
+                }
+                ui.push_id(("plugin_set_row", plugin_id, idx), |ui| {
+                    ui.horizontal(|ui| {
+                        let lbl = ui.label(&c.label);
+                        if let Some(desc) = &c.description {
+                            lbl.on_hover_text(desc);
+                        }
+                        match &c.kind {
+                            SettingKind::Toggle { checked } => {
+                                let mut val = *checked;
+                                if ui.checkbox(&mut val, "").changed() {
+                                    send(commands, &c.cmd, val.to_string());
+                                }
+                            }
+                            SettingKind::Slider {
+                                value,
+                                min,
+                                max,
+                                step,
+                                suffix,
+                            } => {
+                                let sid = egui::Id::NULL.with(("plugin_set_sld", plugin_id, idx));
+                                let host_val = value.clamp(*min, *max);
+                                let (mut val, mut last_host, mut last_sent, was_dragged): (
+                                    f32,
+                                    f32,
+                                    f32,
+                                    bool,
+                                ) = ui
+                                    .data(|d| d.get_temp(sid))
+                                    .unwrap_or((host_val, host_val, host_val, false));
+                                if !was_dragged && (host_val - last_host).abs() > 1e-5 {
+                                    val = host_val;
+                                    last_host = host_val;
+                                    last_sent = host_val;
+                                }
+                                let mut sl = egui::Slider::new(&mut val, *min..=*max)
+                                    .clamping(egui::SliderClamping::Edits);
+                                if let Some(st) = step {
+                                    sl = sl.step_by(f64::from(*st));
+                                }
+                                if let Some(suf) = suffix {
+                                    sl = sl.suffix(suf);
+                                }
+                                let resp = ui.add(sl);
+                                if resp.changed() && (val - last_sent).abs() > 1e-6 {
+                                    last_sent = val;
+                                    send(commands, &c.cmd, format!("{val}"));
+                                }
+                                let dragged = resp.dragged();
+                                ui.data_mut(|d| {
+                                    d.insert_temp(sid, (val, last_host, last_sent, dragged));
+                                });
+                            }
+                            SettingKind::Select { value, options } => {
+                                egui::ComboBox::from_id_salt(("plugin_set_sel", plugin_id, idx))
+                                    .selected_text(value)
+                                    .show_ui(ui, |ui| {
+                                        for opt in options {
+                                            if ui.selectable_label(opt == value, opt).clicked() {
+                                                send(commands, &c.cmd, opt.clone());
+                                            }
+                                        }
+                                    });
+                            }
+                            SettingKind::Text { value, placeholder } => {
+                                let tid = egui::Id::NULL.with(("plugin_set_txt", plugin_id, idx));
+                                let mut buf: String = ui
+                                    .data(|d| d.get_temp(tid))
+                                    .unwrap_or_else(|| value.clone());
+                                let mut te =
+                                    egui::TextEdit::singleline(&mut buf).desired_width(160.0);
+                                if let Some(ph) = placeholder {
+                                    te = te.hint_text(ph);
+                                }
+                                let resp = ui.add(te);
+                                if resp.lost_focus()
+                                    && (buf != *value
+                                        || ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                {
+                                    send(commands, &c.cmd, buf.clone());
+                                }
+                                if resp.has_focus() {
+                                    ui.data_mut(|d| d.insert_temp(tid, buf));
+                                } else {
+                                    ui.data_mut(|d| d.insert_temp(tid, value.clone()));
+                                }
+                            }
+                            SettingKind::Color { value } => {
+                                let mut rgba =
+                                    iron_sheets_app_core::plugins::abi::color_rgba(value)
+                                        .unwrap_or([255, 255, 255, 255]);
+                                let mut col = Color32::from_rgba_unmultiplied(
+                                    rgba[0], rgba[1], rgba[2], rgba[3],
+                                );
+                                if egui::color_picker::color_edit_button_srgba(
+                                    ui,
+                                    &mut col,
+                                    egui::color_picker::Alpha::OnlyBlend,
+                                )
+                                .changed()
+                                {
+                                    rgba = col.to_srgba_unmultiplied();
+                                    let hex = if rgba[3] == 255 {
+                                        format!("#{:02x}{:02x}{:02x}", rgba[0], rgba[1], rgba[2])
+                                    } else {
+                                        format!(
+                                            "#{:02x}{:02x}{:02x}{:02x}",
+                                            rgba[0], rgba[1], rgba[2], rgba[3]
+                                        )
+                                    };
+                                    send(commands, &c.cmd, hex);
+                                }
+                            }
+                            SettingKind::Button { text } => {
+                                if ui.button(text).clicked() {
+                                    send(commands, &c.cmd, String::new());
+                                }
+                            }
+                            SettingKind::Label { text } => {
+                                ui.weak(text);
+                            }
+                        }
+                    });
+                });
+            }
+        });
 }
 
 const COL_CMD: f32 = 220.0;

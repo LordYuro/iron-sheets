@@ -617,10 +617,10 @@ impl Module for VLinks {
                 h
             }
         };
-        out.extend(hits.iter().map(|h| Deco {
-            range: h.range.clone(),
-            style: DecoStyle::VirtualLink,
-        }));
+        out.extend(
+            hits.iter()
+                .map(|h| Deco::new(h.range.clone(), DecoStyle::VirtualLink)),
+        );
         false
     }
 

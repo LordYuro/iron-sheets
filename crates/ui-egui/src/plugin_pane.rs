@@ -15,7 +15,14 @@ pub fn title(state: &AppState, key: &str) -> Option<String> {
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
-    let Some(key) = state.tabs.tabs.get(i).and_then(|t| t.pane.clone()) else {
+    let AppState {
+        tabs,
+        ui: ustate,
+        modules,
+        commands,
+        ..
+    } = state;
+    let Some(key) = tabs.tabs.get(i).and_then(|t| t.pane.clone()) else {
         return;
     };
     let (plugin, pane) = key.split_once('/').unwrap_or((&key, ""));
@@ -24,19 +31,26 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
         id: "@review".into(),
         arg: String::new(),
     };
-    let Some(host) = state.modules.get_mut::<PluginHost>(PLUGINS) else {
+    let Some(host) = modules.get_mut::<PluginHost>(PLUGINS) else {
         note(
             ui,
             tr("Plugins are turned off (Settings > Plugins)"),
             None,
             &mut out,
         );
-        state.commands.extend(out);
+        commands.extend(out);
         return;
     };
     host.ensure_pane(plugin, pane);
-    let host = &*host;
-    match host.pane(plugin, pane) {
+    let mut acts = Vec::new();
+    let host_ref = &*host;
+    let render = crate::plugin_gpu::PluginRenderCtx {
+        host: host_ref,
+        assets: &ustate.plugin_assets,
+        gpu: &ustate.plugin_gpu,
+        frame: &ustate.gpu_frame,
+    };
+    match host_ref.pane(plugin, pane) {
         PaneState::Off => note(
             ui,
             tr("Plugins stopped"),
@@ -75,9 +89,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
             &mut out,
         ),
         PaneState::Waiting => note(ui, tr("Loading..."), None, &mut out),
-        PaneState::Ready(m) => panel(ui, host, (plugin, pane), m, &mut out),
+        PaneState::Ready(m) => {
+            acts = panel(ui, render, (plugin, pane), m, &mut out);
+        }
     }
-    state.commands.extend(out);
+    if !acts.is_empty() {
+        crate::plugin_draw::dispatch_acts(host, plugin, acts);
+    }
+    commands.extend(out);
 }
 
 fn note(ui: &mut egui::Ui, text: &str, action: Option<(&str, Command)>, out: &mut Vec<Command>) {
@@ -94,17 +113,42 @@ fn note(ui: &mut egui::Ui, text: &str, action: Option<(&str, Command)>, out: &mu
 
 fn panel(
     ui: &mut egui::Ui,
-    host: &PluginHost,
+    render: crate::plugin_gpu::PluginRenderCtx<'_>,
     (plugin, pane): (&str, &str),
     m: &PanelModel,
     out: &mut Vec<Command>,
-) {
+) -> Vec<crate::plugin_draw::WidgetAct> {
+    let host = render.host;
+    let mut acts = Vec::new();
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_space(6.0);
         ui.strong(&m.title);
     });
     ui.add_space(4.0);
+    if !m.widgets.is_empty() {
+        let surf = format!("pane:{pane}");
+        egui::ScrollArea::vertical()
+            .id_salt(("plugin_pane_widgets", plugin, pane))
+            .max_height(
+                (ui.available_height() * if m.canvas.is_some() { 0.45 } else { 1.0 }).max(80.0),
+            )
+            .show(ui, |ui| {
+                ui.add_space(2.0);
+                crate::plugin_draw::render_widgets(
+                    ui, plugin, &surf, &m.widgets, render, &mut acts,
+                );
+            });
+    }
+    if let Some(canvas_layer) = &m.canvas {
+        let avail = ui.available_size().max(vec2(64.0, 64.0));
+        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        let target = iron_sheets_app_core::plugins::LayerTarget::Pane(canvas_layer.clone());
+        crate::plugin_gpu::paint_layer(&painter, rect, &target, render);
+        crate::plugin_draw::paint_layer(&painter, rect, &target, render.host, render.assets);
+        crate::plugin_draw::collect_canvas_pointer(ui, pane, rect, &resp, &mut acts);
+    }
     let rows_h = if m.rows.is_empty() {
         0.0
     } else {
@@ -197,6 +241,7 @@ fn panel(
             }
         });
     }
+    acts
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {

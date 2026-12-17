@@ -560,6 +560,29 @@ impl ThemeModel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TintScope {
+    #[default]
+    All,
+    Ui,
+    Editor,
+    Accent,
+}
+
+fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let blend = |x: u8, y: u8| -> u8 {
+        (f32::from(x) + (f32::from(y) - f32::from(x)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba::new(
+        blend(a.r(), b.r()),
+        blend(a.g(), b.g()),
+        blend(a.b(), b.b()),
+        a.a(),
+    )
+}
+
 impl ThemeModel {
     pub fn apply_overrides(&mut self, o: &BTreeMap<String, String>) {
         let all = expand(o);
@@ -582,6 +605,64 @@ impl ThemeModel {
         match theme_key(key)?.target {
             Target::Token(s) => Some((s.get)(self)),
             Target::Group(members) => self.color_of(members.first()?),
+        }
+    }
+
+    pub fn all_colors(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for tk in THEME_KEYS {
+            if let Target::Token(s) = tk.target {
+                out.insert(tk.key.to_string(), format_hex((s.get)(self)));
+            }
+        }
+        out
+    }
+
+    pub fn apply_tint(&mut self, color: Rgba, strength: f32, scope: TintScope) {
+        let t = strength.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return;
+        }
+        for tk in THEME_KEYS {
+            let matches = match scope {
+                TintScope::All => true,
+                TintScope::Ui => tk.key.starts_with("ui_") || tk.key == "panel_bg",
+                TintScope::Editor => {
+                    tk.key.starts_with("editor_")
+                        || matches!(
+                            tk.key,
+                            "heading"
+                                | "emphasis"
+                                | "strong"
+                                | "code"
+                                | "quote"
+                                | "marker"
+                                | "comment"
+                                | "keyword"
+                                | "string"
+                                | "number"
+                                | "tag"
+                                | "math"
+                        )
+                }
+                TintScope::Accent => matches!(
+                    tk.key,
+                    "ui_focus_ring"
+                        | "ui_selection"
+                        | "editor_selection"
+                        | "editor_link"
+                        | "preview_link"
+                        | "editor_heading"
+                        | "preview_heading"
+                        | "ui_link"
+                ),
+            };
+            if matches {
+                if let Target::Token(s) = tk.target {
+                    let cur = (s.get)(self);
+                    (s.set)(self, lerp_rgba(cur, color, t));
+                }
+            }
         }
     }
 }
@@ -1019,5 +1100,17 @@ mod tests {
         assert!((hc.editor.line_height - 28.0).abs() < 1e-4);
         assert_eq!(hc.preview.body_size, 18.0);
         assert!(hc.ui.focus_ring_width > dark.ui.focus_ring_width);
+    }
+
+    #[test]
+    fn all_colors_and_apply_tint_update_selected_scope() {
+        let mut m = ThemeModel::build(true, false, 14.0, 15.0, true);
+        let orig = m.all_colors();
+        assert!(orig.contains_key("editor_bg"));
+        assert!(orig.contains_key("ui_focus_ring"));
+        let before_bg = m.color_of("editor_bg").unwrap();
+        m.apply_tint(Rgba::rgb(255, 0, 0), 0.5, TintScope::Accent);
+        assert_eq!(m.color_of("editor_bg").unwrap(), before_bg);
+        assert_ne!(m.ui.focus_ring, parse_hex(&orig["ui_focus_ring"]).unwrap());
     }
 }
