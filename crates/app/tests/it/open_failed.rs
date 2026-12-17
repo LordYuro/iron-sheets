@@ -68,3 +68,34 @@ fn failed_open_closes_with_button_and_escape() {
         "Esc closes"
     );
 }
+
+#[test]
+fn failed_open_offers_the_default_app_only_for_an_existing_file() {
+    let (_fx, mut h, _) = open_missing();
+    h.step();
+    assert!(
+        h.query_by_label("Open in default app").is_none(),
+        "a missing file has nothing to open"
+    );
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let bin = fx.notes().join("blob.md");
+    std::fs::write(&bin, [0u8, 159, 146, 150, 0, 1, 2]).expect("write");
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: bin.clone(),
+        new_tab: true,
+        line: None,
+    });
+    settle(&mut h);
+    h.get_by_label("Open in default app").click();
+    h.step();
+    assert!(
+        h.state_mut()
+            .app()
+            .state
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::OpenExternal(p) if *p == bin)),
+        "Open in default app hands the file to the OS"
+    );
+}

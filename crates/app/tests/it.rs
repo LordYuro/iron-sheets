@@ -208,6 +208,8 @@ mod preview_look;
 mod preview_stable;
 #[path = "it/professional.rs"]
 mod professional;
+#[path = "it/r1.rs"]
+mod r1;
 #[path = "it/readable_width.rs"]
 mod readable_width;
 #[path = "it/render.rs"]

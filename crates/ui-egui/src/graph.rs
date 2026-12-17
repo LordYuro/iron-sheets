@@ -145,6 +145,7 @@ fn opts(state: &AppState, filter: &str) -> Opts {
         tag_colors: c.graph_tag_colors,
         tag_gravity: c.graph_tag_gravity,
         groups: c.graph_groups.clone(),
+        animate: c.graph_animate,
     }
 }
 

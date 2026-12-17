@@ -86,12 +86,12 @@ fn paint_ghost(ui: &egui::Ui, area: egui::Rect, caret: egui::Rect, text: &str) {
     let painter = ui.painter().with_clip_rect(area);
     let v = ui.visuals();
     let font = egui::FontId::monospace((caret.height() * 0.75).max(6.0));
-    let galley = painter.layout_no_wrap(text.to_string(), font, v.weak_text_color());
+    let galley = painter.layout_no_wrap(text.to_string(), font, v.text_color());
     let x = ghost_x(caret.center().x, galley.size().x, area.x_range());
     let pos = egui::pos2(x, caret.center().y - galley.size().y / 2.0);
     let frame = egui::Rect::from_min_size(pos, galley.size()).expand(2.0);
-    painter.rect_filled(frame, 2.0, v.extreme_bg_color);
-    painter.galley(pos, galley, v.weak_text_color());
+    painter.rect_filled(frame, 2.0, v.extreme_bg_color.gamma_multiply(0.8));
+    painter.galley(pos, galley, v.text_color());
     painter.line_segment(
         [caret.center_top(), caret.center_bottom()],
         egui::Stroke::new(2.0, v.selection.stroke.color),

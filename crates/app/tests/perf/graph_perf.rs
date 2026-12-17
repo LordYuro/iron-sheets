@@ -43,6 +43,15 @@ fn graph_ready(h: &mut H) {
     }
 }
 
+fn paced(h: &mut H) -> Vec<Duration> {
+    (0..60)
+        .map(|_| {
+            std::thread::sleep(Duration::from_millis(33));
+            frame(h, vec![])
+        })
+        .collect()
+}
+
 #[test]
 fn graph_frames_5000_notes_20000_links() {
     let fx = Fx::new();
@@ -74,6 +83,11 @@ fn graph_frames_5000_notes_20000_links() {
     let edges = st(&mut h).ui.graph.graph().map_or(0, |g| g.edges.len());
     quiet(&mut h);
     let idle: Vec<_> = (0..200).map(|_| frame(&mut h, vec![])).collect();
+    let animated = paced(&mut h);
+    st(&mut h).config.graph_animate = false;
+    graph_ready(&mut h);
+    std::thread::sleep(Duration::from_millis(200));
+    let resting = paced(&mut h);
     let center = {
         let g = &st(&mut h).ui.graph;
         let p = g.graph().map(|gr| gr.nodes[0].path.clone()).expect("node");
@@ -115,4 +129,12 @@ fn graph_frames_5000_notes_20000_links() {
     println!("  frame with pointer moves (hover): {}", stats(hover));
     println!("  frame while zooming in: {}", stats(zoom));
     println!("  frame zoomed in, labels: {}", stats(zoomed));
+    println!(
+        "  frame every 33 ms, always animate on, whole graph: {}",
+        stats(animated)
+    );
+    println!(
+        "  frame every 33 ms, always animate off, whole graph: {}",
+        stats(resting)
+    );
 }

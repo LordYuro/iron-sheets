@@ -52,6 +52,7 @@ setting:First day of the week=monday
 setting:First day of the week=sunday
 setting:Folder notes
 setting:Git integration
+setting:Graph: always animate
 setting:Graph: attachments and missing notes
 setting:Graph: colour by tag
 setting:Graph: show orphans

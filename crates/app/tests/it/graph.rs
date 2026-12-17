@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 
 type H = Harness<'static, Slot>;
 
+fn still(mut o: iron_sheets::AppOptions) -> H {
+    o.config.graph_animate = false;
+    harness(o)
+}
+
 fn st(h: &mut H) -> &mut AppState {
     &mut h.state_mut().app().state
 }
@@ -89,7 +94,7 @@ fn global_graph_hover_and_click_open_notes() {
     }
     let mut o = fx.opts(vec![fx.notes(), fx.journal()]);
     o.config.graph_groups = vec!["path:journal #e15759".into()];
-    let mut h = harness(o);
+    let mut h = still(o);
     open_graph(&mut h);
     let n = names(&mut h);
     for want in ["Welcome", "Ideas", "Plan", "2024-01-01"] {
@@ -135,7 +140,7 @@ fn global_graph_hover_and_click_open_notes() {
 #[test]
 fn local_graph_shows_the_active_note_and_its_neighbours() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![fx.notes(), fx.journal()]));
+    let mut h = still(fx.opts(vec![fx.notes(), fx.journal()]));
     st(&mut h).config.graph_local = true;
     open_note(&mut h, fx.notes().join("Welcome.md"));
     open_graph(&mut h);
@@ -156,7 +161,7 @@ fn local_graph_shows_the_active_note_and_its_neighbours() {
 #[test]
 fn designed_states_and_toggles() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![]));
+    let mut h = still(fx.opts(vec![]));
     st(&mut h).commands.push(Command::OpenGraph);
     wait(&mut h, "empty state", |s| s.ui.graph.graph().is_some());
     settle(&mut h);
@@ -174,7 +179,7 @@ fn designed_states_and_toggles() {
         "[[Ghost]] and [[Welcome]]\n",
     )
     .expect("write");
-    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let mut h = still(fx.opts(vec![fx.notes()]));
     open_graph(&mut h);
     st(&mut h).config.graph_orphans = false;
     wait(&mut h, "orphans hidden", |s| {
@@ -193,7 +198,7 @@ fn designed_states_and_toggles() {
 #[test]
 fn switching_workspace_shows_the_new_workspace_not_the_old_one() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let mut h = still(fx.opts(vec![fx.notes()]));
     open_graph(&mut h);
     assert!(names(&mut h).iter().any(|n| n == "Welcome"));
     st(&mut h)
@@ -220,7 +225,7 @@ fn switching_workspace_shows_the_new_workspace_not_the_old_one() {
 #[test]
 fn a_rebuild_mid_drag_pins_the_dragged_note_without_a_panic() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![fx.notes(), fx.journal()]));
+    let mut h = still(fx.opts(vec![fx.notes(), fx.journal()]));
     open_note(&mut h, fx.notes().join("Welcome.md"));
     open_graph(&mut h);
     let ideas = fx.notes().join("Ideas.md");
@@ -286,7 +291,7 @@ fn shown_in_focused_group(h: &mut H) -> Option<u64> {
 #[test]
 fn a_click_in_the_docked_graph_brings_the_note_to_the_front_and_focuses_its_group() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let mut h = still(fx.opts(vec![fx.notes()]));
     let (welcome, reading) = (fx.notes().join("Welcome.md"), fx.notes().join("Reading.md"));
     open_note(&mut h, welcome.clone());
     st(&mut h).commands.push(Command::OpenPath {
@@ -366,7 +371,7 @@ fn nodes_outside(h: &mut H, r: egui::Rect) -> Vec<String> {
 #[test]
 fn the_graph_moved_back_from_the_dock_to_the_sidebar_still_draws() {
     let fx = Fx::new();
-    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let mut h = still(fx.opts(vec![fx.notes()]));
     open_note(&mut h, fx.notes().join("Welcome.md"));
     open_graph(&mut h);
     let r = canvas(&h);

@@ -112,9 +112,24 @@ pub(super) fn name_of(state: &AppState, tab: TabId) -> String {
         .unwrap_or_default()
 }
 
+pub(super) fn shown_name_of(state: &AppState, tab: TabId) -> String {
+    let name = name_of(state, tab);
+    let file = state
+        .tabs
+        .tabs
+        .iter()
+        .any(|t| t.id == tab && t.web.is_none() && t.term.is_none() && t.pane.is_none());
+    if file {
+        crate::sidebar::files::shown_name(&name, &state.config.tree_hide_exts).to_string()
+    } else {
+        name
+    }
+}
+
 fn title(ui: &Ui, state: &AppState, tab: TabId, font: &FontId) -> Title {
     let name = name_of(state, tab);
-    let mut shown = std::borrow::Cow::Borrowed(name.as_str());
+    let shown = shown_name_of(state, tab);
+    let mut shown = std::borrow::Cow::Borrowed(shown.as_str());
     let mut unsaved = false;
     let note = state.tabs.tabs.iter().find(|t| t.id == tab);
     #[cfg(feature = "collab")]
@@ -521,7 +536,7 @@ impl Dock {
             crate::theme::record_row_with(ui.ctx(), "tabs", || t.name.clone(), color);
         }
         if resp.drag_started_by(egui::PointerButton::Primary) {
-            self.start_drag(ui.ctx(), vec![t.tab], t.name.clone());
+            self.start_drag(ui.ctx(), vec![t.tab], shown_name_of(state, t.tab));
         }
         if close.clicked() || resp.middle_clicked() {
             self.closing.push(t.tab);
@@ -609,7 +624,7 @@ impl Dock {
         if r.drag_started_by(egui::PointerButton::Primary)
             && let Some(first) = group.shown()
         {
-            let name = name_of(state, first);
+            let name = shown_name_of(state, first);
             let title = match group.tabs().len() {
                 0 | 1 => name,
                 n => format!("{name} +{}", n - 1),

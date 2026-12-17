@@ -460,6 +460,36 @@ fn window(ui: &mut egui::Ui, class: egui::ViewportClass, m: &Mutex<Lent>) {
     }
 }
 
+fn reset_focus_id() -> egui::Id {
+    egui::Id::NULL.with("settings_reset_all_focus")
+}
+
+fn confirm_reset(ctx: &egui::Context, ui_state: &mut SettingsUi) -> bool {
+    let mut ok = false;
+    let r = egui::Modal::new(egui::Id::NULL.with("settings_reset_all")).show(ctx, |ui| {
+        ui.heading(tr("Reset all"));
+        ui.separator();
+        ui.label(tr("Reset every option and shortcut to its default?"));
+        ui.horizontal(|ui| {
+            let reset = ui.button(tr("Reset"));
+            if reset
+                .ctx
+                .data_mut(|d| d.remove_temp::<bool>(reset_focus_id()).is_some())
+            {
+                reset.request_focus();
+            }
+            ok = reset.clicked();
+            if ui.button(tr("Cancel")).clicked() || ok {
+                ui_state.confirm_reset = false;
+            }
+        });
+    });
+    if r.should_close() {
+        ui_state.confirm_reset = false;
+    }
+    ok
+}
+
 fn content(
     ui: &mut egui::Ui,
     state: &mut Lent,
@@ -480,12 +510,15 @@ fn content(
         Ok(c) => *changed |= c,
         Err(e) => state.status.error(e),
     }
-    if ui_state.editing.is_some()
+    let asking = ui_state.confirm_reset;
+    if !asking
+        && ui_state.editing.is_some()
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         ui_state.editing = None;
     }
-    let clear_on_esc = !ui_state.search.is_empty()
+    let clear_on_esc = !asking
+        && !ui_state.search.is_empty()
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if clear_on_esc {
         ui_state.search.clear();
@@ -523,19 +556,23 @@ fn content(
                 .on_hover_text(tr("Reset every option and shortcut to its default"))
                 .clicked()
             {
-                if reset_all_of(
-                    &mut state.config,
-                    &mut state.config_global,
-                    &mut state.workspace.settings,
-                    &mut state.keymap,
-                ) {
-                    state.session_dirty_at = Some(Instant::now());
-                }
-                ui_state.lines_text.clear();
-                *changed = true;
+                ui_state.confirm_reset = true;
+                ui.data_mut(|d| d.insert_temp(reset_focus_id(), true));
             }
         });
     });
+    if ui_state.confirm_reset && confirm_reset(ui.ctx(), ui_state) {
+        if reset_all_of(
+            &mut state.config,
+            &mut state.config_global,
+            &mut state.workspace.settings,
+            &mut state.keymap,
+        ) {
+            state.session_dirty_at = Some(Instant::now());
+        }
+        ui_state.lines_text.clear();
+        *changed = true;
+    }
     ui.horizontal(|ui| {
         ui.label(tr("Changes apply to:"));
         ui.selectable_value(&mut ui_state.scope_workspace, false, tr("All workspaces"));
@@ -933,7 +970,7 @@ fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bo
         for (i, id) in list.iter().enumerate() {
             let name = newtab_label(id).unwrap_or_else(|| id.clone());
             let shown = iron_sheets_app_core::setting_cmds::entry_command(id, &empty).is_some();
-            let row = ui.horizontal(|ui| {
+            let row = ui.horizontal_wrapped(|ui| {
                 let r = ui
                     .add(
                         egui::Label::new(&name)
@@ -958,8 +995,7 @@ fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bo
                 ] {
                     let tip = fill(tip, &[("name", &name)]);
                     if ui
-                        .add_enabled_ui(ok, |ui| crate::icons::button(ui, icon, &tip))
-                        .inner
+                        .add_enabled(ok, |ui: &mut egui::Ui| crate::icons::button(ui, icon, &tip))
                         .clicked()
                     {
                         moved = Some((i, i.saturating_add_signed(delta)));
@@ -972,7 +1008,7 @@ fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bo
             });
             rows.push(row.response.rect.bottom());
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let r = ui
                 .add(
                     egui::TextEdit::singleline(&mut query)
@@ -1827,7 +1863,7 @@ fn lines_row(
     ui.vertical(|ui| {
         let (mut remove, mut hint) = (None, None);
         for (i, e) in list.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui_state.editing.as_ref().is_some_and(|x| x.is(label, e)) {
                     let lost = edit_text(ui, &mut ui_state.editing, e);
                     let browsed =
@@ -1875,7 +1911,7 @@ fn lines_row(
         if let Some(r) = remove {
             changed |= remove_line(list, &r);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let text = ui_state.lines_text.entry(label).or_default();
             let r = ui
                 .add(

@@ -46,6 +46,7 @@ pub const WORKSPACE_KEYS: &[&str] = &[
     "newtab_images",
     "newtab_image_pick",
     "newtab_random_note",
+    "newtab_recent",
     "newtab_buttons",
     "animations",
     "anim_speed",

@@ -58,6 +58,8 @@ target-loading = » { $target } (wird geladen)
 
 ## crates/ui-egui/src/settings.rs
 
+reset-every-option-and-shortcut-to-2 = Jede Option und jedes Tastenkürzel auf den Standard zurücksetzen?
+
 label-applies-after-restart = { $label } (gilt nach einem Neustart)
 n-matching-shortcuts-in-keyboard =
     { $n ->
@@ -994,7 +996,7 @@ high-contrast = Hoher Kontrast
 higher-makes-every-transition-faster-lower = Höher macht jeden Übergang schneller, niedriger langsamer (1 = Standard)
 highlight-the-link-target-in-the = Linkziel im Dateibaum hervorheben
 hide-extensions-in-file-tree = Dateiendungen im Dateibaum ausblenden
-names-in-the-file-tree-are = Namen im Dateibaum erscheinen ohne diese Endungen: md, typ
+names-in-the-file-tree-and = Namen im Dateibaum und auf Tabs erscheinen ohne diese Endungen: md, typ
 ellipsis-position = Position der Auslassungspunkte (%)
 where-a-long-name-in-the = Wo ein langer Name im Dateibaum gekürzt wird: 0 am Anfang, 100 am Ende
 highlight-the-visible-part-of-big = Den sichtbaren Teil großer Notizen hervorheben
@@ -2229,6 +2231,8 @@ typst-in-markdown-notes = Typst in Markdown-Notizen
 no-note-to-open-yet = Noch keine Notiz zum Öffnen
 open-random-note = Zufällige Notiz öffnen
 a-row-in-an-empty-tab = Eine Zeile im leeren Tab und ein Eintrag in der Befehlspalette
+how-many-recently-opened-notes-an = Wie viele zuletzt geöffnete Notizen ein leerer Tab auflistet; 0 blendet die Liste aus
+recent-notes-in-an-empty-tab = Zuletzt geöffnete Notizen im leeren Tab
 ctrl-e-skips-hidden-view-buttons = Strg+E überspringt ausgeblendete Ansichtsschaltflächen
 cycle-view-mode-leaves-out-the = „Ansichtsmodus wechseln“ lässt die Modi aus, deren Schaltfläche ausgeblendet ist; aus: alle Modi werden durchlaufen
 show-open-random-note = „Zufällige Notiz öffnen“ anzeigen
@@ -2627,6 +2631,8 @@ graph-colour-by-tag = Graph: nach Tag färben
 graph-colour-groups = Farbgruppen im Graph
 graph-show-orphans = Graph: Waisen zeigen
 graph-tag-gravity = Graph: Tag-Anziehung
+graph-always-animate = Graph: immer animieren
+graph-view-the-nodes-keep-drifting = Graphansicht: die Knoten treiben ständig sanft; aus: sie bewegen sich nur, solange das Layout sich setzt oder du einen ziehst
 graph-view = Graphansicht
 graph-view-a-note-outside-every = Graphansicht: eine Notiz außerhalb aller Farbgruppen bekommt eine feste Farbe für ihren ersten Tag
 graph-view-linked-files-that-are = Graphansicht: verlinkte Dateien, die keine Notizen sind, und Links auf Notizen, die es noch nicht gibt

@@ -483,12 +483,12 @@ fn a_tab_dropped_on_a_leaf_body_joins_it_and_outside_the_dock_becomes_a_window()
         st(&mut h).tabs.tabs.iter().any(|t| t.id == reading),
         "still open in the core"
     );
-    move_window_away(&mut h, "Reading.md - iron sheets");
+    move_window_away(&mut h, "Reading - iron sheets");
     let from = tab_rect(&h, "Ideas.md").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
     assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 2);
     assert!(in_window(&mut h, ideas), "Ideas is in a window");
-    move_window_away(&mut h, "Ideas.md - iron sheets");
+    move_window_away(&mut h, "Ideas - iron sheets");
     let from = tab_rect(&h, "Welcome.md").center();
     drag(&mut h, from, egui::pos2(-60.0, 400.0));
     assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 3);
