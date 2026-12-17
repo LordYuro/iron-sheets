@@ -344,20 +344,26 @@ pub fn render_widgets(
             } => {
                 let key = Id::NULL.with(("pw_sld", plugin, surface, id));
                 let last_key = Id::NULL.with(("pw_sld_host", plugin, surface, id));
+                let drag_key = Id::NULL.with(("pw_sld_drag", plugin, surface, id));
                 let last_host: Option<f32> = ui.data(|d| d.get_temp(last_key));
+                let was_dragged: bool = ui.data(|d| d.get_temp(drag_key)).unwrap_or(false);
                 let mut v = ui.data(|d| d.get_temp(key)).unwrap_or(*value);
-                if last_host.is_none_or(|h| (h - *value).abs() > 1e-6) {
+                if !was_dragged && last_host.is_none_or(|h| (h - *value).abs() > 1e-5) {
                     v = *value;
                     ui.data_mut(|d| {
                         d.insert_temp(last_key, *value);
                         d.insert_temp(key, v);
                     });
                 }
-                let mut slider = egui::Slider::new(&mut v, *min..=*max).text(label);
+                let mut slider = egui::Slider::new(&mut v, *min..=*max)
+                    .clamping(egui::SliderClamping::Edits)
+                    .text(label);
                 if let Some(st) = step {
                     slider = slider.step_by(f64::from(*st));
                 }
-                if ui.add(slider).changed() {
+                let resp = ui.add(slider);
+                ui.data_mut(|d| d.insert_temp(drag_key, resp.dragged()));
+                if resp.changed() {
                     ui.data_mut(|d| d.insert_temp(key, v));
                     acts.push(WidgetAct::Float {
                         surface: surface.to_string(),

@@ -2040,37 +2040,54 @@ fn plugin_settings_ui(
                     ui.strong(&c.group);
                     last_group = Some(c.group.as_str());
                 }
-                ui.horizontal(|ui| {
-                    let lbl = ui.label(&c.label);
-                    if let Some(desc) = &c.description {
-                        lbl.on_hover_text(desc);
-                    }
-                    match &c.kind {
-                        SettingKind::Toggle { checked } => {
-                            let mut val = *checked;
-                            if ui.checkbox(&mut val, "").changed() {
-                                send(commands, &c.cmd, val.to_string());
-                            }
+                ui.push_id(("plugin_set_row", plugin_id, idx), |ui| {
+                    ui.horizontal(|ui| {
+                        let lbl = ui.label(&c.label);
+                        if let Some(desc) = &c.description {
+                            lbl.on_hover_text(desc);
                         }
-                        SettingKind::Slider {
-                            value,
-                            min,
-                            max,
-                            step,
-                            suffix,
-                        } => {
-                            let mut val = value.clamp(*min, *max);
-                            let mut sl = egui::Slider::new(&mut val, *min..=*max);
-                            if let Some(st) = step {
-                                sl = sl.step_by(f64::from(*st));
+                        match &c.kind {
+                            SettingKind::Toggle { checked } => {
+                                let mut val = *checked;
+                                if ui.checkbox(&mut val, "").changed() {
+                                    send(commands, &c.cmd, val.to_string());
+                                }
                             }
-                            if let Some(suf) = suffix {
-                                sl = sl.suffix(suf);
+                            SettingKind::Slider {
+                                value,
+                                min,
+                                max,
+                                step,
+                                suffix,
+                            } => {
+                                let sid = egui::Id::NULL.with(("plugin_set_sld", plugin_id, idx));
+                                let host_val = value.clamp(*min, *max);
+                                let (mut val, mut last_host, mut last_sent, was_dragged): (f32, f32, f32, bool) = ui
+                                    .data(|d| d.get_temp(sid))
+                                    .unwrap_or((host_val, host_val, host_val, false));
+                                if !was_dragged && (host_val - last_host).abs() > 1e-5 {
+                                    val = host_val;
+                                    last_host = host_val;
+                                    last_sent = host_val;
+                                }
+                                let mut sl = egui::Slider::new(&mut val, *min..=*max)
+                                    .clamping(egui::SliderClamping::Edits);
+                                if let Some(st) = step {
+                                    sl = sl.step_by(f64::from(*st));
+                                }
+                                if let Some(suf) = suffix {
+                                    sl = sl.suffix(suf);
+                                }
+                                let resp = ui.add(sl);
+                                if resp.changed() && (val - last_sent).abs() > 1e-6 {
+                                    last_sent = val;
+                                    send(commands, &c.cmd, format!("{val}"));
+                                }
+                                let dragged = resp.dragged();
+                                ui.data_mut(|d| {
+                                    d.insert_temp(sid, (val, last_host, last_sent, dragged));
+                                });
                             }
-                            if ui.add(sl).changed() {
-                                send(commands, &c.cmd, format!("{val}"));
-                            }
-                        }
                         SettingKind::Select { value, options } => {
                             egui::ComboBox::from_id_salt(("plugin_set_sel", plugin_id, idx))
                                 .selected_text(value)
@@ -2134,10 +2151,11 @@ fn plugin_settings_ui(
                                 send(commands, &c.cmd, String::new());
                             }
                         }
-                        SettingKind::Label { text } => {
-                            ui.weak(text);
+                            SettingKind::Label { text } => {
+                                ui.weak(text);
+                            }
                         }
-                    }
+                    });
                 });
             }
         });
