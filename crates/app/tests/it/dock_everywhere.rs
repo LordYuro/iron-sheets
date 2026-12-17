@@ -150,7 +150,7 @@ fn a_tab_moves_between_a_window_and_a_pane() {
     let from = tab(&h, "Ideas.md").center();
     drag(&mut h, from, pos2(-60.0, 400.0));
     assert!(in_window(&mut h, ids[1]));
-    let w = h.get_by_label("Ideas.md - iron sheets").rect();
+    let w = h.get_by_label("Ideas - iron sheets").rect();
     let grip = pos2(w.center().x, w.top() + 8.0);
     drag(&mut h, grip, grip + egui::vec2(300.0, 250.0));
     let from = tab(&h, "Reading.md").center();

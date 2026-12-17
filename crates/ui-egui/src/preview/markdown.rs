@@ -2843,6 +2843,7 @@ impl MarkdownPreview {
                 .tabs
                 .iter()
                 .find(|t| t.id == tab_id)
+                .filter(|t| t.view != iron_sheets_core::config::ViewMode::Preview)
                 .and_then(|t| t.cursor.as_ref())
                 .map(|c| (c.start, None))
                 .filter(|_| state.config.preview_show_caret && popup.is_none());

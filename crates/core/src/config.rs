@@ -555,6 +555,7 @@ pub struct AppConfig {
     pub cycle_skips_hidden: bool,
     pub untitled_view: UntitledView,
     pub newtab_random_note: bool,
+    pub newtab_recent: u32,
     pub update_mode: UpdateMode,
     pub update_checked: u64,
     pub find_regex: bool,
@@ -566,6 +567,7 @@ pub struct AppConfig {
     pub graph_tag_gravity: bool,
     pub graph_local: bool,
     pub graph_depth: u32,
+    pub graph_animate: bool,
     pub line_spacing: f32,
     pub heading_spacing: f32,
     pub list_spacing: f32,
@@ -813,6 +815,7 @@ impl Default for AppConfig {
             cycle_skips_hidden: true,
             untitled_view: UntitledView::Live,
             newtab_random_note: true,
+            newtab_recent: 5,
             update_mode: UpdateMode::Notify,
             update_checked: 0,
             find_regex: false,
@@ -824,6 +827,7 @@ impl Default for AppConfig {
             graph_tag_gravity: false,
             graph_local: false,
             graph_depth: 1,
+            graph_animate: true,
             line_spacing: 1.0,
             heading_spacing: 1.0,
             list_spacing: 1.0,
@@ -1339,6 +1343,7 @@ mod tests {
     fn graph_fields_default_and_load() {
         let (c, _) = AppConfig::from_json(b"{}", "t");
         assert!(c.graph_orphans && c.graph_tag_colors && !c.graph_tag_gravity);
+        assert!(c.graph_animate && c.newtab_recent == 5);
         assert_eq!((c.graph_depth, c.graph_groups.len()), (1, 0));
         let (c, _) =
             AppConfig::from_json(br##"{"graph_groups":["tag:x #f00"],"graph_depth":3}"##, "t");

@@ -1,5 +1,5 @@
 use crate::platform::Waker;
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use iron_sheets_core::graph::{Layout, NO_GROUP, Params, mix, seed_pos};
 use iron_sheets_core::index::{Index, fold};
 use parking_lot::{Mutex, RwLock};
@@ -67,6 +67,7 @@ pub struct Opts {
     pub tag_colors: bool,
     pub tag_gravity: bool,
     pub groups: Vec<String>,
+    pub animate: bool,
 }
 
 pub const PALETTE: [[u8; 3]; 10] = [
@@ -316,6 +317,7 @@ pub enum Msg {
     Build(Opts),
     Pin(PathBuf, [f32; 2]),
     Unpin(PathBuf),
+    Wake,
 }
 
 struct Shared {
@@ -382,9 +384,11 @@ impl Worker {
     }
 
     pub fn shown(&self) {
-        self.shared
-            .shown_ms
-            .store(self.shared.now_ms(), Ordering::Relaxed);
+        let now = self.shared.now_ms();
+        let last = self.shared.shown_ms.swap(now, Ordering::Relaxed);
+        if now.saturating_sub(last) > SHOWN_FOR {
+            let _ = self.tx.send(Msg::Wake);
+        }
     }
 
     pub fn send(&mut self, m: Msg) {
@@ -474,9 +478,21 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
     let mut layout: Option<Layout> = None;
     let mut known = Known::default();
     let mut sent = Instant::now();
+    let (mut animate, mut tick) = (false, 0u64);
     loop {
         let idle = layout.as_ref().is_none_or(Layout::settled);
-        let first = if idle {
+        let shown = sh
+            .now_ms()
+            .saturating_sub(sh.shown_ms.load(Ordering::Relaxed))
+            <= SHOWN_FOR;
+        let wander = idle && animate && layout.is_some();
+        let first = if wander && shown {
+            match rx.recv_timeout(SEND_EVERY) {
+                Ok(m) => Some(m),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else if idle {
             match rx.recv() {
                 Ok(m) => Some(m),
                 Err(_) => return,
@@ -497,10 +513,12 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
                 Msg::Build(o) => build_opts = Some(o),
                 Msg::Pin(p, at) => pins.push((p, Some(at))),
                 Msg::Unpin(p) => pins.push((p, None)),
+                Msg::Wake => {}
             }
         }
         let force_send = build_opts.is_some() || !pins.is_empty();
         if let Some(opts) = build_opts {
+            animate = opts.animate;
             let g = build(&index.read(), &opts);
             if let Some(l) = layout.as_ref() {
                 remember(&mut known, &graph, l);
@@ -533,6 +551,10 @@ fn run(index: &RwLock<Index>, rx: &Receiver<Msg>, sh: &Shared, waker: &dyn Waker
         }
         let snap = match layout.as_mut() {
             Some(l) => {
+                if wander && l.settled() {
+                    tick += 1;
+                    l.wander(tick);
+                }
                 let t = Instant::now();
                 while !l.settled() && t.elapsed() < SLICE {
                     l.step();
@@ -806,6 +828,53 @@ mod tests {
         let s = w.latest.as_ref().expect("snapshot");
         assert_eq!(s.graph.nodes.len(), 5);
         assert!(s.pinned.iter().all(|p| !p), "released");
+    }
+
+    #[test]
+    fn an_animated_graph_keeps_moving_while_shown_and_rests_when_hidden() {
+        struct Nop;
+        impl Waker for Nop {
+            fn wake(&self) {}
+        }
+        let ix = index(FILES);
+        let mut w = Worker::spawn(ix.indexer.index(), Arc::new(Nop)).expect("thread");
+        w.send(Msg::Build(Opts {
+            animate: true,
+            ..opts()
+        }));
+        let t = Instant::now();
+        let mut seen = Vec::new();
+        while seen.len() < 3 {
+            w.shown();
+            if w.poll() && !w.busy() {
+                let pos = w.latest.as_ref().expect("snapshot").pos.to_vec();
+                if seen.last() != Some(&pos) {
+                    seen.push(pos);
+                }
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "keeps moving after settling"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let slack = SHOWN_FOR + 2 * SEND_EVERY.as_millis() as u64 + 200;
+        std::thread::sleep(Duration::from_millis(slack));
+        w.poll();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!w.poll(), "no layout work while hidden");
+        assert!(!w.busy());
+        let rest = w.latest.as_ref().expect("snapshot").pos.to_vec();
+        w.shown();
+        let t = Instant::now();
+        while !w.poll() || w.latest.as_ref().expect("snapshot").pos.to_vec() == rest {
+            w.shown();
+            assert!(
+                t.elapsed() < Duration::from_secs(2),
+                "drifts again once shown"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

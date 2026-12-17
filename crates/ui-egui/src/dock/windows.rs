@@ -1,4 +1,4 @@
-use super::area::name_of;
+use super::area::{name_of, shown_name_of};
 use super::{Dock, GEOM_HEIGHT_MIN, asks, panel_key};
 use crate::state::{AppState, SidebarView};
 use egui::{ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
@@ -132,7 +132,7 @@ impl Dock {
             .and_then(|g| self.layout.group(g)?.1.shown())
             .map_or_else(
                 || "iron sheets".to_string(),
-                |t| format!("{} - iron sheets", name_of(state, t)),
+                |t| format!("{} - iron sheets", shown_name_of(state, t)),
             )
     }
 

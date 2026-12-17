@@ -2137,6 +2137,23 @@ fn open_folder_creates_a_missing_folder_and_reports_opener_errors_later() {
 }
 
 #[test]
+fn opening_a_missing_file_in_the_default_app_reports_it_and_launches_nothing() {
+    let (d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let gone = d.path().join("gone-for-open-external.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::OpenExternal(gone.clone()),
+    );
+    assert!(
+        state.status.current().is_some_and(|m| m.error),
+        "a missing file is reported"
+    );
+    let launched = crate::opener::LAUNCHED.lock().expect("log");
+    assert!(!launched.iter().any(|p| std::path::Path::new(p) == gone));
+}
+
+#[test]
 fn a_link_is_launched_through_the_switch_that_is_off_in_tests() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
     let url = "https://example.invalid/never-opened";

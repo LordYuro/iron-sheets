@@ -1,6 +1,8 @@
 pub const NO_GROUP: u32 = u32::MAX;
 pub const ALPHA_MIN: f32 = 0.002;
 const ALPHA_DECAY: f32 = 0.0205;
+const WANDER_ALPHA: f32 = 0.05;
+const WANDER_KICK: f32 = 0.6;
 const MAX_DEPTH: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,6 +148,18 @@ impl Layout {
         if let Some(p) = self.pinned.get_mut(i) {
             *p = false;
         }
+    }
+
+    pub fn wander(&mut self, tick: u64) {
+        let rest = std::mem::replace(&mut self.alpha, WANDER_ALPHA);
+        for (i, v) in self.vel.iter_mut().enumerate() {
+            let h = mix(tick.wrapping_mul(0x9e37_79b9) ^ i as u64);
+            let kick = |s: u64| ((s & 0xffff) as f32 / 65535.0 - 0.5) * WANDER_KICK;
+            v[0] += kick(h);
+            v[1] += kick(h >> 16);
+        }
+        self.step();
+        self.alpha = rest;
     }
 
     pub fn step(&mut self) -> f32 {
@@ -376,6 +390,35 @@ mod tests {
             })
             .collect();
         Layout::new(pos, &edges, Vec::new(), Params::default())
+    }
+
+    #[test]
+    fn wandering_moves_a_settled_layout_but_keeps_its_shape_and_place() {
+        let mut l = ring(12, 3);
+        while !l.settled() {
+            l.step();
+        }
+        let rest = l.pos.clone();
+        let center = |p: &[[f32; 2]]| {
+            let n = p.len() as f32;
+            p.iter()
+                .fold([0.0, 0.0], |c, q| [c[0] + q[0] / n, c[1] + q[1] / n])
+        };
+        let dist =
+            |a: [f32; 2], b: [f32; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
+        let link = |p: &[[f32; 2]]| dist(p[0], p[1]);
+        let (c0, l0) = (center(&rest), link(&rest));
+        let mut moved = 0.0f32;
+        for t in 0..3000 {
+            l.wander(t);
+            assert!(l.settled(), "wandering never reheats the layout");
+            moved = moved.max(dist(l.pos[0], rest[0]));
+            let c = dist(center(&l.pos), c0);
+            assert!(c < 5.0, "the graph drifted {c} at {t}");
+            let k = link(&l.pos) / l0;
+            assert!((0.5..1.5).contains(&k), "a link stretched to {k} at {t}");
+        }
+        assert!(moved > 0.5, "visible motion: {moved}");
     }
 
     #[test]

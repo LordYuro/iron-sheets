@@ -42,6 +42,14 @@ impl View {
             * self.zoom
     }
 
+    pub fn wheel(&mut self, at: Pos2, delta: Vec2, pinch: f32, area: Rect) {
+        self.pan.x += delta.x;
+        let f = pinch * (delta.y * 0.002).exp();
+        if f != 1.0 {
+            self.zoom_at(at, f, area);
+        }
+    }
+
     pub fn zoom_at(&mut self, at: Pos2, factor: f32, area: Rect) {
         let zoom = (self.zoom * factor).clamp(MIN_ZOOM.min(self.zoom), MAX_ZOOM);
         let k = zoom / self.zoom;
@@ -63,10 +71,8 @@ pub fn pan_zoom(
         view.pan += bg.drag_delta();
     }
     if let Some(p) = bg.hover_pos() {
-        let f = ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta.y * 0.002).exp());
-        if f != 1.0 {
-            view.zoom_at(p, f, area);
-        }
+        let (pinch, wheel) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
+        view.wheel(p, wheel, pinch, area);
     }
     if bg.double_clicked() && bg.interact_pointer_pos().is_none_or(pan) {
         *view = View::default();
@@ -290,6 +296,21 @@ mod tests {
         assert!((r1.width() / r0.width() - 2.5).abs() < 1e-3);
         v.zoom_at(at, 1e9, area());
         assert_eq!(v.zoom, MAX_ZOOM);
+    }
+
+    #[test]
+    fn the_side_wheel_pans_sideways_and_the_wheel_still_zooms() {
+        let mut v = View::default();
+        v.wheel(pos2(600.0, 250.0), vec2(-40.0, 0.0), 1.0, area());
+        assert_eq!(
+            v,
+            View {
+                zoom: 1.0,
+                pan: vec2(-40.0, 0.0)
+            }
+        );
+        v.wheel(pos2(600.0, 250.0), vec2(0.0, 100.0), 1.0, area());
+        assert!(v.zoom > 1.0);
     }
 
     fn pos2(x: f32, y: f32) -> Pos2 {

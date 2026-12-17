@@ -443,7 +443,7 @@ pub(super) fn file_uri(p: &Path) -> String {
 }
 
 pub(super) fn open_external(state: &mut CoreMut<'_>, p: &Path) {
-    if let Err(e) = crate::opener::launch(p) {
+    if let Err(e) = std::fs::metadata(p).and_then(|_| crate::opener::launch(p)) {
         state.status.error(cannot_open(p, &e.to_string()));
     }
 }

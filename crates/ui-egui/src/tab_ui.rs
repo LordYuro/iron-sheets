@@ -529,6 +529,7 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
     let recent: Vec<std::path::PathBuf> = {
+        let max = state.config.newtab_recent as usize;
         let mut v: Vec<std::path::PathBuf> = Vec::new();
         for p in state
             .tabs
@@ -536,11 +537,11 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .chain(state.tabs.closed.iter().rev().map(|c| &c.path))
         {
+            if v.len() >= max {
+                break;
+            }
             if !v.contains(p) && !state.tabs.is_open(p) {
                 v.push(p.clone());
-            }
-            if v.len() == 5 {
-                break;
             }
         }
         v
@@ -723,6 +724,16 @@ fn failed_panel(
         ui.label(egui::RichText::new(err).weak());
         ui.add_space(10.0);
         let retry = ui.add_sized([260.0, 28.0], egui::Button::new(tr("Retry")));
+        let exists_id = first.with("exists");
+        let exists = ui
+            .data(|d| d.get_temp::<bool>(exists_id))
+            .unwrap_or_else(|| {
+                let e = path.exists();
+                ui.data_mut(|d| d.insert_temp(exists_id, e));
+                e
+            });
+        let external = exists
+            .then(|| ui.add_sized([260.0, 28.0], egui::Button::new(tr("Open in default app"))));
         let reveal = ui.add_sized(
             [260.0, 28.0],
             egui::Button::new(tr("Reveal in file manager")),
@@ -735,11 +746,17 @@ fn failed_panel(
         if retry.clicked() {
             out.push(Command::RetryOpen(i));
         }
+        if external.as_ref().is_some_and(egui::Response::clicked) {
+            out.push(Command::OpenExternal(path.to_path_buf()));
+        }
         if reveal.clicked() {
             out.push(Command::RevealInFileManager(path.to_path_buf()));
         }
         if close.clicked()
-            || ((retry.lost_focus() || reveal.lost_focus() || close.lost_focus())
+            || ([Some(&retry), external.as_ref(), Some(&reveal), Some(&close)]
+                .into_iter()
+                .flatten()
+                .any(egui::Response::lost_focus)
                 && ui.input(|inp| inp.key_pressed(egui::Key::Escape)))
         {
             out.push(Command::CloseTab(i));
@@ -749,7 +766,10 @@ fn failed_panel(
         .iter()
         .any(|c| matches!(c, Command::RetryOpen(_) | Command::CloseTab(_)))
     {
-        ui.data_mut(|d| d.remove::<bool>(first));
+        ui.data_mut(|d| {
+            d.remove::<bool>(first);
+            d.remove::<bool>(first.with("exists"));
+        });
     }
     state.commands.extend(out);
 }

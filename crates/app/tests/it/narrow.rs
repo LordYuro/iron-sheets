@@ -171,6 +171,7 @@ fn every_settings_section_fits_the_narrowest_settings_window() {
     h.set_size(egui::vec2(540.0, 720.0));
     wait_background_idle(&mut h);
     let mut bad = Vec::new();
+    let mut window_right = None;
     for s in Section::ALL {
         let st = st(&mut h);
         st.settings.open = true;
@@ -178,6 +179,12 @@ fn every_settings_section_fits_the_narrowest_settings_window() {
         settle(&mut h);
         let area = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(536.0, 720.0));
         bad.extend(cut_off(&h, area).into_iter().map(|c| format!("{s:?}: {c}")));
+        let reset = h.get_by_label("Reset all").rect().right();
+        if (reset - *window_right.get_or_insert(reset)).abs() > 0.5 {
+            bad.push(format!(
+                "{s:?}: a row widened the window: Reset all ends at {reset}"
+            ));
+        }
         shot(&mut h, &format!("narrow_settings_{s:?}"));
     }
     assert!(bad.is_empty(), "cut off at the right:\n{}", bad.join("\n"));

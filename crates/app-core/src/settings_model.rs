@@ -419,6 +419,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "New-tab background images",
                     "    New-tab background image",
                     "Show 'Open random note'",
+                    "Recent notes in an empty tab",
                 ],
             ),
         ],
@@ -709,6 +710,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Graph: attachments and missing notes",
                     "Graph: colour by tag",
                     "Graph: tag gravity",
+                    "Graph: always animate",
                 ],
             ),
             (
@@ -1158,6 +1160,13 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("A row in an empty tab and an entry in the command palette"),
         false,
         Kind::Bool(|c| &mut c.newtab_random_note),
+    ),
+    item(
+        S::Appearance,
+        crate::tr_noop!("Recent notes in an empty tab"),
+        crate::tr_noop!("How many recently opened notes an empty tab lists; 0 hides the list"),
+        false,
+        Kind::U32(|c| &mut c.newtab_recent, 0, 50),
     ),
     item(
         S::Appearance,
@@ -2131,7 +2140,9 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Hide extensions in file tree"),
-        crate::tr_noop!("Names in the file tree are shown without these extensions: md, typ"),
+        crate::tr_noop!(
+            "Names in the file tree and on tabs are shown without these extensions: md, typ"
+        ),
         false,
         Kind::Lines(|c| &mut c.tree_hide_exts, None),
     ),
@@ -2240,6 +2251,16 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Graph view: notes with the same first tag or colour group pull together"),
         false,
         Kind::Bool(|c| &mut c.graph_tag_gravity),
+    ),
+    #[cfg(feature = "graph")]
+    item(
+        S::Extensions,
+        crate::tr_noop!("Graph: always animate"),
+        crate::tr_noop!(
+            "Graph view: the nodes keep drifting gently; off: they move only while the layout settles or you drag one"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.graph_animate),
     ),
     #[cfg(feature = "codehl")]
     item(
@@ -2796,6 +2817,7 @@ pub struct SettingsUi {
     pub text_edits: std::collections::HashMap<&'static str, String>,
     pub routed_gen: u64,
     pub transfer: Option<crossbeam_channel::Receiver<Transfer>>,
+    pub confirm_reset: bool,
 }
 
 pub enum Transfer {

@@ -1532,7 +1532,7 @@ fn hover_prefetch(
     }
 }
 
-fn shown_name<'a>(name: &'a str, hide: &[String]) -> &'a str {
+pub(crate) fn shown_name<'a>(name: &'a str, hide: &[String]) -> &'a str {
     match name.rsplit_once('.') {
         Some((stem, ext))
             if !stem.is_empty()
