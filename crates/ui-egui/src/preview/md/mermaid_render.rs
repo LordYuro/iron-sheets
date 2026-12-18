@@ -1,4 +1,4 @@
-use super::mermaid::{DiagramText, Edge, Fail, Job, Label, Link, Rendered, fail};
+use super::mermaid::{DiagramText, Edge, Fail, Job, Label, Link, Rendered, Syntax, fail};
 use super::svgfonts::fonts;
 use egui::ColorImage;
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -17,6 +17,26 @@ const MAX_BYTES: usize = 64 * 1024;
 const MAX_LINES: usize = 2000;
 
 static STUCK: AtomicIsize = AtomicIsize::new(0);
+#[cfg(feature = "d2")]
+type Cancel = d2_rs_core::CancellationToken;
+#[cfg(not(feature = "d2"))]
+#[derive(Clone)]
+struct Cancel;
+#[cfg(not(feature = "d2"))]
+impl Cancel {
+    fn expire(&self) {}
+}
+
+fn new_cancel() -> Cancel {
+    #[cfg(feature = "d2")]
+    {
+        Cancel::default()
+    }
+    #[cfg(not(feature = "d2"))]
+    {
+        Cancel
+    }
+}
 const RUNNING: u8 = 0;
 const ENDED: u8 = 1;
 const TIMED_OUT: u8 = 2;
@@ -532,6 +552,36 @@ fn render_now(job: &Job, fonts: Arc<resvg::usvg::fontdb::Database>) -> Result<Re
     )
 }
 
+#[cfg(feature = "d2")]
+fn render_d2(
+    job: &Job,
+    fonts: Arc<resvg::usvg::fontdb::Database>,
+    cancel: &Cancel,
+) -> Result<Rendered, String> {
+    let svg = super::d2_render::svg(job, cancel)?;
+    rasterise(&svg, fonts, (job, None), (&[], (vec![], vec![])))
+}
+
+#[cfg(not(feature = "d2"))]
+fn render_d2(
+    _: &Job,
+    _: Arc<resvg::usvg::fontdb::Database>,
+    _: &Cancel,
+) -> Result<Rendered, String> {
+    Err(iron_sheets_app_core::i18n::tr("D2 is not built in (cargo feature `d2`)").into())
+}
+
+fn render_any(
+    job: &Job,
+    fonts: Arc<resvg::usvg::fontdb::Database>,
+    cancel: &Cancel,
+) -> Result<Rendered, String> {
+    match job.syntax {
+        Syntax::D2 => render_d2(job, fonts, cancel),
+        Syntax::Mermaid => render_now(job, fonts),
+    }
+}
+
 pub fn render(job: &Job) -> Result<Rendered, Fail> {
     if job.source.len() > MAX_BYTES || job.source.lines().count() > MAX_LINES {
         return Err(fail(format!(
@@ -552,15 +602,22 @@ pub fn render(job: &Job) -> Result<Rendered, Fail> {
     }
     let (tx, rx) = mpsc::channel();
     let state = Arc::new(AtomicU8::new(RUNNING));
-    let (owned, st) = (job.clone(), state.clone());
+    let cancel = new_cancel();
+    let (owned, st, stop) = (job.clone(), state.clone(), cancel.clone());
     let spawned = std::thread::Builder::new()
         .name("iron-sheets-mermaid".into())
         .stack_size(STACK)
         .spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                render_now(&owned, fonts)
+                render_any(&owned, fonts, &stop)
             }))
-            .unwrap_or_else(|_| Err("the renderer crashed".into()));
+            .unwrap_or_else(|_| {
+                Err(match owned.syntax {
+                    Syntax::D2 => "the renderer crashed (restart iron sheets if this repeats)",
+                    Syntax::Mermaid => "the renderer crashed",
+                }
+                .into())
+            });
             let _ = tx.send(r);
             if st.swap(ENDED, Ordering::SeqCst) == TIMED_OUT {
                 STUCK.fetch_sub(1, Ordering::SeqCst);
@@ -577,6 +634,7 @@ pub fn render(job: &Job) -> Result<Rendered, Fail> {
             r.map_err(fail)
         }
         Err(_) => {
+            cancel.expire();
             if state
                 .compare_exchange(RUNNING, TIMED_OUT, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
@@ -594,6 +652,7 @@ mod tests {
 
     fn job(s: &str) -> Job {
         Job {
+            syntax: Syntax::Mermaid,
             source: s.into(),
             dark: true,
             w_pts: 600.0,
@@ -907,6 +966,134 @@ mod tests {
                     l.text
                 );
             }
+        }
+    }
+
+    #[cfg(feature = "d2")]
+    fn d2(s: &str) -> Job {
+        Job {
+            syntax: Syntax::D2,
+            ..job(s)
+        }
+    }
+
+    #[cfg(feature = "d2")]
+    fn ink(r: &Rendered, l: &Label) -> usize {
+        let [w, h] = r.image.resolution();
+        let (sx, sy) = (w as f32 / r.text.size[0], h as f32 / r.text.size[1]);
+        let bg = r.image.pixels()[0];
+        let (x0, x1) = (
+            (l.rect.min.x * sx) as usize,
+            ((l.rect.max.x * sx) as usize).min(w - 1),
+        );
+        let (y0, y1) = (
+            (l.rect.min.y * sy) as usize,
+            ((l.rect.max.y * sy) as usize).min(h - 1),
+        );
+        (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| y * w + x))
+            .filter(|&i| r.image.pixels()[i] != bg)
+            .count()
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_renders_with_its_labels_drawn_as_text() {
+        for dark in [true, false] {
+            let mut j =
+                d2("server: Web Server\ndb: Database {shape: cylinder}\nserver -> db: queries\n");
+            j.dark = dark;
+            let r = render(&j).unwrap();
+            let texts: Vec<&str> = r.text.labels.iter().map(|l| l.text.as_str()).collect();
+            for want in ["Web Server", "Database", "queries"] {
+                assert!(texts.contains(&want), "{want} in {texts:?}");
+            }
+            for l in &r.text.labels {
+                assert!(ink(&r, l) > 20, "{:?} is drawn (dark {dark})", l.text);
+            }
+            let server = r
+                .text
+                .labels
+                .iter()
+                .find(|l| l.text == "Web Server")
+                .unwrap();
+            let want = super::super::d2_render::bold_width("Web Server");
+            assert!(
+                (server.rect.width() - want).abs() < want * 0.03,
+                "drawn in the font d2 measured with: {} vs {want}",
+                server.rect.width()
+            );
+        }
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_layout_engines_and_errors() {
+        for engine in ["dagre", "elk", "tala"] {
+            let src = format!("vars: {{d2-config: {{layout-engine: {engine}}}}}\na -> b -> c\n");
+            assert!(render(&d2(&src)).is_ok(), "{engine}");
+        }
+        let e = render(&d2("vars: {d2-config: {layout-engine: nope}}\na -> b\n")).unwrap_err();
+        assert!(!e.transient && e.msg.contains("nope"), "{}", e.msg);
+        let e = render(&d2("x: {\n")).unwrap_err();
+        assert!(!e.transient && !e.msg.is_empty());
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn a_cancelled_d2_layout_stops_soon() {
+        let src: String = (0..300)
+            .map(|i| {
+                format!(
+                    "n{i} -> n{}\nn{i} -> n{}\n",
+                    (i * 7 + 1) % 300,
+                    (i * 13 + 5) % 300
+                )
+            })
+            .collect();
+        let src = format!("vars: {{d2-config: {{layout-engine: tala}}}}\n{src}");
+        let cancel = Cancel::new();
+        let stop = cancel.clone();
+        let t = std::time::Instant::now();
+        let worker = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || super::super::d2_render::svg(&d2(&src), &stop).err())
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        cancel.expire();
+        let e = worker.join().unwrap();
+        eprintln!("cancelled after {:?}: {e:?}", t.elapsed());
+        assert!(e.is_some(), "a cancelled layout is an error");
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "stopped after {:?}",
+            t.elapsed()
+        );
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    #[ignore = "perf: cargo test --profile perf --features d2 d2_render_times -- --ignored --nocapture"]
+    fn d2_render_times() {
+        for n in [3usize, 50, 300] {
+            let src: String = (0..n)
+                .map(|i| format!("n{i} -> n{}: e{i}\n", (i * 7 + 1) % n))
+                .collect();
+            let j = d2(&src);
+            let mut best = (f64::MAX, f64::MAX);
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                let svg = super::super::d2_render::svg(&j, &Cancel::new()).unwrap();
+                let a = t.elapsed().as_secs_f64() * 1e3;
+                let t = std::time::Instant::now();
+                rasterise(&svg, fonts(), (&j, None), (&[], (vec![], vec![]))).unwrap();
+                let b = t.elapsed().as_secs_f64() * 1e3;
+                best = (best.0.min(a), best.1.min(b));
+            }
+            eprintln!(
+                "d2 elk {n} nodes: svg {:.1} ms + raster {:.1} ms",
+                best.0, best.1
+            );
         }
     }
 

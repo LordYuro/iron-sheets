@@ -379,6 +379,44 @@ fn a_mermaid_fence_shows_its_diagram_until_the_caret_enters_it() {
     shot(&mut h, "live2_mermaid_caret");
 }
 
+#[cfg(feature = "d2")]
+#[test]
+fn a_d2_fence_shows_its_diagram_in_live_preview() {
+    let fx = Fx::new();
+    let text = "top\n\n```d2\nserver -> db: queries\ndb.shape: cylinder\n```\n\nend\n";
+    let (start, body) = (
+        text.find("```").unwrap_or(0),
+        text.find("server").unwrap_or(0),
+    );
+    let mut h = open_live(&fx, text, 0, 0.05);
+    wait_for(&mut h, 60, "the diagram is rendered", |h| {
+        live_painted(h) > 0
+    });
+    settle(&mut h);
+    let line = caret(&mut h, 0).height();
+    assert!(
+        caret(&mut h, body).height() < 1.0,
+        "the source is concealed"
+    );
+    assert!(caret(&mut h, start).height() > 3.0 * line);
+    shot(&mut h, "live2_d2");
+}
+
+#[cfg(all(feature = "mermaid", not(feature = "d2")))]
+#[test]
+fn without_the_d2_feature_a_d2_fence_is_code() {
+    let fx = Fx::new();
+    let text = "top\n\n```d2\nserver -> db\n```\n\nend\n";
+    let mut h = open_live(&fx, text, 0, 0.25);
+    let line = caret(&mut h, 0).height();
+    let body = text.find("server").unwrap_or(0);
+    assert!(
+        (caret(&mut h, body).height() - line).abs() < 1.0,
+        "the d2 source shows as code"
+    );
+    assert_eq!(live_painted(&mut h), 0);
+}
+
 #[cfg(not(feature = "mermaid"))]
 #[test]
 fn without_the_mermaid_feature_a_mermaid_fence_is_code() {

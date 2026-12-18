@@ -32,6 +32,9 @@ mod caret_width;
 mod codehl;
 #[path = "it/compact.rs"]
 mod compact;
+#[cfg(feature = "d2")]
+#[path = "it/d2.rs"]
+mod d2;
 #[path = "it/dead_links.rs"]
 mod dead_links;
 #[path = "it/deleted_open.rs"]

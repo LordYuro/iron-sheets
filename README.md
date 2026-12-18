@@ -8,7 +8,7 @@ The name: iron, because of Rust, and sheets, because it is a note editor. Inspir
 
 ## Build and run
 
-Needs Rust 1.95 or newer.
+Needs Rust 1.95 or newer (the off-by-default `d2` feature needs 1.98.1).
 
 ```sh
 cargo run --release                    # start the app
@@ -74,6 +74,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | `pdf` | PDF export |
 | `typst-packages` | `@preview` Typst packages, downloaded |
 | `mermaid` | Mermaid diagrams |
+| `d2` | D2 diagrams in ` ```d2 ` fences (off; +27 MB, Rust 1.98.1) |
 | `codehl` | syntax colours in code blocks |
 | `font-lilex` | the Lilex editor font (else Hack) |
 | `kanban` | Kanban boards |

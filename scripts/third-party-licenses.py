@@ -6,7 +6,7 @@ usage: scripts/third-party-licenses.py           regenerate the file
 
 Covers every crate reachable from the `iron-sheets` binary without dev-dependencies, with all features, on the two
 release targets, so any build we can ship is covered. License texts come from the crates' own files (LICENSE*, COPYING*,
-COPYRIGHT*, NOTICE*); a license the crate ships no file for uses scripts/licenses/std/<SPDX>.txt with the crate authors
+COPYRIGHT*, NOTICE*, and every file in a `licenses/` folder: upstream notices of ported code); a license the crate ships no file for uses scripts/licenses/std/<SPDX>.txt with the crate authors
 as copyright line. Hand-curated parts: scripts/licenses/bundled.txt (fonts not shipped as crate files) and
 scripts/licenses/syntaxes.txt
 (first line `=== Syntax definitions embedded via two-face <version>`, then the output of
@@ -153,6 +153,11 @@ def generate():
             if f.name.lower().startswith(("notice", "copyright")) or not ids or hits:
                 covered |= hits
                 keys.append(add(hashlib.sha1(text.encode()).hexdigest()[:10], text, name))
+        upstream = pkg_dir / "licenses"
+        for f in sorted(upstream.iterdir()) if upstream.is_dir() else []:
+            if f.is_file():
+                text = norm(f.read_text(encoding="utf-8", errors="replace"))
+                keys.append(add(hashlib.sha1(text.encode()).hexdigest()[:10], text, f"{name} ({f.name})"))
         for i in sorted(set(alt) - covered):
             std = LIC / "std" / f"{i}.txt"
             if not std.exists():

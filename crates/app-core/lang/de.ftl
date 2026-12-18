@@ -1079,6 +1079,7 @@ embedded-pdf-and-typst-pages-are = Eingebettete PDF- und Typst-Seiten sind höch
 default-page-embed-height-px-0 = Standardhöhe eingebetteter Seiten (px, 0 = Originalgröße)
 height-of-embedded-pdf-and-typst = Höhe eingebetteter PDF- und Typst-Seiten ohne #height= oder |BxH-Größe; 0 behält die eigene Größe der Seite
 mermaid-blocks-as-images-off-shows = ```mermaid-Blöcke als Bilder; aus: der Code wird gezeigt
+d2-blocks-as-images-off-shows = ```d2-Blöcke als Bilder; aus: der Code wird gezeigt
 middle-click-pastes-the-selection = Mittelklick fügt die Auswahl ein
 minimap = Minimap
 minimap-width = {"    "}Breite der Minimap
@@ -1149,7 +1150,8 @@ no-new-tab-image-or-quotes = {"    "}Kein Bild und kein Zitat in neuen Tabs
 professional-mode-hides-the-new-tab = Der Profimodus blendet Hintergrundbild und Zitat in neuen Tabs aus
 quote-colour = Farbe für Zitate
 quotes-file = Zitatdatei
-re-render-mermaid-diagrams = Mermaid-Diagramme neu zeichnen
+re-render-diagrams = Diagramme neu zeichnen
+render-d2-diagrams = D2-Diagramme darstellen
 readable-line-length-in-editor = Lesbare Zeilenlänge im Editor
 recording-cancelled = Aufnahme abgebrochen
 underlines-unknown-words-in-the-markdown = Unterstreicht unbekannte Wörter im Markdown-Quelltexteditor; Rechtsklick auf ein Wort zeigt Vorschläge. Nutzt die Hunspell-Wörterbücher in den Ordnern unten
@@ -1279,7 +1281,7 @@ what-clicking-a-symbol-inserts = Was ein Klick auf ein Symbol einfügt
 where-pasted-images-are-saved = Wohin eingefügte Bilder gespeichert werden
 which-point-in-split-view-stays-2 = Welcher Punkt in der geteilten Ansicht ausgerichtet bleibt: der obere Rand des Bereichs, die Zeile der Schreibmarke oder der untere Rand des Bereichs
 while-typing = Beim Tippen
-while-typing-after-a-short-pause = Beim Tippen: nach einer kurzen Pause. Beim Speichern: das letzte Bild bleibt, bis die Notiz gespeichert wird (automatisches Speichern zählt). Ein Syntaxfehler behält das letzte Bild und zeigt die Meldung darunter
+while-typing-after-a-short-pause-2 = Beim Tippen: nach einer kurzen Pause. Beim Speichern: das letzte Bild bleibt, bis die Notiz gespeichert wird (automatisches Speichern zählt). Ein Syntaxfehler behält das letzte Bild und zeigt die Meldung darunter. Für Mermaid und D2 gleich
 whole-line = Ganze Zeile
 whole-line-fills-the-row-behind = „Ganze Zeile“ füllt bei Codeblöcken die ganze Zeilenbreite, wie in Live; auch im Editor der geteilten Ansicht
 with-a-fixed-math-syntax-every = Mit einer festen Formelsyntax hat jede Formel sie ohnehin
@@ -1467,6 +1469,7 @@ column = Spalte
 drag-to-move-click-for-more = Ziehen zum Verschieben, Klicken für weitere Aktionen
 edit-source = Quelltext bearbeiten
 mermaid-diagram-could-not-be-rendered = Mermaid-Diagramm konnte nicht dargestellt werden: { $error }
+d2-diagram-could-not-be-rendered = D2-Diagramm konnte nicht dargestellt werden: { $error }
 formula-too-long-to-render-size = Formel zu lang zum Darstellen ({ $size } KB, Grenze { $limit } KB)
 more = Mehr
 row = Zeile
@@ -1705,6 +1708,7 @@ footnote-name = Fußnote { $name }
 ## crates/ui-egui/src/preview/md/mermaid.rs
 
 mermaid-is-not-built-in-cargo = Mermaid ist nicht eingebaut (Cargo-Feature `mermaid`)
+d2-is-not-built-in-cargo = D2 ist nicht eingebaut (Cargo-Feature `d2`)
 
 ## crates/ui-egui/src/preview/mod.rs
 

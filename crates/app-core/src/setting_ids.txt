@@ -118,9 +118,10 @@ setting:Professional theme=
 setting:Professional theme=keep
 setting:Professional theme=system
 setting:Pulse search hits when jumping
-setting:Re-render Mermaid diagrams=
-setting:Re-render Mermaid diagrams=save
+setting:Re-render diagrams=
+setting:Re-render diagrams=save
 setting:Readable line length in editor
+setting:Render D2 diagrams
 setting:Render Mermaid diagrams
 setting:Render characters as blocks
 setting:Render math in Markdown
