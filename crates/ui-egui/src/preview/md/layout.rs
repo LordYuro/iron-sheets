@@ -38,7 +38,7 @@ pub struct Env<'a> {
     pub index: &'a Arc<RwLock<Index>>,
     pub note: &'a Path,
     pub images: &'a mut ImageCache,
-    pub mermaid: bool,
+    pub mermaid: mermaid::Kinds,
     pub mermaid_hold: bool,
     pub mermaid_ordinal: u32,
     pub block_index: usize,
@@ -278,7 +278,7 @@ pub struct DiagramEdge {
 }
 
 pub fn mermaid_ordinal(doc: &Document, i: usize) -> u32 {
-    let is = |b: &Block| matches!(&b.kind, BlockKind::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid"));
+    let is = |b: &Block| matches!(&b.kind, BlockKind::Code { lang, .. } if mermaid::is_diagram_lang(lang));
     if doc.blocks.get(i).is_some_and(is) {
         doc.blocks[..i].iter().filter(|b| is(b)).count() as u32
     } else {
@@ -1575,13 +1575,10 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                 h,
             )
         }
-        BlockKind::Code { lang, text } if env.mermaid && lang.eq_ignore_ascii_case("mermaid") => {
-            let (body, h, err) = mermaid_body(env, text, w, &mut pending);
+        BlockKind::Code { lang, text } if let Some(syntax) = env.mermaid.syntax(lang) => {
+            let (body, h, err) = mermaid_body(env, (syntax, lang), text, w, &mut pending);
             if let Some(e) = err {
-                let note = fill(
-                    tr("Mermaid diagram could not be rendered: {error}"),
-                    &[("error", &mermaid::short(&e))],
-                );
+                let note = mermaid::failed_msg(syntax, &e);
                 let o = TextOpts {
                     size: st.body_size * 0.9,
                     bold: false,
@@ -1802,6 +1799,7 @@ fn math_pending_size(source: &str, size: f32) -> (f32, f32) {
 
 fn mermaid_body(
     env: &mut Env,
+    (syntax, lang): (mermaid::Syntax, &str),
     src: &str,
     w: f32,
     pending: &mut bool,
@@ -1809,7 +1807,7 @@ fn mermaid_body(
     use std::hash::BuildHasher;
     let (dark, ppp) = (env.style.dark, env.ppp);
     let scale = mermaid::scale(env.style.body_size);
-    let (path, job) = mermaid::job(src, dark, w, ppp, scale);
+    let (path, job) = mermaid::job(syntax, src, dark, w, ppp, scale);
     let slot =
         rustc_hash::FxBuildHasher.hash_one((env.note, env.mermaid_ordinal, !env.stack.is_empty()));
     let m = env.images.mermaid(&path, slot, env.mermaid_hold, || job);
@@ -1850,10 +1848,7 @@ fn mermaid_body(
             let err = m.err.map(|e| {
                 let f = FontId::new(env.style.body_size * 0.9, families().preview);
                 let mut job = LayoutJob::single_section(
-                    fill(
-                        tr("Mermaid diagram could not be rendered: {error}"),
-                        &[("error", &mermaid::short(&e))],
-                    ),
+                    mermaid::failed_msg(syntax, &e),
                     TextFormat {
                         font_id: f,
                         color: Color32::from_rgb(220, 70, 70),
@@ -1899,7 +1894,7 @@ fn mermaid_body(
             )
         }
         ImgInfo::Failed(e) => {
-            let (body, h) = code_body(env, src, "mermaid", env.style.text, w, None);
+            let (body, h) = code_body(env, src, lang, env.style.text, w, None);
             (body, h, Some(e))
         }
     }

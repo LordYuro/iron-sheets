@@ -16,6 +16,10 @@ pub(crate) fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
     DB.get_or_init(|| {
         let mut db = resvg::usvg::fontdb::Database::new();
         db.load_system_fonts();
+        #[cfg(feature = "d2")]
+        for face in super::d2_render::faces() {
+            db.load_font_source(resvg::usvg::fontdb::Source::Binary(Arc::new(face)));
+        }
         let (sans, mono, serif) = {
             let has_family = |name: &str| {
                 db.faces().any(|f| {

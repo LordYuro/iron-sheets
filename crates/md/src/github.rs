@@ -187,4 +187,10 @@ mod tests {
             "<mark>hi</mark> and `==no== [[Note]] $x$`\n\n```\n[[Note]]\n```\n> [!note]\n> kept\n"
         );
     }
+
+    #[test]
+    fn d2_blocks_stay_code() {
+        let t = "```d2\nx: \"$a$ [[Note]] ==x==\" -> y\n```\n";
+        assert_eq!(run(t).0, t);
+    }
 }

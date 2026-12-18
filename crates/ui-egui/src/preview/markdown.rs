@@ -30,6 +30,9 @@ pub mod codehl {
 }
 #[path = "md/caret.rs"]
 mod caret;
+#[cfg(feature = "d2")]
+#[path = "md/d2_render.rs"]
+mod d2_render;
 #[path = "md/diagram.rs"]
 mod diagram;
 #[path = "md/embed.rs"]
@@ -329,7 +332,7 @@ struct Core {
     lcache: FxHashMap<Key, Cached>,
     hcache: FxHashMap<Key, f32>,
     images: ImageCache,
-    mermaid: bool,
+    mermaid: mermaid::Kinds,
     hl: Option<Arc<codehl::SyntectHighlighter>>,
     textures: FxHashMap<u64, egui::TextureHandle>,
     nbsp_ratio: f32,
@@ -462,7 +465,7 @@ fn block_key(
 
 fn block_key_unfolded(e: &EmbedCache, hold: bool, g: Geom, doc: &Document, i: usize) -> Key {
     let b = &doc.blocks[i];
-    if !matches!(&b.kind, BlockKind::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid")) {
+    if !matches!(&b.kind, BlockKind::Code { lang, .. } if mermaid::is_diagram_lang(lang)) {
         return Key { hash: e.hash(b), g };
     }
     let ord = u64::from(layout::mermaid_ordinal(doc, i)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -2788,9 +2791,12 @@ impl MarkdownPreview {
             return None;
         };
         #[cfg(feature = "mermaid")]
+        let kinds = mermaid::Kinds::of(&state.config);
+        #[cfg(feature = "mermaid")]
         if doc_changed
-            && state.config.render_mermaid
-            && docp.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid")))
+            && docp.blocks.iter().any(
+                |b| matches!(&b.kind, BlockKind::Code { lang, .. } if kinds.syntax(lang).is_some()),
+            )
         {
             svgfonts::warm_fonts();
         }
@@ -2830,7 +2836,8 @@ impl MarkdownPreview {
                 ^ (u64::from(!state.config.math_in_markdown) << 48)
                 ^ (state.config.math_syntax as u64) << 49
                 ^ (u64::from(state.config.render_mermaid) << 52)
-                ^ (u64::from(hl_on) << 53),
+                ^ (u64::from(hl_on) << 53)
+                ^ (u64::from(state.config.render_d2) << 54),
             epoch: self.epoch,
             dir: dir_hash(&path),
             vlinks: vdict
@@ -3144,7 +3151,7 @@ impl MarkdownPreview {
             self.core.nbsp_ratio = if r > 0.01 { r } else { 0.25 };
         }
         self.core.images.poll(ctx);
-        self.core.mermaid = cfg!(feature = "mermaid") && state.config.render_mermaid;
+        self.core.mermaid = mermaid::Kinds::of(&state.config);
         #[cfg(feature = "codehl")]
         let hl_on = state.modules.enabled(iron_sheets_app_core::modules::CODEHL);
         #[cfg(not(feature = "codehl"))]

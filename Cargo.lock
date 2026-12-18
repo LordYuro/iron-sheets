@@ -200,6 +200,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -685,6 +700,15 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "block-buffer"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
@@ -721,6 +745,16 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -1462,7 +1496,7 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "curve25519-dalek-derive",
- "digest",
+ "digest 0.11.3",
  "fiat-crypto",
  "rand_core 0.10.1",
  "rustc_version",
@@ -1480,6 +1514,194 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "d2-rs-core"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2047324740e20c36df4d0fef54cf57852239ae6d4e9644a639f6016a08f7a65"
+dependencies = [
+ "libm",
+ "num-bigint",
+ "num-rational",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "d2-rs-dagre"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e5d45a8974662a6bb39e8597ab361a9f6a411917970030cb8ef8c5078970460"
+dependencies = [
+ "d2-rs-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "d2-rs-elk"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e3d77e327a52bffdb6e278e7568d338be03a5f272c3913aefff05012bfc02ba"
+dependencies = [
+ "d2-rs-core",
+ "d2-rs-dagre",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "web-time",
+]
+
+[[package]]
+name = "d2-rs-fontface"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b72ec05e33188991ac5726435e72b377070ff7b6ddfe0d3d8919541f1a9e27af"
+dependencies = [
+ "brotli-decompressor",
+ "d2-rs-core",
+ "d2-rs-rustybuzz",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ttf-parser",
+]
+
+[[package]]
+name = "d2-rs-goflate"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df72cc0b6a30b97dc387bfc6308caf1d8ba3191efbd075f1af07e0bbc3010d7"
+
+[[package]]
+name = "d2-rs-language"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3815e977d57bc86d9476e0ba634a38c5078aa4e0ac4cf7b8cb7e266b49708eb7"
+dependencies = [
+ "d2-rs-core",
+ "d2-rs-math",
+ "d2-rs-text",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "d2-rs-layout"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46e699faa9a3546db714f114b3c7ff0f75079f844fdf6afd96892fcac3134032"
+dependencies = [
+ "d2-rs-core",
+ "d2-rs-dagre",
+ "d2-rs-elk",
+ "d2-rs-tala",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "d2-rs-math"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b30a8e7517a735e6241396a3aa967b6dd0e5ceb40ca6509edf3e0ef2cd34c53"
+dependencies = [
+ "base64 0.22.1",
+ "brotli-decompressor",
+ "d2-rs-core",
+ "d2-rs-fontface",
+ "d2-rs-text",
+ "flate2",
+ "libm",
+ "num-rational",
+ "num-traits",
+ "quick-xml 0.36.2",
+ "regex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "svgtypes",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "d2-rs-render"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a9c518fa55e702cf192796d090285fb550bcd7534074091afde3f1d9a52d6ee"
+dependencies = [
+ "base64 0.22.1",
+ "d2-rs-core",
+ "d2-rs-language",
+ "d2-rs-math",
+ "d2-rs-sketch",
+ "d2-rs-tala",
+ "d2-rs-text",
+ "num-rational",
+ "num-traits",
+ "quick-xml 0.36.2",
+ "regex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "d2-rs-rustybuzz"
+version = "0.20.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d52c0db2ee79d0174c71037fc80e042ee67e8599e894a91808130dba2f276fb4"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "core_maths",
+ "smallvec",
+ "ttf-parser",
+ "unicode-ccc",
+ "unicode-properties",
+ "unicode-script",
+]
+
+[[package]]
+name = "d2-rs-sketch"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38b81a88ab95bc8d56011f9767c515ad398d1c0cbfd2136351e7b94f9d79f236"
+dependencies = [
+ "d2-rs-core",
+]
+
+[[package]]
+name = "d2-rs-tala"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a62cf0b2e21b07006611e4c08a2d2dca0ee5429a9b68d190dbb4bf8fcb05730"
+dependencies = [
+ "d2-rs-core",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "d2-rs-text"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecab74b7babebfcbf74074037bc8d6b5524e34ed9529f0b37b3ff6435b7fcb98"
+dependencies = [
+ "base64 0.22.1",
+ "d2-rs-core",
+ "d2-rs-goflate",
+ "fancy-regex 0.19.2",
+ "regex",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -1587,11 +1809,21 @@ checksum = "ab03c107fafeb3ee9f5925686dbb7a73bc76e3932abb0d2b365cb64b169cf04c"
 
 [[package]]
 name = "digest"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+dependencies = [
+ "block-buffer 0.10.4",
+ "crypto-common 0.1.7",
+]
+
+[[package]]
+name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer",
+ "block-buffer 0.12.2",
  "const-oid",
  "crypto-common 0.2.2",
 ]
@@ -1793,7 +2025,7 @@ dependencies = [
  "ed25519",
  "rand_core 0.10.1",
  "serde",
- "sha2",
+ "sha2 0.11.3",
  "signature",
  "subtle",
  "zeroize",
@@ -2145,6 +2377,17 @@ name = "fancy-regex"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "fancy-regex"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
@@ -3987,7 +4230,7 @@ dependencies = [
  "rustc-hash 2.1.4",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "spellbook",
  "sys-locale",
  "tempfile",
@@ -4076,6 +4319,11 @@ dependencies = [
  "arboard",
  "chrono",
  "crossbeam-channel",
+ "d2-rs-core",
+ "d2-rs-language",
+ "d2-rs-layout",
+ "d2-rs-render",
+ "d2-rs-text",
  "eframe",
  "egui",
  "egui_system_font_provider",
@@ -5126,6 +5374,17 @@ version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
  "num-traits",
 ]
 
@@ -6342,6 +6601,15 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quick-xml"
+version = "0.36.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7649a7b4df05aed9ea7ec6f628c67c9953a43869b8bc50929569b2999d443fe"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
 version = "0.38.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b66c2058c55a409d601666cffe35f04333cf1013010882cec174a7467cd4e21c"
@@ -7005,6 +7273,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -7092,13 +7362,24 @@ checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
- "digest",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -7590,7 +7871,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925"
 dependencies = [
  "bincode",
- "fancy-regex",
+ "fancy-regex 0.16.2",
  "flate2",
  "fnv",
  "once_cell",
@@ -10234,7 +10515,7 @@ dependencies = [
  "objc2-web-kit",
  "percent-encoding",
  "raw-window-handle",
- "sha2",
+ "sha2 0.11.3",
  "soup3",
  "tao-macros",
  "thiserror 2.0.21",

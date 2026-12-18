@@ -17,6 +17,7 @@ pub fn set_dir(dir: PathBuf) {
 fn file(dir: &Path, job: &Job) -> PathBuf {
     let key = rustc_hash::FxBuildHasher.hash_one((
         VERSION,
+        job.syntax,
         &job.source,
         job.dark,
         job.w_pts.to_bits(),
@@ -299,6 +300,7 @@ mod tests {
             std::process::id()
         ));
         let job = Job {
+            syntax: super::super::mermaid::Syntax::Mermaid,
             source: "flowchart LR\n A[x] -->B\n click A \"https://a.b\"".into(),
             dark: true,
             w_pts: 640.0,

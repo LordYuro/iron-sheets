@@ -2,8 +2,58 @@ use egui::ColorImage;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Syntax {
+    #[default]
+    Mermaid,
+    D2,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Kinds {
+    pub mermaid: bool,
+    pub d2: bool,
+}
+
+impl Kinds {
+    pub fn of(c: &iron_sheets_core::config::AppConfig) -> Kinds {
+        Kinds {
+            mermaid: cfg!(feature = "mermaid") && c.render_mermaid,
+            d2: cfg!(feature = "d2") && c.render_d2,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.mermaid || self.d2
+    }
+
+    pub fn syntax(self, lang: &str) -> Option<Syntax> {
+        if self.mermaid && lang.eq_ignore_ascii_case("mermaid") {
+            Some(Syntax::Mermaid)
+        } else if self.d2 && lang.eq_ignore_ascii_case("d2") {
+            Some(Syntax::D2)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn is_diagram_lang(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("mermaid") || lang.eq_ignore_ascii_case("d2")
+}
+
+pub fn failed_msg(syntax: Syntax, error: &str) -> String {
+    use iron_sheets_app_core::i18n::{fill, tr};
+    let msg = match syntax {
+        Syntax::Mermaid => tr("Mermaid diagram could not be rendered: {error}"),
+        Syntax::D2 => tr("D2 diagram could not be rendered: {error}"),
+    };
+    fill(msg, &[("error", &short(error))])
+}
+
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub syntax: Syntax,
     pub source: String,
     pub dark: bool,
     pub w_pts: f32,
@@ -77,10 +127,11 @@ pub fn scale(font_size: f32) -> f32 {
     (font_size / BASE_FONT).clamp(0.4, 4.0)
 }
 
-pub fn job(src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job) {
+pub fn job(syntax: Syntax, src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job) {
     use std::hash::BuildHasher;
     let bucket = render_width(w);
     let key = rustc_hash::FxBuildHasher.hash_one((
+        syntax,
         src,
         dark,
         bucket as u32,
@@ -88,6 +139,7 @@ pub fn job(src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job
         scale.to_bits(),
     ));
     let job = Job {
+        syntax,
         source: src.to_string(),
         dark,
         w_pts: bucket / scale,
@@ -118,6 +170,23 @@ pub fn short(e: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{Kinds, Syntax};
+    const M: Syntax = Syntax::Mermaid;
+
+    #[test]
+    fn fence_names_pick_the_renderer_the_settings_allow() {
+        let k = |mermaid, d2| Kinds { mermaid, d2 };
+        let all = k(true, true);
+        assert_eq!(all.syntax("Mermaid"), Some(Syntax::Mermaid));
+        assert_eq!(all.syntax("d2"), Some(Syntax::D2));
+        assert_eq!(all.syntax("diagram"), None);
+        assert_eq!(all.syntax("rust"), None);
+        assert_eq!(k(true, false).syntax("d2"), None);
+        assert_eq!(k(false, true).syntax("mermaid"), None);
+        assert_eq!(k(false, false).syntax("mermaid"), None);
+        let key = |s| super::job(s, "a -> b", true, 600.0, 2.0, 1.0).0;
+        assert_ne!(key(Syntax::Mermaid), key(Syntax::D2));
+    }
     #[test]
     fn diagrams_grow_with_the_font_but_fit_the_column() {
         let s = super::scale(30.0);
@@ -133,8 +202,8 @@ mod tests {
             super::shown_size([100, 50], 1000.0, super::scale(15.0)),
             egui::vec2(100.0, 50.0)
         );
-        let (a, ja) = super::job("graph TD", true, 600.0, 2.0, 1.0);
-        let (b, jb) = super::job("graph TD", true, 600.0, 2.0, s);
+        let (a, ja) = super::job(M, "graph TD", true, 600.0, 2.0, 1.0);
+        let (b, jb) = super::job(M, "graph TD", true, 600.0, 2.0, s);
         assert_ne!(a, b);
         assert_eq!(
             (ja.w_pts * ja.ppp, jb.w_pts * jb.ppp),
@@ -144,7 +213,7 @@ mod tests {
 
     #[test]
     fn a_column_width_change_keeps_the_render() {
-        let key = |w| super::job("graph TD", true, w, 2.0, 1.0).0;
+        let key = |w| super::job(M, "graph TD", true, w, 2.0, 1.0).0;
         assert_eq!(key(500.0), key(880.0), "sidebar toggled");
         assert_eq!(key(140.0), key(900.0));
     }

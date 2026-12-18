@@ -25,6 +25,8 @@ pdf = ["typst", "iron-sheets-typst/pdf"]
 typst-packages = ["typst", "iron-sheets-typst/packages"]
 # Mermaid diagrams (Settings rows only; the renderer is in the egui frontend).
 mermaid = []
+# D2 diagrams (Settings row only; the renderer is in the egui frontend). Off by default.
+d2 = ["mermaid"]
 # Built-in modules that can be left out of the build (their Settings toggle goes with them).
 kanban = []
 codehl = []

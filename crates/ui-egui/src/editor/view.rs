@@ -3286,7 +3286,7 @@ fn look_env<'a>(
     r.sort_unstable_by_key(|r| r.start);
     let (config, style) = (env.config, &env.style);
     let ppp = ui.pixels_per_point();
-    let mermaid = cfg!(feature = "mermaid") && config.render_mermaid;
+    let mermaid = crate::preview::markdown::mermaid::Kinds::of(config);
     let hash = |w: f32| {
         std::hash::BuildHasher::hash_one(
             &rustc_hash::FxBuildHasher,

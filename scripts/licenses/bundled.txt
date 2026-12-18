@@ -322,6 +322,15 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+=== D2 diagram fonts embedded by d2-rs-text 0.1.14 and d2-rs-fontface 0.1.14 (feature `d2`) (OFL-1.1)
+
+Source Sans Pro: © 2010 - 2018 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Source Code Pro: © 2010 - 2020 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Fuzzy Bubbles: Copyright 2005 The Fuzzy Bubbles Project Authors (https://github.com/googlefonts/fuzzy-bubbles)
+Noto Color Emoji: Copyright 2013 Google LLC
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1 (full text in the Lilex section above).
+
 === Symbol fallback font: subsets of Noto fonts (OFL-1.1)
 
 crates/ui-egui/assets/fonts/SymbolFallback-Subset.ttf, made with fontTools by scripts/symbol-fallback-font.py: subsets

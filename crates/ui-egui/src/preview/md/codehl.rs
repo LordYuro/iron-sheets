@@ -309,6 +309,7 @@ fn worker(rx: Receiver<Job>, inner: Weak<Mutex<Inner>>, waker: Arc<dyn Waker>, i
             && !is_bundled(&job.lang)
             && !is_typst(&job.lang)
             && !is_mermaid(&job.lang)
+            && !is_d2(&job.lang)
         {
             let Some(a) = inner.upgrade() else { return };
             a.lock().loading = true;
@@ -354,6 +355,9 @@ impl Sets {
         }
         if is_mermaid(lang) {
             return mermaid_runs(text);
+        }
+        if is_d2(lang) {
+            return d2_runs(text);
         }
         let (ss, bundled) = self.set_for(lang)?;
         let syn = find_syntax(ss, lang).or_else(|| ss.syntaxes().first().filter(|_| bundled))?;
@@ -548,6 +552,144 @@ fn mermaid_runs(text: &str) -> Option<Arc<[CodeRun]>> {
                 if j - i >= 2 && line[i..j].iter().any(|&b| b == b'-' || b == b'=') {
                     push(base + i, base + j, CodeClass::Type);
                 }
+                j
+            } else {
+                i + 1
+            };
+            i = j;
+        }
+        base += raw.len() + 1;
+    }
+    (!out.is_empty()).then(|| out.into())
+}
+
+fn is_d2(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("d2")
+}
+
+const D2_KW: &[&str] = &[
+    "label",
+    "shape",
+    "style",
+    "icon",
+    "near",
+    "direction",
+    "width",
+    "height",
+    "top",
+    "left",
+    "tooltip",
+    "link",
+    "constraint",
+    "class",
+    "classes",
+    "vars",
+    "layers",
+    "scenarios",
+    "steps",
+    "grid-rows",
+    "grid-columns",
+    "grid-gap",
+    "vertical-gap",
+    "horizontal-gap",
+    "source-arrowhead",
+    "target-arrowhead",
+    "fill",
+    "fill-pattern",
+    "stroke",
+    "stroke-width",
+    "stroke-dash",
+    "border-radius",
+    "opacity",
+    "font",
+    "font-size",
+    "font-color",
+    "bold",
+    "italic",
+    "underline",
+    "shadow",
+    "multiple",
+    "3d",
+    "animated",
+    "filled",
+    "double-border",
+    "text-transform",
+    "d2-config",
+    "layout-engine",
+    "theme-id",
+    "dark-theme-id",
+    "sketch",
+    "pad",
+    "center",
+    "import",
+];
+
+fn d2_runs(text: &str) -> Option<Arc<[CodeRun]>> {
+    let mut out: Vec<CodeRun> = Vec::new();
+    let mut push = |a: usize, b: usize, class: CodeClass| {
+        out.push(CodeRun {
+            start: a as u32,
+            end: b as u32,
+            class,
+        });
+    };
+    let mut base = 0;
+    for raw in text.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw).as_bytes();
+        let mut i = 0;
+        while i < line.len() {
+            let c = line[i];
+            let run =
+                |i: usize, f: fn(u8) -> bool| i + line[i..].iter().take_while(|&&b| f(b)).count();
+            let j = if c == b'#' {
+                push(base + i, base + line.len(), CodeClass::Comment);
+                line.len()
+            } else if c == b'"' || c == b'\'' {
+                let j = line[i + 1..]
+                    .iter()
+                    .position(|&b| b == c)
+                    .map_or(line.len(), |p| i + p + 2);
+                push(base + i, base + j, CodeClass::Str);
+                j
+            } else if c.is_ascii_digit() {
+                let j = run(i, |b| b.is_ascii_alphanumeric() || b == b'.');
+                let word = &line[i..j];
+                let class = if word == b"3d" {
+                    CodeClass::Kw
+                } else {
+                    CodeClass::Num
+                };
+                push(base + i, base + j, class);
+                j
+            } else if c.is_ascii_alphabetic() || c == b'_' {
+                let mut j = i;
+                while j < line.len()
+                    && (line[j].is_ascii_alphanumeric()
+                        || line[j] == b'_'
+                        || line[j] == b'-'
+                            && line.get(j + 1).is_some_and(u8::is_ascii_alphanumeric))
+                {
+                    j += 1;
+                }
+                let word = std::str::from_utf8(&line[i..j]).unwrap_or("");
+                if D2_KW.contains(&word) {
+                    push(base + i, base + j, CodeClass::Kw);
+                } else if matches!(word, "true" | "false" | "null") {
+                    push(base + i, base + j, CodeClass::Num);
+                }
+                j
+            } else if matches!(c, b'-' | b'<' | b'>') {
+                let j = run(i, |b| matches!(b, b'-' | b'<' | b'>'));
+                if j - i >= 2 && line[i..j].contains(&b'-') {
+                    push(base + i, base + j, CodeClass::Type);
+                }
+                j
+            } else if c == b'$' && line.get(i + 1) == Some(&b'{') {
+                let j = line[i..]
+                    .iter()
+                    .position(|&b| b == b'}')
+                    .map_or(line.len(), |p| i + p + 1);
+                push(base + i, base + j, CodeClass::Func);
                 j
             } else {
                 i + 1
@@ -822,6 +964,44 @@ mod tests {
         );
         assert!(sp.iter().all(|(_, s)| !s.contains(['\n', '\r'])), "{sp:?}");
         assert_eq!(runs("mmd", t), runs("mermaid", t));
+    }
+
+    #[test]
+    fn d2_fences_match_case_insensitively() {
+        let t = "x -> y: { shape: circle }\n";
+        assert!(!runs("d2", t).is_empty());
+        assert_eq!(runs("D2", t), runs("d2", t));
+        assert_eq!(lang_token("D2 {title}"), "d2");
+    }
+
+    #[test]
+    fn d2_is_tokenized() {
+        let t = "# a comment\r\nx: \"Server\" { shape: cylinder }\nx -> y: hi # note\ny <-> z\nz.style.stroke-width: 3\nvars: { d2-config: { layout-engine: elk } }\nw.3d: true\na: ${name}\n";
+        let sp = spans(t, &runs("d2", t));
+        for want in [
+            (CodeClass::Comment, "# a comment"),
+            (CodeClass::Str, "\"Server\""),
+            (CodeClass::Kw, "shape"),
+            (CodeClass::Type, "->"),
+            (CodeClass::Comment, "# note"),
+            (CodeClass::Type, "<->"),
+            (CodeClass::Kw, "style"),
+            (CodeClass::Kw, "stroke-width"),
+            (CodeClass::Num, "3"),
+            (CodeClass::Kw, "d2-config"),
+            (CodeClass::Kw, "layout-engine"),
+            (CodeClass::Kw, "3d"),
+            (CodeClass::Num, "true"),
+            (CodeClass::Func, "${name}"),
+        ] {
+            assert!(sp.contains(&want), "{want:?} in {sp:?}");
+        }
+        assert!(
+            !sp.iter()
+                .any(|(_, s)| ["x", "y", "hi", "cylinder"].contains(s)),
+            "{sp:?}"
+        );
+        assert!(sp.iter().all(|(_, s)| !s.contains(['\n', '\r'])), "{sp:?}");
     }
 
     #[test]

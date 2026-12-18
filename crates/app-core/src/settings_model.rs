@@ -551,7 +551,11 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             ),
             (
                 crate::tr_noop!("Diagrams"),
-                &["Render Mermaid diagrams", "Re-render Mermaid diagrams"],
+                &[
+                    "Render Mermaid diagrams",
+                    "Re-render diagrams",
+                    "Render D2 diagrams",
+                ],
             ),
         ],
     ),
@@ -1829,12 +1833,20 @@ pub static ITEMS: &[Item] = &[
     #[cfg(feature = "mermaid")]
     item(
         S::Preview,
-        crate::tr_noop!("Re-render Mermaid diagrams"),
+        crate::tr_noop!("Re-render diagrams"),
         crate::tr_noop!(
-            "While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it"
+            "While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it. Mermaid and D2 alike"
         ),
         false,
         Kind::Choice(|c| &mut c.mermaid_render, MERMAID_RENDER),
+    ),
+    #[cfg(feature = "d2")]
+    item(
+        S::Preview,
+        crate::tr_noop!("Render D2 diagrams"),
+        crate::tr_noop!("```d2 blocks as images; off shows the code"),
+        false,
+        Kind::Bool(|c| &mut c.render_d2),
     ),
     #[cfg(all(feature = "pdf", feature = "pdf-view"))]
     item(
@@ -3957,7 +3969,7 @@ mod tests {
     #[test]
     fn rows_of_the_per_workspace_sections_map_to_workspace_keys_and_others_stay_global() {
         use iron_sheets_core::overrides::WORKSPACE_KEYS;
-        const FEATURE_ROWS: [&str; 10] = [
+        const FEATURE_ROWS: [&str; 11] = [
             "newtab_quotes",
             "newtab_quotes_file",
             "newtab_quote",
@@ -3965,6 +3977,7 @@ mod tests {
             "page_embed_height",
             "render_mermaid",
             "mermaid_render",
+            "render_d2",
             "md_preview_engine",
             "typst_embed",
             "hide_os_hidden_files",
@@ -4519,7 +4532,8 @@ mod tests {
         let has = |label: &str| ITEMS.iter().any(|i| i.label == label);
         assert_eq!(has("Code highlighting"), cfg!(feature = "codehl"));
         assert_eq!(has("Render Mermaid diagrams"), cfg!(feature = "mermaid"));
-        assert_eq!(has("Re-render Mermaid diagrams"), cfg!(feature = "mermaid"));
+        assert_eq!(has("Re-render diagrams"), cfg!(feature = "mermaid"));
+        assert_eq!(has("Render D2 diagrams"), cfg!(feature = "d2"));
     }
 
     #[test]

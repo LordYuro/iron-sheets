@@ -989,6 +989,7 @@ mod tests {
 
     fn job(s: &str) -> mermaid::Job {
         mermaid::Job {
+            syntax: mermaid::Syntax::Mermaid,
             source: s.into(),
             dark: true,
             w_pts: 100.0,

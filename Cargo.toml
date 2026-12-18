@@ -451,6 +451,34 @@ opt-level = "s"
 [profile.release.package.wl-clipboard-rs]
 opt-level = "s"
 
+# D2 diagrams (`--features d2`, off by default) optimised for size: about -5 MiB (spike measurement).
+[profile.release.package.d2-rs-core]
+opt-level = "s"
+[profile.release.package.d2-rs-dagre]
+opt-level = "s"
+[profile.release.package.d2-rs-elk]
+opt-level = "s"
+[profile.release.package.d2-rs-fontface]
+opt-level = "s"
+[profile.release.package.d2-rs-goflate]
+opt-level = "s"
+[profile.release.package.d2-rs-language]
+opt-level = "s"
+[profile.release.package.d2-rs-layout]
+opt-level = "s"
+[profile.release.package.d2-rs-math]
+opt-level = "s"
+[profile.release.package.d2-rs-render]
+opt-level = "s"
+[profile.release.package.d2-rs-rustybuzz]
+opt-level = "s"
+[profile.release.package.d2-rs-sketch]
+opt-level = "s"
+[profile.release.package.d2-rs-tala]
+opt-level = "s"
+[profile.release.package.d2-rs-text]
+opt-level = "s"
+
 # Size-first release for builds without Typst (docs/plans/minimal-build.md slice 6):
 # `cargo build -p iron-sheets --profile release-min --no-default-features --features ui-egui,wayland,x11`.
 [profile.release-min]

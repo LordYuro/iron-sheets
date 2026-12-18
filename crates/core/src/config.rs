@@ -404,6 +404,7 @@ pub struct AppConfig {
     pub highlight_big_partial: bool,
     pub math_in_markdown: bool,
     pub render_mermaid: bool,
+    pub render_d2: bool,
     pub mermaid_render: MermaidRender,
     pub md_preview_engine: MdPreviewEngine,
     pub typst_embed: TypstEmbed,
@@ -711,6 +712,7 @@ impl Default for AppConfig {
             highlight_big_partial: true,
             math_in_markdown: true,
             render_mermaid: true,
+            render_d2: true,
             mermaid_render: MermaidRender::default(),
             md_preview_engine: MdPreviewEngine::default(),
             typst_embed: TypstEmbed::default(),
@@ -962,6 +964,11 @@ impl AppConfig {
             }
             c.excludes_rev = 1;
         }
+        for id in c.newtab_buttons.iter_mut().chain(&mut c.palette_recent) {
+            if let Some(rest) = id.strip_prefix("setting:Re-render Mermaid diagrams") {
+                *id = format!("setting:Re-render diagrams{rest}");
+            }
+        }
         let old = std::mem::take(&mut c.newtab_image);
         if !old.trim().is_empty() && !c.newtab_images.contains(&old) {
             c.newtab_images.push(old);
@@ -1062,6 +1069,24 @@ mod tests {
         c.trusted_folders.clear();
         c.trust_remote = true;
         assert!(c.remote_trusted(&base.join("other.md")));
+    }
+
+    #[test]
+    fn the_renamed_re_render_setting_keeps_its_buttons_and_recents() {
+        let mut c = AppConfig {
+            newtab_buttons: vec!["setting:Re-render Mermaid diagrams=save".into()],
+            palette_recent: vec![
+                "setting:Re-render Mermaid diagrams".into(),
+                "file.save".into(),
+            ],
+            ..AppConfig::default()
+        };
+        c.migrate(|_| None);
+        assert_eq!(c.newtab_buttons, ["setting:Re-render diagrams=save"]);
+        assert_eq!(
+            c.palette_recent,
+            ["setting:Re-render diagrams", "file.save"]
+        );
     }
 
     #[test]

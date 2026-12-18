@@ -872,6 +872,7 @@ custom = Custom
 custom-search-address = {"    "}Custom search address
 custom-title-bar = Custom title bar
 cycle-view-mode-leaves-out-the = Cycle view mode leaves out the modes whose button is turned off; off, it visits all modes
+d2-blocks-as-images-off-shows = ```d2 blocks as images; off shows the code
 daily-note-name-2 = {"    "}Daily note name
 daily-note-template-2 = {"    "}Daily note template
 daily-notes-folder-2 = {"    "}Daily notes folder
@@ -1142,11 +1143,12 @@ quote-colour = Quote colour
 quotes-file = Quotes file
 random-picks-one-per-tab-a = Random picks one per tab; a chosen quote shows on every new tab. Preview opens a new tab
 random-picks-one-per-tab-a-2 = Random picks one per tab; a chosen image shows on every new tab. Preview opens a new tab
-re-render-mermaid-diagrams = Re-render Mermaid diagrams
+re-render-diagrams = Re-render diagrams
 readable-line-length-in-editor = Readable line length in editor
 recent-notes-in-an-empty-tab = Recent notes in an empty tab
 recording-cancelled = Recording cancelled
 render-characters-as-blocks = {"    "}Render characters as blocks
+render-d2-diagrams = Render D2 diagrams
 render-math-in-markdown = Render math in Markdown
 render-mermaid-diagrams = Render Mermaid diagrams
 reopen-the-tabs-of-the-last = Reopen the tabs of the last session when a workspace opens
@@ -1317,7 +1319,7 @@ where-a-long-name-in-the = Where a long name in the file tree is shortened: 0 at
 where-pasted-images-are-saved = Where pasted images are saved
 which-point-in-split-view-stays-2 = Which point in split view stays aligned: the top of the pane, the caret line or the bottom of the pane
 while-typing = While typing
-while-typing-after-a-short-pause = While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it
+while-typing-after-a-short-pause-2 = While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it. Mermaid and D2 alike
 whole-line = Whole line
 whole-line-fills-the-row-behind = Whole line fills the row behind a fenced code block, as in Live; also in the Split editor
 whole-words = Whole words
@@ -1797,7 +1799,6 @@ add-row = Add row
 column = Column
 drag-to-move-click-for-more = Drag to move, click for more
 edit-source = Edit source
-mermaid-diagram-could-not-be-rendered = Mermaid diagram could not be rendered: { $error }
 more = More
 row = Row
 
@@ -2084,7 +2085,13 @@ target-loading = » { $target } (loading)
 
 ## crates/ui-egui/src/preview/md/mermaid.rs
 
+d2-diagram-could-not-be-rendered = D2 diagram could not be rendered: { $error }
+mermaid-diagram-could-not-be-rendered = Mermaid diagram could not be rendered: { $error }
 mermaid-is-not-built-in-cargo = Mermaid is not built in (cargo feature `mermaid`)
+
+## crates/ui-egui/src/preview/md/mermaid_render.rs
+
+d2-is-not-built-in-cargo = D2 is not built in (cargo feature `d2`)
 
 ## crates/ui-egui/src/preview/mod.rs
 

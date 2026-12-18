@@ -8,7 +8,7 @@ use crate::preview::markdown::mermaid;
 use crate::services::{MathBitmap, MathRenderer, MathResult};
 use crate::theme::EditorStyle;
 use egui::{Color32, Rect, Vec2};
-use iron_sheets_app_core::i18n::{fill, tr};
+use iron_sheets_app_core::i18n::tr;
 use iron_sheets_app_core::tr_noop;
 use iron_sheets_md::live::{Block, BlockKind};
 use rustc_hash::FxHashMap;
@@ -227,7 +227,7 @@ pub(super) struct LookEnv<'a> {
     pub boxes: bool,
     pub code_lines: bool,
     pub labels: Labels,
-    pub mermaid: bool,
+    pub mermaid: mermaid::Kinds,
     pub mermaid_hold: bool,
     pub tab: u64,
 }
@@ -789,14 +789,14 @@ impl Live {
                 continue;
             }
             let look = match &b.kind {
-                BlockKind::Code { .. } if env.mermaid && !self.source => {
-                    match mermaid_source(text, b) {
-                        Some(src) => {
+                BlockKind::Code { .. } if env.mermaid.any() && !self.source => {
+                    match mermaid_source(text, b, env.mermaid) {
+                        Some((syntax, src)) => {
                             let nth = self.blocks[..i + j]
                                 .iter()
-                                .filter(|x| mermaid_source(text, &x.0).is_some())
+                                .filter(|x| mermaid_source(text, &x.0, env.mermaid).is_some())
                                 .count();
-                            mermaid_look(src, nth, env)
+                            mermaid_look(syntax, src, nth, env)
                         }
                         None => continue,
                     }
@@ -1873,10 +1873,12 @@ fn image_look(src: &str, alt: &str, wiki: bool, key: u64, env: &mut LookEnv<'_>)
                 crate::pdf::PdfEmbedStatus::Encrypted => {
                     Look::Failed(Arc::from(tr("Encrypted PDF")))
                 }
-                crate::pdf::PdfEmbedStatus::Failed(e) => Look::Failed(Arc::from(fill(
-                    tr("Cannot open PDF: {error}"),
-                    &[("error", &e)],
-                ))),
+                crate::pdf::PdfEmbedStatus::Failed(e) => {
+                    Look::Failed(Arc::from(iron_sheets_app_core::i18n::fill(
+                        tr("Cannot open PDF: {error}"),
+                        &[("error", &e)],
+                    )))
+                }
                 crate::pdf::PdfEmbedStatus::Ready {
                     page_idx,
                     size,
@@ -1915,20 +1917,19 @@ fn image_look(src: &str, alt: &str, wiki: bool, key: u64, env: &mut LookEnv<'_>)
     })
 }
 
-fn mermaid_look(src: &str, nth: usize, env: &mut LookEnv<'_>) -> Look {
+fn mermaid_look(syntax: mermaid::Syntax, src: &str, nth: usize, env: &mut LookEnv<'_>) -> Look {
     let (dark, ppp) = (env.ctx.global_style().visuals.dark_mode, env.ppp);
     let scale = mermaid::scale(env.style.font_id.size);
-    let (key, job) = mermaid::job(src, dark, env.width, ppp, scale);
+    let (key, job) = mermaid::job(syntax, src, dark, env.width, ppp, scale);
     let slot = std::hash::BuildHasher::hash_one(
         &rustc_hash::FxBuildHasher,
         ("live", env.note, env.tab, nth),
     );
     let m = env.images.mermaid(&key, slot, env.mermaid_hold, || job);
     match (m.err, m.info) {
-        (Some(e), _) | (None, ImgInfo::Failed(e)) => Look::Failed(Arc::from(fill(
-            tr("Mermaid diagram could not be rendered: {error}"),
-            &[("error", &mermaid::short(&e))],
-        ))),
+        (Some(e), _) | (None, ImgInfo::Failed(e)) => {
+            Look::Failed(Arc::from(mermaid::failed_msg(syntax, &e)))
+        }
         (None, ImgInfo::Known(dims)) => Look::Diagram(
             m.path,
             mermaid::shown_size(dims, env.width, scale),
@@ -1967,7 +1968,11 @@ fn math_texture(
         .id()
 }
 
-fn mermaid_source<'t>(text: &'t str, b: &Block) -> Option<&'t str> {
+fn mermaid_source<'t>(
+    text: &'t str,
+    b: &Block,
+    kinds: mermaid::Kinds,
+) -> Option<(mermaid::Syntax, &'t str)> {
     if b.kind != (BlockKind::Code { closed: true }) {
         return None;
     }
@@ -1977,12 +1982,10 @@ fn mermaid_source<'t>(text: &'t str, b: &Block) -> Option<&'t str> {
         .trim_start_matches(['`', '~'])
         .split_whitespace()
         .next()?;
-    if !lang.eq_ignore_ascii_case("mermaid") {
-        return None;
-    }
+    let syntax = kinds.syntax(lang)?;
     let rest = rest.trim_end_matches(['\n', '\r']);
     let body = &rest[..rest.rfind('\n').map_or(0, |p| p + 1)];
-    (!body.trim().is_empty()).then_some(body)
+    (!body.trim().is_empty()).then_some((syntax, body))
 }
 
 #[cfg(test)]
@@ -2060,14 +2063,28 @@ mod tests {
         );
     }
 
-    fn src(text: &str, closed: bool) -> Option<&str> {
+    fn src_of(text: &str, closed: bool, d2: bool) -> Option<(mermaid::Syntax, &str)> {
         mermaid_source(
             text,
             &Block {
                 range: 0..text.len(),
                 kind: BlockKind::Code { closed },
             },
+            mermaid::Kinds { mermaid: true, d2 },
         )
+    }
+
+    fn src(text: &str, closed: bool) -> Option<&str> {
+        src_of(text, closed, false).map(|(_, s)| s)
+    }
+
+    #[test]
+    fn a_d2_fence_gives_its_syntax_and_a_diagram_fence_stays_code() {
+        use mermaid::Syntax::D2;
+        let fence = |lang: &str| format!("```{lang}\na -> b\n```");
+        assert_eq!(src_of(&fence("d2"), true, true), Some((D2, "a -> b\n")));
+        assert_eq!(src_of(&fence("d2"), true, false), None);
+        assert_eq!(src_of(&fence("diagram"), true, true), None);
     }
 
     #[test]
