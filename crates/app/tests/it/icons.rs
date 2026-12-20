@@ -61,6 +61,8 @@ const ALL: &[Icon] = &[
     Icon::Remotes,
     #[cfg(feature = "git")]
     Icon::Stage,
+    #[cfg(feature = "graph")]
+    Icon::Graph,
 ];
 
 const COLS: usize = 8;
@@ -88,6 +90,11 @@ fn sheet(dark: bool, ppp: f32) -> image::RgbaImage {
     let mut h = Harness::builder()
         .with_size(egui::vec2(COLS as f32 * CELL, rows as f32 * CELL))
         .with_pixels_per_point(ppp)
+        .with_context_setup(|ctx| {
+            let mut fonts = egui::FontDefinitions::default();
+            icons::add_font(&mut fonts);
+            ctx.set_fonts(fonts);
+        })
         .build_ui(move |ui| {
             let p = ui.painter();
             p.rect_filled(ui.ctx().content_rect(), 0.0, bg);
@@ -138,5 +145,50 @@ fn every_icon_draws_inside_its_box_and_the_sheet_is_saved() {
                 assert_eq!(stray, 0, "{name}: {icon:?} spills out of its box");
             }
         }
+    }
+}
+
+#[test]
+fn glyph_icons_paint_icon_font_text_not_strokes() {
+    let ctx = egui::Context::default();
+    let mut fonts = egui::FontDefinitions::default();
+    icons::add_font(&mut fonts);
+    ctx.set_fonts(fonts);
+    let r = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(18.0, 18.0));
+    for icon in [
+        Icon::ZoomIn,
+        Icon::ZoomOut,
+        Icon::Reset,
+        Icon::Close,
+        Icon::Folder,
+    ] {
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                icons::paint(ui.painter(), r, icon, egui::Color32::WHITE);
+            });
+            out.textures_delta.clear();
+            shapes = std::mem::take(&mut out.shapes);
+        }
+        let families: Vec<_> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => {
+                    Some(t.galley.job.sections[0].format.font_id.family.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(families.as_slice(), [egui::FontFamily::Name(_)]),
+            "{icon:?} is one glyph of the icon font family: {families:?}"
+        );
+        assert!(
+            !shapes.iter().any(|c| matches!(
+                c.shape,
+                egui::Shape::LineSegment { .. } | egui::Shape::Path(_) | egui::Shape::Circle(_)
+            )),
+            "{icon:?} is drawn with strokes"
+        );
     }
 }

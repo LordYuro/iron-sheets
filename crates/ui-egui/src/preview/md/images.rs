@@ -1355,6 +1355,7 @@ mod tests {
             labels: vec![],
             edges: vec![],
             flows: vec![],
+            motions: vec![],
             boards: vec![],
         }));
         let _ = c.tx.send(Msg::Done(
@@ -1590,6 +1591,7 @@ mod tests {
                 labels: vec![],
                 edges: vec![],
                 flows: vec![],
+                motions: vec![],
                 boards: vec![],
             }))
         };

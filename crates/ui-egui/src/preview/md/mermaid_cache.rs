@@ -1,10 +1,10 @@
-use super::mermaid::{DiagramText, Edge, Flow, Job, Label, Link, Rendered};
+use super::mermaid::{DiagramText, Edge, Flow, Job, Label, Link, Motion, Rendered};
 use egui::{ColorImage, Rect, pos2};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-const VERSION: &str = "iron-sheets-mermaid-5 mermaid-rs-renderer-0.3.1";
+const VERSION: &str = "iron-sheets-mermaid-6 mermaid-rs-renderer-0.3.1";
 const MAX_FILES: usize = 400;
 const MAX_BYTES: u64 = 200 << 20;
 
@@ -114,6 +114,27 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
         });
     }
     let n = r.u32()? as usize;
+    let mut motions = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let mut pts = || -> Option<Vec<egui::Pos2>> {
+            let k = r.u32()? as usize;
+            let mut v = Vec::with_capacity(k.min(4096));
+            for _ in 0..k {
+                v.push(pos2(r.f32()?, r.f32()?));
+            }
+            Some(v)
+        };
+        let (route, shape) = (pts()?, pts()?);
+        let [cr, cg, cb, ca] = r.take::<4>()?;
+        motions.push(Motion {
+            route,
+            shape,
+            color: egui::Color32::from_rgba_premultiplied(cr, cg, cb, ca),
+            travel: r.f32()?,
+            period: r.f32()?,
+        });
+    }
+    let n = r.u32()? as usize;
     let mut boards = Vec::with_capacity(n.min(1024));
     for _ in 0..n {
         boards.push(r.str()?);
@@ -133,6 +154,7 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
             labels,
             edges,
             flows,
+            motions,
             boards,
         }),
     })
@@ -210,6 +232,19 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
         for v in [f.width, f.dash[0], f.dash[1], f.speed] {
             put_f32(&mut b, v);
         }
+    }
+    b.extend_from_slice(&(r.text.motions.len() as u32).to_le_bytes());
+    for m in &r.text.motions {
+        for pts in [&m.route, &m.shape] {
+            b.extend_from_slice(&(pts.len() as u32).to_le_bytes());
+            for p in pts {
+                put_f32(&mut b, p.x);
+                put_f32(&mut b, p.y);
+            }
+        }
+        b.extend_from_slice(&m.color.to_array());
+        put_f32(&mut b, m.travel);
+        put_f32(&mut b, m.period);
     }
     b.extend_from_slice(&(r.text.boards.len() as u32).to_le_bytes());
     for s in &r.text.boards {
@@ -405,13 +440,14 @@ mod tests {
         {
             let d2 = Job {
                 syntax: super::super::mermaid::Syntax::D2,
-                source: "a -> b: {style.animated: true}\nlayers: { x: { c } }\n".into(),
+                source: "a -> b: {style.animated: true}\nb -> c: {icon.style.animated: 2/s}\nlayers: { x: { c } }\n".into(),
                 ..job.clone()
             };
             let r = super::super::mermaid_render::render(&d2).expect("renders");
             store_to(&dir, &d2, &r).expect("stored");
             let c = load_from(&dir, &d2).expect("cached");
             assert!(!r.text.flows.is_empty() && c.text.flows == r.text.flows);
+            assert!(!r.text.motions.is_empty() && c.text.motions == r.text.motions);
             assert_eq!(c.text.boards, ["layers.x"]);
             let other = Job {
                 board: "layers.x".into(),

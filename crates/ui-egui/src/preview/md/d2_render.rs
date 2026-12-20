@@ -166,6 +166,7 @@ pub struct D2Svg {
     pub svg: String,
     pub boards: Vec<String>,
     pub speeds: Vec<f32>,
+    pub icons: Vec<[f32; 2]>,
 }
 
 pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<D2Svg, String> {
@@ -222,8 +223,10 @@ pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<D2Svg, String> {
     let bytes = d2_rs_render::render_d2svg(&graph, &layout, &labels, &styles, &opts, sketch)?;
     let svg = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     let (svg, speeds) = mark_flows(&rewrite_fonts(&svg, sketch));
+    let (svg, icons) = mark_icons(&svg);
     Ok(D2Svg {
         svg,
+        icons,
         boards: targets.into_iter().map(|(name, _)| name).collect(),
         speeds,
     })
@@ -265,6 +268,49 @@ pub fn mark_flows(svg: &str) -> (String, Vec<f32>) {
     }
     out.push_str(rest);
     (out, speeds)
+}
+
+fn icon_timing(moving: &str) -> Option<[f32; 2]> {
+    let slots = moving.matches("<animateMotion").count();
+    let dur = css_num(moving, "dur=\"").filter(|d| *d > 0.0)?;
+    let active = css_num(moving, "keyTimes=\"0;").unwrap_or(1.0);
+    (slots > 0).then(|| [active * dur, dur / slots as f32])
+}
+
+pub fn mark_icons(svg: &str) -> (String, Vec<[f32; 2]>) {
+    const MOVING: &str = r#"<g class="d2-moving-icons" pointer-events="none">"#;
+    const STILL: &str = r#"</g><g class="d2-still-icon" pointer-events="none">"#;
+    const DEFS_END: &str = "\"/></defs>";
+    let mut out = String::with_capacity(svg.len());
+    let mut times = Vec::new();
+    let mut rest = svg;
+    while let Some(i) = rest.find(MOVING) {
+        let (head, tail) = rest.split_at(i);
+        let Some(j) = tail.find(STILL) else {
+            break;
+        };
+        let route = head
+            .strip_suffix(DEFS_END)
+            .and_then(|h| h.rfind("<path id=\"").map(|k| (k, &h[k..])))
+            .and_then(|(k, tag)| Some((k, &tag[tag.find(" d=\"")? + 4..])));
+        match (route, icon_timing(&tail[MOVING.len()..j])) {
+            (Some((k, d)), Some(t)) => {
+                let n = times.len();
+                out.push_str(&head[..k]);
+                out.push_str(&format!(
+                    r##"</defs><path id="iron-route-{n}" d="{d}" fill="none" stroke="#000" stroke-opacity="0"/><g id="iron-icon-{n}" fill-opacity="0">"##
+                ));
+                times.push(t);
+            }
+            _ => {
+                out.push_str(head);
+                out.push_str(&STILL[4..]);
+            }
+        }
+        rest = &tail[j + STILL.len()..];
+    }
+    out.push_str(rest);
+    (out, times)
 }
 
 fn face_css(face: &str, sketch: bool) -> Option<String> {
@@ -338,6 +384,18 @@ mod tests {
         assert_eq!(out.matches("stroke-opacity").count(), 2);
         assert_eq!(mark_flows("<svg/>"), ("<svg/>".to_string(), vec![]));
     }
+    #[test]
+    fn moving_icons_become_a_hidden_route_and_icon_with_their_timing() {
+        let svg = r##"<g><defs><g id="i0"><circle r="5" fill="#00f"/></g><path id="p0" d="M1 2L30 2"/></defs><g class="d2-moving-icons" pointer-events="none"><g><use href="#i0"/><animateMotion dur="0.5s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.8;1"><mpath href="#p0"/></animateMotion></g><g><use href="#i0"/><animateMotion dur="0.5s" begin="-0.25s"><mpath href="#p0"/></animateMotion></g></g><g class="d2-still-icon" pointer-events="none"><use href="#i0" x="15" y="2"/></g></g>"##;
+        let (out, times) = mark_icons(svg);
+        assert_eq!(times, [[0.4, 0.25]]);
+        assert_eq!(
+            out,
+            r##"<g><defs><g id="i0"><circle r="5" fill="#00f"/></g></defs><path id="iron-route-0" d="M1 2L30 2" fill="none" stroke="#000" stroke-opacity="0"/><g id="iron-icon-0" fill-opacity="0"><use href="#i0" x="15" y="2"/></g></g>"##
+        );
+        assert_eq!(mark_icons("<svg/>"), ("<svg/>".to_string(), vec![]));
+    }
+
     #[test]
     fn d2_font_names_become_the_bundled_families() {
         let src = ".d2-1 .text-bold{font-family:d2-1-font-bold}@font-face{font-family:d2-1-font-bold;src:url(x)}.d2-1 .text{font-family: \"d2-1-font-regular\";}.m{font-family:d2-1-font-mono-italic}.s{font-family:d2-1-font-semibold}.k{font-family:Arial}";
