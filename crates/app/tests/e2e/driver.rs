@@ -438,11 +438,7 @@ pub fn switch_sidebar(h: &mut H, label: &str) {
     }
     click_label(h, "View");
     click_label(h, "Sidebar");
-    let item = match label {
-        "Git" => "Git changes",
-        other => other,
-    };
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, item)
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, label)
         .click();
     settle(h);
 }

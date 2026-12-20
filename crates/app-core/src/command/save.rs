@@ -251,7 +251,11 @@ pub(super) fn suggested_name_parts(docs: &DocStore, path: &Path) -> String {
     }
 }
 
-pub(super) fn save_target(dir: &Path, value: &str) -> Result<PathBuf, String> {
+pub(super) fn save_target(
+    dir: &Path,
+    value: &str,
+    keep: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, String> {
     use std::path::Component;
     let value = value.trim().replace('\\', "/");
     let mut target = dir.to_path_buf();
@@ -273,9 +277,11 @@ pub(super) fn save_target(dir: &Path, value: &str) -> Result<PathBuf, String> {
             target.push(part);
         } else {
             let p = Path::new(part);
-            let ext_ok = p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "typ")
-            });
+            let ext_ok = keep
+                .is_some_and(|k| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(k)))
+                || p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "typ")
+                });
             target.push(if ext_ok {
                 part.to_string()
             } else {
@@ -289,8 +295,50 @@ pub(super) fn save_target(dir: &Path, value: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+fn write_copy(state: &mut CoreMut<'_>, from: &Path, to: &Path) -> bool {
+    let doc = match state.docs.open(from) {
+        Ok(d) => d,
+        Err(e) => {
+            state.status.error(cannot_save(to, &e.to_string()));
+            return false;
+        }
+    };
+    if doc.read_only {
+        state
+            .status
+            .error(tr("This file was opened read-only (invalid UTF-8)"));
+        return false;
+    }
+    let bytes = iron_sheets_core::textio::encode_text(&doc.text, doc.line_ending, doc.bom);
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes));
+    if let Err(e) = made {
+        state.status.error(cannot_save(to, &e.to_string()));
+        return false;
+    }
+    let i = state
+        .tabs
+        .active
+        .filter(|&i| state.tabs.tabs.get(i).is_some_and(|t| t.path == from))
+        .or_else(|| state.tabs.find(from));
+    if let Some(t) = i.and_then(|i| state.tabs.tabs.get_mut(i)) {
+        t.path = to.to_path_buf();
+    }
+    if !state.tabs.is_open(from) {
+        state.docs.remove(from);
+    }
+    if let Err(e) = state.docs.open(to) {
+        state.status.error(cannot_save(to, &e.to_string()));
+    }
+    true
+}
+
 pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, after: AfterSave) {
-    if !state.tabs.is_untitled(from) {
+    let untitled = state.tabs.is_untitled(from);
+    if !untitled && !state.tabs.is_open(from) {
         return;
     }
     let deferred = Command::SaveAsTo {
@@ -298,7 +346,7 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
         to: to.to_path_buf(),
         after,
     };
-    if state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
+    if untitled && state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
         return;
     }
     if std::fs::symlink_metadata(to).is_ok() {
@@ -308,28 +356,32 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
         ));
         return;
     }
-    let Ok(doc) = state.docs.open(from) else {
-        state.status.error(tr("Cannot read the untitled note"));
+    if untitled {
+        let Ok(doc) = state.docs.open(from) else {
+            state.status.error(tr("Cannot read the untitled note"));
+            return;
+        };
+        if doc.text.is_empty() {
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(to);
+            if let Err(e) = made {
+                state.status.error(cannot_save(to, &e.to_string()));
+                return;
+            }
+            let _ = std::fs::remove_file(from);
+        } else {
+            if !save_path_inner(state, from, false) {
+                return;
+            }
+            if let Err(e) = iron_sheets_core::untitled::move_file(from, to) {
+                state.status.error(cannot_save(to, &e.to_string()));
+                return;
+            }
+        }
+    } else if !write_copy(state, from, to) {
         return;
-    };
-    if doc.text.is_empty() {
-        let made = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(to);
-        if let Err(e) = made {
-            state.status.error(cannot_save(to, &e.to_string()));
-            return;
-        }
-        let _ = std::fs::remove_file(from);
-    } else {
-        if !save_path_inner(state, from, false) {
-            return;
-        }
-        if let Err(e) = iron_sheets_core::untitled::move_file(from, to) {
-            state.status.error(cannot_save(to, &e.to_string()));
-            return;
-        }
     }
     if matches!(
         &state.dialogs.current,
@@ -337,13 +389,15 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
     ) {
         state.dialogs.current = None;
     }
-    state.docs.rename(from, to);
-    state.tabs.rename_path(from, to);
-    if let Some(d) = state.docs.get_mut(to) {
-        d.mark_saved();
-        d.indexed_version = d.version;
-        d.disk_mtime = std::fs::metadata(to).and_then(|m| m.modified()).ok();
-        d.save_error = None;
+    if untitled {
+        state.docs.rename(from, to);
+        state.tabs.rename_path(from, to);
+        if let Some(d) = state.docs.get_mut(to) {
+            d.mark_saved();
+            d.indexed_version = d.version;
+            d.disk_mtime = std::fs::metadata(to).and_then(|m| m.modified()).ok();
+            d.save_error = None;
+        }
     }
     let dir = parent_of(to);
     state.tree.invalidate(&dir);
@@ -393,7 +447,8 @@ pub(super) fn prompt_save_as(
     path: PathBuf,
     after: AfterSave,
 ) {
-    if !state.tabs.is_untitled(&path) {
+    let untitled = state.tabs.is_untitled(&path);
+    if !untitled && !state.tabs.is_open(&path) {
         return;
     }
     let want = state
@@ -406,7 +461,16 @@ pub(super) fn prompt_save_as(
     if let Some(i) = state.tabs.find(&path) {
         execute_core(state, platform, Command::ActivateTab(i));
     }
-    let name = suggested_name_parts(state.docs, &path);
+    let (name, exts) = if untitled {
+        (
+            suggested_name_parts(state.docs, &path),
+            vec!["md".into(), "typ".into()],
+        )
+    } else {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let ext = path.extension().map(|s| s.to_string_lossy().into_owned());
+        (stem.unwrap_or_default(), ext.into_iter().collect())
+    };
     let (dirs, sel) = folder_choices(state, want);
     let dir = dirs.get(sel).map(|d| d.1.clone()).unwrap_or_default();
     state.dialogs.prompt_in_folders(
@@ -419,7 +483,7 @@ pub(super) fn prompt_save_as(
     );
     state
         .dialogs
-        .set_hint(&name, Some((vec!["md".into(), "typ".into()], 0)));
+        .set_hint(&name, (!exts.is_empty()).then_some((exts, 0)));
 }
 
 pub(super) fn folder_choices(

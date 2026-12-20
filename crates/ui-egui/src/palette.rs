@@ -1,4 +1,4 @@
-use crate::palette_model::{Nav, RowKind};
+use crate::palette_model::{Nav, RowKind, unavailable};
 use crate::state::AppState;
 use egui::{
     Align2, Color32, Key, Modifiers, Sense, TextFormat, WidgetInfo, pos2, text::LayoutJob, vec2,
@@ -270,9 +270,12 @@ impl Palette {
                         }
                         let font = egui::TextStyle::Body.resolve(ui.style());
                         let is_sel = i == sel;
+                        let off = unavailable(&row.kind, &state.tabs);
                         let base = crate::theme::row_text_color(
                             ui.visuals(),
-                            if is_sel {
+                            if off {
+                                crate::theme::RowKind::Dim
+                            } else if is_sel {
                                 crate::theme::RowKind::Active
                             } else {
                                 crate::theme::RowKind::Normal
@@ -289,6 +292,7 @@ impl Palette {
                         let small = egui::TextStyle::Small.resolve(ui.style());
                         let hint = match row.kind {
                             RowKind::Create(_) => state.palette.create_hint.clone(),
+                            _ if off => tr("not available").to_string(),
                             _ => row.hint.clone(),
                         };
                         let hint_galley = if hint.is_empty() {

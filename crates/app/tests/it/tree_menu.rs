@@ -44,6 +44,45 @@ fn row_menu_opens_a_file_in_a_new_tab() {
 }
 
 #[test]
+fn row_menu_opens_a_file_to_the_right() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    settle(&mut h);
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: fx.notes().join("Ideas.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    let reading = fx.notes().join("Reading.md");
+    assert!(
+        !h.state_mut().app().state.tabs.is_open(&reading),
+        "the file has no tab yet, so the open and the placement race"
+    );
+    right_click(&mut h, "Reading.md");
+    h.get_by_label("Open to the right").click();
+    settle(&mut h);
+    shot(&mut h, "tree_menu_open_right");
+    let st = &h.state_mut().app().state;
+    let welcome = reading;
+    assert_eq!(st.tabs.active_path(), Some(welcome.as_path()));
+    let id = |p: &std::path::Path| {
+        st.tabs
+            .tabs
+            .iter()
+            .find(|t| t.path == p)
+            .map(|t| t.id)
+            .expect("tab")
+    };
+    let layout = &st.ui.dock.layout;
+    let (_, right) = layout.find(id(&welcome)).expect("welcome placed");
+    let (_, left) = layout
+        .find(id(&fx.notes().join("Ideas.md")))
+        .expect("ideas placed");
+    assert_ne!(left.id, right.id, "two panes side by side");
+}
+
+#[test]
 fn header_button_collapses_all_folders() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));

@@ -116,6 +116,7 @@ fn accessibility_check_passes_across_main_shell_find_palette_settings_and_dialog
         focus: true,
         safe: false,
         cancel_label: String::new(),
+        link: None,
     });
     settle(&mut h);
     st(&mut h).dialogs.current = None;

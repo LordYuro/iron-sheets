@@ -285,21 +285,29 @@ fn save_target_names() {
     let t = tempfile::tempdir().unwrap();
     std::fs::create_dir(t.path().join("sub")).unwrap();
     let d = t.path();
-    assert_eq!(save_target(d, "idea").unwrap(), d.join("idea.md"));
-    assert_eq!(save_target(d, "idea.typ").unwrap(), d.join("idea.typ"));
-    assert_eq!(save_target(d, "v1.2").unwrap(), d.join("v1.2.md"));
+    assert_eq!(save_target(d, "idea", None).unwrap(), d.join("idea.md"));
     assert_eq!(
-        save_target(d, "sub/idea").unwrap(),
+        save_target(d, "idea.typ", None).unwrap(),
+        d.join("idea.typ")
+    );
+    assert_eq!(save_target(d, "v1.2", None).unwrap(), d.join("v1.2.md"));
+    assert_eq!(
+        save_target(d, "sub/idea", None).unwrap(),
         d.join("sub").join("idea.md")
     );
     assert_eq!(
-        save_target(d, "sub\\idea").unwrap(),
+        save_target(d, "sub\\idea", None).unwrap(),
         d.join("sub").join("idea.md")
     );
-    assert!(save_target(d, "../idea").is_err());
-    assert!(save_target(d, "/idea").is_err());
-    assert!(save_target(d, "missing/idea").is_err());
-    assert!(save_target(d, "sub/").is_err());
+    assert!(save_target(d, "../idea", None).is_err());
+    assert!(save_target(d, "/idea", None).is_err());
+    assert!(save_target(d, "missing/idea", None).is_err());
+    assert!(save_target(d, "sub/", None).is_err());
+    let txt = Some(std::ffi::OsStr::new("txt"));
+    assert_eq!(save_target(d, "a.txt", txt).unwrap(), d.join("a.txt"));
+    assert_eq!(save_target(d, "a.rs", txt).unwrap(), d.join("a.rs.md"));
+    let upper = Some(std::ffi::OsStr::new("TXT"));
+    assert_eq!(save_target(d, "b.txt", upper).unwrap(), d.join("b.txt"));
 }
 
 #[test]
@@ -480,10 +488,33 @@ fn apply_commands_respect_read_only_and_bad_ranges_and_set_the_caret() {
 fn about_shows_the_version_with_a_readme_link() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
     let _ = execute(&mut state, &mut TestPlatform, Command::About);
-    let Some(Dialog::Confirm { message, on_ok, .. }) = state.dialogs.current.take() else {
+    let Some(Dialog::Confirm {
+        message,
+        on_ok,
+        alt,
+        link,
+        ..
+    }) = state.dialogs.current.take()
+    else {
         panic!("about dialog");
     };
     assert!(message.contains(env!("CARGO_PKG_VERSION")));
+    let (label, open) = link.expect("licenses link");
+    assert!(label.contains("THIRD-PARTY-LICENSES.txt"));
+    assert!(
+        matches!(
+            open.as_slice(),
+            [Command::OpenUrl(u)] if u.ends_with("/THIRD-PARTY-LICENSES.txt")
+        ),
+        "no file next to the test binary: the online copy"
+    );
+    let (label, copy) = alt.expect("copy version");
+    assert_eq!(label, "Copy version");
+    let _ = execute(&mut state, &mut TestPlatform, copy[0].clone());
+    assert!(
+        state.status.msgs.iter().any(|m| m.text.contains("copied")),
+        "says it copied"
+    );
     assert!(matches!(
         on_ok.as_slice(),
         [Command::OpenUrl(u)] if u == "https://github.com/Yato238minus1/iron-sheets/blob/main/README.md"
@@ -2307,7 +2338,10 @@ fn name_problems_mark_each_bad_character() {
     assert_eq!(name_problem("", false), None, "empty takes the hint");
     let (msg, at) = name_problem("a:b?c:", false).expect("bad");
     assert_eq!(at, [1..2, 3..4, 5..6]);
-    assert!(msg.ends_with(": ?"), "each character once: {msg}");
+    assert!(
+        msg.ends_with(r#": ":" "?""#),
+        "each character once, quoted: {msg}"
+    );
     let (_, at) = name_problem("ä/b", false).expect("slash in a plain name");
     assert_eq!(at.as_slice(), std::slice::from_ref(&(2..3)));
     assert_eq!(name_problem("sub/b", true), None, "a save path may nest");
@@ -3061,4 +3095,87 @@ fn retrying_a_failed_open_keeps_the_tab_choice_and_line() {
         "{:?}",
         state.status.current().map(|m| &m.text)
     );
+}
+
+#[test]
+fn save_as_of_a_saved_note_writes_a_copy_and_shows_it_in_the_tab() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.tabs.open(&p, false, true, ViewMode::Source);
+    let cmd = all_commands()
+        .iter()
+        .find(|c| c.id == "file.save_as")
+        .and_then(|c| (c.make)(&state.tabs));
+    assert!(matches!(cmd, Some(Command::SaveAs { .. })));
+    let _ = execute(&mut state, &mut TestPlatform, cmd.expect("save as"));
+    assert!(matches!(
+        &state.dialogs.current,
+        Some(Dialog::Prompt { action: PromptAction::SaveUntitled { path, .. }, hint, .. })
+            if *path == p && hint == "a"
+    ));
+    let to = state.vault_path("b.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::PromptSubmit(
+            PromptAction::SaveUntitled {
+                path: p.clone(),
+                dir: to.parent().expect("dir").to_path_buf(),
+                after: AfterSave::Nothing,
+            },
+            "b".into(),
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "Xhello");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "hello");
+    assert_eq!(state.tabs.active_path(), Some(to.as_path()));
+    assert!(!state.docs.get(&to).unwrap().is_dirty());
+    assert!(state.docs.get(&p).is_none(), "the old edits are dropped");
+}
+
+#[test]
+fn save_as_keeps_the_extension_of_a_saved_file_and_the_other_tab_of_the_old_file() {
+    let (_d, mut state, p) = dirty_doc(&[("a.txt", "hello")], "a.txt", "X");
+    state.tabs.open(&p, false, true, ViewMode::Source);
+    state.tabs.push_tab(p.clone(), ViewMode::Source, true);
+    let to = state.vault_path("b.txt");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::PromptSubmit(
+            PromptAction::SaveUntitled {
+                path: p.clone(),
+                dir: to.parent().expect("dir").to_path_buf(),
+                after: AfterSave::Nothing,
+            },
+            "b.txt".into(),
+        ),
+    );
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "Xhello");
+    assert_eq!(state.tabs.active_path(), Some(to.as_path()));
+    assert!(
+        state.tabs.find(&p).is_some(),
+        "the other tab still shows a.txt"
+    );
+    assert!(state.docs.get(&p).unwrap().is_dirty());
+}
+
+#[test]
+fn save_as_of_a_saved_note_keeps_its_bom_and_crlf() {
+    let (_d, mut state) = crate::test_support::state_with(&[("x.md", "\u{feff}a\r\nb\r\n")]);
+    let p = state.vault_path("x.md");
+    state.tabs.open(&p, false, true, ViewMode::Source);
+    state.docs.open(&p).unwrap();
+    let to = state.vault_path("y.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::SaveAsTo {
+            from: p.clone(),
+            to: to.clone(),
+            after: AfterSave::Nothing,
+        },
+    );
+    let bytes = std::fs::read(&to).unwrap();
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "{bytes:?}");
+    assert!(bytes.windows(2).any(|w| w == b"\r\n"), "{bytes:?}");
 }

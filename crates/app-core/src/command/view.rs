@@ -120,14 +120,33 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
         }
         SetSetting { label, value } => crate::setting_cmds::run(state, label, value),
         About => {
-            state.dialogs.confirm(
+            let version = env!("CARGO_PKG_VERSION");
+            state.dialogs.confirm_alt(
                 tr("About iron sheets"),
                 fill(
-                    tr("iron sheets {version}\nLicense: GPL-3.0-only. Third-party licenses: THIRD-PARTY-LICENSES.txt"),
-                    &[("version", env!("CARGO_PKG_VERSION"))],
+                    tr("iron sheets {version}\nLicense: GPL-3.0-only."),
+                    &[("version", version)],
                 ),
                 tr("Open README"),
                 vec![Command::OpenUrl(crate::readme_url())],
+                tr("Copy version"),
+                vec![Command::CopyText(format!("iron sheets {version}"))],
+            );
+            let file = "THIRD-PARTY-LICENSES.txt";
+            let local = std::env::current_exe()
+                .ok()
+                .and_then(|e| Some(e.parent()?.join(file)))
+                .filter(|p| p.is_file());
+            let open = match local {
+                Some(p) => Command::OpenExternal(p),
+                None => Command::OpenUrl(format!(
+                    "https://github.com/{}/blob/main/{file}",
+                    crate::REPO
+                )),
+            };
+            state.dialogs.set_link(
+                &fill(tr("Third-party licenses: {file}"), &[("file", file)]),
+                vec![open],
             );
             state.dialogs.cancel_label(tr("Close"));
         }

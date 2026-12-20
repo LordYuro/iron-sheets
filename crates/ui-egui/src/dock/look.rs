@@ -88,11 +88,7 @@ pub fn look(style: &egui::Style, high_contrast: bool, sidebar: bool) -> Look {
             } else {
                 inactive.fill
             },
-            outline: if light {
-                outline
-            } else {
-                v.widgets.hovered.bg_stroke.color
-            },
+            outline,
         },
         focus_outline: v.selection.stroke.color,
         margin: style.spacing.window_margin,

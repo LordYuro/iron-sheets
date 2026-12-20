@@ -190,8 +190,17 @@ fn confirm_and_unsaved_modals_have_dialog_role_and_enter_esc() {
     let idx = st(&mut h).tabs.active.expect("active");
     st(&mut h).commands.push(Command::CloseTab(idx));
     settle(&mut h);
-    assert!(h.query_by_label("Save").is_some());
-    assert!(h.query_by_label("Discard").is_some());
+    let save = h.get_by_label("Save");
+    assert!(save.is_focused(), "Save stays the default");
+    let save = save.rect();
+    let cancel = h.get_by_label("Cancel").rect();
+    let dont = h.get_by_label("Don't save").rect();
+    assert!(save.right() <= cancel.left(), "Save, then Cancel");
+    assert!(
+        dont.left() - cancel.right() >= 24.0,
+        "Don't save is set apart: {cancel:?} {dont:?}"
+    );
+    shot(&mut h, "confirm_unsaved_dont_save");
     h.key_press(Key::Escape);
     settle(&mut h);
     assert!(st(&mut h).dialogs.current.is_none());

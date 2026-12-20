@@ -151,7 +151,7 @@ pub fn name_problem(name: &str, nested: bool) -> Option<(String, Vec<Range<usize
     if !at.is_empty() {
         let mut chars: Vec<String> = Vec::new();
         for r in &at {
-            let c = name[r.clone()].escape_default().to_string();
+            let c = format!("\"{}\"", name[r.clone()].escape_default());
             if !chars.contains(&c) {
                 chars.push(c);
             }

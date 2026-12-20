@@ -68,6 +68,7 @@ pub enum Dialog {
         focus: bool,
         safe: bool,
         cancel_label: String,
+        link: Option<(String, Vec<Command>)>,
     },
     Unsaved {
         message: String,
@@ -373,6 +374,7 @@ impl Dialogs {
             focus: true,
             safe: false,
             cancel_label: String::new(),
+            link: None,
         });
     }
 
@@ -386,6 +388,12 @@ impl Dialogs {
         self.confirm(title, message, ok_label, on_ok);
         if let Some(Dialog::Confirm { safe, .. }) = &mut self.current {
             *safe = true;
+        }
+    }
+
+    pub fn set_link(&mut self, label: &str, cmds: Vec<Command>) {
+        if let Some(Dialog::Confirm { link, .. }) = &mut self.current {
+            *link = Some((label.into(), cmds));
         }
     }
 
@@ -414,6 +422,7 @@ impl Dialogs {
             focus: true,
             safe: false,
             cancel_label: String::new(),
+            link: None,
         });
     }
 
@@ -436,6 +445,7 @@ impl Dialogs {
             focus: true,
             safe: false,
             cancel_label: String::new(),
+            link: None,
         });
     }
 
@@ -459,6 +469,7 @@ impl Dialogs {
             focus: true,
             safe: false,
             cancel_label: String::new(),
+            link: None,
         });
     }
 

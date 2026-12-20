@@ -20,6 +20,7 @@ const LINK_W: f32 = 16.0;
 #[derive(Default)]
 pub struct FilesPanel {
     pub salt: u64,
+    pub open_right: Option<PathBuf>,
     name_tag: bool,
     marked: Vec<TreeEntry>,
     anchor: Option<PathBuf>,
@@ -257,6 +258,7 @@ struct TreeOut {
     clear_marks: bool,
     copy: Option<Vec<PathBuf>>,
     paste: Option<PathBuf>,
+    beside: Option<PathBuf>,
 }
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
@@ -468,6 +470,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     if o.escape_to_editor {
         state.focus_editor = true;
     }
+    if o.beside.is_some() {
+        state.ui.files.open_right = o.beside;
+    }
     state.commands.extend(o.out);
 }
 
@@ -569,19 +574,19 @@ fn trash_cmd(items: Vec<TreeEntry>, roots: &[PathBuf]) -> Option<Command> {
 fn empty_workspace(ui: &mut egui::Ui, state: &mut AppState, take_focus: bool) {
     ui.add_space(8.0);
     ui.label(tr("No folders in this workspace yet."));
+    let add_btn = ui.button(tr("Add folder..."));
+    if take_focus {
+        add_btn.request_focus();
+    }
+    if add_btn.clicked() {
+        state.commands.push(Command::AddRootDialog);
+    }
     if state
         .tabs
         .active_tab()
         .is_none_or(iron_sheets_app_core::tabs::Tab::is_blank)
     {
         return;
-    }
-    let add_btn = ui.button(tr("Add folder"));
-    if take_focus {
-        add_btn.request_focus();
-    }
-    if add_btn.clicked() {
-        state.commands.push(Command::AddRootDialog);
     }
     if ui.button(tr("Add folder by path...")).clicked() {
         state.commands.push(Command::AddRootByPath);
@@ -2079,6 +2084,15 @@ impl TreeFrame {
                         line: None,
                     },
                 );
+                if ui.button(tr("Open to the right")).clicked() {
+                    o.out.push(Command::OpenPath {
+                        path: e.path.clone(),
+                        new_tab: true,
+                        line: None,
+                    });
+                    o.beside = Some(e.path.clone());
+                    ui.close();
+                }
                 open_external(ui, o);
                 ui.separator();
             }
