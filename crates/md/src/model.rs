@@ -55,6 +55,13 @@ pub struct Block {
     pub containers: SmallVec<[Container; 2]>,
     pub spacing: Spacing,
     pub hash: u64,
+    pub col: u32,
+}
+
+impl Block {
+    pub fn continues_line_of(&self, prev: &Block) -> bool {
+        self.spacing == Spacing::None && self.lines.start < prev.lines.end
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

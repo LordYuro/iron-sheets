@@ -13,7 +13,20 @@ pub(crate) struct Builder {
     cur: Style,
     link: Option<u16>,
     link_stack: Vec<Option<u16>>,
+    breaks: Vec<(u32, u32)>,
+    marks: Vec<Mark>,
+    lines: bool,
     pub html: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Mark {
+    pub at: u32,
+    pub line: u32,
+    pub col: u32,
+    pub len: u32,
+    pub src_len: u32,
+    pub skip: u32,
 }
 
 const ALL_STYLES: [Style; Style::COUNT] = [
@@ -381,15 +394,20 @@ pub(crate) fn build(root: Node<'_>, paragraph: bool) -> Inlines {
     b.finish(paragraph)
 }
 
-pub(crate) fn build_nodes(nodes: &[Node<'_>]) -> Inlines {
+pub(crate) fn build_lines<'a>(
+    nodes: impl IntoIterator<Item = Node<'a>>,
+) -> (Inlines, Vec<(u32, u32)>, Vec<Mark>) {
     let mut b = Builder::new();
-    for &n in nodes {
+    b.lines = true;
+    for n in nodes {
         if enter(&mut b, n) {
             walk(&mut b, n);
             exit(&mut b, n);
         }
     }
-    b.finish(true)
+    let breaks = std::mem::take(&mut b.breaks);
+    let marks = std::mem::take(&mut b.marks);
+    (b.finish(true), breaks, marks)
 }
 
 pub(crate) fn walk(b: &mut Builder, root: Node<'_>) {
@@ -428,12 +446,53 @@ fn nonempty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
 
+fn mark(b: &mut Builder, value: &NodeValue, sp: comrak::nodes::Sourcepos) {
+    let src_len = if sp.start.line == sp.end.line {
+        (sp.end.column + 1).saturating_sub(sp.start.column) as u32
+    } else {
+        0
+    };
+    let (len, skip) = match value {
+        NodeValue::Text(t) => (t.len() as u32, 0),
+        NodeValue::Code(c) => {
+            let (len, ticks) = (c.literal.len() as u32, c.num_backticks as u32);
+            let pad = src_len.saturating_sub(len + 2 * ticks) / 2;
+            (len, ticks + pad)
+        }
+        _ => (0, 0),
+    };
+    b.marks.push(Mark {
+        at: b.text.len() as u32,
+        line: sp.start.line.saturating_sub(1) as u32,
+        col: sp.start.column.saturating_sub(1) as u32,
+        len,
+        src_len,
+        skip,
+    });
+}
+
 fn enter(b: &mut Builder, node: Node<'_>) -> bool {
     let data = node.data();
+    if b.lines {
+        mark(b, &data.value, data.sourcepos);
+    }
     match &data.value {
         NodeValue::Text(t) => b.push_str(t),
-        NodeValue::SoftBreak => b.push_str_with("\n", Style::SOFT_BREAK),
-        NodeValue::LineBreak => b.push_str("\n"),
+        NodeValue::SoftBreak | NodeValue::LineBreak => {
+            if b.lines {
+                let line = data.sourcepos.start.line.saturating_sub(1) as u32;
+                b.breaks.push((b.text.len() as u32, line));
+            }
+            let soft = matches!(data.value, NodeValue::SoftBreak);
+            b.push_str_with(
+                "\n",
+                if soft {
+                    Style::SOFT_BREAK
+                } else {
+                    Style::EMPTY
+                },
+            );
+        }
         NodeValue::Code(c) => b.push_str_with(&c.literal, Style::CODE),
         NodeValue::HtmlInline(h) => {
             if !h.starts_with("<!--")

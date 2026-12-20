@@ -1561,3 +1561,186 @@ fn a_huge_paragraph_is_laid_out_in_chunks_that_select_find_and_sync_across_borde
         "the preview map rises at every chunk: {ys:?}"
     );
 }
+
+#[test]
+fn a_huge_single_line_is_cut_into_chunks_that_copy_find_sync_and_show_the_caret() {
+    use egui_kittest::kittest::Queryable;
+    use iron_sheets::md::BlockKind;
+    let fx = Fx::new();
+    let line: String = (0..12_000).map(|i| format!("w{i:05} ")).collect();
+    let line = line.trim_end();
+    let text = format!("# Big\n\n{line}\n\nAfter\n");
+    let p = fx.notes().join("Big.md");
+    std::fs::write(&p, &text).expect("write");
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.preview_show_caret = true;
+    let mut h = harness(o);
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: p.clone(),
+        new_tab: true,
+        line: None,
+    });
+    settle(&mut h);
+    wait_idle(&mut h);
+    let doc = prev(&mut h).parsed(&p).expect("parsed").1.clone();
+    let n = doc.blocks.len();
+    assert!(n > 15, "the line is cut into chunks: {n} blocks");
+    let text_of = |i: usize| match &doc.blocks[i].kind {
+        BlockKind::Paragraph(p) => p.text.clone(),
+        k => panic!("{k:?}"),
+    };
+    assert!((1..n - 1).all(|i| doc.blocks[i].lines == (2..3)));
+    let tops = prev(&mut h).tops_of(&p).expect("tops").to_vec();
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(tops[2] - 300.0);
+    settle(&mut h);
+    let (a, b) = (block_rects(&mut h, 1)[0], block_rects(&mut h, 2)[0]);
+    assert!((b.min.y - a.max.y).abs() < 1.0, "chunks touch: {a:?} {b:?}");
+    drag(
+        &mut h,
+        pos2(a.min.x + 1.0, a.max.y - 6.0),
+        pos2(b.min.x + 60.0, b.min.y + 6.0),
+    );
+    shot(&mut h, "preview_huge_line_select");
+    let got = copies(&mut h);
+    let t = got.first().expect("copy");
+    assert!(
+        t.len() > 20 && line.contains(t.as_str()),
+        "the copy is a piece of the line without an inserted break: {t:?}"
+    );
+    let (one, two) = (text_of(1), text_of(2));
+    let across = format!(
+        "{}{}",
+        &one[one.len() - 4..],
+        two.split(' ').next().expect("word")
+    );
+    h.state_mut().app().state.commands.push(Command::FindInNote);
+    settle(&mut h);
+    h.get_by_label("Find in note").type_text(&across);
+    for _ in 0..10 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    settle(&mut h);
+    assert!(
+        h.query_by_label("1/1").is_some(),
+        "{across:?} across the border is one match"
+    );
+    h.key_press(egui::Key::Escape);
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(Command::SetViewMode(ViewMode::Split));
+    settle(&mut h);
+    let map = h
+        .state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .preview_scroll
+        .map
+        .clone();
+    let tops = prev(&mut h).tops_of(&p).expect("tops").to_vec();
+    let (y0, ymid, y1) = (
+        map.y_for_line(2.0),
+        map.y_for_line(2.5),
+        map.y_for_line(3.0),
+    );
+    assert!(
+        (y0 - tops[1]).abs() < 1.0
+            && ymid > tops[n / 2 - 3]
+            && ymid < tops[n / 2 + 3]
+            && y1 >= tops[n - 2],
+        "the line maps onto all its chunks: {y0} {ymid} {y1}, tops {:?}",
+        &tops[..n]
+    );
+    let k = n / 2;
+    let word = text_of(k).split(' ').nth(3).expect("a word").to_string();
+    let at = text.find(&format!("{word} ")).expect("word in source") + 2;
+    if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+        t.pending_cursor = Some(at..at);
+    }
+    settle(&mut h);
+    let tops = prev(&mut h).tops_of(&p).expect("tops").to_vec();
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(tops[k] - 100.0);
+    settle(&mut h);
+    shot(&mut h, "preview_huge_line_caret");
+    let caret = find_hit(&mut h, "preview-caret");
+    let r = block_rects(&mut h, k)[0];
+    assert!(
+        r.contains(caret.center()),
+        "the caret at {word} sits in chunk {k} {r:?}: {caret:?}"
+    );
+}
+
+#[test]
+fn the_caret_finds_its_chunk_on_a_huge_line_with_wiki_links_to_headings() {
+    let fx = Fx::new();
+    let line: String = (0..8_000)
+        .map(|i| format!("w{i:05} [[Note#Sec]] "))
+        .collect();
+    let text = format!("# Big\n\n{}\n\nAfter\n", line.trim_end());
+    let p = fx.notes().join("Big.md");
+    std::fs::write(&p, &text).expect("write");
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.preview_show_caret = true;
+    let mut h = harness(o);
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: p.clone(),
+        new_tab: true,
+        line: None,
+    });
+    settle(&mut h);
+    wait_idle(&mut h);
+    let doc = prev(&mut h).parsed(&p).expect("parsed").1.clone();
+    let n = doc.blocks.len();
+    assert!(n > 15, "the line is cut into chunks: {n} blocks");
+    let k = n - 4;
+    let iron_sheets::md::BlockKind::Paragraph(chunk) = &doc.blocks[k].kind else {
+        panic!("chunk {k} is a paragraph");
+    };
+    let word = chunk
+        .text
+        .split(' ')
+        .find(|w| w.starts_with('w'))
+        .expect("a word")
+        .to_string();
+    let at = text.find(&format!("{word} ")).expect("word in source") + 2;
+    if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
+        t.pending_cursor = Some(at..at);
+    }
+    settle(&mut h);
+    let tops = prev(&mut h).tops_of(&p).expect("tops").to_vec();
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(tops[k] - 100.0);
+    settle(&mut h);
+    shot(&mut h, "preview_huge_line_wiki_caret");
+    let caret = find_hit(&mut h, "preview-caret");
+    let r = block_rects(&mut h, k)[0];
+    assert!(
+        r.contains(caret.center()),
+        "the caret at {word} sits in chunk {k} {r:?}: {caret:?}"
+    );
+}

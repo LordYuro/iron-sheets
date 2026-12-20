@@ -751,3 +751,96 @@ fn find_in_preview_5000_line_code_block() {
         med(scroll)
     );
 }
+
+fn layout_max(h: &mut H) -> f32 {
+    let perf = &mut h.state_mut().app().state.perf;
+    let t = perf.timers.remove("md.layout");
+    t.map_or(0.0, |t| t.max_ms)
+}
+
+fn huge_paragraph(text: &str, at: usize, label: &str) {
+    let fx = Fx::new();
+    let p = fx.notes().join("Huge.md");
+    std::fs::write(&p, text).expect("write");
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let st = &mut h.state_mut().app().state;
+    st.commands.push(Command::OpenPath {
+        path: p.clone(),
+        new_tab: true,
+        line: None,
+    });
+    st.commands.push(Command::SetViewMode(ViewMode::Split));
+    settle(&mut h);
+    let mut open = Vec::new();
+    for _ in crate::common::wait_frames() {
+        open.push(frame(&mut h, vec![], 1100.0));
+        let md = &h.state_mut().app().state.ui.md_preview;
+        if md.parse_count > 0 && md.unlaid == 0 && md.in_flight_parses() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let first = layout_max(&mut h);
+    let blocks = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .md_preview
+        .parsed(&p)
+        .map_or(0, |(_, d)| d.blocks.len());
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(at..at);
+    for _ in 0..20 {
+        frame(&mut h, vec![], 1100.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    layout_max(&mut h);
+    let (mut typed, mut relayout, mut lay) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..30 {
+        let c = ["a", "l", "p", " "][i % 4];
+        typed.push(frame(&mut h, vec![Event::Text(c.into())], 1100.0));
+        let mut m = Duration::ZERO;
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_millis(15));
+            m = m.max(frame(&mut h, vec![], 1100.0));
+        }
+        relayout.push(m);
+        lay.push(Duration::from_secs_f32(layout_max(&mut h) / 1000.0));
+    }
+    eprintln!(
+        "[huge paragraph, {label}] {blocks} blocks; first layout {first:.2} ms; key frame {}; max of the 6 frames after a key {}; md.layout per key {}",
+        med(typed),
+        med(relayout),
+        med(lay)
+    );
+}
+
+#[test]
+fn huge_paragraph_frames() {
+    let mut line = String::from("# One line\n\n");
+    let mut i = 0;
+    while line.len() < 300 * 1024 {
+        line.push_str(&format!("w{i:05} "));
+        i += 1;
+    }
+    line.push_str("\n\nAfter.\n");
+    let at = line.find("w00010").unwrap_or(0);
+    huge_paragraph(&line, at, "one 300 KB line");
+    let mut spans = String::from("# Code spans\n\n");
+    let mut i = 0;
+    while spans.len() < 300 * 1024 {
+        spans.push_str(&format!(
+            "line {i:05} with some words and `a code\nspan` across lines\n"
+        ));
+        i += 1;
+    }
+    spans.push_str("\nAfter.\n");
+    let at = spans.find("line 00010").unwrap_or(0);
+    huge_paragraph(&spans, at, "300 KB, code spans across lines");
+}

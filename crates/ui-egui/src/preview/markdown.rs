@@ -1616,7 +1616,6 @@ fn caret_spot(
         }
         _ => (next.wrapping_sub(1), false),
     };
-    let b = docp.blocks.get(i)?;
     let start_of = |n: u32| {
         if (n as usize) < li.lines() {
             li.start_of(n as usize)
@@ -1624,13 +1623,45 @@ fn caret_spot(
             text.len()
         }
     };
-    let src = start_of(b.lines.start)..start_of(b.lines.end);
+    let (i, src) = chunk_src(docp, text, i, start_of, inside.then_some(at))?;
     let at = match (inside, i == next) {
         (true, _) => at,
         (false, true) => src.start,
         (false, false) => src.start + text[src.clone()].trim_end_matches(['\n', '\r']).len(),
     };
     Some((i, src, at))
+}
+
+fn chunk_src(
+    docp: &Document,
+    text: &str,
+    i: usize,
+    start_of: impl Fn(u32) -> usize,
+    at: Option<usize>,
+) -> Option<(usize, std::ops::Range<usize>)> {
+    let begin = |b: &Block| {
+        let s = start_of(b.lines.start) + b.col as usize;
+        text.is_char_boundary(s).then_some(s)
+    };
+    let src = |k: usize| {
+        let b = docp.blocks.get(k)?;
+        let e = match docp.blocks.get(k + 1).filter(|n| n.continues_line_of(b)) {
+            Some(n) => begin(n)?,
+            None => start_of(b.lines.end),
+        };
+        let s = begin(b)?;
+        Some((k, s..e.max(s)))
+    };
+    let (mut k, mut r) = src(i)?;
+    while at.is_some_and(|at| at >= r.end)
+        && docp
+            .blocks
+            .get(k + 1)
+            .is_some_and(|n| n.continues_line_of(&docp.blocks[k]))
+    {
+        (k, r) = src(k + 1)?;
+    }
+    Some((k, r))
 }
 
 fn hit_rects(
@@ -3846,9 +3877,23 @@ fn update_scroll_map(
     if dv.map_dirty {
         let n = docp.blocks.len();
         let mut pts = Vec::with_capacity(n * 2 + 2);
+        let cont = |k: usize| {
+            k > 0
+                && docp
+                    .blocks
+                    .get(k)
+                    .is_some_and(|b| b.continues_line_of(&docp.blocks[k - 1]))
+        };
         for (i, b) in docp.blocks.iter().enumerate() {
-            pts.push((b.lines.start as f32, dv.tops[i]));
-            pts.push((b.lines.end as f32, dv.tops[i] + dv.heights[i]));
+            let bottom = dv.tops[i] + dv.heights[i];
+            if !cont(i) {
+                pts.push((b.lines.start as f32, dv.tops[i]));
+            }
+            if !cont(i + 1) {
+                pts.push((b.lines.end as f32, bottom));
+            } else if !cont(i) && b.lines.end > b.lines.start + 1 {
+                pts.push(((b.lines.end - 1) as f32, bottom));
+            }
         }
         pts.push((docp.line_count as f32, (dv.total - dv.end_pad).max(TOP_PAD)));
         tab.map = ScrollMap::from_points(pts);

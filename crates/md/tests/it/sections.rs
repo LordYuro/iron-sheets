@@ -204,3 +204,23 @@ fn a_long_paragraph_is_split_the_same_way_by_the_section_cache() {
     check(&mut p, &text, "typing");
     assert!(p.parse(&text).blocks.len() > 20);
 }
+
+#[test]
+fn a_huge_line_is_split_the_same_way_by_the_section_cache() {
+    let mut text = corpus(4);
+    let long: String = (0..30_000).map(|i| format!("w{i} `c {i}` ")).collect();
+    text.push_str(&format!(
+        "start `multi\nline` x\n{long}\n\n# After\n\nend\n"
+    ));
+    let mut p = IncrementalParser::new();
+    check(&mut p, &text, "initial");
+    let at = text.find("w15000 ").unwrap_or(0);
+    text.insert_str(at, "typed ");
+    check(&mut p, &text, "typing");
+    let d = p.parse(&text);
+    let chunks = d
+        .blocks
+        .iter()
+        .filter(|b| b.spacing == iron_sheets_md::Spacing::None);
+    assert!(chunks.count() > 50);
+}

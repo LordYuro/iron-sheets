@@ -243,3 +243,34 @@ fn a_long_paragraph_stays_one_typst_paragraph() {
         &out[..out.len().min(400)]
     );
 }
+
+#[test]
+fn a_huge_line_stays_one_typst_paragraph() {
+    let md: String = (0..40_000).map(|i| format!("w{i} ")).collect();
+    let out = body(&md);
+    assert!(
+        !out.trim().contains("\n\n"),
+        "{}",
+        &out[..out.len().min(400)]
+    );
+    assert!(out.contains("w39999"));
+}
+
+#[test]
+fn a_huge_paragraph_keeps_every_hard_break() {
+    let md: String = (0..2000)
+        .map(|i| format!("line {i} with words\\\n"))
+        .collect();
+    let md = format!("{md}end\n");
+    assert!(md.len() > 32 * 1024);
+    let out = body(&md);
+    assert_eq!(out.matches("\\\n").count(), 2000, "{}", &out[..400]);
+}
+
+#[test]
+fn a_huge_inline_code_span_stays_one_raw() {
+    let code = "x".repeat(10_000);
+    let words: String = (0..2000).map(|i| format!("w{i} ")).collect();
+    let out = body(&format!("{words}`{code}` {words}\n"));
+    assert!(out.contains(&code), "code span was split");
+}
