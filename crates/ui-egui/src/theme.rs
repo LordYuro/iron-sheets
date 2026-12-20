@@ -533,6 +533,7 @@ impl Theme {
                     f.size *= scale;
                 }
             }
+            st.spacing.tooltip_width = 320.0 * scale;
             st.animation_time = crate::anim::duration(config.animations, config.anim_speed);
         });
         crate::anim::set_groups(config);
@@ -936,6 +937,11 @@ pub fn git_green(v: &egui::Visuals) -> Color32 {
 pub fn name_field(resp: &egui::Response, name: &str) {
     resp.ctx
         .accesskit_node_builder(resp.id, |b| b.set_label(name));
+}
+
+pub fn tip_label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.set_max_width(ui.spacing().tooltip_width);
+    ui.label(text)
 }
 
 pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response) {

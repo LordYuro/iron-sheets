@@ -1535,9 +1535,7 @@ fn find_bar(
             }
         } else if find.no_text() {
             ui.label(egui::RichText::new(tr("No text in this PDF")).weak())
-                .on_hover_text(tr(
-                    "This PDF has no text layer (for example a scan), so there is nothing to search",
-                ));
+                .on_hover_text(tr("No text layer (scanned PDF): nothing to search"));
         } else if find.scanning {
             ui.label(egui::RichText::new(label).weak().monospace());
         } else {

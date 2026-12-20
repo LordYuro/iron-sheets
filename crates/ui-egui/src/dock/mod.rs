@@ -873,6 +873,7 @@ impl Ghost {
             .fixed_pos(self.at + egui::vec2(16.0, 18.0))
             .interactable(false)
             .show(ctx, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.label(&self.title);
                     if let Some(h) = self.hint {

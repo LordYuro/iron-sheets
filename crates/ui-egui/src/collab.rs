@@ -166,9 +166,7 @@ fn me_section(ui: &mut egui::Ui, st: &mut AppState) -> bool {
             &mut st.config.collab_caret_anim,
             tr("Animate other people's carets"),
         )
-        .on_hover_text(tr(
-            "Off: collaborators' carets do not glide or blink; your own caret keeps its animation",
-        ))
+        .on_hover_text(tr("Off: other people's carets do not animate"))
         .changed();
     changed
 }
@@ -183,7 +181,7 @@ fn actions(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
         )
         .labelled_by(l.id)
         .on_hover_text(tr(
-            "Used by the next share. Guests need it besides the ticket: tell it another way than the ticket",
+            "Password for the next share; send it apart from the ticket",
         ));
     });
     let n = st.collab.password.trim().chars().count();
@@ -374,7 +372,7 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
         if ticket.is_some() {
             if ui
                 .button(tr("Copy link"))
-                .on_hover_text(tr("An iron-sheets://join link with the ticket: opening it offers to join the share"))
+                .on_hover_text(tr("Copy a join link (iron-sheets://join)"))
                 .clicked()
             {
                 out.push(Command::Collab(Op::CopyLink(s.id)));
@@ -730,9 +728,9 @@ pub fn share_items(
         && ui
             .button(label)
             .on_hover_text(if is_dir {
-                tr("Share this folder live; set a password in the collaboration panel first if you want one")
+                tr("Share this folder live")
             } else {
-                tr("Share this note live; set a password in the collaboration panel first if you want one")
+                tr("Share this note live")
             })
             .clicked()
     {

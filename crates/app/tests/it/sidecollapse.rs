@@ -143,10 +143,6 @@ fn header_fits_what_it_can_and_the_rest_is_in_the_more_menu() {
     for _ in 0..4 {
         h.step();
     }
-    assert!(
-        h.query_by_label("File tree").is_some(),
-        "the hint is in the tooltip"
-    );
     assert_eq!(
         h.query_all_by_label("Files").count(),
         2,
@@ -156,8 +152,9 @@ fn header_fits_what_it_can_and_the_rest_is_in_the_more_menu() {
     h.event(egui::Event::PointerGone);
     h.step();
     h.step();
-    assert!(
-        h.query_by_label("File tree").is_none(),
+    assert_eq!(
+        h.query_all_by_label("Files").count(),
+        1,
         "the tooltip leaves with the pointer"
     );
     let h = ready(&fx, 140.0, |_| {});

@@ -507,7 +507,7 @@ fn interact(
             }
         }
         resp.clone().on_hover_ui_at_pointer(|ui| {
-            ui.strong(&n.label);
+            crate::theme::tip_label(ui, egui::RichText::new(&n.label).strong());
             if !n.tags.is_empty() {
                 ui.label(
                     n.tags

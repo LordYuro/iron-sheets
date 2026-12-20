@@ -762,9 +762,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("Theme"),
-        crate::tr_noop!(
-            "Colours of the app: Default, a built-in theme or a file from the themes folder; every theme has a light and a dark variant"
-        ),
+        crate::tr_noop!("Built-in theme or a file from the themes folder; each has light and dark"),
         false,
         Kind::Theme,
     ),
@@ -778,9 +776,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("Snippets"),
-        crate::tr_noop!(
-            "Colour files from the snippets folder, applied on top of the theme in name order"
-        ),
+        crate::tr_noop!("Colour files from the snippets folder, laid over the theme by name"),
         false,
         Kind::Snippets,
     ),
@@ -788,7 +784,7 @@ pub static ITEMS: &[Item] = &[
         S::Appearance,
         crate::tr_noop!("Professional mode"),
         crate::tr_noop!(
-            "Light theme, default fonts and sizes, no caret trail, perf overlay or new-tab extras (each can be left alone below)"
+            "Light theme, default fonts, no caret trail or new-tab extras; adjustable below"
         ),
         false,
         Kind::Bool(|c| &mut c.professional),
@@ -894,9 +890,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Keep the tab of a deleted note"),
-        crate::tr_noop!(
-            "A note deleted while open leaves its tab showing the new-tab page instead of closing it"
-        ),
+        crate::tr_noop!("A deleted note's tab stays open and shows the new-tab page"),
         false,
         Kind::Bool(|c| &mut c.keep_tab_on_delete),
     ),
@@ -910,9 +904,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Untitled notes when the default view is Preview"),
-        crate::tr_noop!(
-            "View for a new untitled note while the default view mode is Preview, so you can type into it; Live without the Live preview extension is Source"
-        ),
+        crate::tr_noop!("View for new untitled notes while the default is Preview"),
         false,
         Kind::Choice(|c| &mut c.untitled_view, UNTITLED_VIEWS),
     ),
@@ -920,27 +912,21 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Automatic updates"),
-        crate::tr_noop!(
-            "Looks for a new release on GitHub at most once a day, after the window is shown; Check for updates in the command palette looks now"
-        ),
+        crate::tr_noop!("Check GitHub for a new release once a day"),
         false,
         Kind::Choice(|c| &mut c.update_mode, UPDATE_MODES),
     ),
     item(
         S::General,
         crate::tr_noop!("Split view: a mode for each half"),
-        crate::tr_noop!(
-            "Each half of Split view gets its own switch (Source, Live or Preview), e.g. Live | Preview or Source | Live; off, Split is Source | Preview"
-        ),
+        crate::tr_noop!("Choose Source, Live or Preview per half; off: Source | Preview"),
         false,
         Kind::Bool(|c| &mut c.split_each_half),
     ),
     item(
         S::General,
         crate::tr_noop!("Unfocused panes keep their view mode"),
-        crate::tr_noop!(
-            "A note shown in a dock pane without the focus keeps Source, Live or Split; off, it shows only its preview until you click into it"
-        ),
+        crate::tr_noop!("Off: unfocused panes show only the preview"),
         false,
         Kind::Bool(|c| &mut c.unfocused_keep_mode),
     ),
@@ -954,9 +940,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Synchronized scroll alignment"),
-        crate::tr_noop!(
-            "Which point in split view stays aligned: the top of the pane, the caret line or the bottom of the pane"
-        ),
+        crate::tr_noop!("Which point stays aligned in split view: top, caret line or bottom"),
         false,
         Kind::Choice(|c| &mut c.sync_align, SYNC_ALIGN),
     ),
@@ -988,9 +972,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Open web links in a browser tab"),
-        crate::tr_noop!(
-            "Off: the system browser. On: a browser tab, whose page shows in a separate window"
-        ),
+        crate::tr_noop!("Off: the system browser. On: a browser tab in its own window"),
         false,
         Kind::Bool(|c| &mut c.web_links_in_tab),
     ),
@@ -998,9 +980,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Search engine"),
-        crate::tr_noop!(
-            "Words typed in a browser tab's address bar that are not a web address are searched here"
-        ),
+        crate::tr_noop!("Searches address-bar text in a browser tab that is not a web address"),
         false,
         Kind::Choice(|c| &mut c.web_search, SEARCH_ENGINES),
     ),
@@ -1009,7 +989,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("    Custom search address"),
         crate::tr_noop!(
-            "Used when the search engine is Custom; %s stands for the search words, e.g. https://example.org/search?q=%s"
+            "For Custom: %s stands for the search words, e.g. https://example.org/search?q=%s"
         ),
         false,
         Kind::Text(|c| &mut c.web_search_url),
@@ -1018,7 +998,7 @@ pub static ITEMS: &[Item] = &[
         S::General,
         crate::tr_noop!("Export settings"),
         crate::tr_noop!(
-            "Writes your settings, shortcuts included, and the settings of this workspace to a JSON file. Window positions and recent lists are left out"
+            "Save your settings, shortcuts and this workspace's settings to a JSON file"
         ),
         false,
         Kind::Action(crate::tr_noop!("Export settings..."), || {
@@ -1028,9 +1008,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("Import settings"),
-        crate::tr_noop!(
-            "Replaces your settings with the ones from an exported file or a config.json; window positions stay"
-        ),
+        crate::tr_noop!("Replace your settings with an exported file or a config.json"),
         false,
         Kind::Action(crate::tr_noop!("Import settings..."), || {
             crate::command::Command::ImportSettings
@@ -1039,9 +1017,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::General,
         crate::tr_noop!("iron-sheets links"),
-        crate::tr_noop!(
-            "Lets the system open iron-sheets:// links in this program: Register adds the handler, Unregister removes it"
-        ),
+        crate::tr_noop!("Let the system open iron-sheets:// links in this program"),
         false,
         Kind::AppLinks,
     ),
@@ -1049,9 +1025,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Name shown to collaborators"),
-        crate::tr_noop!(
-            "Shown at your caret in shared notes; empty = \"Guest\" with a short random id"
-        ),
+        crate::tr_noop!("Shown at your caret in shared notes; empty = Guest and a short id"),
         false,
         Kind::Text(|c| &mut c.collab_name),
     ),
@@ -1059,9 +1033,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Your caret colour"),
-        crate::tr_noop!(
-            "Everyone in a shared note sees your caret and name flag in this colour; empty = a colour picked for you"
-        ),
+        crate::tr_noop!("Colour of your caret and name in shared notes; empty = picked for you"),
         false,
         Kind::Rgb(|c| &mut c.collab_color),
     ),
@@ -1069,9 +1041,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Animate other people's carets"),
-        crate::tr_noop!(
-            "Off: collaborators' carets do not glide or blink; your own caret keeps its animation"
-        ),
+        crate::tr_noop!("Off: other people's carets do not animate"),
         false,
         Kind::Bool(|c| &mut c.collab_caret_anim),
     ),
@@ -1079,9 +1049,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Show other people's carets in the preview"),
-        crate::tr_noop!(
-            "Collaborators' carets in a shared note are also drawn in the Markdown preview, in their colours"
-        ),
+        crate::tr_noop!("Also draw other people's carets in the Markdown preview"),
         false,
         Kind::Bool(|c| &mut c.collab_preview_carets),
     ),
@@ -1089,9 +1057,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Mark other people's carets on the scroll bar"),
-        crate::tr_noop!(
-            "When others are in the same note, a mark in their colour on the editor's scroll bar shows where their caret is"
-        ),
+        crate::tr_noop!("Mark other people's carets on the editor's scroll bar"),
         false,
         Kind::Bool(|c| &mut c.collab_scrollbar_marks),
     ),
@@ -1099,9 +1065,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("When a host stops sharing"),
-        crate::tr_noop!(
-            "What happens to your copy of a note or folder someone stopped sharing with you"
-        ),
+        crate::tr_noop!("What happens to your copy when someone stops sharing with you"),
         false,
         Kind::Choice(|c| &mut c.collab_on_end, COLLAB_ON_END),
     ),
@@ -1117,9 +1081,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("Quotes file"),
-        crate::tr_noop!(
-            "Text file for the new-tab quotes, one per line, optional ' - author'; empty = built-in quotes"
-        ),
+        crate::tr_noop!("New-tab quotes, one per line, optional ' - author'; empty = built-in"),
         false,
         Kind::Path(|c| &mut c.newtab_quotes_file, PathKind::File),
     ),
@@ -1127,36 +1089,28 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("    New-tab quote"),
-        crate::tr_noop!(
-            "Random picks one per tab; a chosen quote shows on every new tab. Preview opens a new tab"
-        ),
+        crate::tr_noop!("Random: one per tab; a chosen quote shows on every new tab"),
         false,
         Kind::NewtabQuote,
     ),
     item(
         S::Appearance,
         crate::tr_noop!("New-tab background images"),
-        crate::tr_noop!(
-            "Images shown dimmed behind an empty tab; each new tab picks one at random and keeps it"
-        ),
+        crate::tr_noop!("Dimmed images behind an empty tab, one picked at random per tab"),
         false,
         Kind::Lines(|c| &mut c.newtab_images, Some(PathKind::FileOrFolder)),
     ),
     item(
         S::Appearance,
         crate::tr_noop!("    New-tab background image"),
-        crate::tr_noop!(
-            "Random picks one per tab; a chosen image shows on every new tab. Preview opens a new tab"
-        ),
+        crate::tr_noop!("Random: one per tab; a chosen image shows on every new tab"),
         false,
         Kind::NewtabImage,
     ),
     item(
         S::Appearance,
         crate::tr_noop!("New-tab buttons"),
-        crate::tr_noop!(
-            "Buttons on an empty tab, from all palette commands; the arrows or dragging a name reorder them"
-        ),
+        crate::tr_noop!("Buttons on an empty tab; the arrows or dragging reorder them"),
         false,
         Kind::NewtabButtons,
     ),
@@ -1235,18 +1189,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("Pulse search hits when jumping"),
-        crate::tr_noop!(
-            "A search hit you jump to pulses briefly; off keeps the same highlight without the pulse"
-        ),
+        crate::tr_noop!("A search hit you jump to pulses briefly"),
         false,
         Kind::Bool(|c| &mut c.anim_search_hit),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Caret glide (ms)"),
-        crate::tr_noop!(
-            "How long the caret takes to glide to its new place (lower is snappier, scaled by Animation speed)"
-        ),
+        crate::tr_noop!("How long the caret glides to its new place (scaled by Animation speed)"),
         false,
         Kind::U32(|c| &mut c.caret_glide_ms, 10, 200),
     ),
@@ -1260,9 +1210,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Trail length (ms)"),
-        crate::tr_noop!(
-            "How long the smear's tail lags behind the caret (0 = no trail, scaled by Animation speed)"
-        ),
+        crate::tr_noop!("How long the trail lags behind the caret (0 = no trail)"),
         false,
         Kind::U32(|c| &mut c.caret_trail_ms, 0, 300),
     ),
@@ -1283,10 +1231,8 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Appearance,
         crate::tr_noop!("Custom title bar"),
-        crate::tr_noop!(
-            "The menu bar becomes the window title bar, without the system frame. Applies after a restart"
-        ),
-        false,
+        crate::tr_noop!("The menu bar becomes the title bar, without the system frame"),
+        true,
         Kind::Bool(|c| &mut c.custom_title_bar),
     ),
     item(
@@ -1364,9 +1310,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Toolbars,
         crate::tr_noop!("Ctrl+E skips hidden view buttons"),
-        crate::tr_noop!(
-            "Cycle view mode leaves out the modes whose button is turned off; off, it visits all modes"
-        ),
+        crate::tr_noop!("Cycle view mode skips modes whose button is turned off"),
         false,
         Kind::Bool(|c| &mut c.cycle_skips_hidden),
     ),
@@ -1380,9 +1324,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Toolbars,
         crate::tr_noop!("Sidebar views"),
-        crate::tr_noop!(
-            "Order and visibility of the views in the sidebar header; hidden views stay in the palette and the View menu"
-        ),
+        crate::tr_noop!("Order and visibility of sidebar views; hidden ones stay in the palette"),
         false,
         Kind::SidebarViews,
     ),
@@ -1403,9 +1345,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Toolbars,
         crate::tr_noop!("Toolbar: sidebar button"),
-        crate::tr_noop!(
-            "Shows and hides the sidebar, left of the back and forward buttons of the main area; Ctrl+B and the View menu stay"
-        ),
+        crate::tr_noop!("Sidebar toggle left of Back and Forward; Ctrl+B still works"),
         false,
         Kind::Bool(|c| &mut c.status_sidebar_button),
     ),
@@ -1419,9 +1359,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Line spacing"),
-        crate::tr_noop!(
-            "Line height as a multiple of the font's own, in the editor and the Markdown preview"
-        ),
+        crate::tr_noop!("Line height as a multiple of the font's, in editor and preview"),
         false,
         Kind::F32(|c| &mut c.line_spacing, 0.5, 3.0),
     ),
@@ -1442,18 +1380,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("    Wrapped lines use the same spacing"),
-        crate::tr_noop!(
-            "The rows of a line that wraps in the editor are as far apart as separate lines; off uses the wrapped line spacing below"
-        ),
+        crate::tr_noop!("Rows of a wrapped line are as far apart as separate lines"),
         false,
         Kind::Bool(|c| &mut c.wrap_same_spacing),
     ),
     item(
         S::Editor,
         crate::tr_noop!("    Wrapped line spacing"),
-        crate::tr_noop!(
-            "Row height inside a wrapped line in the editor, as a multiple of the font's own; at most the line spacing, so it can only be tighter; used while wrapped lines do not use the same spacing"
-        ),
+        crate::tr_noop!("Row height inside a wrapped line (at most the line spacing)"),
         false,
         Kind::F32(|c| &mut c.wrap_line_spacing, 0.5, 3.0),
     ),
@@ -1467,9 +1401,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Editor font file"),
-        crate::tr_noop!(
-            "Optional TTF or OTF file used instead; read only when set. Bold and italic use the same file"
-        ),
+        crate::tr_noop!("Optional TTF or OTF file used instead, also for bold and italic"),
         false,
         Kind::Path(|c| &mut c.editor_font_file, PathKind::File),
     ),
@@ -1483,27 +1415,21 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Readable line length in editor"),
-        crate::tr_noop!(
-            "Source, Live and the Split editor wrap in a centred 900 px column like the preview; Toggle preview full width turns it off for both"
-        ),
+        crate::tr_noop!("Wrap the editor in a centred 900 px column"),
         false,
         Kind::Bool(|c| &mut c.editor_readable_width),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Code block background in Source view"),
-        crate::tr_noop!(
-            "Whole line fills the row behind a fenced code block, as in Live; also in the Split editor"
-        ),
+        crate::tr_noop!("Whole line fills the row behind code blocks, as in Live"),
         false,
         Kind::Choice(|c| &mut c.source_code_bg, SOURCE_CODE_BG),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Tab width"),
-        crate::tr_noop!(
-            "Spaces per indent level (Tab, Shift+Tab, lists); a tab character is painted this wide in the editor and the preview"
-        ),
+        crate::tr_noop!("Spaces per indent level; a tab character is drawn this wide"),
         false,
         Kind::Slider(|c| &mut c.tab_width, 1, 8),
     ),
@@ -1524,18 +1450,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Indent guides"),
-        crate::tr_noop!(
-            "Thin vertical lines at each indentation level (tab width) in the Source and Live editor"
-        ),
+        crate::tr_noop!("Thin vertical lines at each indent level in Source and Live"),
         false,
         Kind::Bool(|c| &mut c.indent_guides),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Minimap"),
-        crate::tr_noop!(
-            "A narrow overview of the whole note at the right edge of the Source and Live editor; click or drag it to scroll"
-        ),
+        crate::tr_noop!("Overview of the note at the editor's right edge; click or drag to scroll"),
         false,
         Kind::Bool(|c| &mut c.minimap),
     ),
@@ -1549,63 +1471,49 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("    Minimap zoom"),
-        crate::tr_noop!(
-            "Size of the minimap rows and columns: 1 draws a line 2 points high and a character 1 point wide"
-        ),
+        crate::tr_noop!("Size of minimap rows: 1 = lines 2 points high, characters 1 point wide"),
         false,
         Kind::F32(|c| &mut c.minimap_zoom, 0.5, 4.0),
     ),
     item(
         S::Editor,
         crate::tr_noop!("    Render characters as blocks"),
-        crate::tr_noop!(
-            "On: each word is a small block in its syntax colour. Off: each line is one bar in its main colour"
-        ),
+        crate::tr_noop!("On: a block per word in its colour. Off: a bar per line"),
         false,
         Kind::Bool(|c| &mut c.minimap_blocks),
     ),
     item(
         S::Editor,
         crate::tr_noop!("End space (fraction of viewport)"),
-        crate::tr_noop!(
-            "Scrollable space below the last line in the editor and preview, as a fraction of viewport height (0 = off)"
-        ),
+        crate::tr_noop!("Scroll space below the last line, as a viewport fraction (0 = off)"),
         false,
         Kind::F32(|c| &mut c.end_space, 0.0, 0.9),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Top space (fraction of viewport)"),
-        crate::tr_noop!(
-            "Scrollable space above the first line in the editor and preview, as a fraction of viewport height (0 = off)"
-        ),
+        crate::tr_noop!("Scroll space above the first line, as a viewport fraction (0 = off)"),
         false,
         Kind::F32(|c| &mut c.top_space, 0.0, 0.9),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Typewriter mode"),
-        crate::tr_noop!(
-            "Keep the caret line at a fixed height in the viewport when typing or moving the caret"
-        ),
+        crate::tr_noop!("Keep the caret line at a fixed height while typing"),
         false,
         Kind::Bool(|c| &mut c.typewriter),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Typewriter caret height (fraction of viewport)"),
-        crate::tr_noop!(
-            "Vertical position of the caret in typewriter mode, from 0.1 (top) to 0.9 (bottom); 0.5 is centred"
-        ),
+        crate::tr_noop!("Caret height from 0.1 (top) to 0.9 (bottom); 0.5 is centred"),
         false,
         Kind::F32(|c| &mut c.typewriter_height, 0.1, 0.9),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Editable embed depth"),
-        crate::tr_noop!(
-            "![[Note]] embeds can be edited in place down to this depth; 0 shows them read-only"
-        ),
+        crate::tr_noop!("![[Note]] embeds are editable down to this depth; 0 = read-only"),
         false,
         Kind::U32(|c| &mut c.embed_edit_depth, 0, 4),
     ),
@@ -1620,7 +1528,7 @@ pub static ITEMS: &[Item] = &[
         S::Editor,
         crate::tr_noop!("Keep undo history after closing"),
         crate::tr_noop!(
-            "Undo still works after a restart, as long as no other program changed the note; off deletes the stored histories"
+            "Undo works after a restart unless another program changed the note; off deletes it"
         ),
         false,
         Kind::Bool(|c| &mut c.keep_undo_history),
@@ -1629,7 +1537,7 @@ pub static ITEMS: &[Item] = &[
         S::Editor,
         crate::tr_noop!("Clear undo histories"),
         crate::tr_noop!(
-            "Deletes the stored undo histories, the undo steps of the open notes and the list of file changes"
+            "Deletes stored undo histories, open notes' undo steps and the file change list"
         ),
         false,
         Kind::Action(crate::tr_noop!("Clear undo histories"), || {
@@ -1646,18 +1554,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Complete links and tags while typing"),
-        crate::tr_noop!(
-            "Open the completion popup automatically when typing [[ or #; Ctrl+Space always opens it at the caret"
-        ),
+        crate::tr_noop!("Open completion when typing [[ or #; Ctrl+Space always opens it"),
         false,
         Kind::Bool(|c| &mut c.completion_on_type),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Arrow keys navigate completion popup"),
-        crate::tr_noop!(
-            "Up and Down choose an item when the popup is open; off, they move the caret and close the popup (Ctrl+N and Ctrl+P always navigate it)"
-        ),
+        crate::tr_noop!("Up/Down pick a completion; off, they move the caret"),
         false,
         Kind::Bool(|c| &mut c.completion_arrow_keys),
     ),
@@ -1665,7 +1569,7 @@ pub static ITEMS: &[Item] = &[
         S::Editor,
         crate::tr_noop!("Math autocomplete"),
         crate::tr_noop!(
-            "Inside $...$ a popup completes Typst symbols and functions or LaTeX commands; Tab or Enter accepts, Tab then jumps to the next placeholder"
+            "Complete Typst symbols or LaTeX commands inside $...$; Tab or Enter accepts"
         ),
         false,
         Kind::Bool(|c| &mut c.math_autocomplete),
@@ -1673,18 +1577,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Middle-click pastes the selection"),
-        crate::tr_noop!(
-            "Linux: a middle click pastes the text last selected anywhere on the desktop (the primary selection). Off: it pastes nothing"
-        ),
+        crate::tr_noop!("Linux: a middle click pastes the primary selection; off: nothing"),
         false,
         Kind::Bool(|c| &mut c.middle_click_paste),
     ),
     item(
         S::Editor,
         crate::tr_noop!("Double-click on a table opens its source"),
-        crate::tr_noop!(
-            "Live: a double click in a table cell shows the table's Markdown. Off: it selects the word in the cell"
-        ),
+        crate::tr_noop!("Live: double-click a table cell to show the table's Markdown"),
         false,
         Kind::Bool(|c| &mut c.table_dblclick_source),
     ),
@@ -1700,9 +1600,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Editor,
         crate::tr_noop!("Highlight the visible part of big notes"),
-        crate::tr_noop!(
-            "Notes above the size limit: highlighted around the viewport only (Markdown). Off shows them as plain text"
-        ),
+        crate::tr_noop!("Big notes: highlight around the viewport only; off: plain text"),
         false,
         Kind::Bool(|c| &mut c.highlight_big_partial),
     ),
@@ -1723,9 +1621,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Show cursor in preview"),
-        crate::tr_noop!(
-            "The editor's caret is drawn in the preview too: in the text, in a table cell, next to a formula's symbol; a Mermaid diagram outlines the label on the caret's line"
-        ),
+        crate::tr_noop!("Draw the editor caret in the preview too"),
         false,
         Kind::Bool(|c| &mut c.preview_show_caret),
     ),
@@ -1740,7 +1636,7 @@ pub static ITEMS: &[Item] = &[
         S::Preview,
         crate::tr_noop!("Line breaks as typed"),
         crate::tr_noop!(
-            "A single newline inside a paragraph shows as a line break (Obsidian); off joins the lines with a space (CommonMark)"
+            "A single newline is a line break (Obsidian); off joins lines (CommonMark)"
         ),
         false,
         Kind::Bool(|c| &mut c.preview_soft_breaks),
@@ -1748,18 +1644,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Embeds"),
-        crate::tr_noop!(
-            "How ![[note]] shows: inline, collapsed to its title row (click to expand), or as a link only"
-        ),
+        crate::tr_noop!("How ![[note]] shows: inline, collapsed to its title, or as a link"),
         false,
         Kind::Choice(|c| &mut c.embed_mode, EMBED_MODES),
     ),
     item(
         S::Preview,
         crate::tr_noop!("Page preview on hover"),
-        crate::tr_noop!(
-            "Hovering a link to a note shows that note in a popup: only while Ctrl is held, always, or never"
-        ),
+        crate::tr_noop!("Show a hovered note link in a popup: with Ctrl, always or never"),
         false,
         Kind::Choice(|c| &mut c.page_preview, PAGE_PREVIEWS),
     ),
@@ -1773,9 +1665,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Maximum embed height (rows)"),
-        crate::tr_noop!(
-            "![[Note]] embeds show at most this many rows: the editor box scrolls, the preview ends with a link to the note"
-        ),
+        crate::tr_noop!("![[Note]] embeds show at most this many rows"),
         false,
         Kind::U32(|c| &mut c.embed_max_rows, 4, 400),
     ),
@@ -1783,9 +1673,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Page embed width (% of pane)"),
-        crate::tr_noop!(
-            "Embedded PDF and Typst pages are at most this wide, in both the editor and the preview"
-        ),
+        crate::tr_noop!("Maximum width of embedded PDF and Typst pages"),
         false,
         Kind::U32(|c| &mut c.page_embed_width, 10, 100),
     ),
@@ -1793,9 +1681,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Default page embed height (px, 0 = natural)"),
-        crate::tr_noop!(
-            "Height of embedded PDF and Typst pages without a #height= or |WxH size; 0 keeps the page's own size"
-        ),
+        crate::tr_noop!("Height of PDF and Typst pages without a size; 0 = their own"),
         false,
         Kind::U32(|c| &mut c.page_embed_height, 0, 4000),
     ),
@@ -1809,27 +1695,21 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Preview font file"),
-        crate::tr_noop!(
-            "Optional TTF or OTF file used instead; read only when set. Bold and italic use the same file"
-        ),
+        crate::tr_noop!("Optional TTF or OTF file used instead, also for bold and italic"),
         false,
         Kind::Path(|c| &mut c.preview_font_file, PathKind::File),
     ),
     item(
         S::Preview,
         crate::tr_noop!("Trust remote content"),
-        crate::tr_noop!(
-            "Embedded pages (iframes, videos) open with one click, without a question. Set it for This workspace to trust only this workspace"
-        ),
+        crate::tr_noop!("Embedded pages (iframes, videos) open with one click, without asking"),
         false,
         Kind::Bool(|c| &mut c.trust_remote),
     ),
     item(
         S::Preview,
         crate::tr_noop!("Trusted folders"),
-        crate::tr_noop!(
-            "Embedded pages in notes inside these folders open without a question. Nothing remote loads before a click"
-        ),
+        crate::tr_noop!("Embedded pages in notes in these folders open without asking"),
         false,
         Kind::Lines(|c| &mut c.trusted_folders, Some(PathKind::Folder)),
     ),
@@ -1853,7 +1733,7 @@ pub static ITEMS: &[Item] = &[
         S::Preview,
         crate::tr_noop!("Re-render diagrams"),
         crate::tr_noop!(
-            "While typing: after a short pause. On save: the last picture stays until the note is saved (autosave counts). A syntax error keeps the last picture and shows the message below it. Mermaid and D2 alike"
+            "Redraw Mermaid/D2 after a typing pause or on save; errors keep the last picture"
         ),
         false,
         Kind::Choice(|c| &mut c.mermaid_render, MERMAID_RENDER),
@@ -1870,9 +1750,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Typst,
         crate::tr_noop!("Markdown preview engine"),
-        crate::tr_noop!(
-            "Built-in: the fast native preview. Typst (PDF): the note is converted to Typst and shown as pages, like its PDF export, with find, zoom and click-to-source"
-        ),
+        crate::tr_noop!("Built-in (fast) or Typst (pages like the PDF export)"),
         false,
         Kind::Choice(|c| &mut c.md_preview_engine, MD_PREVIEW_ENGINES),
     ),
@@ -1880,36 +1758,28 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Preview,
         crate::tr_noop!("Typst embeds show"),
-        crate::tr_noop!(
-            "Pages: embeds and hover previews of .typ files show the compiled pages. Source: they show the Typst code"
-        ),
+        crate::tr_noop!("Pages: .typ embeds show compiled pages. Source: the Typst code"),
         false,
         Kind::Choice(|c| &mut c.typst_embed, TYPST_EMBEDS),
     ),
     item(
         S::Typst,
         crate::tr_noop!("Math syntax"),
-        crate::tr_noop!(
-            "Auto detects LaTeX or Typst per formula; inside $...$, $$...$$ and ```math; .typ notes stay Typst"
-        ),
+        crate::tr_noop!("Auto detects LaTeX or Typst per formula; .typ notes stay Typst"),
         false,
         Kind::MathSyntax,
     ),
     item(
         S::Typst,
         crate::tr_noop!("Fallback math syntax for empty blocks"),
-        crate::tr_noop!(
-            "With Math syntax Auto, a symbol inserted into an empty formula ($$ $$) has nothing to detect the syntax from; it is written in this one"
-        ),
+        crate::tr_noop!("Syntax for symbols inserted into an empty formula (Math syntax Auto)"),
         false,
         Kind::Choice(|c| &mut c.math_empty_syntax, MATH_FALLBACKS),
     ),
     item(
         S::Typst,
         crate::tr_noop!("Lenient inline math"),
-        crate::tr_noop!(
-            "$NN dot $ (a space before the closing $) is a formula too; off, such text stays text"
-        ),
+        crate::tr_noop!("$NN dot $ (a space before the closing $) is a formula too"),
         false,
         Kind::Bool(|c| &mut c.math_lenient_inline),
     ),
@@ -2116,9 +1986,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Reveal the opened note in the file tree"),
-        crate::tr_noop!(
-            "Off: the tree stays where it is; \"Reveal active note in file tree\" (Ctrl+Shift+R) shows the note on demand"
-        ),
+        crate::tr_noop!("Off: the tree stays put; Ctrl+Shift+R reveals the note on demand"),
         false,
         Kind::Bool(|c| &mut c.tree_follow_active),
     ),
@@ -2172,36 +2040,28 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Highlight the target of a hovered link in the tree"),
-        crate::tr_noop!(
-            "Outline the file of the wiki link under the mouse pointer, in the editor, the preview or both"
-        ),
+        crate::tr_noop!("Outline the file of the wiki link under the mouse pointer"),
         false,
         Kind::Choice(|c| &mut c.tree_hover_link, TREE_HOVER_LINK),
     ),
     item(
         S::Files,
         crate::tr_noop!("List notes in folder tooltips"),
-        crate::tr_noop!(
-            "Hovering a folder in the tree lists the notes directly inside it (the first 20)"
-        ),
+        crate::tr_noop!("Hovering a folder lists the notes inside it (the first 20)"),
         false,
         Kind::Bool(|c| &mut c.tree_folder_tips),
     ),
     item(
         S::Files,
         crate::tr_noop!("Hide extensions in file tree"),
-        crate::tr_noop!(
-            "Names in the file tree and on tabs are shown without the extensions listed here"
-        ),
+        crate::tr_noop!("Names in the tree and on tabs drop these extensions"),
         false,
         Kind::Lines(|c| &mut c.tree_hide_exts, None),
     ),
     item(
         S::Files,
         crate::tr_noop!("Ellipsis position (%)"),
-        crate::tr_noop!(
-            "Where a long name in the file tree is shortened: 0 at the start, 100 at the end"
-        ),
+        crate::tr_noop!("Where long names are shortened: 0 at the start, 100 at the end"),
         false,
         Kind::U32(|c| &mut c.tree_ellipsis_pct, 0, 100),
     ),
@@ -2215,9 +2075,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("New note extensions"),
-        crate::tr_noop!(
-            "Extensions offered next to the name when you create a note; the last one used is preselected"
-        ),
+        crate::tr_noop!("Extensions offered for a new note; the last one used is preselected"),
         false,
         Kind::Lines(|c| &mut c.note_exts, None),
     ),
@@ -2225,7 +2083,7 @@ pub static ITEMS: &[Item] = &[
         S::Files,
         crate::tr_noop!("Exclude patterns"),
         crate::tr_noop!(
-            "Left out of everything: tree, quick open, index, links and search. Globs such as node_modules, *.bak, drafts/**"
+            "Left out of everything, search included; globs such as node_modules, *.bak"
         ),
         false,
         Kind::Lines(|c| &mut c.exclude_globs, None),
@@ -2233,9 +2091,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Files,
         crate::tr_noop!("Hidden folders"),
-        crate::tr_noop!(
-            "Not shown in the tree or quick open, but still indexed, so links and embeds into them work (e.g. assets). Same globs as Exclude patterns"
-        ),
+        crate::tr_noop!("Hidden from tree and quick open but indexed, so links work (globs)"),
         false,
         Kind::Lines(|c| &mut c.tree_hide_globs, None),
     ),
@@ -2250,9 +2106,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Kanban boards"),
-        crate::tr_noop!(
-            "Notes with front matter kanban-plugin show as a board in Preview; off shows them as plain Markdown"
-        ),
+        crate::tr_noop!("Notes with front matter kanban-plugin show as a board in Preview"),
         false,
         Kind::Bool(|c| &mut c.module_kanban),
     ),
@@ -2260,9 +2114,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Graph colour groups"),
-        crate::tr_noop!(
-            "Graph view: one group per line, a query and a colour, e.g. tag:project #f28e2b, path:journal #4e79a7 or a name part; the first matching group colours a note"
-        ),
+        crate::tr_noop!("Graph view: a query and a colour per line, e.g. tag:project #f28e2b"),
         false,
         Kind::Lines(|c| &mut c.graph_groups, None),
     ),
@@ -2278,9 +2130,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Graph: attachments and missing notes"),
-        crate::tr_noop!(
-            "Graph view: linked files that are not notes, and links to notes that do not exist yet"
-        ),
+        crate::tr_noop!("Graph view: linked files that are not notes, and missing notes"),
         false,
         Kind::Bool(|c| &mut c.graph_attachments),
     ),
@@ -2288,9 +2138,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Graph: colour by tag"),
-        crate::tr_noop!(
-            "Graph view: a note outside every colour group gets a fixed colour for its first tag"
-        ),
+        crate::tr_noop!("Graph view: notes outside every group get a colour by first tag"),
         false,
         Kind::Bool(|c| &mut c.graph_tag_colors),
     ),
@@ -2306,9 +2154,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Graph: always animate"),
-        crate::tr_noop!(
-            "Graph view: the nodes keep drifting gently; off: they move only while the layout settles or you drag one"
-        ),
+        crate::tr_noop!("Graph view: the nodes keep drifting; off: only while settling"),
         false,
         Kind::Bool(|c| &mut c.graph_animate),
     ),
@@ -2316,45 +2162,35 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Code highlighting"),
-        crate::tr_noop!(
-            "Colours fenced code blocks in Preview by language (Rust, Bash, and many more); off shows them as plain text"
-        ),
+        crate::tr_noop!("Colour code blocks in Preview by language"),
         false,
         Kind::Bool(|c| &mut c.module_codehl),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("Live preview"),
-        crate::tr_noop!(
-            "The Live view mode: one editor that shows the Markdown rendered outside the caret line. Off: no Live mode; tabs in it show Source"
-        ),
+        crate::tr_noop!("Live mode: Markdown rendered outside the caret line; off: no Live mode"),
         false,
         Kind::Bool(|c| &mut c.module_live),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("Inline HTML"),
-        crate::tr_noop!(
-            "Show <kbd>Ctrl</kbd> as a key and <sup>, <sub>, <mark>, <u>, <s>, <b>, <i>, <code> as formatting in Preview and Live preview; off shows the tags as written"
-        ),
+        crate::tr_noop!("Show <kbd>, <sup>, <mark> and similar tags as formatting"),
         false,
         Kind::Bool(|c| &mut c.module_inline_html),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("Ligatures"),
-        crate::tr_noop!(
-            "Arrows and operators as one glyph: with a ligature font such as Lilex in the editor, and as Unicode glyphs in preview text; off draws every character on its own"
-        ),
+        crate::tr_noop!("Draw -> => != as one glyph (the editor needs a ligature font)"),
         false,
         Kind::Bool(|c| &mut c.module_ligatures),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("    Ligatures in code"),
-        crate::tr_noop!(
-            "Ligatures: also in code spans and code blocks (editor and preview; the preview needs the editor font to ligate)"
-        ),
+        crate::tr_noop!("Ligatures: also in code (the preview needs the editor font)"),
         false,
         Kind::Bool(|c| &mut c.ligatures_in_code),
     ),
@@ -2362,7 +2198,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Ligatures in preview"),
         crate::tr_noop!(
-            "Ligatures: show -> => <= >= != <-> <=> in preview text as arrows and operators; copying gives the typed characters"
+            "Ligatures: -> => != as arrows in preview text; copying keeps the typed text"
         ),
         false,
         Kind::Bool(|c| &mut c.ligatures_in_preview),
@@ -2371,9 +2207,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Git integration"),
-        crate::tr_noop!(
-            "Show the active branch and dirty count in the status bar, file status badges in the tree, and diff markers in the editor gutter (uses system git)"
-        ),
+        crate::tr_noop!("Branch in the status bar, file badges and gutter diff marks (system git)"),
         false,
         Kind::Bool(|c| &mut c.module_git),
     ),
@@ -2381,9 +2215,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Git author name"),
-        crate::tr_noop!(
-            "Git: name on commits made in the app; empty = user.name from Git's own config, which the app never changes"
-        ),
+        crate::tr_noop!("Git: name on commits made in the app; empty = Git's user.name"),
         false,
         Kind::Text(|c| &mut c.git_name),
     ),
@@ -2391,9 +2223,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Git author email"),
-        crate::tr_noop!(
-            "Git: email on commits made in the app; empty = user.email from Git's own config"
-        ),
+        crate::tr_noop!("Git: email on commits made in the app; empty = Git's user.email"),
         false,
         Kind::Text(|c| &mut c.git_email),
     ),
@@ -2401,9 +2231,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Author name in this workspace"),
-        crate::tr_noop!(
-            "Git: replaces the author name above in this workspace only; empty = the one above"
-        ),
+        crate::tr_noop!("Git: author name for this workspace only; empty = the one above"),
         false,
         Kind::WsText(|w| &mut w.git.name),
     ),
@@ -2411,9 +2239,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Author email in this workspace"),
-        crate::tr_noop!(
-            "Git: replaces the author email above in this workspace only; empty = the one above"
-        ),
+        crate::tr_noop!("Git: author email for this workspace only; empty = the one above"),
         false,
         Kind::WsText(|w| &mut w.git.email),
     ),
@@ -2421,9 +2247,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Repositories in the Git panel"),
-        crate::tr_noop!(
-            "Git: untick a repository to hide it from the Git panel of this workspace; its badges and gutter marks stay"
-        ),
+        crate::tr_noop!("Git: untick a repository to hide it from this workspace's Git panel"),
         false,
         Kind::GitRepos,
     ),
@@ -2431,9 +2255,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Look for repositories only in these folders"),
-        crate::tr_noop!(
-            "Git: in this workspace, use only repositories inside these folders (relative to a workspace folder, or absolute); empty = everywhere"
-        ),
+        crate::tr_noop!("Git: use only repositories in these folders; empty = everywhere"),
         false,
         Kind::WsLines(|w| &mut w.git.include, Some(PathKind::WsFolder)),
     ),
@@ -2441,9 +2263,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Never look for repositories in these folders"),
-        crate::tr_noop!(
-            "Git: in this workspace, ignore repositories inside these folders; the search does not enter them"
-        ),
+        crate::tr_noop!("Git: ignore repositories in these folders and do not search them"),
         false,
         Kind::WsLines(|w| &mut w.git.exclude, Some(PathKind::WsFolder)),
     ),
@@ -2451,9 +2271,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("Calendar"),
-        crate::tr_noop!(
-            "Month grid in the sidebar; clicking a day opens or creates its daily note (command: Open today's daily note)"
-        ),
+        crate::tr_noop!("Month grid in the sidebar; a click on a day opens its daily note"),
         false,
         Kind::Bool(|c| &mut c.module_calendar),
     ),
@@ -2462,7 +2280,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("Spell check"),
         crate::tr_noop!(
-            "Underlines unknown words in the Markdown source editor; right-click a word for suggestions. Uses the Hunspell dictionaries in the folders below"
+            "Underline unknown words in the Markdown editor; right-click for suggestions"
         ),
         false,
         Kind::Bool(|c| &mut c.module_spell),
@@ -2471,9 +2289,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Plugins,
         crate::tr_noop!("Plugins"),
-        crate::tr_noop!(
-            "Run the WASM plugins in the plugins folder of the settings folder; each one runs only after you enable it below, sandboxed and without network"
-        ),
+        crate::tr_noop!("Run sandboxed WASM plugins from the plugins folder once you enable each"),
         false,
         Kind::Bool(|c| &mut c.module_plugins),
     ),
@@ -2481,9 +2297,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Plugins,
         crate::tr_noop!("Installed plugins"),
-        crate::tr_noop!(
-            "A plugin asks for its permissions in its plugin.toml; a new plugin, or one that asks for more, waits for Enable. Reload reads the folder again"
-        ),
+        crate::tr_noop!("A new plugin, or one asking for more permissions, waits for Enable"),
         false,
         Kind::Plugins,
     ),
@@ -2491,9 +2305,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Check spelling inside quotation marks"),
-        crate::tr_noop!(
-            "Spell check: also check words between double quotes (\"…\", “…”, „…“); off (the default), quoted text is not underlined"
-        ),
+        crate::tr_noop!("Spell check: also check words between quotation marks"),
         false,
         Kind::Bool(|c| &mut c.spell_quotes),
     ),
@@ -2501,9 +2313,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Check spelling in quote callouts"),
-        crate::tr_noop!(
-            "Spell check: also check > [!quote] and > [!cite] callouts; off (the default), they are not underlined"
-        ),
+        crate::tr_noop!("Spell check: also check > [!quote] and > [!cite] callouts"),
         false,
         Kind::Bool(|c| &mut c.spell_quote_callouts),
     ),
@@ -2511,9 +2321,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Check partly formatted words whole"),
-        crate::tr_noop!(
-            "Spell check: a word with emphasis markers inside, such as **Cre**ate, is checked as Create; off, each part is checked on its own"
-        ),
+        crate::tr_noop!("Spell check: check **Cre**ate as Create; off: each part on its own"),
         false,
         Kind::Bool(|c| &mut c.spell_join_formatted),
     ),
@@ -2521,9 +2329,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Dictionary folders"),
-        crate::tr_noop!(
-            "Spell check: folders searched for xx_XX.dic + xx_XX.aff pairs (UTF-8, ISO8859-1 or ISO8859-15); ~ is your home folder; an earlier folder wins when a language is in several"
-        ),
+        crate::tr_noop!("Spell check: folders with xx_XX.dic + .aff pairs; an earlier folder wins"),
         false,
         Kind::Lines(|c| &mut c.spell_dirs, Some(PathKind::Folder)),
     ),
@@ -2540,7 +2346,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Download dictionaries"),
         crate::tr_noop!(
-            "Spell check: downloads the LibreOffice Hunspell dictionary of a language into the dictionaries folder of the settings folder, which is searched before the folders above"
+            "Spell check: download a LibreOffice Hunspell dictionary into the settings folder"
         ),
         false,
         Kind::SpellDownload,
@@ -2550,7 +2356,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Personal word list"),
         crate::tr_noop!(
-            "Spell check: words you added with Add to dictionary; they are right in every language. One entry per line in this file; a word with its forms is the word, a slash and the endings: zeilenbasiert/e,es,en,er,em"
+            "Spell check: words from Add to dictionary, one per line (word/endings for forms)"
         ),
         false,
         Kind::SpellWords,
@@ -2570,7 +2376,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Daily notes workspace folder"),
         crate::tr_noop!(
-            "Calendar: which workspace folder holds the daily notes and the template; empty = the first"
+            "Calendar: workspace folder of the daily notes and template; empty = the first"
         ),
         false,
         Kind::DailyRoot,
@@ -2580,7 +2386,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Daily note name"),
         crate::tr_noop!(
-            "Calendar: file name without .md; YYYY, MM, DD and the other Moment.js date tokens (dddd weekday, Do 1st, MMMM month, WW ISO week; [text] stays literal); the name must pin down one day; / makes subfolders"
+            "Calendar: name pattern such as YYYY-MM-DD (Moment.js tokens); / makes subfolders"
         ),
         false,
         Kind::Text(|c| &mut c.daily_format),
@@ -2590,7 +2396,7 @@ pub static ITEMS: &[Item] = &[
         S::Extensions,
         crate::tr_noop!("    Daily note template"),
         crate::tr_noop!(
-            "Calendar: note whose text starts a new daily note (path under the first workspace folder); empty = a heading with the date"
+            "Calendar: note whose text starts a new daily note; empty = a date heading"
         ),
         false,
         Kind::Path(|c| &mut c.daily_template, PathKind::WsFile),
@@ -2615,36 +2421,28 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Daily notes in subfolders"),
-        crate::tr_noop!(
-            "Calendar: also mark and open daily notes in any subfolder of the daily notes folder (found in the index)"
-        ),
+        crate::tr_noop!("Calendar: also find daily notes in subfolders of the daily notes folder"),
         false,
         Kind::Bool(|c| &mut c.calendar_subfolders),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("Virtual links"),
-        crate::tr_noop!(
-            "Text that matches a note name, title or alias is shown as a link (Ctrl+click in the editor, click in Preview); nothing is written to the note"
-        ),
+        crate::tr_noop!("Note names, titles and aliases in text show as links; nothing is written"),
         false,
         Kind::Bool(|c| &mut c.module_vlinks),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("    Match case"),
-        crate::tr_noop!(
-            "Virtual links: only text with the same upper and lower case as the note name"
-        ),
+        crate::tr_noop!("Virtual links: only text in the same case as the note name"),
         false,
         Kind::Bool(|c| &mut c.vlinks_case_sensitive),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("    Match words"),
-        crate::tr_noop!(
-            "Virtual links: a name must be a whole word, the start of a word, or may be any part of a word"
-        ),
+        crate::tr_noop!("Virtual links: whole words, word starts, or any part of a word"),
         false,
         Kind::Choice(|c| &mut c.vlinks_words, VLINK_WORDS),
     ),
@@ -2658,9 +2456,7 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Match headings"),
-        crate::tr_noop!(
-            "Virtual links: headings of all notes are names too; a match opens the note at that heading"
-        ),
+        crate::tr_noop!("Virtual links: headings count as names and open the note there"),
         false,
         Kind::Bool(|c| &mut c.vlinks_headings),
     ),
@@ -2681,18 +2477,14 @@ pub static ITEMS: &[Item] = &[
     item(
         S::Extensions,
         crate::tr_noop!("    Only these folders"),
-        crate::tr_noop!(
-            "Virtual links: link only to notes in these folders, relative to their workspace folder; empty = all"
-        ),
+        crate::tr_noop!("Virtual links: link only to notes in these folders; empty = all"),
         false,
         Kind::Lines(|c| &mut c.vlinks_folders, Some(PathKind::WsFolder)),
     ),
     item(
         S::Extensions,
         crate::tr_noop!("    Excluded folders"),
-        crate::tr_noop!(
-            "Virtual links: never link to notes in these folders, relative to their workspace folder"
-        ),
+        crate::tr_noop!("Virtual links: never link to notes in these folders"),
         false,
         Kind::Lines(|c| &mut c.vlinks_exclude_folders, Some(PathKind::WsFolder)),
     ),

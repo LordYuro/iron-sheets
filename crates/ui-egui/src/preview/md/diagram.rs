@@ -307,7 +307,7 @@ impl DiagramView {
                 if let Some(l) = self.boxes[k].1.links.first().filter(|_| linked) {
                     let tip = l.tip.clone();
                     egui::Tooltip::for_widget(bg).at_pointer().show(|ui| {
-                        ui.label(tip);
+                        crate::theme::tip_label(ui, tip);
                     });
                 }
             }

@@ -535,8 +535,11 @@ impl GitPanel {
         .on_hover_text(tr("Set the author in Settings, Extensions, Git"));
         let mut tick = amending;
         let pushed = repo.upstream.is_some() && repo.ahead == 0;
-        ui.add_enabled(busy.is_none() && !repo.unborn, egui::Checkbox::new(&mut tick, tr("Amend last commit")))
-            .on_hover_text(tr("Replace the last commit: its message is loaded into the box, staged files join it (git commit --amend)"));
+        ui.add_enabled(
+            busy.is_none() && !repo.unborn,
+            egui::Checkbox::new(&mut tick, tr("Amend last commit")),
+        )
+        .on_hover_text(tr("Change the last commit (git commit --amend)"));
         if tick != amending {
             if tick {
                 self.amend.insert(repo.repo_root.clone(), None);

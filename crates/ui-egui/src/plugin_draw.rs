@@ -674,6 +674,8 @@ pub fn show_huds(ctx: &egui::Context, state: &mut AppState) {
                 frame.show(ui, |ui| {
                     if let Some(w) = hud.width {
                         ui.set_width(w.clamp(80.0, 800.0));
+                    } else {
+                        ui.set_max_width(ui.spacing().tooltip_width);
                     }
                     if let Some(title) = &hud.title {
                         ui.strong(title);

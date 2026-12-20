@@ -1269,7 +1269,7 @@ fn item_row(
             o.tip_dir = Some(e.path.clone());
         }
         resp.clone().on_hover_ui(|ui| {
-            ui.label(e.path.display().to_string());
+            crate::theme::tip_label(ui, e.path.display().to_string());
             if let Some(d) = files
                 .dates
                 .hover(ui.ctx(), &e.path)
@@ -2119,9 +2119,7 @@ impl TreeFrame {
                 ui.close();
             }
             if root_idx.is_some() {
-                r.on_hover_text(tr(
-                    "Changes the name shown in the workspace, not the folder on disk",
-                ));
+                r.on_hover_text(tr("Renames it in the workspace only, not on disk"));
             }
             let copy = egui::Button::new(match items.len() {
                 1 => tr("Copy").to_string(),
@@ -2190,9 +2188,7 @@ impl TreeFrame {
                     ui.menu_button(tr("In this workspace"), |ui| {
                         if ui
                             .button(tr("Hide from tree (still indexed)"))
-                            .on_hover_text(tr(
-                                "Not shown in the tree or quick open; links into it still work",
-                            ))
+                            .on_hover_text(tr("Hide from tree and quick open; links still work"))
                             .clicked()
                         {
                             o.out.push(Command::HideFolder(e.path.clone()));
@@ -2335,9 +2331,7 @@ impl TreeFrame {
                         on: true,
                     },
                 )
-                .on_hover_text(tr(
-                    "Embedded pages in notes here open with one click, without a question",
-                ));
+                .on_hover_text(tr("Open embedded pages here without asking"));
             }
         }
     }

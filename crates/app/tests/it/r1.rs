@@ -21,6 +21,10 @@ fn reset_all_asks_first() {
     settle(&mut h);
     assert_eq!(st(&mut h).config.autosave, changed);
     shot(&mut h, "r1_reset_all_confirm");
+    assert!(
+        h.get_by_label("Cancel").rect().left() < h.get_by_label("Reset").rect().left(),
+        "Cancel comes first"
+    );
     h.get_by_label("Cancel").click();
     settle(&mut h);
     assert_eq!(st(&mut h).config.autosave, changed);
@@ -38,11 +42,17 @@ fn reset_all_asks_first() {
     settle(&mut h);
     h.key_press(egui::Key::Enter);
     settle(&mut h);
-    assert_ne!(
+    assert_eq!(
         st(&mut h).config.autosave,
         changed,
-        "Enter runs Reset, focused like other dialogs"
+        "Cancel is focused, so Enter keeps the settings"
     );
+    assert!(!st(&mut h).settings.confirm_reset);
+    h.get_by_label("Reset all").click();
+    settle(&mut h);
+    h.get_by_label("Reset").click();
+    settle(&mut h);
+    assert_ne!(st(&mut h).config.autosave, changed, "Reset resets");
 }
 
 fn recent_links(h: &mut H, n: u32) -> usize {
