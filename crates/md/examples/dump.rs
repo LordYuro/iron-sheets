@@ -71,6 +71,7 @@ fn main() {
                 aligns,
                 header,
                 rows,
+                ..
             } => {
                 format!(
                     "Table aligns={aligns:?} header=[{}] rows={}",

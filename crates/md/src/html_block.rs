@@ -1,6 +1,6 @@
 use crate::html::{decode_entities, parse_tag};
 use crate::inline::Builder;
-use crate::model::{AlertKind, Align, ContainerKind, Inlines};
+use crate::model::{AlertKind, Align, CellSpan, ContainerKind, Inlines, Style};
 use std::ops::Range;
 
 pub(crate) enum Piece {
@@ -14,6 +14,7 @@ pub(crate) enum Piece {
         aligns: Vec<Align>,
         header: Vec<Inlines>,
         rows: Vec<Vec<Inlines>>,
+        spans: Vec<CellSpan>,
     },
     Open(ContainerKind),
     Close,
@@ -21,6 +22,7 @@ pub(crate) enum Piece {
 
 pub(crate) struct Out {
     pub lines: Range<u32>,
+    pub col: u32,
     pub kind: Piece,
 }
 
@@ -29,6 +31,7 @@ pub(crate) struct HtmlState {
     aligns: Vec<(String, Align)>,
     lists: Vec<(Option<u32>, bool, u8)>,
     open: u32,
+    pub(crate) deep: u32,
 }
 
 impl HtmlState {
@@ -39,8 +42,15 @@ impl HtmlState {
     pub fn enter(&mut self) -> HtmlState {
         let saved = self.clone();
         self.open = 0;
+        self.deep = 0;
         self.lists.clear();
         saved
+    }
+
+    pub fn forget_plain(&mut self) {
+        if !self.is_open() {
+            self.aligns.clear();
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -57,11 +67,176 @@ fn parse_align(v: &str) -> Option<Align> {
     })
 }
 
+const MAX_COLSPAN: u32 = 64;
+const MAX_ROWSPAN: u32 = 1000;
+const MAX_COLS: usize = 256;
+const MAX_CELLS: usize = 100_000;
+
 #[derive(Default)]
 struct Table {
     rows: Vec<Vec<Inlines>>,
+    heads: Vec<bool>,
     aligns: Vec<Align>,
-    cell: bool,
+    cell: Option<(u32, u32, bool)>,
+    down: Vec<u32>,
+    spans: Vec<CellSpan>,
+    caption: Option<Inlines>,
+    thead: bool,
+    fresh: bool,
+    cells: usize,
+    over: bool,
+}
+
+impl Table {
+    fn grow(&mut self, k: usize) -> bool {
+        self.cells += k;
+        self.over |= self.cells > MAX_CELLS;
+        !self.over
+    }
+
+    fn finish_row(&mut self) {
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        let len = row.len();
+        let Some(last) = self.down.iter().rposition(|&d| d > 0).filter(|&c| c >= len) else {
+            return;
+        };
+        if !self.grow(last + 1 - len) {
+            return;
+        }
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        row.resize_with(last + 1, Inlines::default);
+        for d in &mut self.down[len..] {
+            *d = d.saturating_sub(1);
+        }
+    }
+
+    fn open_cell(&mut self, tag: &crate::html::Tag) {
+        if self.over {
+            return;
+        }
+        if self.fresh || self.rows.is_empty() {
+            self.finish_row();
+            self.rows.push(Vec::new());
+            self.heads.push(true);
+            self.fresh = false;
+        }
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        let start = row.len();
+        let mut at = start;
+        while self.down.get(at).is_some_and(|&d| d > 0) {
+            self.down[at] -= 1;
+            at += 1;
+        }
+        row.resize_with(at, Inlines::default);
+        if !self.grow(at - start) {
+            return;
+        }
+        let th = tag.name == "th";
+        if !th
+            && !self.thead
+            && let Some(h) = self.heads.last_mut()
+        {
+            *h = false;
+        }
+        let num = |k: &str, max: u32| {
+            tag.attr(k)
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .map_or(1, |n| n.clamp(1, max))
+        };
+        let (cols, rows) = (num("colspan", MAX_COLSPAN), num("rowspan", MAX_ROWSPAN));
+        if self.rows.len() == 1 {
+            let a = tag
+                .attr("align")
+                .and_then(parse_align)
+                .unwrap_or(Align::None);
+            self.aligns.extend(std::iter::repeat_n(a, cols as usize));
+        }
+        self.cell = Some((cols, rows, th));
+    }
+
+    fn close_cell(&mut self, cell: Option<Inlines>) {
+        let Some((cols, rows, th)) = self.cell.take() else {
+            return;
+        };
+        let r = self.rows.len().saturating_sub(1) as u32;
+        let Some(col) = self.rows.last().map(Vec::len) else {
+            return;
+        };
+        let free = (col + 1..col + cols as usize)
+            .find(|&c| self.down.get(c).is_some_and(|&d| d > 0))
+            .map_or(cols as usize, |c| c - col);
+        let end = col + free;
+        let cols = free as u32;
+        if end > MAX_COLS || !self.grow(free) {
+            self.over = true;
+            return;
+        }
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        let mut cell = cell.unwrap_or_default();
+        if th {
+            for s in &mut cell.spans {
+                s.style.insert(Style::BOLD);
+            }
+        }
+        row.push(cell);
+        row.resize_with(end, Inlines::default);
+        if self.down.len() < end {
+            self.down.resize(end, 0);
+        }
+        self.down[col..end].fill(rows - 1);
+        if cols > 1 || rows > 1 {
+            self.spans.push(CellSpan {
+                row: r,
+                col: col as u32,
+                rows,
+                cols,
+            });
+        }
+    }
+
+    fn finish(mut self) -> Option<(Option<Inlines>, Piece)> {
+        self.finish_row();
+        let n = self.rows.iter().map(Vec::len).max()?;
+        if self.over || n.saturating_mul(self.rows.len()) > MAX_CELLS {
+            return None;
+        }
+        let mut rows = self.rows;
+        for r in &mut rows {
+            r.resize_with(n, Inlines::default);
+        }
+        let head = self.heads.first().copied().unwrap_or(false);
+        let header = if head { rows.remove(0) } else { Vec::new() };
+        let shift = u32::from(!head);
+        let slots = rows.len() as u32 + 1;
+        for sp in &mut self.spans {
+            sp.row += shift;
+            sp.rows = if sp.row == 0 {
+                1
+            } else {
+                sp.rows.min(slots - sp.row)
+            };
+        }
+        self.spans.retain(|sp| sp.rows > 1 || sp.cols > 1);
+        let mut aligns = self.aligns;
+        aligns.resize(n, Align::None);
+        Some((
+            self.caption,
+            Piece::Table {
+                aligns,
+                header,
+                rows,
+                spans: self.spans,
+            },
+        ))
+    }
 }
 
 const KNOWN: &[&str] = &[
@@ -127,6 +302,9 @@ const KNOWN: &[&str] = &[
     "tr",
     "th",
     "td",
+    "caption",
+    "colgroup",
+    "col",
 ];
 
 const BOUNDARY: &[&str] = &[
@@ -188,6 +366,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
     struct St {
         b: Builder,
         first: Option<u32>,
+        col: u32,
         last: u32,
         heading: Option<u8>,
         align: Align,
@@ -214,6 +393,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
             let f = first.unwrap_or(0);
             self.out.push(Out {
                 lines: self.base + f..self.base + self.last.max(f) + 1,
+                col: self.col,
                 kind: Piece::Content {
                     inlines,
                     heading,
@@ -221,9 +401,10 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
                 },
             });
         }
-        fn mark(&mut self, line: u32, hs: &HtmlState) {
+        fn mark(&mut self, line: u32, col: usize, hs: &HtmlState) {
             if self.first.is_none() {
                 self.first = Some(line);
+                self.col = col as u32;
                 self.align = hs.align();
             }
             self.last = line;
@@ -231,17 +412,15 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
         fn piece(&mut self, line: u32, kind: Piece) {
             self.out.push(Out {
                 lines: self.base + line..self.base + line + 1,
+                col: 0,
                 kind,
             });
         }
         fn close_cell(&mut self) {
             let cell = self.take();
             self.first = None;
-            if let Some((_, t)) = &mut self.table
-                && std::mem::take(&mut t.cell)
-                && let Some(row) = t.rows.last_mut()
-            {
-                row.push(cell.unwrap_or_default());
+            if let Some((_, t)) = &mut self.table {
+                t.close_cell(cell);
             }
         }
     }
@@ -249,6 +428,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
     let mut st = St {
         b: Builder::new(),
         first: None,
+        col: 0,
         last: 0,
         heading: None,
         align: Align::None,
@@ -261,6 +441,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
     let bytes = lit.as_bytes();
     let mut line = 0u32;
     let mut i = 0usize;
+    let mut line_at = 0usize;
     let mut pending_space = false;
     let mut counts: Option<Vec<(usize, u32)>> = None;
     while i < bytes.len() {
@@ -273,6 +454,9 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
                     None => rest.len(),
                 };
                 line += memchr::memchr_iter(b'\n', &rest.as_bytes()[..end]).count() as u32;
+                if let Some(p) = memchr::memrchr(b'\n', &rest.as_bytes()[..end]) {
+                    line_at = i + p + 1;
+                }
                 i += end;
                 continue;
             }
@@ -333,44 +517,55 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
                     ("table", true) if in_table => {
                         st.close_cell();
                         let (from, t) = st.table.take()?;
-                        let n = t.rows.iter().map(Vec::len).max().unwrap_or(0);
-                        let mut rows = t.rows.into_iter().filter(|r| !r.is_empty()).map(|mut r| {
-                            r.resize_with(n, Inlines::default);
-                            r
-                        });
-                        if let Some(header) = rows.next() {
-                            let mut aligns = t.aligns;
-                            aligns.resize(n, Align::None);
-                            st.out.push(Out {
-                                lines: base + from..base + line + 1,
-                                kind: Piece::Table {
-                                    aligns,
-                                    header,
-                                    rows: rows.collect(),
+                        let (caption, table) = t.finish()?;
+                        if let Some(inlines) = caption {
+                            st.piece(
+                                from,
+                                Piece::Content {
+                                    inlines,
+                                    heading: None,
+                                    align: Align::Center,
                                 },
-                            });
+                            );
                         }
+                        st.out.push(Out {
+                            lines: base + from..base + line + 1,
+                            col: 0,
+                            kind: table,
+                        });
                     }
                     ("tr", false) => {
                         st.close_cell();
                         if let Some((_, t)) = &mut st.table {
-                            t.rows.push(Vec::new());
+                            t.fresh = true;
+                        }
+                    }
+                    ("thead", closing) => {
+                        st.close_cell();
+                        if let Some((_, t)) = &mut st.table {
+                            t.thead = !closing;
+                            t.fresh = true;
+                        }
+                    }
+                    ("tbody" | "tfoot", _) => {
+                        st.close_cell();
+                        if let Some((_, t)) = &mut st.table {
+                            t.thead = false;
+                            t.fresh = true;
                         }
                     }
                     ("td" | "th", false) => {
                         st.close_cell();
                         if let Some((_, t)) = &mut st.table {
-                            if t.rows.is_empty() {
-                                t.rows.push(Vec::new());
-                            }
-                            if t.rows.len() == 1 {
-                                t.aligns.push(
-                                    tag.attr("align")
-                                        .and_then(parse_align)
-                                        .unwrap_or(Align::None),
-                                );
-                            }
-                            t.cell = true;
+                            t.open_cell(&tag);
+                        }
+                    }
+                    ("caption", false) if in_table => st.close_cell(),
+                    ("caption", true) if in_table => {
+                        let c = st.take();
+                        st.first = None;
+                        if let Some((_, t)) = &mut st.table {
+                            t.caption = c;
                         }
                     }
                     ("tr" | "td" | "th", true) => st.close_cell(),
@@ -379,7 +574,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
                         st.piece(
                             line,
                             Piece::Open(ContainerKind::Alert {
-                                kind: AlertKind::Other("details".into()),
+                                kind: AlertKind::Details,
                                 title: None,
                                 folded: Some(tag.attr("open").is_none()),
                             }),
@@ -477,12 +672,15 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
                         } else {
                             st.b.html_tag(&tag, &rest[..len]);
                             if name == "img" && !tag.closing && st.b.text_len() > 0 {
-                                st.mark(line, &hs);
+                                st.mark(line, i - line_at, &hs);
                             }
                         }
                     }
                 }
                 line += memchr::memchr_iter(b'\n', &rest.as_bytes()[..len]).count() as u32;
+                if let Some(p) = memchr::memrchr(b'\n', &rest.as_bytes()[..len]) {
+                    line_at = i + p + 1;
+                }
                 i += len;
                 continue;
             }
@@ -490,6 +688,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
         if c.is_ascii_whitespace() {
             if c == b'\n' {
                 line += 1;
+                line_at = i + 1;
             }
             pending_space = true;
             i += 1;
@@ -505,7 +704,7 @@ pub(crate) fn simplify(lit: &str, base: u32, state: &mut HtmlState) -> Option<Ve
         }
         pending_space = false;
         st.b.push_str(&seg);
-        st.mark(line, &hs);
+        st.mark(line, i - line_at, &hs);
         i = j;
     }
     if st.table.is_some() {

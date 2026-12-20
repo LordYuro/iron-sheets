@@ -58,7 +58,7 @@ pub fn segs(l: &BlockLayout, bx: f32, by: f32) -> Vec<Seg<'_>> {
                 let mut x = bx;
                 for c in 0..n {
                     let tb = &t.cells[r * n + c];
-                    let pos = pos2(x + TABLE_PAD_X + cell_dx(t, c, tb), y + TABLE_PAD_Y);
+                    let pos = pos2(x + TABLE_PAD_X + cell_dx(t, r * n + c, tb), y + TABLE_PAD_Y);
                     v.push(Seg {
                         galley: &tb.galley,
                         slots: &tb.slots,
@@ -91,6 +91,14 @@ pub fn segs(l: &BlockLayout, bx: f32, by: f32) -> Vec<Seg<'_>> {
         }
         _ => vec![],
     }
+}
+
+fn no_header(l: &BlockLayout, k: usize) -> bool {
+    matches!(&l.body, Body::Table(t) if k < t.cols.len() && t.rows_h[0] == 0.0)
+}
+
+pub fn seg_hidden(l: &BlockLayout, k: usize) -> bool {
+    no_header(l, k) || matches!(&l.body, Body::Table(t) if t.span(k) == (0, 0))
 }
 
 pub fn seg_count(l: &BlockLayout) -> usize {
@@ -135,8 +143,8 @@ pub fn sel_rects<'a>(g: &'a Galley, r: &'a Range<usize>) -> impl Iterator<Item =
     })
 }
 
-pub fn math_min(bx: f32, by: f32, right: f32, w: f32) -> Pos2 {
-    pos2(bx + ((right - bx - w) / 2.0).max(0.0), by + 4.0)
+pub fn math_min(bx: f32, by: f32) -> Pos2 {
+    pos2(bx, by + 4.0)
 }
 
 pub fn math_of(l: &BlockLayout) -> Option<(&MathBitmap, f32)> {
@@ -282,6 +290,7 @@ pub fn block_text(b: &Block) -> String {
         BlockKind::Table { header, rows, .. } => {
             let row = |r: &Vec<Inlines>| r.iter().map(inl_text).collect::<Vec<_>>().join("\t");
             std::iter::once(header)
+                .filter(|h| !h.is_empty())
                 .chain(rows.iter())
                 .map(row)
                 .collect::<Vec<_>>()
@@ -322,7 +331,9 @@ pub fn selected_text(
         } else {
             let (mut s, mut sep) = (String::new(), "");
             for (k, sg) in segs.iter().enumerate() {
-                let Some(r) = seg_range(lo, hi, i, k) else {
+                let Some(r) = seg_range(lo, hi, i, k)
+                    .filter(|_| !l.as_deref().is_some_and(|l| no_header(l, k)))
+                else {
                     continue;
                 };
                 s.push_str(sep);
@@ -352,7 +363,6 @@ pub struct Geo<'a> {
     pub tops: &'a [f32],
     pub origin: Pos2,
     pub x0: f32,
-    pub right: f32,
     pub hoff: &'a rustc_hash::FxHashMap<usize, f32>,
     pub stuck: Option<(usize, Rect)>,
 }
@@ -382,7 +392,7 @@ fn hit(g: &Geo, layout: Layouts, mut p: Pos2, header: bool) -> Option<Pos> {
         return Some(Pos {
             blk: i,
             seg: 0,
-            ch: glyph_cursor(bm, math_min(bx, by, g.right, w), w, p),
+            ch: glyph_cursor(bm, math_min(bx, by), w, p),
         });
     }
     let segs = segs(&l, bx - g.hoff.get(&i).copied().unwrap_or(0.0), by);
@@ -397,6 +407,7 @@ fn hit(g: &Geo, layout: Layouts, mut p: Pos2, header: bool) -> Option<Pos> {
     let Some((k, s)) = segs
         .iter()
         .enumerate()
+        .filter(|(k, _)| !seg_hidden(&l, *k))
         .min_by(|a, b| dist(a.1).total_cmp(&dist(b.1)))
     else {
         return Some(Pos {

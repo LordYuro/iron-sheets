@@ -1053,6 +1053,7 @@ fn session_parts(
                 },
                 split_modes: t.split_modes,
                 pdf: t.pdf,
+                image: t.image,
             })
             .collect(),
         active,
@@ -1085,6 +1086,9 @@ fn compute_session_sig_parts(
                 PdfZoom::Scale(z) => z,
             };
             (zoom.to_bits(), p.invert, p.page as i32).hash(&mut h);
+        }
+        if let Some(v) = t.image {
+            (v.zoom.to_bits(), v.pan[0] as i32, v.pan[1] as i32).hash(&mut h);
         }
     }
     tabs.active
@@ -1278,6 +1282,7 @@ impl CoreMut<'_> {
             tab.split_ratio = t.split_ratio;
             tab.split_modes = t.split_modes;
             tab.pdf = t.pdf;
+            tab.image = t.image;
             tab.restore = t.preview_line.map(|l| crate::tabs::Restore {
                 editor: None,
                 preview: Some(l),
@@ -2062,6 +2067,42 @@ mod tests {
             (None, None, 0),
             "a tab never scrolled sideways restores nothing"
         );
+    }
+
+    #[test]
+    fn image_tab_zoom_and_pan_survive_a_restart() {
+        use iron_sheets_core::workspace::ImageView;
+        let dir = tempfile::tempdir().unwrap();
+        let (home, root) = (dir.path().join("home"), dir.path().join("vault"));
+        std::fs::create_dir_all(&root).unwrap();
+        let opts = || {
+            let mut o = AppOptions::new(AppDirs::at(&home));
+            o.paths = vec![root.clone()];
+            o.workspace = Some("Img".into());
+            o
+        };
+        let mut st = AppState::new(Arc::new(crate::test_support::NoopWaker), opts(), ());
+        let (png, md) = (root.join("a.png"), root.join("b.md"));
+        std::fs::write(&png, "x").unwrap();
+        std::fs::write(&md, "x").unwrap();
+        st.tabs.open(&png, true, false, ViewMode::Preview);
+        st.tabs.open(&md, true, false, ViewMode::Preview);
+        let sig = st.compute_session_sig();
+        let view = ImageView {
+            zoom: 2.5,
+            pan: [12.0, -4.0],
+        };
+        st.tabs.tabs[0].image = Some(view);
+        assert_ne!(
+            st.compute_session_sig(),
+            sig,
+            "a zoom change marks the session dirty"
+        );
+        st.flush_session();
+        drop(st);
+        let st = AppState::new(Arc::new(crate::test_support::NoopWaker), opts(), ());
+        let t = |p: &Path| st.tabs.tabs.iter().find(|t| t.path == p).unwrap();
+        assert_eq!((t(&png).image, t(&md).image), (Some(view), None));
     }
 
     #[test]

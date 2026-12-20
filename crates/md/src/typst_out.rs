@@ -26,6 +26,13 @@ const PREAMBLE: &str = r##"#let md-callout(kind, title, body) = block(
 
 "##;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    Free,
+    Covered,
+    Origin(CellSpan),
+}
+
 type Item<'b> = (&'b Block, &'b [Container]);
 
 const STYLES: [(Style, &str); 8] = [
@@ -46,6 +53,7 @@ pub fn to_typst(markdown: &str, hooks: &Hooks<'_>) -> TypstOut {
         notes: FxHashMap::default(),
         line: Cell::new(None),
         marks: RefCell::new(Vec::new()),
+        abbrs: RefCell::default(),
     };
     let mut defs: Vec<(&str, Vec<Item>)> = Vec::new();
     for b in &doc.blocks {
@@ -90,6 +98,7 @@ struct W<'h, 'a> {
     notes: FxHashMap<String, String>,
     line: Cell<Option<(u32, u32)>>,
     marks: RefCell<Vec<(u32, usize)>>,
+    abbrs: RefCell<rustc_hash::FxHashSet<String>>,
 }
 
 impl W<'_, '_> {
@@ -150,7 +159,18 @@ impl W<'_, '_> {
             if inner {
                 self.line.set(Some((b.lines.start, b.lines.end)));
             }
+            let align = match b.align {
+                Align::Center => Some("center"),
+                Align::Right => Some("right"),
+                _ => None,
+            };
+            if let Some(a) = align {
+                let _ = write!(out, "#align({a})[");
+            }
             self.block(&b.kind, out);
+            if align.is_some() {
+                out.push_str("];");
+            }
             if inner {
                 self.line.set(None);
                 if let Some(l) = lines.as_deref_mut() {
@@ -182,7 +202,8 @@ impl W<'_, '_> {
                 aligns,
                 header,
                 rows,
-            } => self.table(aligns, header, rows, out),
+                spans,
+            } => self.table(aligns, header, rows, spans, out),
             BlockKind::Rule => out.push_str("#line(length: 100%);"),
             BlockKind::Image { src, alt, wiki, .. } => self.image(src, alt, *wiki, false, out),
             BlockKind::Embed { target } => {
@@ -194,7 +215,14 @@ impl W<'_, '_> {
         }
     }
 
-    fn table(&self, aligns: &[Align], header: &[Inlines], rows: &[Vec<Inlines>], out: &mut String) {
+    fn table(
+        &self,
+        aligns: &[Align],
+        header: &[Inlines],
+        rows: &[Vec<Inlines>],
+        spans: &[CellSpan],
+        out: &mut String,
+    ) {
         let n = aligns.len().max(header.len());
         let _ = write!(out, "#table(columns: {n}, align: (");
         for i in 0..n {
@@ -211,20 +239,59 @@ impl W<'_, '_> {
         if n == 1 {
             out.push(',');
         }
-        out.push_str("), table.header(");
-        self.cells(header, n, out);
         out.push(')');
-        for r in rows {
-            out.push_str(", ");
-            self.cells(r, n, out);
+        let mut grid = Vec::new();
+        if !spans.is_empty() {
+            grid = vec![Cover::Free; (rows.len() + 1) * n];
+            for s in spans {
+                let (r, c) = (s.row as usize, s.col as usize);
+                for rr in r..(r + s.rows as usize).min(rows.len() + 1) {
+                    for cc in c..(c + s.cols as usize).min(n) {
+                        grid[rr * n + cc] = Cover::Covered;
+                    }
+                }
+                if let Some(g) = grid.get_mut(r * n + c) {
+                    *g = Cover::Origin(*s);
+                }
+            }
+        }
+        let row_grid = |r: usize| grid.get(r * n..(r + 1) * n).unwrap_or_default();
+        if !header.is_empty() {
+            out.push_str(", table.header(");
+            self.cells(header, true, n, row_grid(0), out);
+            out.push(')');
+        }
+        for (r, cells) in rows.iter().enumerate() {
+            self.cells(cells, false, n, row_grid(r + 1), out);
         }
         out.push_str(");");
     }
 
-    fn cells(&self, cells: &[Inlines], n: usize, out: &mut String) {
+    fn cells(&self, cells: &[Inlines], first: bool, n: usize, grid: &[Cover], out: &mut String) {
+        let mut first = first;
         for i in 0..n {
-            if i > 0 {
+            let g = grid.get(i).copied().unwrap_or(Cover::Free);
+            if g == Cover::Covered {
+                continue;
+            }
+            if !first {
                 out.push_str(", ");
+            }
+            first = false;
+            if let Cover::Origin(s) = g {
+                out.push_str("table.cell(");
+                match (s.cols > 1, s.rows > 1) {
+                    (true, true) => {
+                        let _ = write!(out, "colspan: {}, rowspan: {}", s.cols, s.rows);
+                    }
+                    (true, false) => {
+                        let _ = write!(out, "colspan: {}", s.cols);
+                    }
+                    _ => {
+                        let _ = write!(out, "rowspan: {}", s.rows);
+                    }
+                }
+                out.push(')');
             }
             out.push('[');
             if let Some(c) = cells.get(i) {
@@ -245,15 +312,15 @@ impl W<'_, '_> {
             }
             match link.and_then(|l| il.links.get(l as usize)) {
                 None => self.spans(il, &spans[i..j], out),
-                Some(l) => self.link(il, &spans[i..j], &l.target, out),
+                Some(l) => self.link(il, &spans[i..j], l, out),
             }
             i = j;
         }
     }
 
-    fn link(&self, il: &Inlines, spans: &[Span], target: &LinkTarget, out: &mut String) {
+    fn link(&self, il: &Inlines, spans: &[Span], l: &Link, out: &mut String) {
         let inner = |o: &mut String| self.spans(il, spans, o);
-        match target {
+        match &l.target {
             LinkTarget::Url(u) if !u.is_empty() && !u.starts_with('#') => {
                 out.push_str("#link(");
                 str_lit(u, out);
@@ -270,6 +337,16 @@ impl W<'_, '_> {
                 }
                 None => inner(out),
             },
+            LinkTarget::Abbr => {
+                inner(out);
+                if let Some(t) = l.title.as_deref()
+                    && self.abbrs.borrow_mut().insert(t.to_owned())
+                {
+                    out.push_str(" (");
+                    esc(t, out);
+                    out.push(')');
+                }
+            }
             _ => inner(out),
         }
     }
@@ -302,12 +379,12 @@ impl W<'_, '_> {
                     at += '\u{FFFC}'.len_utf8();
                 }
                 at += seg.len();
-                self.styled(seg, sp.style, out);
+                self.styled(seg, sp.style, sp.color, out);
             }
         }
     }
 
-    fn styled(&self, seg: &str, style: Style, out: &mut String) {
+    fn styled(&self, seg: &str, style: Style, color: Option<[u8; 3]>, out: &mut String) {
         if seg.is_empty() {
             return;
         }
@@ -317,8 +394,18 @@ impl W<'_, '_> {
             return;
         }
         let code = style.intersects(Style::CODE | Style::KBD);
-        let wraps = STYLES.iter().filter(|(s, _)| style.contains(*s)).count();
-        if !code && wraps == 0 {
+        let mut names: Vec<String> = STYLES
+            .iter()
+            .filter(|(s, _)| style.contains(*s))
+            .map(|(_, n)| (*n).to_owned())
+            .collect();
+        if style.contains(Style::SMALL) {
+            names.push("text.with(size: 0.8em)".to_owned());
+        }
+        if let Some([r, g, b]) = color {
+            names.push(format!("text.with(fill: rgb({r}, {g}, {b}))"));
+        }
+        if !code && names.is_empty() {
             let mut parts = seg.split('\n');
             if let Some(l) = parts.next() {
                 esc(l, out);
@@ -340,14 +427,12 @@ impl W<'_, '_> {
             text(seg, &mut expr);
             expr.push(']');
         }
-        for (s, name) in STYLES {
-            if style.contains(s) {
-                expr = if expr.starts_with('[') {
-                    format!("{name}{expr}")
-                } else {
-                    format!("{name}({expr})")
-                };
-            }
+        for name in names {
+            expr = if expr.starts_with('[') {
+                format!("{name}{expr}")
+            } else {
+                format!("{name}({expr})")
+            };
         }
         out.push('#');
         out.push_str(&expr);
@@ -448,6 +533,15 @@ impl W<'_, '_> {
 fn open_container(kind: &ContainerKind, out: &mut String) {
     match kind {
         ContainerKind::Quote => out.push_str("#quote(block: true)["),
+        ContainerKind::Alert {
+            kind: AlertKind::Details,
+            title,
+            ..
+        } => {
+            out.push_str("#block[#strong[");
+            esc(title.as_deref().unwrap_or("Details"), out);
+            out.push_str("]\n\n");
+        }
         ContainerKind::Alert { kind, title, .. } => {
             let name = match kind {
                 AlertKind::Note => "note",
@@ -455,6 +549,7 @@ fn open_container(kind: &ContainerKind, out: &mut String) {
                 AlertKind::Important => "important",
                 AlertKind::Warning => "warning",
                 AlertKind::Caution => "caution",
+                AlertKind::Details => "details",
                 AlertKind::Other(s) => s.as_str(),
             };
             out.push_str("#md-callout(");

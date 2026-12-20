@@ -70,7 +70,7 @@ pub fn locate(
     b: &Block,
     src: Range<usize>,
     l: &BlockLayout,
-    (bx, by, right): (f32, f32, f32),
+    (bx, by): (f32, f32),
     at: usize,
 ) -> Option<Mark> {
     let at = at.clamp(src.start, src.end);
@@ -139,7 +139,7 @@ pub fn locate(
             ))
         }
         (Body::Math { bm, w, .. }, BlockKind::Math { source }) => {
-            let min = math_min(bx, by, right, *w);
+            let min = math_min(bx, by);
             let base = text
                 .get(src.clone())?
                 .find(source.as_str())
