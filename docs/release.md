@@ -18,18 +18,19 @@ The GitHub repository is set in one place: `REPO` in `crates/app-core/src/lib.rs
 
 ## What the workflow produces
 
-Four build jobs (Linux and Windows × `default` features and `full` / `--all-features`), then one release job:
+Six build jobs (Linux and Windows × `default` features, `full` / `--all-features` and `opinionated` / `--no-default-features --features opinionated`), then one release job:
 
 | Asset | Content |
 |-|-|
-| `iron-sheets-<version>-x86_64-unknown-linux-gnu.tar.gz`, `iron-sheets-full-<version>-x86_64-unknown-linux-gnu.tar.gz` | `iron-sheets`, `assets/` (desktop file, icons), `scripts/install-linux.sh`, `LICENSE`, `THIRD-PARTY-LICENSES.txt` |
-| `iron-sheets-<version>-x86_64-pc-windows-msvc.zip`, `iron-sheets-full-<version>-x86_64-pc-windows-msvc.zip` | `iron-sheets.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt` |
-| `iron-sheets-x86_64-unknown-linux-gnu`, `iron-sheets-full-x86_64-unknown-linux-gnu`, `iron-sheets-x86_64-pc-windows-msvc.exe`, `iron-sheets-full-x86_64-pc-windows-msvc.exe` | the bare executables the in-app updater downloads (each build updates within its own variant) |
+| `iron-sheets[-full\|-opinionated]-<version>-x86_64-unknown-linux-gnu.tar.gz` | `iron-sheets`, `assets/` (desktop file, icons), `scripts/install-linux.sh`, `LICENSE`, `THIRD-PARTY-LICENSES.txt` |
+| `iron-sheets[-full\|-opinionated]-<version>-x86_64-pc-windows-msvc.zip` | `iron-sheets.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt` |
+| `iron-sheets[-opinionated]-<version>-x86_64-pc-windows-msvc.msi` | per-user installer (WiX 5, `packaging/windows/iron-sheets.wxs`; [guide.md](guide.md#install-on-windows)); the MSI version is the workspace version without a pre-release suffix |
+| `iron-sheets[-full\|-opinionated]-x86_64-unknown-linux-gnu`, `iron-sheets[-full\|-opinionated]-x86_64-pc-windows-msvc.exe` | the bare executables the in-app updater downloads (each build updates within its own variant: `full` when it has every optional module, else `opinionated` when built with that alias, else the default) |
 | `SHA256SUMS` | `sha256sum` of all of the above; the updater refuses a download that does not match |
 
 The release is created with `gh release create --generate-notes` (notes from the merged pull requests and commits since the previous tag).
 
-Linux is built on `ubuntu-24.04` with `pkg-config libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev` (plus `libgtk-3-dev libwebkit2gtk-4.1-dev` for `full`; the Linux `full` binary dynamically links GTK 3 and WebKitGTK 4.1 at runtime). Windows is built on `windows-latest` with MSVC (`cc` finds the compiler itself; a `pwsh` step puts the newest Windows SDK `rc.exe` on `PATH` for the icon `crates/app/build.rs` embeds, and fails the job when there is none, so no release ships without the icon); TLS is SChannel there, so no OpenSSL. Packaging is `scripts/package-release.sh <target> [default|full]`, which also works locally after a release build (writes `dist/`).
+Linux is built on `ubuntu-24.04` with `pkg-config libssl-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev` (plus `libgtk-3-dev libwebkit2gtk-4.1-dev` for `full`; the Linux `full` binary dynamically links GTK 3 and WebKitGTK 4.1 at runtime). Windows is built on `windows-latest` with MSVC (`cc` finds the compiler itself; a `pwsh` step puts the newest Windows SDK `rc.exe` on `PATH` for the icon `crates/app/build.rs` embeds, and fails the job when there is none, so no release ships without the icon); TLS is SChannel there, so no OpenSSL. The `default` and `opinionated` Windows jobs then install the WiX 5 dotnet tool with its UI and Util extensions and build the MSI. Packaging is `scripts/package-release.sh <target> [default|full|opinionated]`, which also works locally after a release build (writes `dist/`).
 
 Installing from the Linux archive: unpack and run `scripts/install-linux.sh` inside it (it picks the `iron-sheets` next to it; `PREFIX` defaults to `~/.local`).
 
@@ -47,4 +48,4 @@ Each job has its own `Swatinem/rust-cache` key; caches are saved only on `main`,
 
 ## Testing workflow changes on a branch
 
-Push the branch and open a pull request to `main`: CI runs, and when the pull request changes `.github/workflows/release.yml`, `scripts/package-release.sh` or `crates/app/build.rs`, the release workflow runs as a dry run: the four build and package jobs run and upload their archives as artifacts on the run page (Actions tab, the run, "Artifacts"); the tag check and the `release` job are skipped, nothing is published. `gh workflow run ci.yml --ref <branch>` (or `release.yml`) starts a run of a branch by hand, but only once a workflow file with `workflow_dispatch` is on the default branch.
+Push the branch and open a pull request to `main`: CI runs, and when the pull request changes `.github/workflows/release.yml`, `scripts/package-release.sh`, `crates/app/build.rs` or `packaging/windows/**`, the release workflow runs as a dry run: the six build and package jobs run and upload their archives as artifacts on the run page (Actions tab, the run, "Artifacts"); the tag check and the `release` job are skipped, nothing is published. `gh workflow run ci.yml --ref <branch>` (or `release.yml`) starts a run of a branch by hand, but only once a workflow file with `workflow_dispatch` is on the default branch.

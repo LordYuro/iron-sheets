@@ -38,6 +38,8 @@ spell = ["dep:spellbook"]
 spell-download = ["spell", "dep:ureq"]
 # Update check against the latest GitHub release, download with SHA-256 check and in-place replacement of the executable.
 updater = ["dep:ureq", "dep:serde_json"]
+# Marks the "opinionated" release build so the updater fetches its asset (enabled by the app's `opinionated` alias).
+opinionated = []
 # New-tab quotes (built-in list, quotes file, Settings rows). Off by default.
 quotes = []
 # Browser tabs: pages in a separate helper window process (the app binary in helper mode); this crate links no WebKit. Off by default.

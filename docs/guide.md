@@ -24,6 +24,17 @@ Folders given on the command line become roots of the current workspace; files o
 
 Linux desktop install: `scripts/install-linux.sh` installs the binary, the desktop entry (`assets/iron-sheets.desktop`) and the icons (`assets/icon.{png,svg}`) to `~/.local`, so launchers and Wayland task bars pick up the app and its icon. Set `PREFIX` / `DESTDIR` for system-wide or package installs (e.g. `PREFIX=/usr DESTDIR="$pkgdir" scripts/install-linux.sh`), or pass `--uninstall` to remove it.
 
+## Install on Windows
+
+Every release has `iron-sheets-<version>-x86_64-pc-windows-msvc.msi` and `iron-sheets-opinionated-<version>-x86_64-pc-windows-msvc.msi` (built with WiX from `packaging/windows/iron-sheets.wxs`). Both install for the current user only, without admin rights, and replace each other (one entry in Installed apps):
+
+- program in `%LOCALAPPDATA%\Programs\iron sheets\` (`iron-sheets.exe`, `LICENSE.txt`, `THIRD-PARTY-LICENSES.txt`), Start menu entry "iron sheets"
+- "Open with > iron sheets" for `.md`, `.markdown`, `.typ` and `.txt` (ProgId `iron-sheets.note` under `HKCU\Software\Classes`; the default app of those types is left alone)
+- the `iron-sheets://` link handler, the same keys Settings > General > "Register iron-sheets links" writes (`HKCU\Software\Classes\iron-sheets`), so the in-app Register / Unregister buttons stay in step
+- an Installed apps / Programs and Features entry with icon
+
+Uninstall: Settings > Apps > iron sheets (or Programs and Features) > Uninstall opens the installer's maintenance dialogs (the entry is the installer's own, so it always goes through them); Remove asks "Delete configuration?" with one box, unticked by default. Ticked, it also deletes `%APPDATA%\iron-sheets` and `%LOCALAPPDATA%\iron-sheets`: settings, workspaces, untitled notes (`config\untitled`), notes received through live share (`config\shared`), note history (`cache\history`) and the other caches and the crash log. Notes in your own folders are not touched. Uninstall also removes the updater's leftovers (`iron-sheets.exe.new`, `.old`). From a script: `msiexec /x <file>.msi` keeps the configuration, `msiexec /x <file>.msi DELETECONFIG=1` deletes it. The in-app updater updates an MSI install in place like the zip. Not yet run on a real Windows machine: [issues/release-windows-msi-unverified.md](issues/release-windows-msi-unverified.md).
+
 ## Features
 
 ### Workspaces

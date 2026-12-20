@@ -4,7 +4,7 @@ The README lists each cargo feature in one line. This page has the detail: what 
 
 ## Cargo features
 
-All on by default except `quotes`, `webview`, `collab` and `plugins`; `--no-default-features --features ui-egui,...` picks a subset. `scripts/check-features.sh` type-checks every feature alone and left out.
+All on by default except `quotes`, `webview`, `collab`, `plugins` and the `opinionated` alias; `--no-default-features --features ui-egui,...` picks a subset. `scripts/check-features.sh` type-checks every feature alone and left out.
 
 ### `ui-egui`
 
@@ -92,9 +92,9 @@ Code files (any extension the tree shows that is not a note, image or PDF; else 
 
 ### `font-lilex`
 
-the embedded Lilex editor font
+the embedded Lilex font (4 faces, ~440 KB each), the default of the editor and the preview since 2026-12-20: the empty `editor_font` / `preview_font` config value means Lilex, so configs that never picked a font switch too: a config with the old default (empty value, Hack in the editor, Ubuntu in the preview) now shows Lilex in both, and so does professional mode, which uses the defaults (its preview was Ubuntu). Pick Hack / Ubuntu in Settings to keep the old look. The font lists are Lilex (`"lilex"`), Hack (`"hack"`; preview `"mono"`) and Ubuntu (`"sans"`); the empty value shows as the first entry the build offers. New-tab buttons and recent commands stored for the old empty entries (`setting:Editor font=`, `setting:Preview font=`) are migrated on load to Hack and Ubuntu, what they set before. The faces were already parsed at startup by default (ligatures in the preview, on by default, use them), so the font set loaded at start is unchanged; only the text is laid out with Lilex instead of Hack / Ubuntu (Lilex is a monospace font, so preview lines are wider). Typing, before (`editor_font = "hack"`, `preview_font = "sans"`) -> after (defaults), `editor_perf::editor_1mb_source` / `editor_1mb_split`, perf profile, two runs each: Source key frame median 0.79 / 0.66 -> 0.58 / 0.75 ms, paste 1.63 / 1.58 -> 1.39 / 1.85 ms, wheel 0.33 / 0.38 -> 0.33 / 0.40 ms; Split key frame 0.92 / 0.84 -> 0.73 / 0.90 ms, wheel 3.53 / 3.54 -> 3.47 / 3.62 ms (no difference beyond run-to-run noise).
 
-Without it: Hack
+Without it: the empty value means Hack in the editor and Ubuntu in the preview (as before), and the lists do not offer Lilex; an explicit `"lilex"` value shows "Lilex is not built into this binary"
 
 ### `kanban`
 
@@ -146,7 +146,7 @@ Without it: no download row and no `ureq` from this crate; dictionaries from the
 
 Checks `https://api.github.com/repos/<REPO>/releases/latest` (`REPO` in `crates/app-core/src/lib.rs`: `Yato238minus1/iron-sheets`, which also builds the README link of "About iron sheets") and compares its tag with the build's version (semver; a pre-release is older than its release). Settings, General, "Automatic updates": Off, Check and notify (default), Download and install automatically. The startup check runs at most once a day (`update_checked` in the config), on frame 3 and on its own thread, only in the real binary (not in `--bench-startup`, `--screenshot` or the UI tests); "Check for updates" in the command palette checks now. A notice above the right end of the status bar shows each state: Checking (palette only), Update available x.y.z with Download & install, Release notes, Later; Downloading N%; installed with Restart now and Later; failed with the reason and Retry. Every notice (this one and the left-hand toasts) has an x button that closes it at once (here the same as Later). Up to date is a status bar message; a failed background check is a status bar error, not a notice.
 
-Install: downloads `SHA256SUMS` and the bare executable asset of this platform (`iron-sheets-x86_64-unknown-linux-gnu`, `iron-sheets-x86_64-pc-windows-msvc.exe`; other platforms get "Open release page"), refuses it unless its SHA-256 matches, writes `<exe>.new` next to the running executable with its permissions, renames the running file to `<exe>.old`, renames the new one into place (rolls back if that fails) and removes `.old` (on Windows a running exe cannot be deleted, so the next check removes it). Restart now quits through the normal Quit (unsaved notes are saved or asked about) and starts the new executable after the window has closed (a cancelled quit drops the restart). When the executable lives under `/usr`, `/nix`, `/snap`, `/app` or `/var/lib/flatpak` (a package manager's), when its folder is not writable or the release lacks the asset or the sums, the button is "Open release page" instead. HTTPS through ureq 2 with native-tls (already in the tree for `typst-packages`); SHA-256 from `sha2` 0.11 (pure Rust, MIT/Apache-2.0). Releases: [release.md](release.md)
+Install: downloads `SHA256SUMS` and the bare executable asset of this platform and build variant (`iron-sheets-x86_64-unknown-linux-gnu`, `iron-sheets-x86_64-pc-windows-msvc.exe`, with `-full` or `-opinionated` after `iron-sheets` for those builds; other platforms get "Open release page"), refuses it unless its SHA-256 matches, writes `<exe>.new` next to the running executable with its permissions, renames the running file to `<exe>.old`, renames the new one into place (rolls back if that fails) and removes `.old` (on Windows a running exe cannot be deleted, so the next check removes it). Restart now quits through the normal Quit (unsaved notes are saved or asked about) and starts the new executable after the window has closed (a cancelled quit drops the restart). When the executable lives under `/usr`, `/nix`, `/snap`, `/app` or `/var/lib/flatpak` (a package manager's), when its folder is not writable or the release lacks the asset or the sums, the button is "Open release page" instead. HTTPS through ureq 2 with native-tls (already in the tree for `typst-packages`); SHA-256 from `sha2` 0.11 (pure Rust, MIT/Apache-2.0). Releases: [release.md](release.md)
 
 Without it: no update check, no Settings row, no `sha2`; the `update_mode` config field is ignored
 
@@ -313,6 +313,27 @@ so 150 labels in a frame cost 2.3-2.6 us; a plural (`trn`) formats per call, 0.3
 
 Without it: English only; no catalogue, Fluent or `sys-locale` code; no Language row (the `language` config field
 stays and is ignored)
+
+### `opinionated`
+
+An alias, not a capability: `cargo build -p iron-sheets --release --no-default-features --features opinionated` builds
+the release's third variant: `typst`, `pdf`, `typst-packages`, `ui-egui`, `font-lilex`, `calendar`, `spell`,
+`spell-download`, `mermaid`, `d2`, `codehl`, `wayland`, `x11`, `accesskit`, `image-extra`, `system-fonts`, `i18n`,
+`pdf-view`, `updater`, `svg`, `collab`; that is the default set minus `terminal` and `graph`, plus `d2` and `collab`.
+It also sets the app-core marker feature `opinionated`, so the updater of that build fetches
+`iron-sheets-opinionated-<target>` (a build with every optional module still counts as `full`). `system-fonts` stays in:
+it is the only source of CJK, Arabic, Hebrew, Indic, ... glyphs and colour emoji (see `system-fonts`); without it those
+show as boxes, and the bundled fonts could only replace it by adding tens of MB of Noto fonts. It is not in the `ALL`
+list of `scripts/check-features.sh`: as an alias inside "all but X" it would turn X back on. Release assets:
+[release.md](release.md); binary size not measured.
+
+### Windows installer (MSI)
+
+Not a cargo feature: `packaging/windows/iron-sheets.wxs` (WiX 5) packs the release exe of the `default` and
+`opinionated` Windows builds into a per-user MSI (`%LOCALAPPDATA%\Programs\iron sheets`, Start menu entry, "Open with"
+for `.md` / `.markdown` / `.typ` / `.txt`, the `iron-sheets://` handler with the keys of `crates/app-core/src/applink.rs`,
+uninstall asks "Delete configuration?", default No). Use: [guide.md](guide.md#install-on-windows). Built only in CI and
+not run on Windows yet: [issues/release-windows-msi-unverified.md](issues/release-windows-msi-unverified.md).
 
 ## Binary size
 

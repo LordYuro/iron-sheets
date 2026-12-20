@@ -38,6 +38,7 @@ setting:Dark mode=light
 setting:Default fonts and sizes
 setting:Double-click on a table opens its source
 setting:Editor font=
+setting:Editor font=hack
 setting:Editor font=lilex
 setting:Editor font=sans
 setting:Embeds=
@@ -113,6 +114,7 @@ setting:Preview button
 setting:Preview font=
 setting:Preview font=lilex
 setting:Preview font=mono
+setting:Preview font=sans
 setting:Preview full width
 setting:Professional mode
 setting:Professional theme=

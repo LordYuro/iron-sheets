@@ -399,7 +399,9 @@ fn own_editor_hit_test_round_trips_at_two_zooms() {
         let fx = Fx::new();
         let p = fx.notes().join("Mixed.md");
         std::fs::write(&p, MIXED).expect("write");
-        let mut h = harness_dt(own_opts(&fx), 0.2);
+        let mut o = own_opts(&fx);
+        o.config.editor_font = "hack".into();
+        let mut h = harness_dt(o, 0.2);
         h.ctx.set_pixels_per_point(ppp);
         h.ctx
             .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);

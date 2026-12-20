@@ -119,13 +119,13 @@ pub fn parse_rgb(s: &str) -> Option<[u8; 3]> {
 }
 
 pub const EDITOR_FONTS: &[(&str, &str)] = &[
-    ("", "Hack"),
     ("lilex", crate::tr_noop!("Lilex (ligatures)")),
+    ("hack", "Hack"),
     ("sans", crate::tr_noop!("Ubuntu (sans-serif)")),
 ];
 pub const PREVIEW_FONTS: &[(&str, &str)] = &[
-    ("", crate::tr_noop!("Ubuntu (sans-serif)")),
     ("lilex", crate::tr_noop!("Lilex (ligatures)")),
+    ("sans", crate::tr_noop!("Ubuntu (sans-serif)")),
     ("mono", "Hack"),
 ];
 

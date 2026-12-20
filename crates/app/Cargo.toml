@@ -21,6 +21,9 @@ path = "src/main.rs"
 
 [features]
 default = ["typst", "pdf", "typst-packages", "ui-egui", "font-lilex", "calendar", "spell", "spell-download", "mermaid", "codehl", "wayland", "x11", "accesskit", "image-extra", "system-fonts", "i18n", "pdf-view", "updater", "terminal", "graph", "svg"]
+# The release's "opinionated" build: default minus terminal and graph, plus D2 and live collaboration
+# (`--no-default-features --features opinionated`; the updater then fetches the `iron-sheets-opinionated-*` asset).
+opinionated = ["typst", "pdf", "typst-packages", "ui-egui", "font-lilex", "calendar", "spell", "spell-download", "mermaid", "d2", "codehl", "wayland", "x11", "accesskit", "image-extra", "system-fonts", "i18n", "pdf-view", "updater", "svg", "collab", "iron-sheets-app-core/opinionated"]
 # The egui frontend, the only one; required (see `lib.rs`). Kept as a feature so the minimal build stays
 # `--no-default-features --features ui-egui,...`.
 ui-egui = ["dep:iron-sheets-ui-egui"]

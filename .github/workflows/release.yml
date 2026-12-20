@@ -10,6 +10,7 @@ on:
       - .github/workflows/release.yml
       - scripts/package-release.sh
       - crates/app/build.rs
+      - packaging/windows/**
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
             variant: full
             cargo_args: "--all-features"
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            variant: opinionated
+            cargo_args: "--no-default-features --features opinionated"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             variant: default
@@ -41,6 +46,10 @@ jobs:
             target: x86_64-pc-windows-msvc
             variant: full
             cargo_args: "--all-features"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            variant: opinionated
+            cargo_args: "--no-default-features --features opinionated"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -76,6 +85,23 @@ jobs:
       - name: Package
         shell: bash
         run: scripts/package-release.sh ${{ matrix.target }} ${{ matrix.variant }}
+      - name: MSI installer (WiX, packaging/windows/iron-sheets.wxs)
+        if: runner.os == 'Windows' && matrix.variant != 'full'
+        shell: bash
+        run: |
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          stem=iron-sheets
+          [ "${{ matrix.variant }}" = default ] || stem=iron-sheets-${{ matrix.variant }}
+          mkdir -p target/msi
+          wix build packaging/windows/iron-sheets.wxs -arch x64 \
+            -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext \
+            -d "Version=${v%%-*}" -d Exe=target/release/iron-sheets.exe \
+            -o "target/msi/$stem-$v-${{ matrix.target }}.msi"
+          cp "target/msi/$stem-$v-${{ matrix.target }}.msi" dist/
+          ls -l dist
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.target }}-${{ matrix.variant }}

@@ -172,17 +172,23 @@ pub struct PreviewStyle {
     pub vlink: Color32,
 }
 
+fn is_lilex(id: &str) -> bool {
+    cfg!(feature = "font-lilex") && (id.is_empty() || id == "lilex")
+}
+
+fn resolve_font(id: &str) -> String {
+    if is_lilex(id) { "lilex" } else { id }.to_owned()
+}
+
 pub fn font_ligates(c: &AppConfig) -> bool {
-    (cfg!(feature = "font-lilex") && c.editor_font == "lilex")
-        || !c.editor_font_file.trim().is_empty()
+    is_lilex(&c.editor_font) || !c.editor_font_file.trim().is_empty()
 }
 
 pub fn preview_font_ligates(c: &AppConfig) -> bool {
     if c.preview_same_font {
         font_ligates(c)
     } else {
-        (cfg!(feature = "font-lilex") && c.preview_font == "lilex")
-            || !c.preview_font_file.trim().is_empty()
+        is_lilex(&c.preview_font) || !c.preview_font_file.trim().is_empty()
     }
 }
 
@@ -547,9 +553,9 @@ pub struct FontChoice {
 impl FontChoice {
     pub fn of(c: &AppConfig) -> FontChoice {
         FontChoice {
-            editor: c.editor_font.clone(),
+            editor: resolve_font(&c.editor_font),
             editor_file: c.editor_font_file.clone(),
-            preview: c.preview_font.clone(),
+            preview: resolve_font(&c.preview_font),
             preview_file: c.preview_font_file.clone(),
             preview_same_font: c.preview_same_font,
             ligatures_in_preview: c.module_ligatures && c.ligatures_in_preview,
@@ -1006,13 +1012,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn untouched_configs_default_to_lilex_and_the_old_defaults_stay_choosable() {
+        let lilex = cfg!(feature = "font-lilex");
+        let c = AppConfig::default();
+        let f = FontChoice::of(&c);
+        let (ed, pv) = if lilex { ("lilex", "lilex") } else { ("", "") };
+        assert_eq!((f.editor.as_str(), f.preview.as_str()), (ed, pv));
+        assert_eq!((font_ligates(&c), preview_font_ligates(&c)), (lilex, lilex));
+        let c = AppConfig {
+            editor_font: "hack".into(),
+            preview_font: "sans".into(),
+            ..Default::default()
+        };
+        let f = FontChoice::of(&c);
+        assert_eq!((f.editor.as_str(), f.preview.as_str()), ("hack", "sans"));
+        assert!(!font_ligates(&c) && !preview_font_ligates(&c));
+    }
+
+    #[test]
     fn preview_ligature_style_follows_the_module_and_options() {
         let editor = FontFamily::Name("editor".into());
         let mut p = PreviewStyle::from_model(
             &ThemeModel::build(false, false, 14.0, 15.0, true).preview,
             &ThemeModel::build(false, false, 14.0, 15.0, true).editor,
         );
-        let mut c = AppConfig::default();
+        let mut c = AppConfig {
+            preview_font: "sans".into(),
+            ..Default::default()
+        };
         p.set_ligatures(&c, true, &editor);
         let expected_prose = if cfg!(feature = "font-lilex") {
             PreviewLigatureMode::LilexRuns
@@ -1042,6 +1069,7 @@ mod tests {
         );
         c = AppConfig {
             ligatures_in_preview: false,
+            preview_font: "sans".into(),
             ..Default::default()
         };
         p.set_ligatures(&c, true, &editor);
@@ -1197,7 +1225,10 @@ mod tests {
     #[test]
     fn preview_same_font_reuses_editor_families_and_reinstalls() {
         let ctx = egui::Context::default();
-        let mut cfg = AppConfig::default();
+        let mut cfg = AppConfig {
+            preview_font: "sans".into(),
+            ..Default::default()
+        };
         let mut theme = Theme::default();
         let step = |ctx: &egui::Context, theme: &mut Theme, cfg: &AppConfig, settings_gen: u64| {
             ctx.run_ui(egui::RawInput::default(), |ui| {

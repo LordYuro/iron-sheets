@@ -1492,10 +1492,9 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
                         .iter()
                         .filter(|(id, _)| iron_sheets_app_core::setting_cmds::choice_offered(id))
                         .collect();
-                    let text = list
-                        .iter()
-                        .find(|(id, _)| *id == cur)
-                        .map_or(list[0].1, |(_, l)| *l);
+                    let (shown, text) =
+                        **list.iter().find(|(id, _)| *id == cur).unwrap_or(&list[0]);
+                    let cur = if cur.is_empty() { shown } else { cur.as_str() };
                     egui::ComboBox::from_id_salt(it.label)
                         .icon(combo_icon(it.label))
                         .selected_text(tr(text))

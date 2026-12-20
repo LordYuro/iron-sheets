@@ -27,6 +27,10 @@ cargo build -p iron-sheets --release
 scripts/install-linux.sh               # --uninstall removes it; PREFIX / DESTDIR for packages
 ```
 
+### Install on Windows
+
+Each release has a per-user MSI (no admin rights): Start menu entry, "Open with" for `.md`, `.markdown`, `.typ`, `.txt`, `iron-sheets://` links; uninstall asks whether to delete the configuration ([docs/guide.md](docs/guide.md#install-on-windows)).
+
 ## What it does
 
 **Editing**
@@ -76,7 +80,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | `mermaid` | Mermaid diagrams |
 | `d2` | D2 diagrams in ` ```d2 ` fences (off; +27 MB, Rust 1.98.1) |
 | `codehl` | syntax colours in code blocks |
-| `font-lilex` | the Lilex editor font (else Hack) |
+| `font-lilex` | the Lilex font, default in the editor and preview (else Hack and Ubuntu) |
 | `kanban` | Kanban boards |
 | `git` | Git status, diff gutter, Git panel |
 | `calendar` | calendar and daily notes |
@@ -97,6 +101,7 @@ On by default unless marked off. Build a subset with `--no-default-features --fe
 | `graph` | graph view of notes and links, coloured by tag |
 | `system-fonts` | system fallback fonts for CJK, Arabic, Indic, ... |
 | `i18n` | German interface and the language setting |
+| `opinionated` | alias for the release's opinionated build: default minus `terminal` and `graph`, plus `d2` and `collab` (off) |
 
 ## Shortcuts
 

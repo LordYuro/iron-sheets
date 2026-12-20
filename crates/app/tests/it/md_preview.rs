@@ -1574,6 +1574,7 @@ fn a_huge_single_line_is_cut_into_chunks_that_copy_find_sync_and_show_the_caret(
     std::fs::write(&p, &text).expect("write");
     let mut o = fx.opts(vec![fx.notes()]);
     o.config.preview_show_caret = true;
+    o.config.preview_font = "sans".into();
     let mut h = harness(o);
     h.state_mut().app().state.commands.push(Command::OpenPath {
         path: p.clone(),

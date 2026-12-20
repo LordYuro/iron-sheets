@@ -7,10 +7,16 @@ use std::path::PathBuf;
 
 type H = Harness<'static, Slot>;
 
+fn ubuntu_opts(fx: &Fx) -> iron_sheets::AppOptions {
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.preview_font = "sans".into();
+    o
+}
+
 fn open(fx: &Fx, file: &str, text: &str) -> (H, PathBuf) {
     let p = fx.notes().join(file);
     std::fs::write(&p, text).expect("write");
-    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+    let mut h = harness_dt(ubuntu_opts(fx), 0.05);
     {
         let st = &mut h.state_mut().app().state;
         st.commands.push(Command::OpenPath {
@@ -237,7 +243,7 @@ fn has_hit(h: &mut H, p: &str) -> bool {
 fn setup(fx: &Fx, host: &str) -> H {
     let p = fx.notes().join("Host.md");
     std::fs::write(&p, host).expect("write");
-    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+    let mut h = harness_dt(ubuntu_opts(fx), 0.05);
     let st = &mut h.state_mut().app().state;
     st.commands.push(Command::OpenPath {
         path: p,
