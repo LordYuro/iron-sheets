@@ -244,6 +244,7 @@ pub(crate) fn fix_lines(blocks: &mut [Block], line_count: u32) {
     }
 }
 
+const MAX_DEPTH: usize = 32;
 const SPLIT_BYTES: usize = 16 * 1024;
 const CHUNK_LINES: usize = 64;
 const CHUNK_BYTES: u32 = 4 * 1024;
@@ -800,6 +801,9 @@ impl Cx<'_> {
                 NodeValue::Heading(h) => {
                     let level = h.level.clamp(1, 6);
                     drop(data);
+                    if self.stack.is_empty() {
+                        self.html.forget_plain();
+                    }
                     let content = build(node, false);
                     let mut plain = content.text.clone();
                     for sp in content
@@ -893,6 +897,7 @@ impl Cx<'_> {
                             aligns,
                             header,
                             rows,
+                            spans: Vec::new(),
                         },
                         lines_of(sp),
                     );
@@ -1067,8 +1072,14 @@ impl Cx<'_> {
                 for p in pieces {
                     let mut r = p.lines;
                     r.end = r.end.min(lines.end).max(r.start + 1);
+                    let before = self.blocks.len();
+                    let col = (self.blocks.last().is_some_and(|b| b.lines.start == r.start))
+                        .then(|| (sp.start.column.saturating_sub(1) as u32).saturating_add(p.col));
                     match p.kind {
                         html_block::Piece::Rule => self.emit(BlockKind::Rule, r),
+                        html_block::Piece::Open(_) if self.stack.len() >= MAX_DEPTH => {
+                            self.html.deep += 1;
+                        }
                         html_block::Piece::Open(kind) => {
                             self.next_id += 1;
                             self.stack.push(Frame {
@@ -1081,6 +1092,7 @@ impl Cx<'_> {
                                 saved: None,
                             });
                         }
+                        html_block::Piece::Close if self.html.deep > 0 => self.html.deep -= 1,
                         html_block::Piece::Close => {
                             if self.stack.last().is_some_and(|f| f.html) {
                                 self.pop_frame();
@@ -1090,11 +1102,13 @@ impl Cx<'_> {
                             aligns,
                             header,
                             rows,
+                            spans,
                         } => self.emit(
                             BlockKind::Table {
                                 aligns,
                                 header,
                                 rows,
+                                spans,
                             },
                             r,
                         ),
@@ -1142,6 +1156,12 @@ impl Cx<'_> {
                                 self.emit(BlockKind::Paragraph(inlines), r);
                             }
                         }
+                    }
+                    if let Some(c) = col
+                        && self.blocks.len() > before
+                        && let Some(b) = self.blocks.last_mut()
+                    {
+                        b.col = c;
                     }
                 }
             }

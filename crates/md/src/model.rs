@@ -122,6 +122,7 @@ pub enum AlertKind {
     Important,
     Warning,
     Caution,
+    Details,
     Other(String),
 }
 
@@ -159,6 +160,7 @@ pub enum BlockKind {
         aligns: Vec<Align>,
         header: Vec<Inlines>,
         rows: Vec<Vec<Inlines>>,
+        spans: Vec<CellSpan>,
     },
     Rule,
     Image {
@@ -177,6 +179,14 @@ pub enum BlockKind {
     FrontMatter {
         text: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellSpan {
+    pub row: u32,
+    pub col: u32,
+    pub rows: u32,
+    pub cols: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

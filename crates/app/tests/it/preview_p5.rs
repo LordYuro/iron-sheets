@@ -235,7 +235,7 @@ fn an_image_file_tab_zooms_pans_and_resets_like_the_viewer() {
     );
 }
 
-const HTML_NOTE: &str = "<details>\n<summary>More info</summary>\n\nHidden **body**\n\nsecond hidden\n\n</details>\n\n<details open><summary>Open one</summary>\nVisible body\n</details>\n\n<ul>\n<li>html item</li>\n<li>second <b>item</b></li>\n</ul>\n\n<ol start=\"5\"><li>five</li><li>six</li></ol>\n\n<table>\n<tr><th>Name</th><th align=\"right\">Qty</th></tr>\n<tr><td>Apple</td><td align=\"right\">3</td></tr>\n</table>\n\n<p align=\"center\">centered text</p>\n\n<p align=\"right\">right text</p>\n\nText <span style=\"color:#e04040\">red</span> <font color=\"green\">green</font> <small>small print</small> <abbr title=\"HyperText Markup Language\">HTML</abbr> and <q>a quote</q>.\n";
+const HTML_NOTE: &str = "<details>\n<summary>More info</summary>\n\nHidden **body**\n\nsecond hidden\n\n</details>\n\n<details open><summary>Open one</summary>\nVisible body\n</details>\n\n<ul>\n<li>html item</li>\n<li>second <b>item</b></li>\n</ul>\n\n<ol start=\"5\"><li>five</li><li>six</li></ol>\n\n<table>\n<tr><th>Name</th><th align=\"right\">Qty</th></tr>\n<tr><td>Apple</td><td align=\"right\">3</td></tr>\n</table>\n\n<p align=\"center\">centered text</p>\n\n<p align=\"right\">right text</p>\n\nText <span style=\"color:#e04040\">red</span> <font color=\"green\">green</font> <small>small print</small> <abbr title=\"HyperText Markup Language\">HTML</abbr> and <q>a quote</q>.\n\n<table>\n<caption>Spans</caption>\n<tr><th colspan=\"2\">Both columns</th><th>C</th></tr>\n<tr><td rowspan=\"2\">two rows</td><td>1</td><td>2</td></tr>\n<tr><td>3</td><td>4</td></tr>\n</table>\n";
 
 #[test]
 fn inline_html_details_lists_tables_align_and_styles() {
@@ -311,7 +311,7 @@ fn html_items_on_one_line_copy_on_their_own_lines_and_carry_the_caret() {
         .commands
         .push(Command::SetViewMode(ViewMode::Split));
     settle(&mut h);
-    for (word, blk) in [("One", 0), ("Two", 0)] {
+    for (word, blk) in [("One", 0), ("Two", 1)] {
         let at = text.find(word).expect(word) + 1;
         if let Some(t) = h.state_mut().app().state.tabs.active_tab_mut() {
             t.pending_cursor = Some(at..at);
@@ -332,6 +332,64 @@ fn html_items_on_one_line_copy_on_their_own_lines_and_carry_the_caret() {
         assert!(
             r.expand(1.0).contains(c.center()),
             "caret in {word}: {c:?} not in {r:?}"
+        );
+    }
+}
+
+fn text_rows(h: &mut H) -> Vec<egui::Rect> {
+    fn walk(s: &egui::Shape, out: &mut Vec<egui::Rect>) {
+        match s {
+            egui::Shape::Text(t) => {
+                for r in &t.galley.rows {
+                    if r.row.glyphs.iter().any(|g| !g.chr.is_whitespace()) {
+                        out.push(r.rect().translate(t.pos.to_vec2()));
+                    }
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    h.output()
+        .shapes
+        .iter()
+        .for_each(|c| walk(&c.shape, &mut v));
+    v
+}
+
+#[test]
+fn aligned_html_centres_every_wrapped_row_and_whole_boxes() {
+    let fx = Fx::new();
+    let long = "word ".repeat(60);
+    let note = format!(
+        "<p align=\"center\">{long}end</p>\n\n<div align=\"right\">\n\n```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</div>\n"
+    );
+    let mut h = open(&fx, "Align.md", &note);
+    shot(&mut h, "p5-html-align");
+    let r = rects(&mut h);
+    let rows = text_rows(&mut h);
+    let inside = |b: egui::Rect| -> Vec<egui::Rect> {
+        rows.iter()
+            .copied()
+            .filter(|x| b.contains(x.center()))
+            .collect()
+    };
+    let para = inside(r[0]);
+    assert!(para.len() >= 2, "the paragraph wraps: {para:?}");
+    let mid = r[0].center().x;
+    let spread = para
+        .iter()
+        .map(|x| (x.center().x - mid).abs())
+        .fold(0.0f32, f32::max);
+    assert!(spread < 4.0, "each row is centred on {mid}: {para:?}");
+    for (k, what) in [(1, "code"), (2, "table")] {
+        let xs = inside(r[k]);
+        let right = xs.iter().map(|x| x.max.x).fold(0.0f32, f32::max);
+        assert!(
+            !xs.is_empty() && right > r[k].max.x - 40.0,
+            "the {what} box sits at the right edge: {xs:?} in {:?}",
+            r[k]
         );
     }
 }

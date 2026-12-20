@@ -1114,6 +1114,40 @@ links, lists, tables) converts in 61 ms to 659 KB of Markdown, which the preview
 (29 620 blocks); both off the UI thread. The placeholder adds one tag scan per HTML block to layout and height
 estimates (first tag only).
 
+### Preview HTML: tables, details, align (2026-12-20)
+
+HTML `<table>`s read `colspan` (capped at 64, and stopped before a column a rowspan still covers), `rowspan`
+(clamped to the rows left, 1 in the header row), `<caption>` (a centred paragraph above
+the table) and `<thead>`/`<th>`: the first row is the header only when it sits in `<thead>` or holds only `<th>`
+cells, else the table has no header row; a table over 256 columns or 100 000 cells, or one without rows, stays raw
+HTML (`BlockKind::Table::header` empty, laid out at height 0); `<th>` cells in
+body rows are bold. Spans are `BlockKind::Table::spans` (`CellSpan`, row 0 = header slot); covered cells stay in the
+grid as empty cells, so caret, find and selection keep their per-cell indexing; a table with spans paints one outline
+per cell instead of full grid lines (only cells that meet the clip rect); covered cells and the missing header row
+take no clicks, and a header-less table copies without an empty first line; Typst export writes `table.cell(colspan:, rowspan:)` and skips covered cells.
+`<details>` is `AlertKind::Details`: foldable like a callout, but no tinted box or bar, title in text colour,
+exported to Typst as a plain `#block` with the bold summary. `align` now aligns every row of a wrapped paragraph or
+heading (`align_rows` in `layout.rs` moves the galley rows and kbd boxes after layout, pixel-snapped; the galley rect
+widens to the column, so caret, hit tests and selection use the moved rows), and code blocks, tables and display
+formulas move as one box (a formula without `align` stays centred; `math_min` no longer centres on its own). HTML list
+items on one source line get list spacing (`gap_at`) and carry their source column (`Block::col`, from the HTML
+block's first-line column plus the column inside the block), so the preview caret lands in the right item
+(`chunk_src`). Typst export also writes text colour (`text.with(fill: rgb(..))`), `<small>` (`size: 0.8em`), block
+`align` (`#align(center|right)[..]`) and an `<abbr>` title in parentheses after its first use. HTML containers deeper
+than 32 are flattened into the 32nd (`MAX_DEPTH` in `parse.rs`), so 4000 unclosed nested `<ol><li>` cost 8 002 000
+container entries before and at most 32 per block now. A top-level Markdown heading forgets unaligned HTML block tags
+left open before it (`HtmlState::forget_plain`), so the section cache and the full parse align misnested later closes
+the same way. Image file tabs keep zoom and pan in the session (`TabState::image`, `ImageView`), not in egui memory.
+
+Measured 2026-12-20, `preview_perf::preview_html_heavy_note` (perf profile, Preview, 1 MB of headings, centred
+paragraphs, details, one-line lists, tables with caption and spans, right-aligned code; another agent building at the
+same time): md parse median of 5 31.4 ms before / 38.2 ms after (before, every table with a `<caption>` fell back to
+one raw HTML block, so the after parse does more; it runs on the parse worker); full layout 217 frames / 555 ms
+before, 123 frames / 318 ms after; steady frame med 0.18 / 0.18 ms; wheel med 0.29 / 0.30 ms (p90 0.56 / 0.36);
+edit frame med 0.91 / 0.53 ms (p90 5.30 / 0.99). After the review fixes (cell budget, span clamps, clipped strokes),
+on main, 2026-12-20, one agent building: md parse 43.3 ms; full layout 114 frames / 287 ms; steady 0.18 ms; wheel med
+0.28 ms (p90 0.33); edit frame med 0.43 ms (p90 1.30). Limits: [issues/md-html-preview-limits.md](issues/md-html-preview-limits.md).
+
 ### Settings per workspace, stored as differences, export and import (WP6)
 
 `config.json` holds only the keys that differ from the defaults plus `excludes_rev` / `themes_rev`; a workspace file may

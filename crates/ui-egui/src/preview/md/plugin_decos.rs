@@ -390,7 +390,7 @@ pub(super) fn snap_block(
         _ => {}
     }
     let alert = b.containers.iter().find_map(|c| match &c.kind {
-        ContainerKind::Alert { kind, .. } if c.first => Some(kind),
+        ContainerKind::Alert { kind, .. } if c.first && *kind != AlertKind::Details => Some(kind),
         _ => None,
     });
     if let Some(kind) = alert.filter(|_| s.visible_callouts.len() < MAX_ITEMS) {
@@ -400,6 +400,7 @@ pub(super) fn snap_block(
             AlertKind::Important => "IMPORTANT",
             AlertKind::Warning => "WARNING",
             AlertKind::Caution => "CAUTION",
+            AlertKind::Details => "DETAILS",
             AlertKind::Other(k) => k,
         };
         s.visible_callouts.push(VisibleCallout {

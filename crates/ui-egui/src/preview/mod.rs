@@ -229,8 +229,33 @@ pub(crate) fn show_image_file(
         .get(path)
         .map_or((0, None), |d| (d.version, d.disk_mtime));
     let mut p = state.ui.image_preview.take(ui.ctx(), &path.to_path_buf());
-    show_image(ui, &mut p, path, version, state.config.animations, tab);
+    let mut view = tab
+        .and_then(|id| state.tabs.tabs.iter().find(|t| t.id == id))
+        .map(|t| {
+            t.image.map_or_else(crate::viewer::View::default, |v| {
+                crate::viewer::View::restored(v.zoom, v.pan)
+            })
+        });
+    show_image(
+        ui,
+        &mut p,
+        path,
+        version,
+        state.config.animations,
+        view.as_mut(),
+    );
     state.ui.image_preview.put(ui.ctx(), path.to_path_buf(), p);
+    if let Some(v) = view
+        && let Some(t) = state.tabs.tabs.iter_mut().find(|t| Some(t.id) == tab)
+    {
+        let image =
+            (v != crate::viewer::View::default() && v.zoom.is_finite() && v.pan.is_finite())
+                .then_some(iron_sheets_core::workspace::ImageView {
+                    zoom: v.zoom,
+                    pan: [v.pan.x, v.pan.y],
+                });
+        t.image = image;
+    }
 }
 
 fn show_image(
@@ -239,7 +264,7 @@ fn show_image(
     path: &std::path::Path,
     version: (u64, Option<std::time::SystemTime>),
     animations: bool,
-    tab: Option<u64>,
+    view: Option<&mut crate::viewer::View>,
 ) {
     if st.version != Some(version) {
         st.version = Some(version);
@@ -258,13 +283,10 @@ fn show_image(
         });
     } else if let Some(tex) = &st.texture {
         let sz = egui::vec2(tex.size[0] as f32, tex.size[1] as f32);
-        if let Some(tab) = tab {
-            let id = egui::Id::NULL.with(("image-file-view", tab));
-            let mut view: crate::viewer::View = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-            crate::viewer::body(ui, &mut view, sz, 1.0, &|_| true, |ui, r, _| {
+        if let Some(view) = view {
+            crate::viewer::body(ui, view, sz, 1.0, &|_| true, |ui, r, _| {
                 tex.paint(ui.painter(), r);
             });
-            ui.data_mut(|d| d.insert_temp(id, view));
             return;
         }
         let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());

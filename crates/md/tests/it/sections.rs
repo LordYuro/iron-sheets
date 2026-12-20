@@ -277,3 +277,18 @@ fn an_unclosed_plain_div_keeps_the_section_cache() {
     check(&mut p, &text.replace("two", "twos"), "edit");
     assert_eq!(p.full_parses(), 1);
 }
+
+#[test]
+fn a_misnested_close_after_a_heading_aligns_the_same_in_cache_and_full_parse() {
+    for text in [
+        "<div>\n\nintro\n\n# H\n\n<p align=\"right\"></div>\n\ny\n\n</p>\n\n# B\n\nend\n",
+        "<div align=\"center\"></div><div>\n\nintro\n\n# H\n\n<p align=\"right\"></div>\n\ny\n\n</p>\n\n# B\n\nend\n",
+        "<p>\n\nintro\n\n# H\n\n<div align=\"right\"></p>\n\ny\n\n</div>\n\n# B\n\nend\n",
+    ] {
+        let mut p = IncrementalParser::new();
+        check(&mut p, text, "first");
+        check(&mut p, &text.replace("intro", "intros"), "edit before");
+        check(&mut p, &text.replace("y\n", "ys\n"), "edit after");
+        check(&mut p, &text.replace("end", "ends"), "edit last");
+    }
+}

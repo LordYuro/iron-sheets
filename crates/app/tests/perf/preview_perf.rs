@@ -71,10 +71,41 @@ fn settle_laid(h: &mut H) -> (usize, Duration) {
 }
 
 fn measure(mb: usize, mode: ViewMode) {
+    measure_text(&format!("{mb} MB"), &big_note(mb), mode);
+}
+
+fn html_note(mb: usize) -> String {
+    let mut s = String::new();
+    let mut i = 0;
+    while s.len() < mb << 20 {
+        s.push_str(&format!(
+            "## Part {i}\n\n<p align=\"center\">Centred paragraph {i} that is long enough to wrap over more than one row of the preview, with <b>bold</b>, <span style=\"color:red\">colour</span> and <abbr title=\"t\">ABBR</abbr> inline.</p>\n\n<details>\n<summary>More {i}</summary>\n\nHidden text {i}\n\n</details>\n\n<ul><li>one {i}</li><li>two</li><li>three</li></ul>\n\n<table>\n<caption>Table {i}</caption>\n<tr><th colspan=\"2\">AB</th><th>C</th></tr>\n<tr><td rowspan=\"2\">x{i}</td><td>1</td><td>2</td></tr>\n<tr><td>3</td><td>4</td></tr>\n</table>\n\n<div align=\"right\">\n\n```\ncode {i}\n```\n\n</div>\n\n"
+        ));
+        i += 1;
+    }
+    s.push_str("THE END\n");
+    s
+}
+
+#[test]
+fn preview_html_heavy_note() {
+    let text = html_note(1);
+    let mut v: Vec<Duration> = (0..5)
+        .map(|_| {
+            let t = Instant::now();
+            std::hint::black_box(iron_sheets::md::parse(&text));
+            t.elapsed()
+        })
+        .collect();
+    v.sort();
+    eprintln!("[html 1 MB] md parse med {:.1} ms", ms(v[2]));
+    measure_text("html 1 MB", &text, ViewMode::Preview);
+}
+
+fn measure_text(mb: &str, text: &str, mode: ViewMode) {
     let fx = Fx::new();
-    let text = big_note(mb);
     let p = fx.notes().join("Big.md");
-    std::fs::write(&p, &text).expect("write");
+    std::fs::write(&p, text).expect("write");
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.state_mut()
         .app()
@@ -184,18 +215,18 @@ fn measure(mb: usize, mode: ViewMode) {
     }
     let md = &h.state_mut().app().state.ui.md_preview;
     eprintln!(
-        "[{mb} MB {mode:?}] first3frames {:.1} ms, to-first-parse {:.1} ms, full-lay {} frames/{:.0} ms (unlaid left {})",
+        "[{mb} {mode:?}] first3frames {:.1} ms, to-first-parse {:.1} ms, full-lay {} frames/{:.0} ms (unlaid left {})",
         ms(first),
         ms(first_view),
         n,
         ms(laid),
         md.unlaid
     );
-    eprintln!("[{mb} MB {mode:?}] steady {}", med(steady));
-    eprintln!("[{mb} MB {mode:?}] wheel {}", med(wheel));
-    eprintln!("[{mb} MB {mode:?}] jumps {}", jumps.join(" | "));
+    eprintln!("[{mb} {mode:?}] steady {}", med(steady));
+    eprintln!("[{mb} {mode:?}] wheel {}", med(wheel));
+    eprintln!("[{mb} {mode:?}] jumps {}", jumps.join(" | "));
     eprintln!(
-        "[{mb} MB {mode:?}] edit frame {}; after-edit frames {}",
+        "[{mb} {mode:?}] edit frame {}; after-edit frames {}",
         med(edit),
         med(after)
     );

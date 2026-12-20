@@ -27,6 +27,17 @@ impl Default for View {
 }
 
 impl View {
+    pub fn restored(zoom: f32, pan: [f32; 2]) -> View {
+        if !zoom.is_finite() {
+            return View::default();
+        }
+        let pan = vec2(pan[0], pan[1]);
+        View {
+            zoom: zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+            pan: if pan.is_finite() { pan } else { Vec2::ZERO },
+        }
+    }
+
     pub fn rect(&self, area: Rect, size: Vec2, max_fit: f32) -> Rect {
         Rect::from_center_size(
             area.center() + self.pan,
@@ -262,6 +273,16 @@ pub fn show_deferred<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_view_is_clamped_and_finite() {
+        assert_eq!(View::restored(0.0, [f32::NAN, 3.0]).zoom, MIN_ZOOM);
+        assert_eq!(View::restored(1e9, [0.0, 0.0]).zoom, MAX_ZOOM);
+        assert_eq!(View::restored(f32::NAN, [1.0, 2.0]), View::default());
+        let v = View::restored(2.0, [f32::INFINITY, 4.0]);
+        assert_eq!((v.zoom, v.pan), (2.0, Vec2::ZERO));
+        assert_eq!(View::restored(2.0, [1.0, 4.0]).pan, vec2(1.0, 4.0));
+    }
 
     fn area() -> Rect {
         Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))

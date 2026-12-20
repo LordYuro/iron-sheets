@@ -1579,12 +1579,14 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
     let total_h: f32 = t.rows_h.iter().sum();
     let (clip, head) = (ui.clip_rect(), t.rows_h[0]);
     let top = clip.top();
-    let bar =
-        (origin.y < top && origin.y + total_h > top + 2.0 * head && head < clip.height() / 3.0)
-            .then(|| {
-                let y = top.min(origin.y + total_h - head);
-                Rect::from_min_size(pos2(origin.x, y), vec2(t.total_w, head))
-            });
+    let bar = (head > 0.0
+        && origin.y < top
+        && origin.y + total_h > top + 2.0 * head
+        && head < clip.height() / 3.0)
+        .then(|| {
+            let y = top.min(origin.y + total_h - head);
+            Rect::from_min_size(pos2(origin.x, y), vec2(t.total_w, head))
+        });
     if bar.is_some() {
         pc.sticky = bar;
     }
@@ -1597,22 +1599,39 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
     for (r, rh) in t.rows_h.iter().enumerate() {
         let mut x = origin.x;
         for c in 0..ncols {
-            let tb = &t.cells[r * ncols + c];
-            let at = pos2(x + TABLE_PAD_X + cell_dx(t, c, tb), y + TABLE_PAD_Y);
-            paint_tb(ui, pc, at, tb, id.with((r, c)), r * ncols + c);
-            find_marks(ui, pc, at, &tb.galley);
+            let i = r * ncols + c;
+            let tb = &t.cells[i];
+            if t.span(i) != (0, 0) {
+                let at = pos2(x + TABLE_PAD_X + cell_dx(t, i, tb), y + TABLE_PAD_Y);
+                paint_tb(ui, pc, at, tb, id.with((r, c)), i);
+                find_marks(ui, pc, at, &tb.galley);
+                if !t.spans.is_empty()
+                    && y <= clip.max.y
+                    && (y + rh >= clip.min.y || t.span(i).1 > 1)
+                {
+                    let cell = Rect::from_min_size(pos2(x, y), t.cell_size(i));
+                    if cell.intersects(clip) {
+                        ui.painter()
+                            .rect_stroke(cell, 0.0, stroke, egui::StrokeKind::Middle);
+                    }
+                }
+            }
             x += t.cols[c];
         }
         y += rh;
-        ui.painter()
-            .hline(origin.x..=origin.x + t.total_w, y, stroke);
+        if t.spans.is_empty() {
+            ui.painter()
+                .hline(origin.x..=origin.x + t.total_w, y, stroke);
+        }
     }
-    ui.painter()
-        .hline(origin.x..=origin.x + t.total_w, origin.y, stroke);
-    let mut x = origin.x;
-    for w in std::iter::once(&0.0).chain(t.cols.iter()) {
-        x += w;
-        ui.painter().vline(x, origin.y..=origin.y + total_h, stroke);
+    if t.spans.is_empty() {
+        ui.painter()
+            .hline(origin.x..=origin.x + t.total_w, origin.y, stroke);
+        let mut x = origin.x;
+        for w in std::iter::once(&0.0).chain(t.cols.iter()) {
+            x += w;
+            ui.painter().vline(x, origin.y..=origin.y + total_h, stroke);
+        }
     }
     if let Some(bar) = bar {
         let y = bar.min.y;
@@ -1624,10 +1643,12 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
         let mut x = origin.x;
         for (c, w) in t.cols.iter().enumerate() {
             let tb = &t.cells[c];
-            let at = pos2(x + TABLE_PAD_X + cell_dx(t, c, tb), y + TABLE_PAD_Y);
-            paint_tb(ui, pc, at, tb, id.with(("sticky", c)), c);
-            find_marks(ui, pc, at, &tb.galley);
-            ui.painter().vline(x, y..=y + head, stroke);
+            if t.span(c) != (0, 0) {
+                let at = pos2(x + TABLE_PAD_X + cell_dx(t, c, tb), y + TABLE_PAD_Y);
+                paint_tb(ui, pc, at, tb, id.with(("sticky", c)), c);
+                find_marks(ui, pc, at, &tb.galley);
+                ui.painter().vline(x, y..=y + head, stroke);
+            }
             x += w;
         }
         ui.painter().vline(x, y..=y + head, stroke);
@@ -1686,9 +1707,13 @@ fn chunk_src(
         let s = start_of(b.lines.start) + b.col as usize;
         text.is_char_boundary(s).then_some(s)
     };
+    let follows = |n: &Block, b: &Block| {
+        n.continues_line_of(b)
+            || (n.spacing == Spacing::None && n.col > 0 && n.lines.start == b.lines.start)
+    };
     let src = |k: usize| {
         let b = docp.blocks.get(k)?;
-        let e = match docp.blocks.get(k + 1).filter(|n| n.continues_line_of(b)) {
+        let e = match docp.blocks.get(k + 1).filter(|n| follows(n, b)) {
             Some(n) => begin(n)?,
             None => start_of(b.lines.end),
         };
@@ -1700,7 +1725,7 @@ fn chunk_src(
         && docp
             .blocks
             .get(k + 1)
-            .is_some_and(|n| n.continues_line_of(&docp.blocks[k]))
+            .is_some_and(|n| follows(n, &docp.blocks[k]))
     {
         (k, r) = src(k + 1)?;
     }
@@ -1716,7 +1741,7 @@ fn hit_rects(
     r: &std::ops::Range<usize>,
 ) -> Vec<Rect> {
     use caret::Mark;
-    let at = |k| caret::locate(text, b, src.clone(), l, body, k);
+    let at = |k| caret::locate(text, b, src.clone(), l, (body.0, body.1), k);
     match (at(r.start), at(r.end)) {
         (Some(Mark::Caret(a)), Some(Mark::Caret(e))) if (a.top() - e.top()).abs() < 1.0 => {
             vec![Rect::from_min_max(
@@ -1752,7 +1777,7 @@ fn paint_caret(
     b: &iron_sheets_md::model::Block,
     src: std::ops::Range<usize>,
     l: &BlockLayout,
-    body: (f32, f32, f32),
+    body: (f32, f32),
     at: usize,
 ) -> Option<Rect> {
     match caret::locate(text, b, src, l, body, at)? {
@@ -1845,6 +1870,12 @@ fn paint_block(
             text_w,
             literal_lines,
         } => {
+            let bw = match b.align {
+                iron_sheets_md::Align::Center | iron_sheets_md::Align::Right => {
+                    bw.min(text_w + 2.0 * CODE_PAD)
+                }
+                _ => bw,
+            };
             paint_code(
                 ui,
                 pc,
@@ -1889,7 +1920,7 @@ fn paint_block(
             let t = tex_for_math(pc, &ctx, bm);
             pc.painted += 1;
             let r = pixel_snap(
-                Rect::from_min_size(select::math_min(bx, by, right, *w), vec2(*w, *h)),
+                Rect::from_min_size(select::math_min(bx, by), vec2(*w, *h)),
                 ctx.pixels_per_point(),
             );
             if let (Some((lo, hi)), None, false) = (pc.sel, &pc.embed, bm.glyphs.is_empty())
@@ -2070,6 +2101,10 @@ fn paint_containers(
                     st.quote_bar,
                 );
             }
+            ContainerKind::Alert {
+                kind: AlertKind::Details,
+                ..
+            } => {}
             ContainerKind::Alert { kind, .. } => {
                 let col = alert_color(kind, st.dark);
                 ui.painter().rect_filled(
@@ -3755,7 +3790,6 @@ impl MarkdownPreview {
                 tops,
                 origin,
                 x0: origin.x + left,
-                right: origin.x + left + col_w,
                 hoff: &*hoff,
                 stuck: stuck.filter(|(i, _)| {
                     docp.blocks
@@ -3961,7 +3995,7 @@ impl MarkdownPreview {
                 {
                     let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
                     let (lo, hi) = (x0 + l.indent, x0 + col_w);
-                    let body = (lo - dx, top + l.head_h, hi);
+                    let body = (lo - dx, top + l.head_h);
                     if let Some(caret::Mark::Caret(r)) =
                         caret::locate(pc.text, &docp.blocks[i], src.clone(), &l, body, *at)
                     {
@@ -3984,7 +4018,7 @@ impl MarkdownPreview {
                         &docp.blocks[i],
                         src.clone(),
                         &l,
-                        (x0 + l.indent - dx, top + l.head_h, x0 + col_w),
+                        (x0 + l.indent - dx, top + l.head_h),
                         *at,
                     ) {
                         #[cfg(feature = "plugins")]
@@ -4453,6 +4487,16 @@ mod tests {
     use egui::epaint::FontColorTransferFunction as Tf;
     use egui::{Rect, pos2, vec2};
     use std::time::Duration;
+
+    #[test]
+    fn the_caret_on_a_line_of_html_items_lands_in_its_item() {
+        let text = "<ul><li>One</li><li>Two</li></ul>\n";
+        let doc = iron_sheets_md::parse(text);
+        let li = iron_sheets_app_core::editor::buffer::LineIndex::new(text);
+        let block = |at| super::caret_spot(&doc, &li, text, at).map(|s| s.0);
+        assert_eq!(block(9), Some(0));
+        assert_eq!(block(21), Some(1));
+    }
 
     #[test]
     fn math_gets_the_text_weight_and_whole_pixels() {

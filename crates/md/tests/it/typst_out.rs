@@ -274,3 +274,37 @@ fn a_huge_inline_code_span_stays_one_raw() {
     let out = body(&format!("{words}`{code}` {words}\n"));
     assert!(out.contains(&code), "code span was split");
 }
+
+#[test]
+fn html_colour_small_abbr_align_and_details() {
+    assert_eq!(
+        body("a <span style=\"color:red\">red</span> <small>tiny</small>"),
+        "a #text.with(fill: rgb(255, 0, 0))[red]; #text.with(size: 0.8em)[tiny];"
+    );
+    assert_eq!(
+        body("<abbr title=\"HyperText\">HTML</abbr> and <abbr title=\"HyperText\">HTML</abbr>"),
+        "HTML (HyperText) and HTML"
+    );
+    assert_eq!(
+        body("<p align=\"center\">mid</p>\n\n<h2 align=\"right\">T</h2>\n\nplain"),
+        "#align(center)[mid];\n\n#align(right)[#heading(level: 2)[T];];\n\nplain"
+    );
+    assert_eq!(
+        body("<details>\n<summary>More</summary>\n\nhidden\n\n</details>"),
+        "#block[#strong[More]\n\nhidden];"
+    );
+}
+
+#[test]
+fn html_table_spans_and_caption() {
+    assert_eq!(
+        body(
+            "<table>\n<caption>Cap</caption>\n<tr><th colspan=\"2\">AB</th></tr>\n<tr><td rowspan=\"2\">x</td><td>1</td></tr>\n<tr><td>3</td></tr>\n</table>"
+        ),
+        "#align(center)[Cap];\n\n#table(columns: 2, align: (auto, auto), table.header(table.cell(colspan: 2)[#strong[AB];]), table.cell(rowspan: 2)[x], [1], [3]);"
+    );
+    assert_eq!(
+        body("<table><tr><td>a</td></tr></table>"),
+        "#table(columns: 1, align: (auto,), [a]);"
+    );
+}

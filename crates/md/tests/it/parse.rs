@@ -509,6 +509,7 @@ fn tables() {
             aligns,
             header,
             rows,
+            ..
         } => {
             assert_eq!(aligns, &[Align::Left, Align::Center, Align::Right]);
             assert_eq!(header.len(), 3);
@@ -724,7 +725,9 @@ fn html_blocks() {
     assert_eq!(i.objects.len(), 1);
     assert!(i.text.ends_with("bold text"), "{:?}", i.text);
     assert_eq!(styles_of(i, Style::BOLD), ["bold"]);
-    assert!(matches!(&d.blocks[3].kind, BlockKind::Table { header, .. } if header[0].text == "x"));
+    assert!(
+        matches!(&d.blocks[3].kind, BlockKind::Table { header, rows, .. } if header.is_empty() && rows[0][0].text == "x")
+    );
     match &d.blocks[4].kind {
         BlockKind::Heading {
             level,

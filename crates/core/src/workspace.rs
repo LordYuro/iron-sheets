@@ -35,6 +35,14 @@ pub struct TabState {
     pub split_modes: (ViewMode, ViewMode),
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<PdfView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ImageView {
+    pub zoom: f32,
+    pub pan: [f32; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -89,6 +97,7 @@ impl Default for TabState {
             split_ratio: 0.5,
             split_modes: (ViewMode::Source, ViewMode::Preview),
             pdf: None,
+            image: None,
         }
     }
 }

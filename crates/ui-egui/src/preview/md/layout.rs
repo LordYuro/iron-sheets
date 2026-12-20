@@ -181,6 +181,23 @@ pub struct TableLayout {
     pub cells: Vec<TextBox>,
     pub aligns: Vec<Align>,
     pub total_w: f32,
+    pub spans: Vec<(usize, usize)>,
+}
+
+impl TableLayout {
+    pub fn span(&self, i: usize) -> (usize, usize) {
+        self.spans.get(i).copied().unwrap_or((1, 1))
+    }
+
+    pub fn cell_size(&self, i: usize) -> Vec2 {
+        let n = self.cols.len();
+        let (r, c) = (i / n, i % n);
+        let (cs, rs) = self.span(i);
+        vec2(
+            self.cols[c..(c + cs).min(n)].iter().sum(),
+            self.rows_h[r..(r + rs).min(self.rows_h.len())].iter().sum(),
+        )
+    }
 }
 
 pub enum Body {
@@ -354,9 +371,9 @@ impl BlockLayout {
     }
 }
 
-pub fn cell_dx(t: &TableLayout, c: usize, tb: &TextBox) -> f32 {
-    let inner = t.cols[c] - 2.0 * TABLE_PAD_X;
-    match t.aligns[c] {
+pub fn cell_dx(t: &TableLayout, i: usize, tb: &TextBox) -> f32 {
+    let inner = t.cell_size(i).x - 2.0 * TABLE_PAD_X;
+    match t.aligns[i % t.cols.len()] {
         Align::Center => ((inner - tb.size().x) / 2.0).max(0.0),
         Align::Max => (inner - tb.size().x).max(0.0),
         _ => 0.0,
@@ -399,6 +416,7 @@ pub fn alert_color(kind: &AlertKind, dark: bool) -> Color32 {
         AlertKind::Important => ([130, 80, 223], [188, 140, 255]),
         AlertKind::Warning => ([154, 103, 0], [210, 153, 34]),
         AlertKind::Caution => ([207, 34, 46], [248, 81, 73]),
+        AlertKind::Details => ([87, 96, 106], [139, 148, 158]),
         AlertKind::Other(o) => {
             return crate::theme::callout_color(iron_sheets_md::live::callout_group(o));
         }
@@ -448,6 +466,7 @@ pub fn alert_title(kind: &AlertKind, title: &Option<String>) -> String {
         AlertKind::Important => "Important",
         AlertKind::Warning => "Warning",
         AlertKind::Caution => "Caution",
+        AlertKind::Details => "Details",
         AlertKind::Other(o) => o.as_str(),
     };
     let mut cs = name.chars();
@@ -1523,7 +1542,10 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
             },
         ) = (c.first, &c.kind)
         {
-            let col = alert_color(kind, st.dark);
+            let col = match kind {
+                AlertKind::Details => st.text,
+                _ => alert_color(kind, st.dark),
+            };
             let arrow = match folded {
                 None => "",
                 Some(_) if fold == Some(k) => "\u{25B8} ",
@@ -1767,7 +1789,8 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
             aligns,
             header,
             rows,
-        } => table_body(env, aligns, header, rows, &base, &mut pending),
+            spans,
+        } => table_body(env, (aligns, header, rows, spans), &base, &mut pending),
         BlockKind::Rule => (Body::Rule, 10.0),
         BlockKind::Image {
             src,
@@ -1803,16 +1826,30 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         ),
         BlockKind::Embed { target } => embed_body(env, b, target, w, &base, &mut pending),
     };
+    let mut body = body;
+    let k = match b.align {
+        iron_sheets_md::Align::Center => 0.5,
+        iron_sheets_md::Align::Right => 1.0,
+        _ => 0.0,
+    };
+    if k > 0.0
+        && let Body::Text { tb, .. } = &mut body
+    {
+        align_rows(tb, w, k, env.ppp);
+    }
     let body_w = match &body {
         Body::Text { tb, .. } => tb.galley.size().x,
         Body::Image { size, .. } => size.x,
+        Body::Math { w, .. } => *w,
+        Body::Table(t) => t.total_w,
+        Body::Code { text_w, .. } if k > 0.0 => text_w + 2.0 * CODE_PAD,
         _ => w,
     };
     let free = (w - body_w).max(0.0);
-    let shift = match b.align {
-        iron_sheets_md::Align::Center => free / 2.0,
-        iron_sheets_md::Align::Right => free,
-        _ => 0.0,
+    let shift = match (b.align, &body) {
+        (iron_sheets_md::Align::Left, _) => 0.0,
+        (_, Body::Math { .. }) if k == 0.0 => free / 2.0,
+        _ => free * k,
     };
     BlockLayout {
         height: head_h + body_h,
@@ -1823,6 +1860,28 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         titles,
         body,
         pending,
+    }
+}
+
+fn align_rows(tb: &mut TextBox, w: f32, k: f32, ppp: f32) {
+    if !w.is_finite() {
+        return;
+    }
+    let g = Arc::make_mut(&mut tb.galley);
+    let mut moved = Vec::with_capacity(g.rows.len());
+    for r in &mut g.rows {
+        let dx = (((w - r.row.size.x) * k).max(0.0) * ppp).round() / ppp;
+        r.pos.x += dx;
+        moved.push((r.rect().y_range(), dx));
+    }
+    let most = moved.iter().map(|m| m.1).fold(0.0, f32::max);
+    g.rect.max.x = g.rect.max.x.max(w);
+    g.mesh_bounds.max.x += most;
+    for kb in &mut tb.kbds {
+        let y = kb.rect.center().y;
+        if let Some((_, dx)) = moved.iter().find(|(r, _)| r.contains(y)) {
+            kb.rect = kb.rect.translate(vec2(*dx, 0.0));
+        }
     }
 }
 
@@ -2114,11 +2173,16 @@ fn code_body(
     )
 }
 
+type TableRef<'a> = (
+    &'a [iron_sheets_md::model::Align],
+    &'a [Inlines],
+    &'a [Vec<Inlines>],
+    &'a [iron_sheets_md::CellSpan],
+);
+
 fn table_body(
     env: &mut Env,
-    aligns: &[iron_sheets_md::model::Align],
-    header: &[Inlines],
-    rows: &[Vec<Inlines>],
+    (aligns, header, rows, cell_spans): TableRef,
     base: &TextOpts,
     pending: &mut bool,
 ) -> (Body, f32) {
@@ -2140,6 +2204,23 @@ fn table_body(
             }
         })
         .collect();
+    let mut spans = Vec::new();
+    if !cell_spans.is_empty() {
+        spans = vec![(1, 1); all.len()];
+        for s in cell_spans {
+            let (r, c) = (s.row as usize, s.col as usize);
+            if r > rows.len() || c >= ncols || spans[r * ncols + c] == (0, 0) {
+                continue;
+            }
+            let cs = (s.cols as usize).min(ncols - c);
+            let rs = (s.rows as usize).min(rows.len() + 1 - r);
+            for rr in r..r + rs {
+                spans[rr * ncols + c..rr * ncols + c + cs].fill((0, 0));
+            }
+            spans[r * ncols + c] = (cs, rs);
+        }
+    }
+    let span = |i: usize| spans.get(i).copied().unwrap_or((1, 1));
     let mut cols = vec![40.0f32; ncols];
     let o_nowrap = |bold| TextOpts {
         width: f32::INFINITY,
@@ -2147,26 +2228,54 @@ fn table_body(
         size: base.size,
         ..*base
     };
+    let mut wide = Vec::new();
     for (i, (inl, bold)) in all.iter().enumerate() {
+        let (cs, _) = span(i);
+        if cs == 0 {
+            continue;
+        }
         let tb = build_text(env, inl, &o_nowrap(*bold), pending);
         let w = tb.size().x + 2.0 * TABLE_PAD_X;
-        cols[i % ncols] = cols[i % ncols].max(w);
+        if cs == 1 {
+            cols[i % ncols] = cols[i % ncols].max(w);
+        } else {
+            wide.push((i % ncols, cs, w));
+        }
     }
     for c in &mut cols {
         *c = c.min(TABLE_COL_CAP + 2.0 * TABLE_PAD_X).ceil();
     }
+    for (c, cs, w) in wide {
+        let have: f32 = cols[c..c + cs].iter().sum();
+        let cap = cs as f32 * (TABLE_COL_CAP + 2.0 * TABLE_PAD_X);
+        cols[c + cs - 1] += (w.min(cap) - have).max(0.0).ceil();
+    }
     let mut cells = Vec::with_capacity(all.len());
     let mut rows_h = vec![0.0f32; rows.len() + 1];
+    let mut tall = Vec::new();
     for (i, (inl, bold)) in all.iter().enumerate() {
         let (r, c) = (i / ncols, i % ncols);
+        let (cs, rs) = span(i);
         let o = TextOpts {
-            width: cols[c] - 2.0 * TABLE_PAD_X,
+            width: cols[c..(c + cs.max(1)).min(ncols)].iter().sum::<f32>() - 2.0 * TABLE_PAD_X,
             bold: *bold,
             ..*base
         };
         let tb = build_text(env, inl, &o, pending);
-        rows_h[r] = rows_h[r].max(tb.size().y + 2.0 * TABLE_PAD_Y);
+        let h = tb.size().y + 2.0 * TABLE_PAD_Y;
+        match rs {
+            0 => {}
+            1 => rows_h[r] = rows_h[r].max(h),
+            _ => tall.push((r, rs, h)),
+        }
         cells.push(tb);
+    }
+    if header.is_empty() {
+        rows_h[0] = 0.0;
+    }
+    for (r, rs, h) in tall {
+        let have: f32 = rows_h[r..r + rs].iter().sum();
+        rows_h[r + rs - 1] += (h - have).max(0.0);
     }
     let al: Vec<Align> = (0..ncols)
         .map(|c| {
@@ -2190,6 +2299,7 @@ fn table_body(
             cells,
             aligns: al,
             total_w,
+            spans,
         }),
         h,
     )
@@ -2976,7 +3086,17 @@ pub fn gap_at(doc: &Document, i: usize, size: f32) -> f32 {
     if i == 0 {
         return 0.0;
     }
-    let sp = doc.blocks[i].spacing;
+    let b = &doc.blocks[i];
+    let sp = if b.spacing == Spacing::None
+        && !b.continues_line_of(&doc.blocks[i - 1])
+        && b.containers
+            .iter()
+            .any(|c| c.first && matches!(c.kind, ContainerKind::ListItem { .. }))
+    {
+        Spacing::Tight
+    } else {
+        b.spacing
+    };
     let sp = if sp == Spacing::Tight
         && !doc.blocks[i - 1]
             .containers
@@ -2993,6 +3113,166 @@ pub fn gap_at(doc: &Document, i: usize, size: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn laid(texts: &[&str], edit: impl Fn(&mut Block)) -> Vec<(Block, BlockLayout)> {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, &crate::theme::FontChoice::default());
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let style = PreviewStyle::from_model(
+            &iron_sheets_app_core::theme_model::preview_colors(false, 14.0),
+            &iron_sheets_app_core::theme_model::editor_colors(false, 14.0),
+        );
+        let index = Arc::new(RwLock::new(Index::new()));
+        let (mut images, mut embeds, mut budget) =
+            (ImageCache::default(), EmbedCache::default(), 0);
+        #[cfg(feature = "pdf-view")]
+        let mut pdf = PdfPreview::default();
+        let docs = DocStore::new(PathBuf::new());
+        let mut out = Vec::new();
+        for t in texts {
+            let doc = iron_sheets_md::parse(t);
+            let Some(mut b) = doc
+                .blocks
+                .into_iter()
+                .find(|b| matches!(b.kind, BlockKind::Table { .. }))
+            else {
+                panic!("no table in {t}");
+            };
+            edit(&mut b);
+            let blocks = [b.clone()];
+            let mut env = Env {
+                ctx: &ctx,
+                style: &style,
+                math: &crate::services::NoMath,
+                hl: &crate::services::NoHighlight,
+                index: &index,
+                note: Path::new("t.md"),
+                images: &mut images,
+                mermaid: mermaid::Kinds::default(),
+                mermaid_hold: false,
+                mermaid_ordinal: 0,
+                block_index: 0,
+                blocks: &blocks,
+                nbsp_ratio: 0.0,
+                ppp: 1.0,
+                embeds: &mut embeds,
+                #[cfg(feature = "pdf-view")]
+                pdf: &mut pdf,
+                open: &docs,
+                stack: Vec::new(),
+                budget: &mut budget,
+                vlinks: None,
+            };
+            let l = layout_block(&mut env, &b, 800.0, None);
+            out.push((b, l));
+        }
+        out
+    }
+
+    fn tables(texts: &[&str], edit: impl Fn(&mut Block)) -> Vec<(Block, TableLayout)> {
+        laid(texts, edit)
+            .into_iter()
+            .map(|(b, l)| match l.body {
+                Body::Table(t) => (b, t),
+                _ => panic!("not a table body"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hidden_table_cells_take_no_clicks_and_a_missing_header_copies_nothing() {
+        use super::super::select::{Pos, Sel, block_text, seg_hidden, selected_text};
+        let html =
+            "<table><tr><td rowspan=\"2\">a</td><td>b</td></tr><tr><td>c</td></tr></table>\n";
+        let (b, l) = laid(&[html], |_| {}).remove(0);
+        assert!(
+            seg_hidden(&l, 0) && seg_hidden(&l, 1),
+            "the empty header slot"
+        );
+        assert!(!seg_hidden(&l, 2) && !seg_hidden(&l, 3));
+        assert!(seg_hidden(&l, 4), "the cell under the rowspan");
+        assert!(!seg_hidden(&l, 5));
+        assert_eq!(block_text(&b), "a\tb\n\tc");
+        let doc = iron_sheets_md::Document {
+            blocks: vec![b],
+            line_count: 1,
+        };
+        let l = Arc::new(l);
+        let sel = Sel {
+            anchor: Pos {
+                blk: 0,
+                seg: 0,
+                ch: 0,
+            },
+            cursor: Pos {
+                blk: 0,
+                seg: 5,
+                ch: 1,
+            },
+        };
+        assert_eq!(selected_text(&doc, &sel, |_| Some(l.clone())), "a\tb\n \tc");
+    }
+
+    #[test]
+    fn html_table_spans_cover_their_columns_and_rows() {
+        let html = "<table><tr><th colspan=\"2\">AB</th><th>C</th></tr><tr><td rowspan=\"2\">x</td><td>a longer cell</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>\n";
+        let odd = [
+            html,
+            "<table><tr><td>a</td><td rowspan=\"3\">b</td></tr><tr><td colspan=\"2\">c</td></tr><tr><td>d</td><td>e</td></tr></table>\n",
+            "<table><tr><td rowspan=\"50\" colspan=\"9\">a</td></tr><tr><td colspan=\"5\">b</td></tr></table>\n",
+        ];
+        for (b, t) in tables(&odd, |_| {}) {
+            let n = t.cols.len();
+            if let BlockKind::Table { header, rows, .. } = &b.kind {
+                let cells = std::iter::once(header)
+                    .chain(rows)
+                    .flat_map(|r| (0..n).map(move |c| r.get(c)));
+                for (i, c) in cells.enumerate() {
+                    if c.is_some_and(|c| !c.text.is_empty()) {
+                        assert_ne!(t.span(i), (0, 0), "cell {i} of {:?}", b.kind);
+                    }
+                }
+            }
+        }
+        let t = &tables(&[html], |_| {})[0].1;
+        let n = t.cols.len();
+        assert_eq!(t.span(0), (2, 1));
+        assert_eq!(t.cell_size(0).x, t.cols[0] + t.cols[1]);
+        assert_eq!(t.span(n), (1, 2));
+        assert_eq!(t.cell_size(n).y, t.rows_h[1] + t.rows_h[2]);
+        tables(&[html], |b| {
+            if let BlockKind::Table { spans, .. } = &mut b.kind {
+                spans.push(CellSpan {
+                    row: 2,
+                    col: 1,
+                    rows: 99,
+                    cols: 99,
+                });
+                spans.push(CellSpan {
+                    row: 1,
+                    col: 1,
+                    rows: 2,
+                    cols: 2,
+                });
+                spans.push(CellSpan {
+                    row: 40,
+                    col: 40,
+                    rows: 1,
+                    cols: 2,
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn html_items_on_one_line_get_list_spacing() {
+        let one = iron_sheets_md::parse("<ul><li>One</li><li>Two</li></ul>\n");
+        let md = iron_sheets_md::parse("- One\n- Two\n");
+        assert_eq!(gap_at(&one, 1, 16.0), gap_at(&md, 1, 16.0));
+        assert!(gap_at(&one, 1, 16.0) > 0.0);
+    }
 
     #[test]
     fn estimate_counts_line_breaks() {

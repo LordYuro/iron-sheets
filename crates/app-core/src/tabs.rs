@@ -51,6 +51,7 @@ pub struct Tab {
     pub split_shown: (bool, bool),
     pub restore: Option<Restore>,
     pub pdf: Option<iron_sheets_core::workspace::PdfView>,
+    pub image: Option<iron_sheets_core::workspace::ImageView>,
     pub seed: u64,
 }
 
@@ -161,6 +162,7 @@ impl Tab {
             pane: None,
             restore: None,
             pdf: None,
+            image: None,
             seed: seed_for(id),
         }
     }
@@ -252,6 +254,7 @@ impl Tab {
         self.composition = None;
         self.restore = None;
         self.pdf = None;
+        self.image = None;
     }
 
     pub fn spot(&self) -> Spot {
