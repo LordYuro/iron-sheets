@@ -34,6 +34,7 @@ mod workspace;
 pub use copy::{CopyJobs, attachment_dir, poll_copies};
 use edit::apply_transaction;
 pub use edit::nth_line_start;
+pub(crate) use files::focus_editor_on;
 pub use files::{clean_ext, name_problem, poll_trash};
 pub(crate) use nav::open_created;
 pub use nav::{

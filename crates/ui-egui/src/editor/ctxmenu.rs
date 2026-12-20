@@ -28,18 +28,14 @@ fn spell_target(
     text: &str,
     at: usize,
     big: Option<&iron_sheets_md::WindowHighlighter>,
+    join: bool,
 ) -> Option<(Range<usize>, String)> {
-    use iron_sheets_app_core::spell;
-    let word = spell::word_at(text, at)?;
-    let ls = text[..word.start].rfind('\n').map_or(0, |i| i + 1);
-    let le = text[word.end..]
-        .find('\n')
-        .map_or(text.len(), |i| word.end + i);
+    let ls = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let le = text[at..].find('\n').map_or(text.len(), |i| at + i);
     let skip = crate::editor::highlight::skip_ranges_at(text, big, ls, le)?;
-    let rel = word.start - ls..word.end - ls;
-    spell::candidates(&text[ls..le], &skip)
-        .contains(&rel)
-        .then(|| (word.clone(), text[word].replace('\u{2019}', "'")))
+    let r = iron_sheets_app_core::spell::candidate_at(&text[ls..le], &skip, at - ls, join)?;
+    let word = r.start + ls..r.end + ls;
+    Some((word.clone(), text[word].replace('\u{2019}', "'")))
 }
 
 #[cfg(feature = "spell")]
@@ -427,7 +423,14 @@ fn on_right_click(
         let target = state
             .modules
             .enabled(iron_sheets_app_core::modules::SPELL)
-            .then(|| spell_target(&doc.text, *at, big))
+            .then(|| {
+                state
+                    .modules
+                    .get::<iron_sheets_app_core::spell::SpellModule>(
+                        iron_sheets_app_core::modules::SPELL,
+                    )
+                    .and_then(|m| spell_target(&doc.text, *at, big, m.joins_formatted()))
+            })
             .flatten();
         ui.data_mut(|d| d.insert_temp(spell_target_id(), target));
     }
@@ -458,12 +461,12 @@ fn spell_fix_target(
     big: Option<&iron_sheets_md::WindowHighlighter>,
     m: &iron_sheets_app_core::spell::SpellModule,
 ) -> Option<(Range<usize>, String)> {
-    use iron_sheets_app_core::spell::{WordMenu, candidates};
+    use iron_sheets_app_core::spell::{WordMenu, candidates_with};
     let mut ls = text[..caret].rfind('\n').map_or(0, |i| i + 1);
     let mut le = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
     for _ in 0..SPELL_FIX_LINES {
         if let Some(skip) = crate::editor::highlight::skip_ranges_at(text, big, ls, le) {
-            let hit = candidates(&text[ls..le], &skip)
+            let hit = candidates_with(&text[ls..le], &skip, m.joins_formatted())
                 .into_iter()
                 .rev()
                 .map(|r| r.start + ls..r.end + ls)
@@ -684,12 +687,46 @@ mod tests {
         let fenced = at("fenced wurd") + 8;
         let plain = at("plain wurd") + 7;
         let code = at("code wurd") + 6;
-        assert_eq!(spell_target(text, fenced, None), None, "inside a fence");
         assert_eq!(
-            spell_target(text, plain, None),
+            spell_target(text, fenced, None, true),
+            None,
+            "inside a fence"
+        );
+        assert_eq!(
+            spell_target(text, plain, None, true),
             Some((plain - 1..plain + 3, "wurd".to_string()))
         );
-        assert_eq!(spell_target(text, code, None), None, "inside a code span");
+        assert_eq!(
+            spell_target(text, code, None, true),
+            None,
+            "inside a code span"
+        );
+    }
+
+    #[cfg(feature = "spell")]
+    #[test]
+    fn a_spell_target_is_the_whole_joined_word_only_when_joining() {
+        let text = "a **Cre**ate and Teamkoleg:innen b\n";
+        let at = |w: &str, k: usize| text.find(w).expect("word") + k;
+        let word = |at: usize, join: bool| spell_target(text, at, None, join).map(|(_, w)| w);
+        for k in [0, 2, 3, 5, 8] {
+            assert_eq!(
+                word(at("Cre**ate", k), true).as_deref(),
+                Some("Cre**ate"),
+                "{k}"
+            );
+        }
+        assert_eq!(word(at("Cre**ate", 1), false).as_deref(), Some("Cre"));
+        assert_eq!(word(at("Cre**ate", 6), false).as_deref(), Some("ate"));
+        for join in [true, false] {
+            for k in [2, 9, 11, 14] {
+                assert_eq!(
+                    word(at("Teamkoleg:innen", k), join).as_deref(),
+                    Some("Teamkoleg:innen"),
+                    "{k} {join}"
+                );
+            }
+        }
     }
 
     #[test]

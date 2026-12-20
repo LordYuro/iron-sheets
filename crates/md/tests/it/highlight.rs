@@ -216,6 +216,52 @@ fn lists_tasks_quotes_rules() {
 }
 
 #[test]
+fn every_sibling_of_a_nested_list_is_a_list_item() {
+    for (text, n) in [
+        ("* l1\n    * l2a\n    * l2b\n", 3),
+        ("- a\n  - b\n  - c\n    - d\n    - e\n  - f\n- g\n", 7),
+        ("1. a\n   - b\n   - c\n     - d\n     - e\n", 5),
+        ("- a\n    - b\n    - c\n        - d\n        - e\n", 5),
+        ("- a\n\t- b\n\t- c\n\t\t- d\n\t\t- e\n", 5),
+        ("- a\n  - b\n\n  - c\n    text\n  - d\n", 4),
+        ("> * l1\n>     * l2a\n>     * l2b\n", 3),
+        (
+            "> [!note]\n> - a\n>   - b\n>   - c\n>     - d\n>     - e\n",
+            5,
+        ),
+    ] {
+        let m = marked(text);
+        assert_eq!(
+            m.iter().filter(|(_, t)| *t == Tok::ListMark).count(),
+            n,
+            "{text:?}: {m:?}"
+        );
+        assert!(!m.iter().any(|(_, t)| *t == Tok::CodeBlock), "{text:?}");
+    }
+    let m = marked("- a\n  - b\n\n        - [ ] code\n");
+    assert!(!m.iter().any(|(_, t)| *t == Tok::TaskMark), "{m:?}");
+    for (text, quotes, items) in [
+        ("- a\n    > q\n", 1, 1),
+        ("- a\n    > q\n    - b\n", 1, 2),
+        ("- a\n  - b\n    > q\n", 1, 2),
+        ("> - a\n>   > q\n>   - b\n", 4, 2),
+        ("- a\n    > [!note] t\n    > body\n", 2, 1),
+    ] {
+        let m = marked(text);
+        let count = |k: Tok| m.iter().filter(|(_, t)| *t == k).count();
+        assert_eq!(count(Tok::QuoteMark), quotes, "{text:?}: {m:?}");
+        assert_eq!(count(Tok::ListMark), items, "{text:?}: {m:?}");
+        assert_eq!(count(Tok::CodeBlock), 0, "{text:?}: {m:?}");
+    }
+    let m = marked("- a\n  - b\n\n          > code\n  - c\n");
+    assert_eq!(
+        m.iter().filter(|(_, t)| *t == Tok::ListMark).count(),
+        3,
+        "a > in indented code keeps the list: {m:?}"
+    );
+}
+
+#[test]
 fn front_matter() {
     let t = "---\ntitle: x\n---\n# H\n";
     let m = marked(t);

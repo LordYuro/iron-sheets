@@ -416,6 +416,13 @@ fn list_context_for_indented_lines_matches_the_full_pass_from_any_line() {
         "- a\n    - - -\n        - [ ] x\n  - |-\n      - [ ] y\n",
         "> para\n>     - [ ] x\n> - a\n>\n>       - [ ] y\n",
         "- top\n  - one\n    - two\n      - three\n        text\n    ```\n    - [ ] in\n    ```\n",
+        "* l1\n    * l2a\n    * l2b\n        - [ ] x\n    * l2c\n\n            - [ ] code\n",
+        "> * l1\n>     * l2a\n>     * l2b\n>         - [ ] x\nend\n",
+        "- a\n\t- b\n\t- c\n\t\t- d\n\t\t- [ ] e\n",
+        "- a\n    > q\n    - b\n        - [ ] x\n",
+        "- a\n  - b\n    > q\n    - [ ] c\n",
+        "> - a\n>   > q\n>   - b\n>     - [ ] x\n",
+        "- a\n  - b\n\n          > code\n  - c\n      - [ ] x\n",
     ] {
         let mut w = WindowHighlighter::new();
         w.update(None, text);

@@ -491,6 +491,7 @@ pub(super) fn create_note(state: &mut CoreMut<'_>, dir: &Path, value: &str) {
             );
             state.modules.on_save(&path);
             open_created(state, path.clone(), false);
+            focus_editor_on(state, &path);
             state.tree.reveal(&path);
             *state.reveal_request = Some(path);
         }
@@ -537,4 +538,20 @@ pub(super) fn rename(state: &mut CoreMut<'_>, path: PathBuf, value: String) {
     }
     let to = parent_of(&path).join(&name);
     crate::sidebar::moves::mv_inner(state, path, to, None, false);
+}
+
+pub(crate) fn focus_editor_on(state: &mut CoreMut<'_>, path: &Path) {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if state.docs.get(&path).is_some()
+        && state.tabs.active_tab().is_some_and(|t| {
+            t.path == path
+                && match t.view {
+                    ViewMode::Preview => false,
+                    ViewMode::Split => t.split_modes != (ViewMode::Preview, ViewMode::Preview),
+                    ViewMode::Source | ViewMode::Live => true,
+                }
+        })
+    {
+        *state.focus_editor = true;
+    }
 }

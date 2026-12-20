@@ -51,7 +51,7 @@ pub fn highlight(text: &str, out: &mut Vec<HlSpan>) {
         pos: 0,
         state: State::Normal,
         in_table: false,
-        list: 0,
+        list: ListCtx::EMPTY,
         line_end: 0,
     };
     h.run();
@@ -85,8 +85,55 @@ struct Hl<'a, 'o> {
     pos: usize,
     state: State,
     in_table: bool,
-    list: u16,
+    list: ListCtx,
     line_end: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ListCtx {
+    cols: [u8; 8],
+    n: u8,
+    quotes: u8,
+}
+
+impl ListCtx {
+    const EMPTY: ListCtx = ListCtx {
+        cols: [0; 8],
+        n: 0,
+        quotes: 0,
+    };
+
+    fn top(&self) -> usize {
+        self.n
+            .checked_sub(1)
+            .map_or(0, |i| self.cols[i as usize] as usize)
+    }
+
+    fn push(&mut self, col: usize) {
+        if (self.n as usize) < self.cols.len() {
+            self.n += 1;
+        }
+        self.cols[self.n as usize - 1] = col.min(u8::MAX as usize) as u8;
+    }
+
+    fn below(&self, col: usize) -> usize {
+        self.cols[..self.n as usize]
+            .iter()
+            .rev()
+            .map(|&c| c as usize)
+            .find(|&c| c <= col)
+            .unwrap_or(0)
+    }
+
+    fn enter(&mut self, quotes: usize, limit: Option<usize>) {
+        self.quotes = quotes.min(u8::MAX as usize) as u8;
+        if let Some(limit) = limit {
+            while self.n > 0 && self.top() > limit {
+                self.n -= 1;
+                self.cols[self.n as usize] = 0;
+            }
+        }
+    }
 }
 
 const fn specials() -> [bool; 256] {
@@ -247,7 +294,7 @@ impl Hl<'_, '_> {
         let m = self.col(ls, marker_end);
         let w = self.col(ls, gap) - m;
         let content = if gap == le || w > 4 { m + 1 } else { m + w };
-        self.list = content.min(u16::MAX as usize) as u16;
+        self.list.push(content);
     }
 
     fn line(&mut self, ls: usize, le: usize, end: usize) {
@@ -290,19 +337,6 @@ impl Hl<'_, '_> {
         }
     }
 
-    pub(super) fn opens_item(&self, ls: usize, le: usize) -> bool {
-        let b = self.b;
-        let j = self.skip_ws(ls, le);
-        if j >= le || self.col(ls, j) >= 4 || self.item_marker(j, le).is_none() {
-            return false;
-        }
-        let rule = b[j..le]
-            .iter()
-            .all(|&c| matches!(c, b' ' | b'\t') || c == b[j])
-            && b[j..le].iter().filter(|&&c| c == b[j]).count() >= 3;
-        !rule && !self.is_delim_row(ls, le)
-    }
-
     fn is_delim_row(&self, s: usize, e: usize) -> bool {
         let l = &self.b[s..e];
         l.contains(&b'-')
@@ -319,10 +353,29 @@ impl Hl<'_, '_> {
             self.emit(end, Tok::Text);
             return;
         }
-        let ind = self.col(ls, j);
-        if ind < self.list as usize {
-            self.list = 0;
+        let mut k = j;
+        let mut quotes = 0;
+        let mut base = 0;
+        let mut deeper = None;
+        while k < le && matches!(b[k], b'>' | b' ' | b'\t') {
+            if b[k] == b'>' {
+                let c = self.col(ls, k);
+                if c >= base.max(self.list.below(c)) + 4 {
+                    break;
+                }
+                if quotes == self.list.quotes as usize {
+                    deeper = Some(c);
+                }
+                quotes += 1;
+                base = c + 1 + usize::from(b.get(k + 1) == Some(&b' '));
+            }
+            k += 1;
         }
+        let limit = match deeper {
+            Some(c) if quotes > self.list.quotes as usize => Some(c),
+            _ => (k < le).then(|| self.col(ls, k)),
+        };
+        self.list.enter(quotes, limit);
         let first = b[j];
         if matches!(first, b'-' | b'*' | b'_') {
             let mut cnt = 0;
@@ -370,7 +423,7 @@ impl Hl<'_, '_> {
         }
         let mut p = ls;
         let mut quoted = false;
-        let mut base = self.list as usize;
+        let mut base = self.list.top();
         let mut code = false;
         loop {
             let q = self.skip_ws(p, le);
@@ -392,7 +445,7 @@ impl Hl<'_, '_> {
                     self.emit(q, Tok::Text);
                     self.emit(m, Tok::ListMark);
                     self.list_item(ls, m, le);
-                    base = self.list as usize;
+                    base = self.list.top();
                 }
                 p = self.task_box(m, le, !code);
             } else {
@@ -494,13 +547,13 @@ impl Hl<'_, '_> {
 struct LineState {
     state: State,
     in_table: bool,
-    list: u16,
+    list: ListCtx,
 }
 
 const LINE_START: LineState = LineState {
     state: State::Normal,
     in_table: false,
-    list: 0,
+    list: ListCtx::EMPTY,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -616,7 +669,7 @@ impl IncrementalHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
-            list: 0,
+            list: ListCtx::EMPTY,
             line_end: 0,
         };
         let recompute = match self.fm_end {

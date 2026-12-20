@@ -729,3 +729,57 @@ fn bench_tab_on_a_numbered_item_in_a_big_note() {
         us[19]
     );
 }
+
+#[test]
+fn md_link_ctx() {
+    fn at(t: &str) -> Option<MdLinkCtx<'_>> {
+        md_link_context(t, t.len())
+    }
+    assert_eq!(
+        at("see [readme](./REA"),
+        Some(MdLinkCtx {
+            start: 13,
+            path: "./REA",
+            heading: None,
+            angle: false
+        })
+    );
+    assert_eq!(
+        at("![pic]("),
+        Some(MdLinkCtx {
+            start: 7,
+            path: "",
+            heading: None,
+            angle: false
+        })
+    );
+    assert_eq!(
+        at("[a](<my no"),
+        Some(MdLinkCtx {
+            start: 5,
+            path: "my no",
+            heading: None,
+            angle: true
+        })
+    );
+    assert_eq!(
+        at("[a](Plan.md#Goa"),
+        Some(MdLinkCtx {
+            start: 4,
+            path: "Plan.md",
+            heading: Some((12, "Goa")),
+            angle: false
+        })
+    );
+    assert_eq!(at("[a](#to").map(|c| c.heading), Some(Some((5, "to"))));
+    for t in [
+        "[a](b) c",
+        "[a](b c",
+        "](x",
+        "[a](https://x",
+        "[a](x#y#z",
+        "[a]\n(x",
+    ] {
+        assert_eq!(at(t), None, "{t:?}");
+    }
+}

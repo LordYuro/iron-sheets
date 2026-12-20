@@ -20,6 +20,7 @@ setting:Calendar language=
 setting:Calendar language=de
 setting:Calendar language=en
 setting:Caret trail
+setting:Check partly formatted words whole
 setting:Check spelling in quote callouts
 setting:Check spelling inside quotation marks
 setting:Code block background in Source view=

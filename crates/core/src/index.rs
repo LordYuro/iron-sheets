@@ -363,8 +363,8 @@ impl Index {
         self.files.get(path)?.note
     }
 
-    pub fn file_rels(&self) -> impl Iterator<Item = Arc<str>> + '_ {
-        self.files.values().map(|f| f.rel.clone())
+    pub fn file_rels(&self) -> impl Iterator<Item = (Arc<str>, u16)> + '_ {
+        self.files.values().map(|f| (f.rel.clone(), f.root))
     }
 
     pub fn files(&self) -> impl Iterator<Item = FileRef<'_>> {

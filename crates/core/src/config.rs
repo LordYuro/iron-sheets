@@ -417,6 +417,7 @@ pub struct AppConfig {
     pub spell_langs_off: Vec<String>,
     pub spell_quotes: bool,
     pub spell_quote_callouts: bool,
+    pub spell_join_formatted: bool,
     pub daily_folder: String,
     pub daily_format: String,
     pub daily_template: String,
@@ -725,6 +726,7 @@ impl Default for AppConfig {
             spell_langs_off: Vec::new(),
             spell_quotes: false,
             spell_quote_callouts: false,
+            spell_join_formatted: true,
             daily_folder: "Daily".into(),
             daily_format: "YYYY-MM-DD".into(),
             daily_template: String::new(),
@@ -1475,14 +1477,14 @@ mod tests {
     fn search_spell_and_math_fallback_fields_default_and_roundtrip() {
         let (c, _) = AppConfig::from_json(b"{}", "t");
         assert!(!c.find_regex && !c.search_regex);
-        assert!(!c.spell_quotes && !c.spell_quote_callouts);
+        assert!(!c.spell_quotes && !c.spell_quote_callouts && c.spell_join_formatted);
         assert_eq!(c.math_empty_syntax, MathFallback::Latex);
         let (c, _) = AppConfig::from_json(
-            br#"{"find_regex":true,"search_regex":true,"spell_quotes":true,"spell_quote_callouts":true,"math_empty_syntax":"typst"}"#,
+            br#"{"find_regex":true,"search_regex":true,"spell_quotes":true,"spell_quote_callouts":true,"spell_join_formatted":false,"math_empty_syntax":"typst"}"#,
             "t",
         );
         assert!(c.find_regex && c.search_regex);
-        assert!(c.spell_quotes && c.spell_quote_callouts);
+        assert!(c.spell_quotes && c.spell_quote_callouts && !c.spell_join_formatted);
         assert_eq!(c.math_empty_syntax, MathFallback::Typst);
         let json = serde_json::to_string(&c).expect("json");
         assert!(json.contains(r#""math_empty_syntax":"typst""#), "{json}");

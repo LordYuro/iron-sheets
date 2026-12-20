@@ -33,7 +33,86 @@ fn is_apostrophe(c: char) -> bool {
     c == '\'' || c == '\u{2019}'
 }
 
+fn mark_run(rest: &str) -> usize {
+    let Some(&c) = rest.as_bytes().first() else {
+        return 0;
+    };
+    let n = rest.bytes().take_while(|&b| b == c).count();
+    let ok = match c {
+        b'*' => n <= 3,
+        b'~' | b'=' => n == 2,
+        _ => false,
+    };
+    if ok && rest[n..].chars().next().is_some_and(char::is_alphanumeric) {
+        n
+    } else {
+        0
+    }
+}
+
+fn gender_tail(rest: &str) -> usize {
+    let Some(sep) = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, ':' | '*' | '_' | '/' | '\u{b7}'))
+    else {
+        return 0;
+    };
+    let after = &rest[sep.len_utf8()..];
+    let tails: &[&str] = if sep == '_' {
+        &["innen", "Innen"]
+    } else {
+        &["innen", "Innen", "in", "In"]
+    };
+    tails
+        .iter()
+        .find(|t| {
+            after.starts_with(**t) && !after[t.len()..].chars().next().is_some_and(is_word_char)
+        })
+        .map_or(0, |t| sep.len_utf8() + t.len())
+}
+
+fn plain(w: &str) -> std::borrow::Cow<'_, str> {
+    plain_gendered(w).0
+}
+
+fn plain_gendered(w: &str) -> (std::borrow::Cow<'_, str>, bool) {
+    if !w.contains(['*', '~', '=', '_', ':', '/', '\u{b7}']) {
+        return (w.into(), false);
+    }
+    let mut gendered = false;
+    let noun = w.chars().next().is_some_and(char::is_uppercase);
+    let mut out = String::with_capacity(w.len());
+    let mut i = 0;
+    while let Some(c) = w[i..].chars().next() {
+        let g = if noun && i > 0 {
+            gender_tail(&w[i..])
+        } else {
+            0
+        };
+        if g > 0 {
+            out.extend(
+                w[i + c.len_utf8()..i + g]
+                    .chars()
+                    .flat_map(char::to_lowercase),
+            );
+            gendered = true;
+            i += g;
+            continue;
+        }
+        if !matches!(c, '*' | '~' | '=') {
+            out.push(c);
+        }
+        i += c.len_utf8();
+    }
+    (out.into(), gendered)
+}
+
 pub fn candidates(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
+    candidates_with(text, skip, true)
+}
+
+pub fn candidates_with(text: &str, skip: &[Range<usize>], join: bool) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut si = 0;
     let (mut chunk_end, mut chunk_ok) = (0usize, true);
@@ -43,7 +122,24 @@ pub fn candidates(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
             continue;
         }
         let mut end = start + c.len_utf8();
+        let noun = c.is_uppercase();
         while let Some(&(j, d)) = it.peek() {
+            let g = if noun { gender_tail(&text[j..]) } else { 0 };
+            let m = if join && matches!(d, '*' | '~' | '=') {
+                mark_run(&text[j..])
+            } else {
+                0
+            };
+            if g > 0 || m > 0 {
+                end = j + g.max(m);
+                while it.peek().is_some_and(|&(k, _)| k < end) {
+                    it.next();
+                }
+                if g > 0 {
+                    break;
+                }
+                continue;
+            }
             let inner_apostrophe = is_apostrophe(d)
                 && text[j + d.len_utf8()..]
                     .chars()
@@ -138,7 +234,7 @@ fn widened(
 }
 
 fn is_prose(text: &str, start: usize, end: usize) -> bool {
-    let tok = &text[start..end];
+    let tok = plain(&text[start..end]);
     if tok.chars().count() < 2 || tok.chars().any(|c| c.is_numeric() || c == '_') {
         return false;
     }
@@ -195,6 +291,17 @@ fn compound(text: &str, r: Range<usize>) -> Range<usize> {
     s..s + w.trim_matches(edge).len()
 }
 
+pub fn candidate_at(
+    line: &str,
+    skip: &[Range<usize>],
+    at: usize,
+    join: bool,
+) -> Option<Range<usize>> {
+    candidates_with(line, skip, join)
+        .into_iter()
+        .find(|r| r.start <= at && at <= r.end)
+}
+
 pub fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
     let at = at.min(text.len());
     let inside = |c: char| c.is_alphanumeric() || is_apostrophe(c) || c == '_';
@@ -246,8 +353,8 @@ fn forms(entry: &str) -> Vec<String> {
         .collect()
 }
 
-fn key_of(text: &str, skip: &[Range<usize>]) -> u64 {
-    FxBuildHasher.hash_one((text, skip))
+fn key_of(text: &str, skip: &[Range<usize>], join: bool) -> u64 {
+    FxBuildHasher.hash_one((text, skip, join))
 }
 
 type Bad = Arc<[Range<usize>]>;
@@ -497,18 +604,21 @@ impl Engine {
         ));
     }
 
-    fn accepted(&mut self, word: &str) -> bool {
-        let word = word.replace('\u{2019}', "'");
-        if let Some(&ok) = self.verdicts.get(&word) {
+    fn accepted(&mut self, raw: &str) -> bool {
+        let key = raw.replace('\u{2019}', "'");
+        if let Some(&ok) = self.verdicts.get(&key) {
             return ok;
         }
+        let (word, gender) = plain_gendered(&key);
+        let word = word.into_owned();
         let langs = self.active.len();
-        let ok = self.lookup(&word);
-        if langs == self.active.len() && word.len() <= MAX_VERDICT_LEN {
+        let ok =
+            self.lookup(&word) || (gender && key.len() <= MAX_VERDICT_LEN && self.gendered(&word));
+        if langs == self.active.len() && key.len() <= MAX_VERDICT_LEN {
             if self.verdicts.len() >= MAX_VERDICTS {
                 self.verdicts.clear();
             }
-            self.verdicts.insert(word, ok);
+            self.verdicts.insert(key, ok);
         }
         ok
     }
@@ -533,6 +643,21 @@ impl Engine {
             self.fail(i);
         }
         ok
+    }
+
+    fn gendered(&mut self, word: &str) -> bool {
+        for suffix in ["innen", "in"] {
+            let Some(stem) = word.strip_suffix(suffix) else {
+                continue;
+            };
+            if stem.chars().next().is_some_and(char::is_uppercase)
+                && stem.chars().count() >= 3
+                && (self.lookup(stem) || self.lookup(&format!("{stem}e")))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn misspelled(&mut self, text: &str, words: &[Range<usize>]) -> Vec<Range<usize>> {
@@ -572,7 +697,7 @@ impl Engine {
         if self.accepted(word) {
             return None;
         }
-        let word = word.replace('\u{2019}', "'");
+        let word = plain(word).replace('\u{2019}', "'");
         let mut out: Vec<String> = Vec::new();
         let mut crashed = Vec::new();
         for (i, (_, p)) in self.active.iter().enumerate() {
@@ -640,7 +765,8 @@ impl Engine {
     }
 
     fn add_word(&mut self, word: &str) {
-        let word = word.trim();
+        let word = plain(word.trim());
+        let word = word.as_ref();
         if word.is_empty() || self.entries.iter().any(|e| e == word) {
             return;
         }
@@ -843,6 +969,7 @@ pub struct SpellModule {
     epoch: u64,
     quotes: bool,
     callouts: bool,
+    join: bool,
     scope_gen: u64,
     last_doc: Option<(PathBuf, u64)>,
     langs: Option<Vec<LangInfo>>,
@@ -893,6 +1020,7 @@ impl SpellModule {
             epoch: 0,
             quotes: false,
             callouts: false,
+            join: true,
             scope_gen: 0,
             last_doc: None,
             langs: None,
@@ -918,9 +1046,13 @@ impl SpellModule {
         self.send_config();
     }
 
-    pub fn set_scope(&mut self, quotes: bool, callouts: bool) {
-        if (self.quotes, self.callouts) != (quotes, callouts) {
-            (self.quotes, self.callouts) = (quotes, callouts);
+    pub fn joins_formatted(&self) -> bool {
+        self.join
+    }
+
+    pub fn set_scope(&mut self, quotes: bool, callouts: bool, join: bool) {
+        if (self.quotes, self.callouts, self.join) != (quotes, callouts, join) {
+            (self.quotes, self.callouts, self.join) = (quotes, callouts, join);
             self.flagged.get_mut().clear();
             self.scope_gen += 1;
             self.epoch += 1;
@@ -966,6 +1098,9 @@ impl SpellModule {
         };
         if !self.flagged.borrow().contains(&ctx_hash(text, &range)) {
             return WordMenu::Fine;
+        }
+        if plain(word) != word {
+            return WordMenu::Bad(Vec::new());
         }
         if let Some(r) = self.suggestions.borrow().get(word) {
             return r.clone().map_or(WordMenu::Fine, WordMenu::Bad);
@@ -1244,7 +1379,7 @@ impl Module for SpellModule {
         {
             return false;
         }
-        let key = key_of(text, skip);
+        let key = key_of(text, skip, self.join);
         if let Some(bad) = self.cache.get(key) {
             if !bad.is_empty() {
                 let mut flagged = self.flagged.borrow_mut();
@@ -1255,7 +1390,7 @@ impl Module for SpellModule {
             }
             return false;
         }
-        let words = candidates(text, skip);
+        let words = candidates_with(text, skip, self.join);
         if words.is_empty() {
             return false;
         }
@@ -1390,6 +1525,62 @@ mod tests {
         let code = 6..12;
         assert_eq!(words(t, std::slice::from_ref(&code)), ["alpha", "gamma"]);
         assert_eq!(words("Über straße", &[]), ["Über", "straße"]);
+    }
+
+    const GENDER_AFF: &str = "SET UTF-8\nSFX F Y 2\nSFX F e in e\nSFX F e innen e\n";
+    const GENDER_DIC: &str = "6\nTeamkollege/F\nLehrer\nund\ninnen\nThe\nPlugin\n";
+
+    #[test]
+    fn german_gender_forms_are_right_when_the_joined_word_or_its_stem_is() {
+        let d = folder(&[("de_X.dic", GENDER_DIC), ("de_X.aff", GENDER_AFF)]);
+        let (mut e, _) = engine(&d, &[]);
+        assert_eq!(
+            bad(
+                &mut e,
+                "Teamkolleg:innen Teamkolleg*innen Teamkolleg_innen Teamkolleg:Innen Teamkolleginnen Teamkollegin Lehrer:innen und Lehrer*in"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            bad(&mut e, "Teamkoleg:innen Lehrr*innen Rabatt:innen"),
+            ["Teamkoleg:innen", "Lehrr*innen", "Rabatt:innen"]
+        );
+        assert_eq!(words("check_in a:in", &[]), ["in"]);
+        assert_eq!(
+            bad(&mut e, "Thein Lehrinnen Lehrerinnen"),
+            ["Thein", "Lehrinnen", "Lehrerinnen"]
+        );
+        assert_eq!(
+            words("Plugin_in Data_In Lehrer_innen", &[]),
+            ["Lehrer_innen"]
+        );
+        let long = format!("A{}", "in".repeat(20_000));
+        let t = std::time::Instant::now();
+        assert_eq!(bad(&mut e, &format!("{long} {long}:innen")).len(), 2);
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_word_with_a_formatted_part_is_checked_whole() {
+        let d = folder(&[("en_X.dic", "3\ncreate\nthe\nnote\n"), ("en_X.aff", AFF)]);
+        let (mut e, _) = engine(&d, &[]);
+        let t = "**Cre**ate the *n*ote ~~cr~~eate ==cre==ate **Crate**";
+        assert_eq!(
+            words(t, &[]),
+            ["Cre**ate", "the", "n*ote", "cr~~eate", "cre==ate", "Crate"]
+        );
+        assert_eq!(bad(&mut e, t), ["Crate"]);
+        assert_eq!(
+            candidates_with(t, &[], false)
+                .into_iter()
+                .map(|r| &t[r])
+                .collect::<Vec<_>>(),
+            [
+                "Cre", "ate", "the", "ote", "cr", "eate", "cre", "ate", "Crate"
+            ]
+        );
+        assert_eq!(words("a=b 2*3 snake_case", &[]), Vec::<String>::new());
+        assert_eq!(e.suggestions("Cre**ate"), None);
     }
 
     #[test]
@@ -1817,7 +2008,7 @@ mod tests {
         assert!(ask_in(&m, "the wrld", true).is_empty());
         assert_eq!(ask_in(&m, "the wrld", false), ["wrld"]);
         let g0 = m.generation();
-        m.set_scope(true, true);
+        m.set_scope(true, true, true);
         assert!(m.generation() > g0, "the editor lays out again");
         ask_in(&m, t, false);
         wait(&mut m, |m| m.in_flight() == 0);
@@ -1826,10 +2017,26 @@ mod tests {
     }
 
     #[test]
+    fn formatted_parts_are_checked_apart_when_switched_off() {
+        let d = dicts();
+        let mut m = module(&d);
+        let t = "the **qu**ick fox";
+        ask(&m, t);
+        wait(&mut m, |m| m.in_flight() == 0);
+        assert!(ask(&m, t).0.is_empty());
+        let g0 = m.generation();
+        m.set_scope(false, false, false);
+        assert!(m.generation() > g0);
+        ask(&m, t);
+        wait(&mut m, |m| m.in_flight() == 0);
+        assert_eq!(ask(&m, t).0, ["qu", "ick"]);
+    }
+
+    #[test]
     fn the_callout_type_is_never_a_spelling_mistake() {
         let d = dicts();
         let mut m = module(&d);
-        m.set_scope(true, true);
+        m.set_scope(true, true, true);
         let t = "> [!QUOTE]- Hello wrld";
         ask_in(&m, t, true);
         wait(&mut m, |m| m.in_flight() == 0);
@@ -1917,6 +2124,17 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_word_offers_no_suggestion_that_would_drop_its_markers() {
+        let d = dicts();
+        let mut m = module(&d);
+        wait(&mut m, |m| m.langs().is_some());
+        let t = "hello **wr**ld";
+        wait(&mut m, |m| !ask(m, t).1);
+        assert_eq!(ask(&m, t).0, ["wr**ld"]);
+        assert_eq!(m.word_menu(t, 8..14), WordMenu::Bad(Vec::new()));
+    }
+
+    #[test]
     fn the_menu_and_interim_squiggles_follow_the_clicked_occurrence_not_the_bare_word() {
         let d = folder(&[("de_X.dic", "4\nbzw.\nusw.\nund\nso\n"), ("de_X.aff", AFF)]);
         let mut m = module(&d);
@@ -1963,7 +2181,10 @@ mod tests {
         let t = Instant::now();
         for _ in 0..rounds / 1000 {
             for text in &texts {
-                hits += usize::from(c.get(key_of(std::hint::black_box(text), &[])).is_some());
+                hits += usize::from(
+                    c.get(key_of(std::hint::black_box(text), &[], true))
+                        .is_some(),
+                );
             }
         }
         let keyed = t.elapsed().as_secs_f64() * 1e9 / (rounds / 1000 * 1000) as f64;

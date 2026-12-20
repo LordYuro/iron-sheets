@@ -642,6 +642,22 @@ fn the_new_spell_and_math_rows_are_in_settings() {
         c.spell_quotes && c.spell_quote_callouts,
         "both were off by default"
     );
+    h.state_mut().app().state.settings.search = "partly formatted".into();
+    settle(&mut h);
+    shot(&mut h, "settings_spell_join");
+    h.query_all_by(|n| {
+        n.role() == Role::CheckBox
+            && n.label()
+                .is_some_and(|l| l.trim() == "Check partly formatted words whole")
+    })
+    .next()
+    .expect("partly formatted row")
+    .click();
+    settle(&mut h);
+    assert!(
+        !h.state_mut().app().state.config.spell_join_formatted,
+        "on by default, the click switches it off"
+    );
     h.state_mut().app().state.settings.search = "Fallback math".into();
     settle(&mut h);
     shot(&mut h, "settings_math_fallback");

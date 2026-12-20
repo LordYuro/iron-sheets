@@ -121,6 +121,33 @@ fn wikilink_autocomplete_inserts_link() {
 }
 
 #[test]
+fn markdown_link_autocomplete_inserts_a_relative_path() {
+    let (fx, mut h, _) = setup("T.md", "");
+    std::fs::create_dir_all(fx.notes().join("sub")).expect("mkdir");
+    let sub = fx.notes().join("sub").join("S.md");
+    std::fs::write(&sub, "").expect("write note");
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: sub.clone(),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("see [it](./Ide");
+    settle(&mut h);
+    assert!(
+        h.get_all_by_label("Ideas").count() >= 1,
+        "popup lists Ideas"
+    );
+    shot(&mut h, "editor-md-link-popup");
+    key(&mut h, Key::Enter);
+    assert_eq!(text(&mut h, &sub), "see [it](../Ideas.md)");
+    h.get_by_role(Role::MultilineTextInput).type_text("!");
+    settle(&mut h);
+    assert_eq!(text(&mut h, &sub), "see [it](../Ideas.md)!");
+}
+
+#[test]
 fn wikilink_autocomplete_offers_files_and_replaces_the_whole_target() {
     let (fx, mut h, p) = setup("T.md", "");
     std::fs::write(fx.notes().join("app-tests-native-paths-untested.md"), "").expect("write note");
