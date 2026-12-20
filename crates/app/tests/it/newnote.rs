@@ -286,7 +286,7 @@ fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
     new_note(&mut h);
     h.event(egui::Event::Text("a:b?".into()));
     settle(&mut h);
-    h.get_by_label("Not allowed in a name: : ?");
+    h.get_by_label("Not allowed in a name: \":\" \"?\"");
     shot(&mut h, "naming_invalid_marked");
     assert!(
         h.get_by_label("Create note").accesskit_node().is_disabled(),
@@ -300,7 +300,10 @@ fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
     h.key_press(egui::Key::Backspace);
     h.key_press(egui::Key::Backspace);
     settle(&mut h);
-    assert!(h.query_by_label("Not allowed in a name: : ?").is_none());
+    assert!(
+        h.query_by_label("Not allowed in a name: \":\" \"?\"")
+            .is_none()
+    );
     h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(fx.notes().join("a.md").exists());

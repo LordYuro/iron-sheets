@@ -280,8 +280,19 @@ impl Dock {
             self.side_view = Some(state.sidebar_view);
         }
         self.follow_view(state.sidebar_view);
+        if let Some(p) = state.ui.files.open_right.take() {
+            let place = Place::Edge {
+                area: Area::Main,
+                side: Side::Right,
+            };
+            self.file = Some((p, place));
+        }
         if let Some((path, place)) = self.file.take()
-            && let Some(t) = state.tabs.tabs.iter().find(|t| t.path == path)
+            && let Some(t) = state
+                .tabs
+                .active_tab()
+                .filter(|t| t.path == path)
+                .or_else(|| state.tabs.tabs.iter().find(|t| t.path == path))
         {
             self.layout.move_tabs(&[t.id], place, 0.5);
         }

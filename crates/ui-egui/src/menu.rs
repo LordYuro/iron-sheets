@@ -115,9 +115,9 @@ const SIDEBAR: &[E] = &[
     L("view.links", tr_noop!("Links")),
     L("view.symbols", tr_noop!("Symbols")),
     L("view.calendar", tr_noop!("Calendar")),
-    L("view.history", tr_noop!("Change history")),
-    L("view.git", tr_noop!("Git changes")),
-    L("view.plugins", tr_noop!("Plugin panels")),
+    L("view.history", tr_noop!("History")),
+    L("view.git", tr_noop!("Git")),
+    L("view.plugins", tr_noop!("Plugins")),
     Sep,
     C("view.another_tree"),
 ];

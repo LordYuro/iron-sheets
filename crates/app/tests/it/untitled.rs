@@ -601,7 +601,7 @@ fn closing_an_untitled_note_with_text_asks_and_discard_deletes_the_file() {
     assert_eq!(st(&mut h).tabs.tabs.len(), 2);
     assert!(file.exists());
     key_with(&mut h, Modifiers::COMMAND, Key::W);
-    h.get_by_label("Discard").click();
+    h.get_by_label("Don't save").click();
     settle(&mut h);
     assert_eq!(st(&mut h).tabs.tabs.len(), 1);
     assert!(!file.exists(), "discard deletes the app data file");
@@ -684,7 +684,7 @@ fn quit_with_restore_off_asks_about_untitled_text_and_discard_deletes_it() {
         matches!(st(&mut h).dialogs.current, Some(Dialog::Unsaved { .. })),
         "autosaved text is still the user's call"
     );
-    h.get_by_label("Discard").click();
+    h.get_by_label("Don't save").click();
     settle(&mut h);
     assert!(st(&mut h).quit_ok);
     assert!(untitled_files(&fx).is_empty());
@@ -721,10 +721,11 @@ fn without_folders_the_empty_page_keeps_the_workspace_reachable() {
         buttons,
         [
             "Add folder...",
+            "Add folder...",
             "Add folder by path...",
             "Start an untitled note"
         ],
-        "only on the empty page, Add folder first"
+        "the sidebar's Add folder..., then the empty page's, Add folder first"
     );
     assert!(h.query_by_label("Open note... Ctrl+O").is_none());
     shot(&mut h, "untitled_no_roots");

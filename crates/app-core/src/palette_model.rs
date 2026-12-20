@@ -47,12 +47,17 @@ pub enum RowKind {
     #[cfg(feature = "plugins")]
     PluginCmd(Arc<str>),
     Tag(String),
+    Search(String),
     Hit {
         path: PathBuf,
         line: u32,
         col: u32,
         len: u32,
     },
+}
+
+pub fn unavailable(kind: &RowKind, tabs: &Tabs) -> bool {
+    matches!(kind, RowKind::Cmd(c) if (all_commands()[*c].make)(tabs).is_none())
 }
 
 #[derive(Debug, Clone)]
@@ -1142,6 +1147,16 @@ impl PaletteModel {
                     );
                     rows.truncate(LIMIT);
                     rows
+                } else if ranked.is_empty() {
+                    let q = q.trim().to_string();
+                    vec![Row {
+                        name: fill(tr("Search notes for '{text}'"), &[("text", &q)]),
+                        kind: RowKind::Search(q),
+                        dir: String::new(),
+                        name_pos: Vec::new(),
+                        dir_pos: Vec::new(),
+                        hint: String::new(),
+                    }]
                 } else {
                     ranked.into_iter().map(|(k, pos)| mk(k, pos)).collect()
                 }
@@ -1242,6 +1257,16 @@ impl PaletteModel {
     }
 
     pub fn activate<U>(&mut self, i: usize, new_tab: bool, state: &mut AppState<U>) {
+        if let Some(RowKind::Cmd(c)) = self.rows.get(i).map(|r| &r.kind)
+            && (all_commands()[*c].make)(&state.tabs).is_none()
+        {
+            state.status.info(fill(
+                tr("{command} is not available here"),
+                &[("command", tr(all_commands()[*c].title))],
+            ));
+            self.close();
+            return;
+        }
         let id = match self.rows.get(i).map(|r| &r.kind) {
             Some(RowKind::Cmd(c)) => Some(all_commands()[*c].id),
             Some(RowKind::Setting(c)) => Some(crate::setting_cmds::setting_cmds()[*c].id.as_str()),
@@ -1315,6 +1340,9 @@ impl PaletteModel {
             RowKind::Tag(t) => commands.push(Command::GlobalSearch {
                 query: Some(format!("#{t}")),
             }),
+            RowKind::Search(q) => commands.push(Command::GlobalSearch {
+                query: Some(q.clone()),
+            }),
             RowKind::Hit {
                 path,
                 line,
@@ -1344,6 +1372,54 @@ mod tests {
             .iter()
             .position(|c| c.id == id)
             .expect("command")
+    }
+
+    #[test]
+    fn a_command_that_cannot_run_now_is_marked_and_says_so_on_enter() {
+        let (_d, mut state) = state_with(&[]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Commands);
+        m.query = "reopen closed tab".into();
+        m.refresh(&state);
+        let c = cmd_index("tab.reopen");
+        let i = m
+            .rows()
+            .iter()
+            .position(|r| r.kind == RowKind::Cmd(c))
+            .expect("row");
+        assert!(unavailable(&m.rows()[i].kind, &state.tabs));
+        m.activate(i, false, &mut state);
+        assert!(state.commands.is_empty());
+        assert!(
+            state
+                .status
+                .msgs
+                .iter()
+                .any(|s| s.text.contains("not available")),
+            "{:?}",
+            state
+                .status
+                .msgs
+                .iter()
+                .map(|s| &s.text)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn no_matching_command_offers_a_search_for_the_text() {
+        let (_d, mut state) = state_with(&[]);
+        let mut m = PaletteModel::default();
+        m.begin(PaletteMode::Commands);
+        m.query = "qqqzzzxx".into();
+        m.refresh(&state);
+        assert_eq!(m.rows().len(), 1);
+        assert!(m.rows()[0].name.contains("qqqzzzxx"));
+        m.activate(0, false, &mut state);
+        assert!(matches!(
+            &state.commands[..],
+            [Command::GlobalSearch { query: Some(q) }] if q == "qqqzzzxx"
+        ));
     }
 
     #[test]

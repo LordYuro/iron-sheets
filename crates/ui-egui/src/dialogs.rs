@@ -351,10 +351,11 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
                 focus,
                 safe,
                 cancel_label,
+                link,
                 ..
             } => confirm(
                 ui,
-                (message, details),
+                (message, details, link.as_ref()),
                 (ok_label, cancel_label),
                 on_ok,
                 alt,
@@ -795,7 +796,7 @@ fn ext_picker(
 #[allow(clippy::too_many_arguments)]
 fn confirm(
     ui: &mut egui::Ui,
-    (message, details): (&str, &str),
+    (message, details, link): (&str, &str, Option<&(String, Vec<Command>)>),
     (ok_label, cancel_label): (&str, &str),
     on_ok: &mut Vec<Command>,
     alt: &mut Option<(String, Vec<Command>)>,
@@ -805,6 +806,11 @@ fn confirm(
 ) -> bool {
     let mut close = false;
     ui.label(message);
+    if let Some((label, cmds)) = link
+        && ui.link(label.as_str()).clicked()
+    {
+        out.extend(cmds.iter().cloned());
+    }
     if !details.is_empty() {
         egui::ScrollArea::vertical()
             .max_height(240.0)
@@ -878,11 +884,12 @@ fn unsaved(
             out.append(save);
             close = true;
         }
-        if ui.button(tr("Discard")).clicked() {
-            out.append(discard);
+        if ui.button(tr("Cancel")).clicked() {
             close = true;
         }
-        if ui.button(tr("Cancel")).clicked() {
+        ui.add_space(32.0);
+        if ui.button(tr("Don't save")).clicked() {
+            out.append(discard);
             close = true;
         }
     });

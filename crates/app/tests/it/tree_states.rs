@@ -70,7 +70,11 @@ fn unreadable_folder_says_why() {
 fn no_roots_explains_and_offers_add() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![]));
-    h.get_by_label("No folders in this workspace yet.");
-    assert!(h.get_all_by_label("Add folder...").count() >= 1);
+    let text = h.get_by_label("No folders in this workspace yet.").rect();
+    assert!(
+        h.get_all_by_label("Add folder...")
+            .any(|b| (b.rect().left() - text.left()).abs() < 40.0 && b.rect().top() > text.top()),
+        "the sidebar offers Add folder... under its text"
+    );
     eprintln!("screenshot {}", shot(&mut h, "tree_no_roots").display());
 }

@@ -188,6 +188,7 @@ pub enum Command {
     ShowOnlyFolder(PathBuf),
     OpenExternal(PathBuf),
     CopyPath(PathBuf),
+    CopyText(String),
     CopyAppLink {
         path: PathBuf,
         at_caret: bool,
@@ -395,15 +396,22 @@ fn active_real(s: &Tabs) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn active_untitled(s: &Tabs) -> Option<PathBuf> {
+fn active_text(s: &Tabs) -> Option<PathBuf> {
     s.active_path()
-        .filter(|p| s.is_untitled(p))
+        .filter(|p| !matches!(FileKind::from_path(p), FileKind::Image | FileKind::Pdf))
         .map(Path::to_path_buf)
 }
 
 pub const TITLE_ALIASES: &[(&str, &str)] = &[
     ("file.quick_open", crate::tr_noop!("Quick open")),
     ("file.open", crate::tr_noop!("Open file...")),
+    (
+        "file.search_all",
+        crate::tr_noop!("Search file names and contents"),
+    ),
+    ("view.history", crate::tr_noop!("Show change history")),
+    ("view.git", crate::tr_noop!("Show Git changes")),
+    ("view.plugins", crate::tr_noop!("Show plugin panels")),
     ("nav.back", crate::tr_noop!("Navigate back")),
     ("nav.forward", crate::tr_noop!("Navigate forward")),
     ("pane.next", crate::tr_noop!("Focus next pane")),
@@ -526,7 +534,7 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "file.search_all",
-        crate::tr_noop!("Search file names and contents"),
+        crate::tr_noop!("Quick search..."),
         Some("Edit"),
         sc(Mods::COMMAND.plus(Mods::ALT), Key::O),
         |_| Some(Command::SearchAll)
@@ -569,7 +577,7 @@ static COMMANDS: &[CommandInfo] = &[
         crate::tr_noop!("Save as..."),
         Some("File"),
         sc(CS, Key::S),
-        |s| active_untitled(s).map(|path| Command::SaveAs {
+        |s| active_text(s).map(|path| Command::SaveAs {
             path,
             after: AfterSave::Nothing
         })
@@ -1126,7 +1134,7 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "view.history",
-        crate::tr_noop!("Show change history"),
+        crate::tr_noop!("Show history"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::History))
@@ -1258,7 +1266,7 @@ static COMMANDS: &[CommandInfo] = &[
     #[cfg(feature = "plugins")]
     cmd!(
         "view.plugins",
-        crate::tr_noop!("Show plugin panels"),
+        crate::tr_noop!("Show plugins"),
         Some("View"),
         None,
         |_| { Some(Command::SetSidebarView(SidebarView::Plugins)) }
@@ -1274,7 +1282,7 @@ static COMMANDS: &[CommandInfo] = &[
     #[cfg(feature = "git")]
     cmd!(
         "view.git",
-        crate::tr_noop!("Show Git changes"),
+        crate::tr_noop!("Show Git"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Git))
@@ -1685,7 +1693,11 @@ fn parent_of(p: &Path) -> PathBuf {
 
 fn prompt_submit(state: &mut CoreMut<'_>, action: PromptAction, value: String) {
     match action {
-        PromptAction::SaveUntitled { path, dir, after } => match save_target(&dir, &value) {
+        PromptAction::SaveUntitled { path, dir, after } => match save_target(
+            &dir,
+            &value,
+            path.extension().filter(|_| !state.tabs.is_untitled(&path)),
+        ) {
             Ok(to) => save_untitled_as(state, &path, &to, after),
             Err(e) => state
                 .status
@@ -1745,9 +1757,7 @@ fn execute_inner(
         #[cfg(feature = "spell")]
         c @ Command::SpellFix => Some(c),
         Command::SaveAs { path, after }
-            if state.workspace.roots.is_empty()
-                && state.dialogs.native_ok
-                && state.tabs.is_untitled(&path) =>
+            if state.workspace.roots.is_empty() && state.dialogs.native_ok =>
         {
             Some(Command::SaveAsDialog { path, after })
         }
@@ -1987,6 +1997,12 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         CopyPath(p) => {
             platform.clipboard_set(&p.display().to_string());
             state.status.info(tr("Path copied"));
+        }
+        CopyText(t) => {
+            platform.clipboard_set(&t);
+            state
+                .status
+                .info(fill(tr("{text} copied"), &[("text", &t)]));
         }
         PromptSubmit(a, v) => prompt_submit(state, a, v),
         AddRootByPath => workspace::add_root_by_path(state),

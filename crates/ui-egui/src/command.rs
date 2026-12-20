@@ -100,7 +100,10 @@ pub fn execute(state: &mut AppState, platform: &mut dyn Platform, cmd: Command) 
         Command::ExportSettings => dialogs::transfer_settings(state, &w, true),
         Command::ImportSettings => dialogs::transfer_settings(state, &w, false),
         Command::SaveAsDialog { path, after } => {
-            let name = suggested_name(state, &path);
+            let name = match path.file_name() {
+                Some(n) if !state.tabs.is_untitled(&path) => n.to_string_lossy().into_owned(),
+                _ => suggested_name(state, &path),
+            };
             dialogs::pick_save(&mut state.dialogs, &w, path, after, &name, None);
         }
         Command::RegexHelp => state.ui.regex_help = true,
