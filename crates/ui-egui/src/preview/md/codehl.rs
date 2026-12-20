@@ -570,133 +570,265 @@ fn is_d2(lang: &str) -> bool {
 const D2_KW: &[&str] = &[
     "label",
     "shape",
-    "style",
     "icon",
+    "constraint",
+    "tooltip",
+    "annotation",
+    "link",
     "near",
-    "direction",
     "width",
     "height",
+    "direction",
+    "elk-layer-constraint",
     "top",
     "left",
-    "tooltip",
-    "link",
-    "constraint",
-    "class",
-    "classes",
-    "vars",
-    "layers",
-    "scenarios",
-    "steps",
     "grid-rows",
     "grid-columns",
     "grid-gap",
     "vertical-gap",
     "horizontal-gap",
+    "class",
+    "vars",
+    "style",
     "source-arrowhead",
     "target-arrowhead",
+    "classes",
+    "layers",
+    "scenarios",
+    "steps",
+    "opacity",
+    "stroke",
     "fill",
     "fill-pattern",
-    "stroke",
     "stroke-width",
     "stroke-dash",
     "border-radius",
-    "opacity",
     "font",
     "font-size",
     "font-color",
     "bold",
     "italic",
     "underline",
+    "text-transform",
     "shadow",
     "multiple",
+    "double-border",
     "3d",
     "animated",
     "filled",
-    "double-border",
-    "text-transform",
     "d2-config",
+];
+
+const D2_CONFIG_KW: &[&str] = &[
     "layout-engine",
     "theme-id",
     "dark-theme-id",
+    "theme-overrides",
+    "dark-theme-overrides",
     "sketch",
     "pad",
     "center",
-    "import",
+    "data",
 ];
 
+const D2_TEXT_KW: &[&str] = &["label", "tooltip", "link", "icon", "annotation"];
+
+fn d2_push(out: &mut Vec<CodeRun>, t: &[u8], a: usize, b: usize, class: CodeClass) {
+    let mut s = a;
+    for seg in t[a..b].split(|&c| c == b'\n') {
+        let e = s + seg.len();
+        let end = e - usize::from(seg.ends_with(b"\r"));
+        if end > s {
+            out.push(CodeRun {
+                start: s as u32,
+                end: end as u32,
+                class,
+            });
+        }
+        s = e + 1;
+    }
+}
+
+fn d2_find(t: &[u8], from: usize, pat: &[u8]) -> Option<usize> {
+    let h = t.get(from..)?;
+    let first = *pat.first()?;
+    h.iter()
+        .enumerate()
+        .filter(|(_, b)| **b == first)
+        .find(|(k, _)| h[*k..].starts_with(pat))
+        .map(|(k, _)| from + k)
+}
+
 fn d2_runs(text: &str) -> Option<Arc<[CodeRun]>> {
+    use CodeClass::*;
+    let t = text.as_bytes();
     let mut out: Vec<CodeRun> = Vec::new();
-    let mut push = |a: usize, b: usize, class: CodeClass| {
-        out.push(CodeRun {
-            start: a as u32,
-            end: b as u32,
-            class,
-        });
-    };
-    let mut base = 0;
-    for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw).as_bytes();
-        let mut i = 0;
-        while i < line.len() {
-            let c = line[i];
-            let run =
-                |i: usize, f: fn(u8) -> bool| i + line[i..].iter().take_while(|&&b| f(b)).count();
-            let j = if c == b'#' {
-                push(base + i, base + line.len(), CodeClass::Comment);
-                line.len()
-            } else if c == b'"' || c == b'\'' {
-                let j = line[i + 1..]
-                    .iter()
-                    .position(|&b| b == c)
-                    .map_or(line.len(), |p| i + p + 2);
-                push(base + i, base + j, CodeClass::Str);
-                j
-            } else if c.is_ascii_digit() {
-                let j = run(i, |b| b.is_ascii_alphanumeric() || b == b'.');
-                let word = &line[i..j];
-                let class = if word == b"3d" {
-                    CodeClass::Kw
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let (mut i, mut value, mut kw_key, mut sq) = (0, false, false, 0usize);
+    let (mut le, mut depth, mut cfg_at, mut cfg_next) = (0, 0usize, None, false);
+    while i < t.len() {
+        if i >= le {
+            le = d2_find(t, i, b"\n").unwrap_or(t.len());
+        }
+        let (c, rest) = (t[i], &t[i..]);
+        let j = if c == b'\n' {
+            (value, kw_key, sq, cfg_next) = (false, false, 0, false);
+            i + 1
+        } else if c.is_ascii_whitespace() {
+            i + 1
+        } else if rest.starts_with(b"\"\"\"") {
+            let j = d2_find(t, i + 3, b"\"\"\"").map_or(t.len(), |p| p + 3);
+            d2_push(&mut out, t, i, j, Comment);
+            j
+        } else if c == b'#' {
+            let j = le;
+            d2_push(&mut out, t, i, j, Comment);
+            j
+        } else if c == b'"' {
+            let (end, mut j, mut from) = (le, i + 1, i);
+            while j < end && t[j] != b'"' {
+                if t[j] == b'\\' && j + 1 < end && t[j + 1].is_ascii() {
+                    d2_push(&mut out, t, from, j, Str);
+                    d2_push(&mut out, t, j, j + 2, Func);
+                    from = j + 2;
+                    j += 2;
                 } else {
-                    CodeClass::Num
-                };
-                push(base + i, base + j, class);
-                j
-            } else if c.is_ascii_alphabetic() || c == b'_' {
-                let mut j = i;
-                while j < line.len()
-                    && (line[j].is_ascii_alphanumeric()
-                        || line[j] == b'_'
-                        || line[j] == b'-'
-                            && line.get(j + 1).is_some_and(u8::is_ascii_alphanumeric))
-                {
                     j += 1;
                 }
-                let word = std::str::from_utf8(&line[i..j]).unwrap_or("");
-                if D2_KW.contains(&word) {
-                    push(base + i, base + j, CodeClass::Kw);
-                } else if matches!(word, "true" | "false" | "null") {
-                    push(base + i, base + j, CodeClass::Num);
-                }
-                j
-            } else if matches!(c, b'-' | b'<' | b'>') {
-                let j = run(i, |b| matches!(b, b'-' | b'<' | b'>'));
-                if j - i >= 2 && line[i..j].contains(&b'-') {
-                    push(base + i, base + j, CodeClass::Type);
-                }
-                j
-            } else if c == b'$' && line.get(i + 1) == Some(&b'{') {
-                let j = line[i..]
+            }
+            let j = (j + 1).min(end);
+            d2_push(&mut out, t, from, j, Str);
+            j
+        } else if c == b'\'' {
+            let end = le;
+            let j = d2_find(&t[..end], i + 1, b"'").map_or(end, |p| p + 1);
+            d2_push(&mut out, t, i, j, Str);
+            j
+        } else if c == b'|' {
+            let q = i
+                + 1
+                + t[i + 1..]
                     .iter()
-                    .position(|&b| b == b'}')
-                    .map_or(line.len(), |p| i + p + 1);
-                push(base + i, base + j, CodeClass::Func);
-                j
+                    .take_while(|&&b| !b.is_ascii_whitespace() && !word(b))
+                    .count();
+            let tag = q + t[q..]
+                .iter()
+                .take_while(|&&b| !b.is_ascii_whitespace())
+                .count();
+            let mut close = t[i + 1..q].to_vec();
+            close.push(b'|');
+            let j = d2_find(t, tag, &close).map_or(t.len(), |p| p + close.len());
+            d2_push(&mut out, t, i, q, Str);
+            d2_push(&mut out, t, q, tag, Kw);
+            d2_push(&mut out, t, tag, j, Str);
+            j
+        } else if rest.starts_with(b"${") || rest.starts_with(b"...${") {
+            let end = le;
+            let j = d2_find(&t[..end], i, b"}").map_or(end, |p| p + 1);
+            d2_push(&mut out, t, i, j, Func);
+            j
+        } else if c == b'@' || rest.starts_with(b"...@") {
+            let j = i + rest
+                .iter()
+                .take_while(|&&b| !b.is_ascii_whitespace() && !b";{}[]".contains(&b))
+                .count();
+            d2_push(&mut out, t, i, j, Func);
+            j
+        } else if c == b';' && sq > 0 {
+            i + 1
+        } else if matches!(c, b';' | b'{' | b'}') {
+            (value, kw_key) = (false, false);
+            if c == b'{' {
+                depth += 1;
+                if std::mem::take(&mut cfg_next) {
+                    cfg_at = Some(depth);
+                }
+            } else if c == b'}' {
+                if cfg_at.is_some_and(|d| depth <= d) {
+                    cfg_at = None;
+                }
+                depth = depth.saturating_sub(1);
             } else {
-                i + 1
+                cfg_next = false;
+            }
+            i + 1
+        } else if c == b'[' || c == b']' {
+            sq = if c == b'[' {
+                sq + 1
+            } else {
+                sq.saturating_sub(1)
             };
-            i = j;
-        }
-        base += raw.len() + 1;
+            i + 1
+        } else if value {
+            let mut j = i;
+            while j < t.len() && !b";{}[]#\n".contains(&t[j]) && !t[j..].starts_with(b"${") {
+                j += 1 + usize::from(
+                    t[j] == b'\\' && j + 1 < t.len() && t[j + 1].is_ascii() && t[j + 1] != b'\n',
+                );
+            }
+            let e = i + t[i..j].trim_ascii_end().len();
+            let v = &text[i..e];
+            let num = v.strip_prefix('-').unwrap_or(v);
+            let class = if (!num.is_empty()
+                && num.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && num.as_bytes()[0].is_ascii_digit())
+                || ["true", "false", "null"]
+                    .iter()
+                    .any(|k| v.eq_ignore_ascii_case(k))
+            {
+                Num
+            } else if kw_key {
+                Type
+            } else {
+                Str
+            };
+            d2_push(&mut out, t, i, e, class);
+            j
+        } else if c == b':' {
+            value = true;
+            i + 1
+        } else if matches!(c, b'-' | b'<' | b'>') {
+            let j = i + rest
+                .iter()
+                .take_while(|&&b| matches!(b, b'-' | b'<' | b'>'))
+                .count();
+            if j - i >= 2 && t[i..j].contains(&b'-') {
+                d2_push(&mut out, t, i, j, Type);
+            }
+            j
+        } else if c == b'*' {
+            let j = i + rest.iter().take_while(|&&b| b == b'*').count();
+            d2_push(&mut out, t, i, j, Func);
+            j
+        } else if c == b'&' || rest.starts_with(b"!&") {
+            let j = i + 1 + usize::from(c == b'!');
+            d2_push(&mut out, t, i, j, Kw);
+            j
+        } else if word(c) {
+            let mut j = i;
+            while j < t.len()
+                && (word(t[j]) || t[j] == b'-' && t.get(j + 1).copied().is_some_and(word))
+            {
+                j += 1;
+            }
+            let w = &text[i..j];
+            let lower = w.to_ascii_lowercase();
+            let kw = D2_KW.contains(&lower.as_str())
+                || (cfg_at.is_some() || cfg_next) && D2_CONFIG_KW.contains(&lower.as_str());
+            cfg_next |= lower == "d2-config";
+            kw_key = kw && !D2_TEXT_KW.contains(&lower.as_str());
+            if kw {
+                d2_push(&mut out, t, i, j, Kw);
+            } else if w == "_" {
+                d2_push(&mut out, t, i, j, Func);
+            } else if sq > 0 && w.bytes().all(|b| b.is_ascii_digit()) {
+                d2_push(&mut out, t, i, j, Num);
+            }
+            j
+        } else {
+            i + 1
+        };
+        i = j;
     }
     (!out.is_empty()).then(|| out.into())
 }
@@ -974,34 +1106,281 @@ mod tests {
         assert_eq!(lang_token("D2 {title}"), "d2");
     }
 
+    fn d2_has(t: &str, want: &[(CodeClass, &str)], plain: &[&str]) {
+        let sp = spans(t, &runs("d2", t));
+        for w in want {
+            assert!(sp.contains(w), "{w:?} in {sp:?}");
+        }
+        assert!(!sp.iter().any(|(_, s)| plain.contains(s)), "{sp:?}");
+        assert!(sp.iter().all(|(_, s)| !s.contains(['\n', '\r'])), "{sp:?}");
+    }
+
     #[test]
     fn d2_is_tokenized() {
         let t = "# a comment\r\nx: \"Server\" { shape: cylinder }\nx -> y: hi # note\ny <-> z\nz.style.stroke-width: 3\nvars: { d2-config: { layout-engine: elk } }\nw.3d: true\na: ${name}\n";
-        let sp = spans(t, &runs("d2", t));
-        for want in [
-            (CodeClass::Comment, "# a comment"),
-            (CodeClass::Str, "\"Server\""),
-            (CodeClass::Kw, "shape"),
-            (CodeClass::Type, "->"),
-            (CodeClass::Comment, "# note"),
-            (CodeClass::Type, "<->"),
-            (CodeClass::Kw, "style"),
-            (CodeClass::Kw, "stroke-width"),
-            (CodeClass::Num, "3"),
-            (CodeClass::Kw, "d2-config"),
-            (CodeClass::Kw, "layout-engine"),
-            (CodeClass::Kw, "3d"),
-            (CodeClass::Num, "true"),
-            (CodeClass::Func, "${name}"),
-        ] {
-            assert!(sp.contains(&want), "{want:?} in {sp:?}");
-        }
-        assert!(
-            !sp.iter()
-                .any(|(_, s)| ["x", "y", "hi", "cylinder"].contains(s)),
-            "{sp:?}"
+        d2_has(
+            t,
+            &[
+                (CodeClass::Comment, "# a comment"),
+                (CodeClass::Str, "\"Server\""),
+                (CodeClass::Kw, "shape"),
+                (CodeClass::Type, "cylinder"),
+                (CodeClass::Type, "->"),
+                (CodeClass::Str, "hi"),
+                (CodeClass::Comment, "# note"),
+                (CodeClass::Type, "<->"),
+                (CodeClass::Kw, "style"),
+                (CodeClass::Kw, "stroke-width"),
+                (CodeClass::Num, "3"),
+                (CodeClass::Kw, "d2-config"),
+                (CodeClass::Kw, "layout-engine"),
+                (CodeClass::Type, "elk"),
+                (CodeClass::Kw, "3d"),
+                (CodeClass::Num, "true"),
+                (CodeClass::Func, "${name}"),
+            ],
+            &["x", "y", "z", "w", "a"],
         );
-        assert!(sp.iter().all(|(_, s)| !s.contains(['\n', '\r'])), "{sp:?}");
+        d2_has("vars: {}\n", &[(CodeClass::Kw, "vars")], &[]);
+    }
+
+    #[test]
+    fn d2_connectors_and_key_positions() {
+        let t = "a -- b\nc <- d\ne --> f\nmy-node -> label\n(a -> b)[0].style.animated: true\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Type, "--"),
+                (CodeClass::Type, "<-"),
+                (CodeClass::Type, "-->"),
+                (CodeClass::Kw, "label"),
+                (CodeClass::Num, "0"),
+                (CodeClass::Kw, "animated"),
+            ],
+            &["my-node", "my", "node", "a", "b"],
+        );
+    }
+
+    #[test]
+    fn d2_labels_after_colon() {
+        let t = "x: Hello world; y: -1.5\nz: Label {\n  label: The text\n  tooltip: tip here\n}\nk: null\nURL.link: https://a.b/c?x=1\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Str, "Hello world"),
+                (CodeClass::Num, "-1.5"),
+                (CodeClass::Str, "Label"),
+                (CodeClass::Kw, "label"),
+                (CodeClass::Str, "The text"),
+                (CodeClass::Kw, "tooltip"),
+                (CodeClass::Str, "tip here"),
+                (CodeClass::Num, "null"),
+                (CodeClass::Kw, "link"),
+                (CodeClass::Str, "https://a.b/c?x=1"),
+            ],
+            &["y", "z", "k"],
+        );
+    }
+
+    #[test]
+    fn d2_strings_and_escapes() {
+        let t = "a: \"say \\\"hi\\\"\" # c\nb: 'single # not comment'\nc: \"open\nd\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Str, "\"say "),
+                (CodeClass::Func, "\\\""),
+                (CodeClass::Str, "hi"),
+                (CodeClass::Comment, "# c"),
+                (CodeClass::Str, "'single # not comment'"),
+                (CodeClass::Str, "\"open"),
+            ],
+            &["d"],
+        );
+    }
+
+    #[test]
+    fn d2_block_strings_and_block_comments() {
+        let t = "doc: |md\n  # Title\n  - a -> b\n|\ncode: |||ts\n  const x = a | b\n|||\n\"\"\"\nblock -> comment\n\"\"\"\nafter -> x\nbt: |`md a|b `|\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Str, "|"),
+                (CodeClass::Kw, "md"),
+                (CodeClass::Str, "  # Title"),
+                (CodeClass::Str, "  - a -> b"),
+                (CodeClass::Kw, "ts"),
+                (CodeClass::Str, "  const x = a | b"),
+                (CodeClass::Str, "|||"),
+                (CodeClass::Comment, "\"\"\""),
+                (CodeClass::Comment, "block -> comment"),
+                (CodeClass::Type, "->"),
+                (CodeClass::Str, "|`"),
+                (CodeClass::Str, " a|b `|"),
+            ],
+            &["after", "x"],
+        );
+        let sp = spans(t, &runs("d2", t));
+        assert!(!sp.contains(&(CodeClass::Comment, "# Title")), "{sp:?}");
+    }
+
+    #[test]
+    fn d2_globs_parents_vars_imports_and_filters() {
+        let t = "*.style.fill: red\n**.shape: circle\na.b: { _.c -> d }\nx: ${v.name} and ${w}\n...@shared\nm: @models.d2\n...${base}\n*: { &shape: circle; !&label: x }\nlayers: { one: { steps: { s: {} } } }\nscenarios: {}\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Func, "*"),
+                (CodeClass::Func, "**"),
+                (CodeClass::Type, "red"),
+                (CodeClass::Func, "_"),
+                (CodeClass::Func, "${v.name}"),
+                (CodeClass::Str, "and"),
+                (CodeClass::Func, "${w}"),
+                (CodeClass::Func, "...@shared"),
+                (CodeClass::Func, "@models.d2"),
+                (CodeClass::Func, "...${base}"),
+                (CodeClass::Kw, "&"),
+                (CodeClass::Kw, "!&"),
+                (CodeClass::Kw, "layers"),
+                (CodeClass::Kw, "steps"),
+                (CodeClass::Kw, "scenarios"),
+            ],
+            &["a", "b", "c", "d", "one", "s"],
+        );
+    }
+
+    #[test]
+    fn d2_keywords_are_case_insensitive_and_brackets_hold_values() {
+        let t = "A.SHAPE: Circle\nx.class: [one; two]\nx.style.font-color: \"#f00\"\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Kw, "SHAPE"),
+                (CodeClass::Type, "Circle"),
+                (CodeClass::Kw, "class"),
+                (CodeClass::Type, "one"),
+                (CodeClass::Type, "two"),
+                (CodeClass::Str, "\"#f00\""),
+            ],
+            &["A", "x"],
+        );
+    }
+
+    #[test]
+    fn d2_config_keys_are_keywords_only_under_d2_config() {
+        let t = "data -> center\nvars: {\n  d2-config: {\n    sketch: true\n    theme-id: 4\n  }\n  center: x\n}\nvars.d2-config.pad: 8\n";
+        d2_has(
+            t,
+            &[
+                (CodeClass::Kw, "d2-config"),
+                (CodeClass::Kw, "sketch"),
+                (CodeClass::Kw, "theme-id"),
+                (CodeClass::Kw, "pad"),
+                (CodeClass::Num, "8"),
+            ],
+            &["data", "center"],
+        );
+    }
+
+    #[test]
+    fn d2_a_trailing_backslash_ends_with_its_line() {
+        let t = "a: x\\\nb: y\n";
+        d2_has(t, &[(CodeClass::Str, "x\\"), (CodeClass::Str, "y")], &["b"]);
+    }
+
+    #[test]
+    fn d2_runs_survive_random_input() {
+        const ALPHABET: &[&str] = &[
+            "a",
+            "1",
+            " ",
+            "\n",
+            "\r\n",
+            "\\",
+            "\"",
+            "'",
+            "|",
+            "`",
+            "#",
+            "$",
+            "{",
+            "}",
+            "[",
+            "]",
+            ":",
+            ";",
+            "-",
+            "<",
+            ">",
+            "*",
+            "&",
+            "!",
+            "@",
+            ".",
+            "_",
+            "é",
+            "→",
+            "😀",
+            "\"\"\"",
+            "${",
+            "...",
+            "md",
+            "shape",
+            "d2-config",
+            "\t",
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize
+        };
+        for _ in 0..2000 {
+            let n = next() % 80;
+            let t: String = (0..n).map(|_| ALPHABET[next() % ALPHABET.len()]).collect();
+            let runs = d2_runs(&t).map(|r| r.to_vec()).unwrap_or_default();
+            let mut end = 0;
+            for r in &runs {
+                let (a, b) = (r.start as usize, r.end as usize);
+                assert!(a >= end && a < b && b <= t.len(), "{t:?}: {runs:?}");
+                assert!(
+                    t.is_char_boundary(a) && t.is_char_boundary(b),
+                    "{t:?}: {r:?}"
+                );
+                assert!(!t[a..b].contains(['\n', '\r']), "{t:?}: {r:?}");
+                end = b;
+            }
+        }
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_keywords_match_the_parser() {
+        use d2_rs_core::ast::keywords as k;
+        for kw in k::SIMPLE_RESERVED_KEYWORDS
+            .iter()
+            .chain(k::RESERVED_KEYWORD_HOLDERS)
+            .chain(k::COMPOSITE_RESERVED_KEYWORDS)
+            .chain(k::STYLE_KEYWORDS)
+            .chain(k::BOARD_KEYWORDS)
+        {
+            assert!(D2_KW.contains(kw), "{kw}");
+            assert!(!D2_CONFIG_KW.contains(kw), "{kw}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn d2_measure() {
+        let unit = "# c\nserver: \"Web\" { shape: cylinder; style.fill: \"#eef\" }\nserver -> db: query { style.animated: true }\ndoc: |md\n  # T\n|\nx.label: Some text ${v}\n";
+        let t = unit.repeat(2000 / unit.lines().count());
+        let t0 = Instant::now();
+        let n = d2_runs(&t).map_or(0, |r| r.len());
+        println!(
+            "d2 {} lines: {:?}, {n} runs",
+            t.lines().count(),
+            t0.elapsed()
+        );
     }
 
     #[test]

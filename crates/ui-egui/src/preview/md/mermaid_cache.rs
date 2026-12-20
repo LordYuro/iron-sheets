@@ -1,10 +1,10 @@
-use super::mermaid::{DiagramText, Edge, Job, Label, Link, Rendered};
+use super::mermaid::{DiagramText, Edge, Flow, Job, Label, Link, Rendered};
 use egui::{ColorImage, Rect, pos2};
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-const VERSION: &str = "iron-sheets-mermaid-4 mermaid-rs-renderer-0.3.1";
+const VERSION: &str = "iron-sheets-mermaid-5 mermaid-rs-renderer-0.3.1";
 const MAX_FILES: usize = 400;
 const MAX_BYTES: u64 = 200 << 20;
 
@@ -19,6 +19,7 @@ fn file(dir: &Path, job: &Job) -> PathBuf {
         VERSION,
         job.syntax,
         &job.source,
+        &job.board,
         job.dark,
         job.w_pts.to_bits(),
         job.ppp.to_bits(),
@@ -95,6 +96,28 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
         }
         edges.push(Edge { from, to, points });
     }
+    let n = r.u32()? as usize;
+    let mut flows = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let k = r.u32()? as usize;
+        let mut points = Vec::with_capacity(k.min(4096));
+        for _ in 0..k {
+            points.push(pos2(r.f32()?, r.f32()?));
+        }
+        let [cr, cg, cb, ca] = r.take::<4>()?;
+        flows.push(Flow {
+            points,
+            color: egui::Color32::from_rgba_premultiplied(cr, cg, cb, ca),
+            width: r.f32()?,
+            dash: [r.f32()?, r.f32()?],
+            speed: r.f32()?,
+        });
+    }
+    let n = r.u32()? as usize;
+    let mut boards = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        boards.push(r.str()?);
+    }
     let png = image::load_from_memory_with_format(r.0, image::ImageFormat::Png)
         .ok()?
         .into_rgba8();
@@ -109,6 +132,8 @@ fn load_from(dir: &Path, job: &Job) -> Option<Rendered> {
             size,
             labels,
             edges,
+            flows,
+            boards,
         }),
     })
 }
@@ -173,6 +198,22 @@ fn store_to(dir: &Path, job: &Job, r: &Rendered) -> Option<()> {
             put_f32(&mut b, p.x);
             put_f32(&mut b, p.y);
         }
+    }
+    b.extend_from_slice(&(r.text.flows.len() as u32).to_le_bytes());
+    for f in &r.text.flows {
+        b.extend_from_slice(&(f.points.len() as u32).to_le_bytes());
+        for p in &f.points {
+            put_f32(&mut b, p.x);
+            put_f32(&mut b, p.y);
+        }
+        b.extend_from_slice(&f.color.to_array());
+        for v in [f.width, f.dash[0], f.dash[1], f.speed] {
+            put_f32(&mut b, v);
+        }
+    }
+    b.extend_from_slice(&(r.text.boards.len() as u32).to_le_bytes());
+    for s in &r.text.boards {
+        put_str(&mut b, s);
     }
     let [w, h] = r.image.resolution();
     let rgba: Vec<u8> = r
@@ -306,6 +347,7 @@ mod tests {
             w_pts: 640.0,
             ppp: 2.0,
             px_w: None,
+            board: String::new(),
         };
         assert!(load_from(&dir, &job).is_none());
         let r = super::super::mermaid_render::render(&job).expect("renders");
@@ -359,6 +401,27 @@ mod tests {
             )
             .is_none()
         );
+        #[cfg(feature = "d2")]
+        {
+            let d2 = Job {
+                syntax: super::super::mermaid::Syntax::D2,
+                source: "a -> b: {style.animated: true}\nlayers: { x: { c } }\n".into(),
+                ..job.clone()
+            };
+            let r = super::super::mermaid_render::render(&d2).expect("renders");
+            store_to(&dir, &d2, &r).expect("stored");
+            let c = load_from(&dir, &d2).expect("cached");
+            assert!(!r.text.flows.is_empty() && c.text.flows == r.text.flows);
+            assert_eq!(c.text.boards, ["layers.x"]);
+            let other = Job {
+                board: "layers.x".into(),
+                ..d2
+            };
+            assert!(
+                load_from(&dir, &other).is_none(),
+                "the board is part of the key"
+            );
+        }
         let f = file(&dir, &job);
         let bytes = std::fs::read(&f).expect("file");
         std::fs::write(&f, &bytes[..bytes.len() / 2]).expect("truncate");

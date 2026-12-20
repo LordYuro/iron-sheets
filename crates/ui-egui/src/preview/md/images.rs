@@ -110,6 +110,7 @@ pub struct ImageCache {
     want_w: FxHashMap<PathBuf, u32>,
     decoding: FxHashMap<PathBuf, u32>,
     slots: FxHashMap<u64, Slot>,
+    boards: FxHashMap<u64, String>,
     zoom: [Option<PathBuf>; 2],
     mark: u64,
     pass: u64,
@@ -139,6 +140,7 @@ impl Default for ImageCache {
             jobs: Default::default(),
             delayed: Vec::new(),
             slots: Default::default(),
+            boards: Default::default(),
             sizes: Default::default(),
             want_w: Default::default(),
             decoding: Default::default(),
@@ -564,6 +566,18 @@ impl ImageCache {
                 .unwrap_or(&s.key)
                 .clone(),
         )
+    }
+
+    pub fn board(&self, slot: u64) -> &str {
+        self.boards.get(&slot).map_or("", String::as_str)
+    }
+
+    pub fn set_board(&mut self, slot: u64, board: String) {
+        if board.is_empty() {
+            self.boards.remove(&slot);
+        } else {
+            self.boards.insert(slot, board);
+        }
     }
 
     pub fn slot_key(&self, slot: u64) -> Option<&Path> {
@@ -1013,6 +1027,7 @@ mod tests {
             w_pts: 100.0,
             ppp: 1.0,
             px_w: None,
+            board: String::new(),
         }
     }
 
@@ -1339,6 +1354,8 @@ mod tests {
             size: [94.9, 163.2],
             labels: vec![],
             edges: vec![],
+            flows: vec![],
+            boards: vec![],
         }));
         let _ = c.tx.send(Msg::Done(
             "mermaid:a".into(),
@@ -1572,6 +1589,8 @@ mod tests {
                 size: [94.9, 163.2],
                 labels: vec![],
                 edges: vec![],
+                flows: vec![],
+                boards: vec![],
             }))
         };
         for _ in 0..2 {

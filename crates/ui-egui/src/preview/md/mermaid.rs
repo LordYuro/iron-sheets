@@ -59,6 +59,7 @@ pub struct Job {
     pub w_pts: f32,
     pub ppp: f32,
     pub px_w: Option<f32>,
+    pub board: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +84,17 @@ pub struct DiagramText {
     pub size: [f32; 2],
     pub labels: Vec<Label>,
     pub edges: Vec<Edge>,
+    pub flows: Vec<Flow>,
+    pub boards: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    pub points: Vec<egui::Pos2>,
+    pub color: egui::Color32,
+    pub width: f32,
+    pub dash: [f32; 2],
+    pub speed: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,12 +139,20 @@ pub fn scale(font_size: f32) -> f32 {
     (font_size / BASE_FONT).clamp(0.4, 4.0)
 }
 
-pub fn job(syntax: Syntax, src: &str, dark: bool, w: f32, ppp: f32, scale: f32) -> (PathBuf, Job) {
+pub fn job(
+    syntax: Syntax,
+    (src, board): (&str, &str),
+    dark: bool,
+    w: f32,
+    ppp: f32,
+    scale: f32,
+) -> (PathBuf, Job) {
     use std::hash::BuildHasher;
     let bucket = render_width(w);
     let key = rustc_hash::FxBuildHasher.hash_one((
         syntax,
         src,
+        board,
         dark,
         bucket as u32,
         ppp.to_bits(),
@@ -145,6 +165,7 @@ pub fn job(syntax: Syntax, src: &str, dark: bool, w: f32, ppp: f32, scale: f32) 
         w_pts: bucket / scale,
         ppp: ppp * scale,
         px_w: None,
+        board: board.to_string(),
     };
     (PathBuf::from(format!("mermaid:{key:x}")), job)
 }
@@ -184,8 +205,11 @@ mod tests {
         assert_eq!(k(true, false).syntax("d2"), None);
         assert_eq!(k(false, true).syntax("mermaid"), None);
         assert_eq!(k(false, false).syntax("mermaid"), None);
-        let key = |s| super::job(s, "a -> b", true, 600.0, 2.0, 1.0).0;
+        let key = |s| super::job(s, ("a -> b", ""), true, 600.0, 2.0, 1.0).0;
         assert_ne!(key(Syntax::Mermaid), key(Syntax::D2));
+        let board = |b| super::job(Syntax::D2, ("a -> b", b), true, 600.0, 2.0, 1.0);
+        assert_ne!(board("").0, board("layers.x").0);
+        assert_eq!(board("layers.x").1.board, "layers.x");
     }
     #[test]
     fn diagrams_grow_with_the_font_but_fit_the_column() {
@@ -202,8 +226,8 @@ mod tests {
             super::shown_size([100, 50], 1000.0, super::scale(15.0)),
             egui::vec2(100.0, 50.0)
         );
-        let (a, ja) = super::job(M, "graph TD", true, 600.0, 2.0, 1.0);
-        let (b, jb) = super::job(M, "graph TD", true, 600.0, 2.0, s);
+        let (a, ja) = super::job(M, ("graph TD", ""), true, 600.0, 2.0, 1.0);
+        let (b, jb) = super::job(M, ("graph TD", ""), true, 600.0, 2.0, s);
         assert_ne!(a, b);
         assert_eq!(
             (ja.w_pts * ja.ppp, jb.w_pts * jb.ppp),
@@ -213,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_column_width_change_keeps_the_render() {
-        let key = |w| super::job(M, "graph TD", true, w, 2.0, 1.0).0;
+        let key = |w| super::job(M, ("graph TD", ""), true, w, 2.0, 1.0).0;
         assert_eq!(key(500.0), key(880.0), "sidebar toggled");
         assert_eq!(key(140.0), key(900.0));
     }

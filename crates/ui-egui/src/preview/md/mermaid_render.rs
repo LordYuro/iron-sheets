@@ -1,4 +1,4 @@
-use super::mermaid::{DiagramText, Edge, Fail, Job, Label, Link, Rendered, Syntax, fail};
+use super::mermaid::{DiagramText, Edge, Fail, Flow, Job, Label, Link, Rendered, Syntax, fail};
 use super::svgfonts::fonts;
 use egui::ColorImage;
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -289,11 +289,116 @@ fn hex_color(s: &str) -> Option<resvg::tiny_skia::Color> {
     Some(resvg::tiny_skia::Color::from_rgba8(r, g, b, 255))
 }
 
+fn flatten(path: &resvg::tiny_skia::Path, ts: Transform) -> Vec<Vec<egui::Pos2>> {
+    use resvg::tiny_skia::{PathSegment, Point};
+    const STEPS: usize = 8;
+    let curve = |c: &[Point]| -> Vec<Point> {
+        (1..=STEPS)
+            .map(|i| {
+                let t = i as f32 / STEPS as f32;
+                let mut v = c.to_vec();
+                while v.len() > 1 {
+                    v = v
+                        .windows(2)
+                        .map(|w| {
+                            Point::from_xy(
+                                w[0].x + (w[1].x - w[0].x) * t,
+                                w[0].y + (w[1].y - w[0].y) * t,
+                            )
+                        })
+                        .collect();
+                }
+                v[0]
+            })
+            .collect()
+    };
+    let mut subs: Vec<Vec<Point>> = Vec::new();
+    for seg in path.segments() {
+        let last = subs
+            .last()
+            .and_then(|s| s.last().copied())
+            .unwrap_or(Point::zero());
+        let pts = match seg {
+            PathSegment::MoveTo(p) => {
+                subs.push(Vec::new());
+                vec![p]
+            }
+            PathSegment::LineTo(p) => vec![p],
+            PathSegment::QuadTo(c, p) => curve(&[last, c, p]),
+            PathSegment::CubicTo(c1, c2, p) => curve(&[last, c1, c2, p]),
+            PathSegment::Close => subs
+                .last()
+                .and_then(|s| s.first().copied())
+                .into_iter()
+                .collect(),
+        };
+        match subs.last_mut() {
+            Some(s) => s.extend(pts),
+            None => subs.push(pts),
+        }
+    }
+    subs.into_iter()
+        .filter(|s| s.len() >= 2)
+        .map(|mut s| {
+            ts.map_points(&mut s);
+            s.iter().map(|p| egui::pos2(p.x, p.y)).collect()
+        })
+        .collect()
+}
+
+fn flows(tree: &resvg::usvg::Tree, speeds: &[f32]) -> Vec<Flow> {
+    use resvg::usvg::{Group, Node, Paint};
+    fn walk(g: &Group, speeds: &[f32], (k, alpha): (Option<usize>, f32), out: &mut Vec<Flow>) {
+        let id = |s: &str| s.strip_prefix("iron-flow-")?.parse::<usize>().ok();
+        for n in g.children() {
+            match n {
+                Node::Group(c) => walk(
+                    c,
+                    speeds,
+                    (id(c.id()).or(k), alpha * c.opacity().get()),
+                    out,
+                ),
+                Node::Path(p) => {
+                    let (Some(k), Some(st)) = (id(p.id()).or(k), p.stroke()) else {
+                        continue;
+                    };
+                    let Some(&[dash, gap, ..]) = st.dasharray() else {
+                        continue;
+                    };
+                    let ts = p.abs_transform();
+                    let sc = (ts.sx * ts.sy - ts.kx * ts.ky).abs().sqrt();
+                    let color = match st.paint() {
+                        Paint::Color(c) => egui::Color32::from_rgb(c.red, c.green, c.blue),
+                        _ => egui::Color32::GRAY,
+                    }
+                    .gamma_multiply(alpha);
+                    for points in flatten(p.data(), ts) {
+                        out.push(Flow {
+                            points,
+                            color,
+                            width: st.width().get() * sc,
+                            dash: [dash * sc, gap * sc],
+                            speed: speeds.get(k).copied().unwrap_or(0.0) * sc,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !speeds.is_empty() {
+        walk(tree.root(), speeds, (None, 1.0), &mut out);
+    }
+    out
+}
+
 fn rasterise(
     svg: &str,
     fonts: Arc<resvg::usvg::fontdb::Database>,
     (job, deco): (&Job, Option<Deco>),
     (nodes, (mut edges, anchors)): (&[NodeBox], Edges),
+    (speeds, boards): (&[f32], Vec<String>),
 ) -> Result<Rendered, String> {
     let opts = usvg_options(fonts);
     let mut tree = resvg::usvg::Tree::from_str(svg, &opts).map_err(|e| e.to_string())?;
@@ -355,10 +460,16 @@ fn rasterise(
     for e in &mut edges {
         e.points.iter_mut().for_each(|p| *p += d);
     }
+    let mut flows = flows(&tree, speeds);
+    for f in &mut flows {
+        f.points.iter_mut().for_each(|p| *p += d);
+    }
     let text = Arc::new(DiagramText {
         size: [nw, nh],
         labels,
         edges,
+        flows,
+        boards,
     });
     Ok(Rendered {
         dims: [nw.ceil() as u32, nh.ceil() as u32],
@@ -549,6 +660,7 @@ fn render_now(job: &Job, fonts: Arc<resvg::usvg::fontdb::Database>) -> Result<Re
         fonts,
         (job, Some(deco)),
         (&node_boxes(&parsed.graph, &layout), edges(&layout)),
+        (&[], vec![]),
     )
 }
 
@@ -558,8 +670,14 @@ fn render_d2(
     fonts: Arc<resvg::usvg::fontdb::Database>,
     cancel: &Cancel,
 ) -> Result<Rendered, String> {
-    let svg = super::d2_render::svg(job, cancel)?;
-    rasterise(&svg, fonts, (job, None), (&[], (vec![], vec![])))
+    let d = super::d2_render::svg(job, cancel)?;
+    rasterise(
+        &d.svg,
+        fonts,
+        (job, None),
+        (&[], (vec![], vec![])),
+        (&d.speeds, d.boards),
+    )
 }
 
 #[cfg(not(feature = "d2"))]
@@ -658,6 +776,7 @@ mod tests {
             w_pts: 600.0,
             ppp: 2.0,
             px_w: None,
+            board: String::new(),
         }
     }
 
@@ -922,7 +1041,16 @@ mod tests {
                 .children()
                 .is_empty()
         );
-        assert!(rasterise(&svg, fonts(), (&job(""), None), (&[], (vec![], vec![]))).is_ok());
+        assert!(
+            rasterise(
+                &svg,
+                fonts(),
+                (&job(""), None),
+                (&[], (vec![], vec![])),
+                (&[], vec![])
+            )
+            .is_ok()
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1026,6 +1154,162 @@ mod tests {
         }
     }
 
+    #[test]
+    fn paths_flatten_with_their_curves_and_transform() {
+        let mut pb = resvg::tiny_skia::PathBuilder::new();
+        pb.move_to(0.0, 0.0);
+        pb.line_to(10.0, 0.0);
+        pb.cubic_to(10.0, 5.0, 15.0, 10.0, 20.0, 10.0);
+        pb.move_to(0.0, 20.0);
+        pb.quad_to(5.0, 20.0, 5.0, 25.0);
+        let path = pb.finish().unwrap();
+        let subs = flatten(&path, Transform::from_translate(1.0, 2.0));
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0].len(), 10);
+        assert_eq!(subs[0][..2], [egui::pos2(1.0, 2.0), egui::pos2(11.0, 2.0)]);
+        assert_eq!(subs[0][9], egui::pos2(21.0, 12.0));
+        assert_eq!((subs[1].len(), subs[1][8]), (9, egui::pos2(6.0, 27.0)));
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_animated_edges_become_flows_on_their_hidden_shaft() {
+        let src = "a -> b: {style.animated: true}\nb -> c\nc <-> a: {style.animated: true}\n";
+        for dark in [true, false] {
+            let mut j = d2(src);
+            j.dark = dark;
+            let r = render(&j).unwrap();
+            let solid = render(&Job {
+                source: "a -> b\nb -> c\nc <-> a\n".into(),
+                ..j
+            })
+            .unwrap();
+            let f = &r.text.flows;
+            assert_eq!(
+                f.len(),
+                3,
+                "one forward, two halves of the two-way edge: {f:?}"
+            );
+            let [w, h] = r.image.resolution();
+            let sx = w as f32 / r.text.size[0];
+            let bg = r.image.pixels()[0];
+            for fl in f {
+                assert!(
+                    fl.width > 0.5 && fl.dash[0] > 0.0 && fl.dash[1] > 0.0,
+                    "{fl:?}"
+                );
+                assert_ne!(fl.color, bg, "{fl:?}");
+                assert!(fl.speed != 0.0, "{fl:?}");
+                assert!(
+                    fl.points.iter().all(|p| p.x >= 0.0
+                        && p.y >= 0.0
+                        && p.x <= r.text.size[0]
+                        && p.y <= r.text.size[1]),
+                    "{fl:?}"
+                );
+                let mid = super::super::diagram::path_middle(&fl.points).unwrap();
+                let i = (mid.y * sx) as usize * w + (mid.x * sx) as usize;
+                assert!(
+                    i < w * h && r.image.pixels()[i] == bg,
+                    "shaft hidden at {mid:?}"
+                );
+                let near = (0..9).any(|k| {
+                    let j = i + (k / 3) * w + k % 3 - w - 1;
+                    solid.image.pixels().get(j).is_some_and(|p| *p != bg)
+                });
+                assert!(near, "the flow lies on the solid edge at {mid:?}");
+            }
+            assert!(f[1].speed * f[2].speed < 0.0, "the halves run apart: {f:?}");
+            let fwd = f
+                .iter()
+                .find(|fl| fl.points[0].y < fl.points[fl.points.len() - 1].y - 20.0)
+                .expect("a -> b runs down");
+            let start = |t| {
+                let d = super::super::diagram::flow_dashes(fwd, (egui::Pos2::ZERO, 1.0), t, &[]);
+                d[1][0].distance(fwd.points[0])
+            };
+            let step = (fwd.dash[0] + fwd.dash[1]) * 0.2 / fwd.speed.abs();
+            assert!(
+                start(f64::from(step)) > start(0.0) + 0.1,
+                "the dashes of a -> b move toward b: {} -> {}",
+                start(0.0),
+                start(f64::from(step))
+            );
+        }
+        let sketch = "vars: {d2-config: {sketch: true}}\na -> b: {style.animated: true}\n";
+        assert!(
+            !render(&d2(sketch)).unwrap().text.flows.is_empty(),
+            "sketch mode animates too"
+        );
+        assert!(render(&d2("a -> b\n")).unwrap().text.flows.is_empty());
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_flows_leave_out_the_dashes_under_their_label() {
+        let r = render(&d2("x -> y: a long label here {style.animated: true}\n")).unwrap();
+        let f = &r.text.flows[0];
+        let l = r
+            .text
+            .labels
+            .iter()
+            .find(|l| l.text == "a long label here")
+            .expect("edge label");
+        let hole = l.rect.expand(2.0);
+        let mid_in = |d: &Vec<egui::Pos2>| {
+            super::super::diagram::path_middle(d).is_some_and(|m| hole.contains(m))
+        };
+        let all = super::super::diagram::flow_dashes(f, (egui::Pos2::ZERO, 1.0), 0.0, &[]);
+        assert!(all.iter().any(mid_in), "the label sits on the edge");
+        let kept = super::super::diagram::flow_dashes(f, (egui::Pos2::ZERO, 1.0), 0.0, &[hole]);
+        assert!(!kept.is_empty() && !kept.iter().any(mid_in));
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
+    fn d2_boards_are_listed_and_rendered_on_request() {
+        let src = "a -> b\nlayers: {\n  detail: {\n    x -> y -> z\n  }\n}\nsteps: {\n  one: { s1 }\n  two: { s2 }\n}\n";
+        let root = render(&d2(src)).unwrap();
+        assert_eq!(
+            root.text.boards,
+            ["layers.detail", "steps.one", "steps.two"]
+        );
+        let texts = |r: &Rendered| {
+            r.text
+                .labels
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            texts(&root).contains(&"a".to_string()),
+            "{:?}",
+            texts(&root)
+        );
+        let mut j = d2(src);
+        j.board = "layers.detail".into();
+        let detail = render(&j).unwrap();
+        assert!(
+            texts(&detail).contains(&"z".to_string()),
+            "{:?}",
+            texts(&detail)
+        );
+        assert!(!texts(&detail).contains(&"a".to_string()));
+        assert_eq!(detail.text.boards, root.text.boards);
+        j.board = "steps.two".into();
+        let two = texts(&render(&j).unwrap());
+        assert!(
+            two.contains(&"s1".to_string()) && two.contains(&"s2".to_string()),
+            "steps inherit: {two:?}"
+        );
+        j.board = "layers.gone".into();
+        assert_eq!(
+            texts(&render(&j).unwrap()),
+            texts(&root),
+            "an unknown board shows the root"
+        );
+    }
+
     #[cfg(feature = "d2")]
     #[test]
     fn d2_layout_engines_and_errors() {
@@ -1083,10 +1367,17 @@ mod tests {
             let mut best = (f64::MAX, f64::MAX);
             for _ in 0..5 {
                 let t = std::time::Instant::now();
-                let svg = super::super::d2_render::svg(&j, &Cancel::new()).unwrap();
+                let d = super::super::d2_render::svg(&j, &Cancel::new()).unwrap();
                 let a = t.elapsed().as_secs_f64() * 1e3;
                 let t = std::time::Instant::now();
-                rasterise(&svg, fonts(), (&j, None), (&[], (vec![], vec![]))).unwrap();
+                rasterise(
+                    &d.svg,
+                    fonts(),
+                    (&j, None),
+                    (&[], (vec![], vec![])),
+                    (&d.speeds, d.boards),
+                )
+                .unwrap();
                 let b = t.elapsed().as_secs_f64() * 1e3;
                 best = (best.0.min(a), best.1.min(b));
             }

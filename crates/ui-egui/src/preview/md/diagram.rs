@@ -1,6 +1,6 @@
 use super::images::ImageCache;
 use super::layout::{LinkAction, LinkSpan, TextBox, layout_job};
-use super::mermaid::{DiagramText, Label, Link};
+use super::mermaid::{DiagramText, Flow, Label, Link};
 use super::select::{Pos, Sel, seg_range, sel_rects, slice_text, word_range};
 use crate::aux_window::AuxSpec;
 use crate::command::Command;
@@ -174,7 +174,12 @@ impl DiagramView {
     #[allow(clippy::too_many_arguments)]
     fn paint(&mut self, ui: &mut Ui, r: Rect, bg: &Response, size: Vec2, cmds: &mut Vec<Command>) {
         match &self.tex {
-            Some(t) => t.paint(ui.painter(), r),
+            Some(t) => {
+                t.paint(ui.painter(), r);
+                if let Some(d) = &self.texts {
+                    paint_flows(ui.painter(), r, d);
+                }
+            }
             None => {
                 ui.painter().text(
                     r.center(),
@@ -499,10 +504,143 @@ pub fn path_middle(points: &[Pos2]) -> Option<Pos2> {
     points.first().copied()
 }
 
+pub fn dashes(points: &[Pos2], dash: f32, gap: f32, phase: f32) -> Vec<Vec<Pos2>> {
+    let period = dash + gap;
+    let mut cum = vec![0.0f32];
+    for w in points.windows(2) {
+        cum.push(cum[cum.len() - 1] + w[0].distance(w[1]));
+    }
+    let total = cum[cum.len() - 1];
+    if points.len() < 2 || dash <= 0.0 || gap <= 0.0 || total / period > 5000.0 {
+        return vec![points.to_vec()];
+    }
+    let at = |s: f32| {
+        let i = cum.partition_point(|&c| c < s).clamp(1, points.len() - 1);
+        let seg = cum[i] - cum[i - 1];
+        let t = if seg > 0.0 {
+            (s - cum[i - 1]) / seg
+        } else {
+            0.0
+        };
+        points[i - 1].lerp(points[i], t.clamp(0.0, 1.0))
+    };
+    let mut out = Vec::new();
+    let mut a = -phase.rem_euclid(period);
+    while a < total {
+        let (s0, s1) = (a.max(0.0), (a + dash).min(total));
+        if s1 > s0 {
+            let mut d = vec![at(s0)];
+            d.extend(
+                cum.iter()
+                    .zip(points)
+                    .filter(|(c, _)| **c > s0 && **c < s1)
+                    .map(|(_, p)| *p),
+            );
+            d.push(at(s1));
+            out.push(d);
+        }
+        a += period;
+    }
+    out
+}
+
+pub fn flow_dashes(f: &Flow, (min, s): (Pos2, f32), t: f64, holes: &[Rect]) -> Vec<Vec<Pos2>> {
+    let pts: Vec<Pos2> = f.points.iter().map(|p| min + p.to_vec2() * s).collect();
+    let (dash, gap) = (f.dash[0] * s, f.dash[1] * s);
+    let phase = (f64::from(f.speed * s) * t).rem_euclid(f64::from(dash + gap).max(1e-3));
+    let mut v = dashes(&pts, dash, gap, phase as f32);
+    v.retain(|d| path_middle(d).is_none_or(|m| !holes.iter().any(|h| h.contains(m))));
+    v
+}
+
+pub fn paint_flows(painter: &egui::Painter, r: Rect, t: &DiagramText) {
+    if t.flows.is_empty() {
+        return;
+    }
+    let ctx = painter.ctx();
+    let live = ctx.global_style().animation_time > 0.0;
+    let now = if live { ctx.input(|i| i.time) } else { 0.0 };
+    let s = r.width() / t.size[0].max(1.0);
+    let holes: Vec<Rect> = t
+        .labels
+        .iter()
+        .map(|l| {
+            Rect::from_min_max(
+                r.min + l.rect.min.to_vec2() * s,
+                r.min + l.rect.max.to_vec2() * s,
+            )
+            .expand(2.0 * s)
+        })
+        .collect();
+    for f in &t.flows {
+        let stroke = egui::Stroke::new(f.width * s, f.color);
+        for d in flow_dashes(f, (r.min, s), now, &holes) {
+            painter.line(d, stroke);
+        }
+    }
+    if live && painter.clip_rect().intersects(r) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn a_forward_flow_moves_its_dashes_toward_the_last_point_and_skips_holes() {
+        let f = Flow {
+            points: vec![pos2(0.0, 0.0), pos2(100.0, 0.0)],
+            color: Color32::WHITE,
+            width: 1.0,
+            dash: [4.0, 6.0],
+            speed: -50.0,
+        };
+        let starts = |t: f64| {
+            flow_dashes(&f, (Pos2::ZERO, 1.0), t, &[])
+                .iter()
+                .map(|d| d[0].x)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(starts(0.0)[..2], [0.0, 10.0]);
+        assert_eq!(starts(0.04)[..2], [2.0, 12.0]);
+        let scaled = flow_dashes(&f, (pos2(5.0, 5.0), 2.0), 0.0, &[]);
+        assert_eq!((scaled[1][0], scaled.len()), (pos2(25.0, 5.0), 10));
+        let hole = Rect::from_min_max(pos2(30.0, -5.0), pos2(60.0, 5.0));
+        let holed = flow_dashes(&f, (Pos2::ZERO, 1.0), 0.0, &[hole]);
+        assert_eq!(holed.len(), 7);
+        assert!(
+            holed
+                .iter()
+                .all(|d| !hole.contains(path_middle(d).unwrap()))
+        );
+    }
+
+    #[test]
+    fn dashes_follow_the_path_from_their_phase() {
+        let line = [pos2(0.0, 0.0), pos2(20.0, 0.0)];
+        let xs = |phase| {
+            dashes(&line, 4.0, 6.0, phase)
+                .iter()
+                .map(|d| (d[0].x, d[d.len() - 1].x))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(xs(0.0), [(0.0, 4.0), (10.0, 14.0)]);
+        assert_eq!(xs(2.0), [(0.0, 2.0), (8.0, 12.0), (18.0, 20.0)]);
+        assert_eq!(xs(12.0), xs(2.0));
+        assert_eq!(xs(-8.0), xs(2.0));
+        let corner = [pos2(0.0, 0.0), pos2(3.0, 0.0), pos2(3.0, 10.0)];
+        assert_eq!(
+            dashes(&corner, 5.0, 5.0, 0.0),
+            [
+                vec![pos2(0.0, 0.0), pos2(3.0, 0.0), pos2(3.0, 2.0)],
+                vec![pos2(3.0, 7.0), pos2(3.0, 10.0)]
+            ]
+        );
+        assert_eq!(dashes(&line, 4.0, 0.0, 1.0), [line.to_vec()]);
+        assert_eq!(dashes(&line[..1], 4.0, 6.0, 0.0), [line[..1].to_vec()]);
+    }
 
     #[test]
     fn each_edge_maps_to_the_line_that_declares_it() {
