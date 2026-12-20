@@ -178,6 +178,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     }
+    if let Some(t) = state.active_path().and_then(|p| media_text(state, &p)) {
+        counts = Some((t.clone(), text_w(ui, &t)));
+    }
     let ws_name = state.workspace.name.clone();
     let show_ws = state.config.status_workspace;
     let ws_full = if show_ws {
@@ -735,6 +738,26 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     state.commands.extend(out);
 }
 
+fn media_text(state: &AppState, p: &std::path::Path) -> Option<String> {
+    use iron_sheets_core::kind::FileKind;
+    match FileKind::from_path(p) {
+        FileKind::Image => {
+            let [w, h] = state.ui.image_preview.size_of(p)?;
+            let ext = p.extension()?.to_string_lossy().to_uppercase();
+            Some(format!("{ext} · {w}×{h}"))
+        }
+        #[cfg(feature = "pdf-view")]
+        FileKind::Pdf => {
+            let n = state.ui.pdf_preview.page_count(p)?;
+            Some(format!(
+                "PDF · {}",
+                iron_sheets_app_core::i18n::trn("{n} page", "{n} pages", n)
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn toast(ui: &Ui, state: &mut AppState, out: &mut Vec<Command>) {
     let Some(n) = &state.notice else { return };
     let now = std::time::Instant::now();
@@ -745,10 +768,16 @@ fn toast(ui: &Ui, state: &mut AppState, out: &mut Vec<Command>) {
     let ctx = ui.ctx();
     ctx.request_repaint_after(n.until - now);
     let mut clicked = false;
+    let r = ui.max_rect();
+    let (pivot, x) = if state.status.current().is_some_and(|m| m.action.is_some()) {
+        (egui::Align2::RIGHT_BOTTOM, r.right() - 8.0)
+    } else {
+        (egui::Align2::LEFT_BOTTOM, r.left() + 8.0)
+    };
     egui::Area::new(egui::Id::NULL.with("notice"))
         .order(egui::Order::Foreground)
-        .pivot(egui::Align2::LEFT_BOTTOM)
-        .fixed_pos(pos2(ui.max_rect().left() + 8.0, ui.max_rect().top() - 8.0))
+        .pivot(pivot)
+        .fixed_pos(pos2(x, r.top() - 8.0))
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {

@@ -116,6 +116,12 @@ fn the_context_menu_copies_and_pastes_into_the_row_folder() {
     settle(&mut h);
     let math = row(&h, "Math.md");
     right_click(&mut h, math);
+    assert!(
+        h.get_by_label("Paste Ctrl+V")
+            .accesskit_node()
+            .is_disabled(),
+        "greyed while the tree clipboard is empty"
+    );
     h.get_by_label("Copy Ctrl+C").click();
     settle(&mut h);
     let day = row(&h, "2024-01-02.md");

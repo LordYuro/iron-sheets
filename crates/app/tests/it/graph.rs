@@ -370,21 +370,32 @@ fn nodes_outside(h: &mut H, r: egui::Rect) -> Vec<String> {
 
 #[test]
 fn the_graph_moved_back_from_the_dock_to_the_sidebar_still_draws() {
+    move_graph_to_sidebar(true);
+}
+
+#[test]
+fn an_unzoomed_graph_moved_to_the_sidebar_fits_the_narrow_pane() {
+    move_graph_to_sidebar(false);
+}
+
+fn move_graph_to_sidebar(zoom: bool) {
     let fx = Fx::new();
     let mut h = still(fx.opts(vec![fx.notes()]));
     open_note(&mut h, fx.notes().join("Welcome.md"));
     open_graph(&mut h);
     let r = canvas(&h);
-    h.event(Event::PointerMoved(r.center()));
-    h.event(Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, 120.0),
-        modifiers: Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-    });
-    for _ in 0..10 {
-        h.step();
+    if zoom {
+        h.event(Event::PointerMoved(r.center()));
+        h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 120.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        for _ in 0..10 {
+            h.step();
+        }
     }
     settle(&mut h);
     let dock = canvas(&h);
@@ -426,9 +437,20 @@ fn the_graph_moved_back_from_the_dock_to_the_sidebar_still_draws() {
         s.ui.graph.graph().is_some_and(|g| !g.nodes.is_empty()) && !s.ui.graph.busy()
     });
     settle(&mut h);
-    shot(&mut h, "graph_back_in_sidebar");
+    shot(
+        &mut h,
+        if zoom {
+            "graph_back_in_sidebar"
+        } else {
+            "graph_fit_in_sidebar"
+        },
+    );
     let side = canvas(&h);
     assert!(side.width() > 50.0 && side.height() > 50.0, "{side:?}");
+    if !zoom {
+        assert_eq!(nodes_outside(&mut h, side), Vec::<String>::new());
+        return;
+    }
     assert_eq!(
         nodes_outside(&mut h, side),
         hidden,

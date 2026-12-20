@@ -789,6 +789,24 @@ fn link_registration_has_register_and_unregister_buttons_and_a_status_line() {
 }
 
 #[test]
+fn changed_only_keeps_a_changed_row_under_a_switch_that_is_off() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(egui::vec2(1100.0, 800.0));
+    {
+        let st = &mut h.state_mut().app().state;
+        st.config.minimap = false;
+        st.config.minimap_width = 150.0;
+        st.settings.open = true;
+        st.settings.section = Section::Editor;
+        st.settings.changed_only = true;
+    }
+    settle(&mut h);
+    shot(&mut h, "settings_changed_only_under_off_switch");
+    h.get_by_label_contains("Minimap width");
+}
+
+#[test]
 fn changed_only_lists_rows_off_their_default_and_more_opens_for_them() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
@@ -818,7 +836,7 @@ fn changed_only_lists_rows_off_their_default_and_more_opens_for_them() {
 }
 
 #[test]
-fn minimap_options_are_greyed_while_the_minimap_is_off() {
+fn minimap_options_are_hidden_while_the_minimap_is_off_and_greyed_in_a_search() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.set_size(egui::vec2(1100.0, 800.0));
@@ -834,8 +852,15 @@ fn minimap_options_are_greyed_while_the_minimap_is_off() {
             .accesskit_node()
             .is_disabled()
     };
-    assert!(blocks(&h));
+    assert!(
+        h.query_by_label_contains("Render characters as blocks")
+            .is_none()
+    );
     shot(&mut h, "settings_minimap_off");
+    h.state_mut().app().state.settings.search = "characters as blocks".into();
+    settle(&mut h);
+    assert!(blocks(&h), "a search still finds it, greyed");
+    h.state_mut().app().state.settings.search.clear();
     h.state_mut().app().state.config.minimap = true;
     settle(&mut h);
     assert!(!blocks(&h));

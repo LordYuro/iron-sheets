@@ -1719,8 +1719,8 @@ fn bg_menu(bg: &egui::Response, state: &AppState, f: &TreeFrame, o: &mut TreeOut
             });
             ui.close();
         }
-        if let Some(dir) = f.new_dir.clone().filter(|_| f.has_clip) {
-            if ui.add(paste_button(ui)).clicked() {
+        if let Some(dir) = f.new_dir.clone() {
+            if ui.add_enabled(f.has_clip, paste_button(ui)).clicked() {
                 o.paste = Some(dir);
                 ui.close();
             }
@@ -2147,7 +2147,7 @@ impl TreeFrame {
                 o.copy = Some(items.iter().map(|m| m.path.clone()).collect());
                 ui.close();
             }
-            if self.has_clip && ui.add(paste_button(ui)).clicked() {
+            if ui.add_enabled(self.has_clip, paste_button(ui)).clicked() {
                 o.paste = Some(dir_for_new.clone());
                 ui.close();
             }

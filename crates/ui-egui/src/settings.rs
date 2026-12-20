@@ -673,6 +673,12 @@ fn content(
                 if changed_only {
                     visible.retain(|(_, it)| differs(state, ui_state, it));
                 }
+                if !searching && !changed_only {
+                    visible.retain(|(_, it)| {
+                        iron_sheets_app_core::settings_model::parent_switch(it.label)
+                            .is_none_or(|f| *f(&mut state.config))
+                    });
+                }
                 let mut idx = 0;
                 while idx < visible.len() {
                     let (head, it) = visible[idx];
@@ -3269,6 +3275,10 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
             .into_iter()
             .map(KbRow::Cmd)
             .collect(),
+        None if ui_state.search.trim().is_empty() => fold_groups(
+            keyboard_groups(&state.keymap, "", ui_state.kb_show),
+            &ui_state.kb_closed,
+        ),
         None => keyboard_groups(&state.keymap, &ui_state.search, ui_state.kb_show),
     };
     let row_h = ui.spacing().interact_size.y + 6.0;
@@ -3298,10 +3308,37 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
                 let i = match r {
                     KbRow::Cmd(i) => i,
                     KbRow::Group(g) => {
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(row_h);
-                            ui.label(RichText::new(tr(g)).strong());
+                        let open = !ui_state.kb_closed.contains(&g);
+                        let r = ui
+                            .horizontal(|ui| {
+                                ui.set_min_height(row_h);
+                                let (a, _) = ui.allocate_exact_size(
+                                    egui::vec2(12.0, 12.0),
+                                    egui::Sense::hover(),
+                                );
+                                crate::anim::arrow(
+                                    ui.painter(),
+                                    a.center(),
+                                    if open { 1.0 } else { 0.0 },
+                                    ui.visuals().text_color(),
+                                );
+                                ui.add(
+                                    egui::Label::new(RichText::new(tr(g)).strong())
+                                        .selectable(false),
+                                );
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::Button, true, open, tr(g))
                         });
+                        if r.clicked() {
+                            if open {
+                                ui_state.kb_closed.push(g);
+                            } else {
+                                ui_state.kb_closed.retain(|c| *c != g);
+                            }
+                        }
                         continue;
                     }
                 };

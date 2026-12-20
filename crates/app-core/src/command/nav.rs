@@ -531,10 +531,11 @@ pub(super) fn open_url(state: &mut CoreMut<'_>, url: &str) {
     let l = url.to_ascii_lowercase();
     if l.starts_with("http://") || l.starts_with("https://") || l.starts_with("mailto:") {
         if let Err(e) = crate::opener::launch(url) {
-            state.status.error(fill(
-                tr("Cannot open URL: {error}"),
-                &[("error", &e.to_string())],
-            ));
+            state.status.error_with(
+                fill(tr("Cannot open URL: {error}"), &[("error", &e.to_string())]),
+                crate::tr_noop!("Copy link"),
+                Command::CopyText(url.to_string()),
+            );
         }
     } else {
         state

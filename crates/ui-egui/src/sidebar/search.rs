@@ -485,6 +485,10 @@ fn paint_row(
                 j.append(t, 0.0, n);
             }
             let g = painter.layout_job(j);
+            if resp.hovered() && g.size().x > rect.width() - 34.0 {
+                let line: String = hit.line_text.trim().chars().take(400).collect();
+                resp.clone().on_hover_text(line);
+            }
             painter.galley(pos2(rect.left() + 34.0, cy - g.size().y / 2.0), g, base);
         }
     }

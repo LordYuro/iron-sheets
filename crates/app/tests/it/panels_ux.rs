@@ -188,6 +188,32 @@ fn keyboard_record_sits_right_after_its_shortcut() {
     shot(&mut h, "panels_keyboard");
 }
 
+fn group<'a>(h: &'a H, name: &'a str) -> egui_kittest::Node<'a> {
+    h.query_all_by_role_and_label(Role::Button, name)
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("group header")
+}
+
+#[test]
+fn a_keyboard_group_header_collapses_its_rows() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    open_settings(&mut h, Section::Keyboard);
+    let save = {
+        let st = st(&mut h);
+        let i = st.keymap.index_of("file.save").expect("id");
+        iron_sheets_app_core::i18n::tr(st.keymap.entries[i].title).to_string()
+    };
+    assert!(h.query_by_label(&save).is_some());
+    group(&h, "File").click();
+    settle(&mut h);
+    shot(&mut h, "panels_keyboard_file_closed");
+    assert!(h.query_by_label(&save).is_none(), "File rows hidden");
+    group(&h, "File").click();
+    settle(&mut h);
+    assert!(h.query_by_label(&save).is_some(), "open again");
+}
+
 #[test]
 fn keyboard_page_has_one_search_box_that_filters_commands() {
     let fx = Fx::new();

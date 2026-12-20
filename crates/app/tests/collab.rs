@@ -371,14 +371,21 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
         h.query_by_label("Copy ticket").is_none(),
         "Copy link replaces Copy ticket"
     );
-    h.get_by_label("Details").click();
-    settle(&mut h);
+    let y = |h: &H, l: &str| h.get_by_label(l).rect().top();
+    let order = ["Active shares", "Join a share", "Share", "You"].map(|l| y(&h, l));
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(
+        h.query_by_label("Details").is_none(),
+        "a note share has no details"
+    );
     shot(&mut h, "collab_window_host");
-    h.get_by_label("Copy link").click();
     let ticket = st(&mut h).collab.sessions[0]
         .ticket
         .clone()
         .expect("ticket");
+    let line = h.get_by_label(&ticket).rect();
+    assert!(line.height() < 30.0, "one line: {line:?}");
+    h.get_by_label("Copy link").click();
     let link = iron_sheets::core::collab::wire::join_link(&ticket);
     let mut copied = false;
     for _ in 0..6 {

@@ -1137,8 +1137,20 @@ impl PaletteModel {
                                 })
                         })
                         .collect();
-                    let mut rows: Vec<Row> =
-                        top.iter().map(|k| mk(k.clone(), Vec::new())).collect();
+                    let mut rows: Vec<Row> = top
+                        .iter()
+                        .map(|k| {
+                            let r = mk(k.clone(), Vec::new());
+                            Row {
+                                dir: if r.dir.is_empty() {
+                                    tr("recent").into()
+                                } else {
+                                    format!("{} · {}", tr("recent"), r.dir)
+                                },
+                                ..r
+                            }
+                        })
+                        .collect();
                     rows.extend(
                         ranked
                             .into_iter()
@@ -1919,6 +1931,8 @@ mod tests {
         m.begin(PaletteMode::Commands);
         m.refresh(&state);
         assert_eq!(m.rows()[0].name, "Sidebar");
+        assert_eq!(m.rows()[0].dir, "recent");
+        assert_ne!(m.rows()[1].dir, "recent");
         assert_eq!(
             m.rows().iter().filter(|r| r.name == "Sidebar").count(),
             1,
@@ -1951,6 +1965,7 @@ mod tests {
         m.begin(PaletteMode::Commands);
         m.refresh(&state);
         assert_eq!(m.rows()[0].name, "Show line numbers");
+        assert_eq!(m.rows()[0].dir, "recent · Editor");
         assert_eq!(
             m.rows()
                 .iter()

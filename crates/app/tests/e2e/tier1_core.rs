@@ -1025,7 +1025,8 @@ fn t1_f4_tree_move_rewrites_links() {
 
 #[cfg(feature = "typst")]
 fn viewer_ready(h: &H) -> bool {
-    !cfg!(all(feature = "pdf", feature = "pdf-view")) || has_label(h, "Invert")
+    !cfg!(all(feature = "pdf", feature = "pdf-view"))
+        || (has_label(h, "Zoom in") && !has_label(h, "/ —"))
 }
 
 #[cfg(feature = "typst")]
@@ -1045,7 +1046,12 @@ fn t1_f5_typst_note_live_compile_and_zoom() {
         |h| has_label(h, "1 page") && !has_label(h, "compiling...") && viewer_ready(h),
     );
 
-    click_label(&mut h, "100%");
+    if has_label(&h, "\u{2026}") {
+        click_label(&mut h, "\u{2026}");
+        click_label(&mut h, "Actual size (100%)");
+    } else {
+        click_label(&mut h, "100%");
+    }
     click_label(&mut h, "Zoom in");
     assert!(has_label(&h, "125%"));
     click_label(&mut h, "Fit width");

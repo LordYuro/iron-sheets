@@ -1154,6 +1154,7 @@ Cancel; Enter does nothing harmful. Status-bar errors of a failed save (Retry = 
 a missing workspace folder (Add folder...) carry an action button. Settings: "Changed only" lists every option off its
 default across all pages (breadcrumb "Changed settings"); settings window frame with 200 pointer moves, perf profile:
 Changed only off 0.34 ms median (p90 0.35), on 0.32 ms (p90 0.37) (`settings_changed_only_frame_cost`), so the
-per-frame default comparison needs no cache. Indented rows under a switch that is off are greyed. Keyboard page:
-grouped by menu plus "Editor" and "Palette only", Bound by default; a filter text searches all commands. The UX
-screenshot tour: [guide.md](guide.md) (`IRON_SHEETS_UX_TOUR=1`). Open UX items: [issues/ux-judge-followups.md](issues/ux-judge-followups.md).
+per-frame default comparison needs no cache. Indented rows under a switch that is off are hidden (a search or "Changed only" still lists them, greyed). Keyboard page:
+grouped by menu plus "Editor" and "Palette only", Bound by default, a click on a group header folds its rows
+(a folded group keeps its header row, so `show_rows` keeps one row height); a filter text searches all commands. The UX
+screenshot tour: [guide.md](guide.md) (`IRON_SHEETS_UX_TOUR=1`).

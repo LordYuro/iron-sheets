@@ -635,6 +635,10 @@ fn trash_confirmed_runs_in_background_and_polls_completion() {
             .current()
             .is_some_and(|m| m.error && m.text.contains("Cannot move to trash"))
     );
+    assert!(
+        state.status.current().is_some_and(|m| m.action.is_none()),
+        "a file that is gone has nothing to reveal"
+    );
 }
 
 #[test]
@@ -2793,6 +2797,65 @@ fn save_as_of_an_untitled_note_with_a_write_in_flight_waits_for_it() {
 }
 
 #[test]
+fn save_as_of_a_saved_note_with_a_write_in_flight_waits_for_it() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
+    state.tabs.open(&p, false, true, ViewMode::Source);
+    autosave_async(&mut state, &p);
+    let to = state.vault_path("b.md");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::SaveAsTo {
+            from: p.clone(),
+            to: to.clone(),
+            after: AfterSave::Nothing,
+        },
+    );
+    assert!(!to.exists(), "not copied while the write is in flight");
+    wait_saves(&mut state, &p);
+    run_queued(&mut state);
+    assert_eq!(std::fs::read_to_string(&to).unwrap(), "Xhello");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "Xhello");
+    assert_eq!(state.tabs.active_path(), Some(to.as_path()));
+    assert!(!state.docs.get(&to).unwrap().is_dirty());
+}
+
+#[test]
+fn save_as_refuses_a_target_that_is_open_but_gone_from_disk() {
+    let (_d, mut state, p) = dirty_doc(&[("a.md", "hello"), ("c.md", "keep")], "a.md", "X");
+    state.tabs.open(&p, false, true, ViewMode::Source);
+    let c = state.vault_path("c.md");
+    state.tabs.push_tab(c.clone(), ViewMode::Source, false);
+    state.docs.open(&c).unwrap().apply_edit(0..0, "mine ");
+    std::fs::remove_file(&c).unwrap();
+    let u = iron_sheets_core::untitled::path_for(&state.tabs.untitled_dir, 1);
+    state.tabs.new_untitled(u.clone(), ViewMode::Source);
+    state.docs.open(&u).unwrap().apply_edit(0..0, "draft");
+    for from in [p.clone(), u.clone()] {
+        let _ = execute(
+            &mut state,
+            &mut TestPlatform,
+            Command::SaveAsTo {
+                from,
+                to: c.clone(),
+                after: AfterSave::Nothing,
+            },
+        );
+        assert!(
+            state
+                .status
+                .current()
+                .is_some_and(|m| m.error && m.text.contains("already exists")),
+            "{:?}",
+            state.status.current().map(|m| &m.text)
+        );
+        assert_eq!(state.docs.get(&c).unwrap().text, "mine keep");
+        assert!(!c.exists());
+        state.status = Default::default();
+    }
+}
+
+#[test]
 fn a_note_closed_without_saving_is_not_written_by_a_later_save_all() {
     let (_d, mut state, p) = dirty_doc(&[("a.md", "hello")], "a.md", "X");
     autosave_async(&mut state, &p);
@@ -3112,6 +3175,11 @@ fn save_as_of_a_saved_note_writes_a_copy_and_shows_it_in_the_tab() {
         Some(Dialog::Prompt { action: PromptAction::SaveUntitled { path, .. }, hint, .. })
             if *path == p && hint == "a"
     ));
+    assert!(
+        state.tabs.tabs[state.tabs.active.expect("active")]
+            .history
+            .contains(&p)
+    );
     let to = state.vault_path("b.md");
     let _ = execute(
         &mut state,
@@ -3130,6 +3198,10 @@ fn save_as_of_a_saved_note_writes_a_copy_and_shows_it_in_the_tab() {
     assert_eq!(state.tabs.active_path(), Some(to.as_path()));
     assert!(!state.docs.get(&to).unwrap().is_dirty());
     assert!(state.docs.get(&p).is_none(), "the old edits are dropped");
+    let tab = &state.tabs.tabs[state.tabs.active.expect("active")];
+    assert!(!tab.history.contains(&p), "{:?}", tab.history);
+    assert!(state.docs.get_mut(&to).unwrap().undo().is_some());
+    assert_eq!(state.docs.get(&to).unwrap().text, "hello");
 }
 
 #[test]
@@ -3156,7 +3228,9 @@ fn save_as_keeps_the_extension_of_a_saved_file_and_the_other_tab_of_the_old_file
         state.tabs.find(&p).is_some(),
         "the other tab still shows a.txt"
     );
-    assert!(state.docs.get(&p).unwrap().is_dirty());
+    let old = state.docs.get(&p).unwrap();
+    assert!(!old.is_dirty());
+    assert_eq!(old.text, "hello", "the old file shows its disk text");
 }
 
 #[test]

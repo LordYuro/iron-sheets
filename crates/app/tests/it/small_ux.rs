@@ -46,6 +46,23 @@ fn every_toast_has_a_close_button_that_dismisses_it_at_once() {
     );
 }
 
+#[test]
+fn a_toast_moves_right_while_an_error_with_an_action_shows() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).status.error_with(
+        "Cannot move to trash: denied",
+        "Reveal in file manager",
+        Command::NewTab,
+    );
+    st(&mut h).notify("Moved x to trash", None, 60);
+    settle(&mut h);
+    shot(&mut h, "toast_beside_error_action");
+    let toast = h.get_by_label("Moved x to trash").rect();
+    let action = h.get_by_label("Reveal in file manager").rect();
+    assert!(toast.left() > action.right(), "{toast:?} {action:?}");
+}
+
 #[cfg(feature = "updater")]
 #[test]
 fn the_update_notice_has_a_close_button_too() {

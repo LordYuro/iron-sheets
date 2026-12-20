@@ -15,6 +15,7 @@ setting:Automatic updates=
 setting:Automatic updates=auto
 setting:Automatic updates=off
 setting:Autosave
+setting:Back and forward buttons
 setting:Calendar
 setting:Calendar language=
 setting:Calendar language=de
@@ -31,6 +32,7 @@ setting:Confirm before adding a dropped folder
 setting:Confirm before moving to trash
 setting:Ctrl+E skips hidden view buttons
 setting:Custom title bar
+setting:Cycling skips hidden view modes
 setting:Daily notes in subfolders
 setting:Dark mode=
 setting:Dark mode=dark
@@ -103,6 +105,7 @@ setting:Math autocomplete
 setting:Middle-click pastes the selection
 setting:Minimap
 setting:Mouse back/forward buttons
+setting:New tab button
 setting:New-tab quotes
 setting:No caret trail
 setting:No colour overrides, themes or snippets
@@ -147,6 +150,7 @@ setting:Show hidden files
 setting:Show line numbers
 setting:Show non-note files
 setting:Show other people's carets in the preview
+setting:Sidebar button
 setting:Source button
 setting:Spell check
 setting:Split button
@@ -160,6 +164,7 @@ setting:Symbol panel insert mode=auto
 setting:Symbol panel insert mode=char
 setting:Symbol panel insert mode=name
 setting:Symbol panel insert mode=sym
+setting:Sync button
 setting:Synchronized scroll alignment=bottom
 setting:Synchronized scroll alignment=caret
 setting:Synchronized scroll alignment=top
@@ -185,6 +190,10 @@ setting:Update links on rename=never
 setting:Use default fonts and sizes
 setting:Use editor font in preview
 setting:Use system fonts
+setting:View for untitled notes=live
+setting:View for untitled notes=source
+setting:View for untitled notes=split
+setting:View mode buttons
 setting:Virtual links
 setting:When a host stops sharing=
 setting:When a host stops sharing=delete
