@@ -56,11 +56,21 @@ pub struct Block {
     pub spacing: Spacing,
     pub hash: u64,
     pub col: u32,
+    pub align: Align,
 }
 
 impl Block {
     pub fn continues_line_of(&self, prev: &Block) -> bool {
-        self.spacing == Spacing::None && self.lines.start < prev.lines.end
+        self.spacing == Spacing::None
+            && self.lines.start < prev.lines.end
+            && matches!(self.kind, BlockKind::Paragraph(_))
+            && matches!(prev.kind, BlockKind::Paragraph(_))
+            && self.containers.len() == prev.containers.len()
+            && self
+                .containers
+                .iter()
+                .zip(&prev.containers)
+                .all(|(a, b)| a.id == b.id && !a.first)
     }
 }
 
@@ -96,6 +106,8 @@ pub enum ContainerKind {
     },
     ListItem {
         ordered: Option<u32>,
+        bullet: u8,
+        digits: u8,
         task: Option<Task>,
     },
     Footnote {
@@ -194,6 +206,7 @@ pub struct Span {
     pub range: Range<u32>,
     pub style: Style,
     pub link: Option<u16>,
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -212,6 +225,7 @@ pub enum LinkTarget {
     },
     Footnote(String),
     Tag(String),
+    Abbr,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -250,8 +264,9 @@ impl Style {
     pub const KBD: Style = Style(1 << 8);
     pub const TAG: Style = Style(1 << 9);
     pub const DIM: Style = Style(1 << 10);
-    pub const SOFT_BREAK: Style = Style(1 << 11);
-    pub(crate) const COUNT: usize = 11;
+    pub const SMALL: Style = Style(1 << 11);
+    pub const SOFT_BREAK: Style = Style(1 << 12);
+    pub(crate) const COUNT: usize = 12;
 
     const NAMES: [(Style, &'static str); Self::COUNT + 1] = [
         (Style::BOLD, "BOLD"),
@@ -265,6 +280,7 @@ impl Style {
         (Style::KBD, "KBD"),
         (Style::TAG, "TAG"),
         (Style::DIM, "DIM"),
+        (Style::SMALL, "SMALL"),
         (Style::SOFT_BREAK, "SOFT_BREAK"),
     ];
 

@@ -171,7 +171,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
             p.show(ui, state, tab_index);
             state.ui.typst_preview = p;
         }
-        FileKind::Image => show_image_file(ui, state, &path),
+        FileKind::Image => {
+            let tab = state.tabs.tabs.get(tab_index).map(|t| t.id);
+            show_image_file(ui, state, &path, tab);
+        }
         #[cfg(feature = "pdf-view")]
         FileKind::Pdf => {
             let mut p = std::mem::take(&mut state.ui.pdf_preview);
@@ -205,13 +208,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, tab_index: usize) {
     }
 }
 
-pub(crate) fn show_image_file(ui: &mut egui::Ui, state: &mut AppState, path: &std::path::Path) {
+pub(crate) fn show_image_file(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    path: &std::path::Path,
+    tab: Option<u64>,
+) {
     let version = state
         .docs
         .get(path)
         .map_or((0, None), |d| (d.version, d.disk_mtime));
     let mut p = state.ui.image_preview.take(ui.ctx(), &path.to_path_buf());
-    show_image(ui, &mut p, path, version, state.config.animations);
+    show_image(ui, &mut p, path, version, state.config.animations, tab);
     state.ui.image_preview.put(ui.ctx(), path.to_path_buf(), p);
 }
 
@@ -221,6 +229,7 @@ fn show_image(
     path: &std::path::Path,
     version: (u64, Option<std::time::SystemTime>),
     animations: bool,
+    tab: Option<u64>,
 ) {
     if st.version != Some(version) {
         st.version = Some(version);
@@ -238,8 +247,17 @@ fn show_image(
             }
         });
     } else if let Some(tex) = &st.texture {
-        let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
         let sz = egui::vec2(tex.size[0] as f32, tex.size[1] as f32);
+        if let Some(tab) = tab {
+            let id = egui::Id::NULL.with(("image-file-view", tab));
+            let mut view: crate::viewer::View = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+            crate::viewer::body(ui, &mut view, sz, 1.0, &|_| true, |ui, r, _| {
+                tex.paint(ui.painter(), r);
+            });
+            ui.data_mut(|d| d.insert_temp(id, view));
+            return;
+        }
+        let (area, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
         let scale = (area.width() / sz.x)
             .min(area.height() / sz.y)
             .clamp(0.01, 1.0);

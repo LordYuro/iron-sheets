@@ -548,7 +548,8 @@ fn lists_flatten() {
         })
         .collect();
     assert_eq!(nums, [Some(1), Some(2)]);
-    assert_eq!(d.blocks[1].spacing, Spacing::Normal);
+    assert_eq!(d.blocks[1].spacing, Spacing::Tight);
+    assert_eq!(d.blocks[2].spacing, Spacing::Normal);
     let d = parse_checked("- a\n- b\n- c\n");
     assert_eq!(d.blocks[0].spacing, Spacing::None);
     assert_eq!(d.blocks[1].spacing, Spacing::Tight);
@@ -687,6 +688,8 @@ fn empty_sub_bullet_is_not_a_setext_heading() {
         d.blocks[1].containers[1].kind,
         ContainerKind::ListItem {
             ordered: None,
+            bullet: b'-',
+            digits: 0,
             task: None
         }
     ));
@@ -708,22 +711,21 @@ fn empty_sub_bullet_is_not_a_setext_heading() {
 fn html_blocks() {
     let t = "<details>\n<summary>Click</summary>\n\nhidden\n\n</details>\n\n<div align=\"center\">\n<img src=\"logo.png\" alt=\"Logo\">\n</div>\n\n<!-- c -->\n\n<p align=\"center\">\n  <a href=\"http://x\"><img src=\"b.svg\"></a>\n  <b>bold</b> text\n</p>\n\n<table><tr><td>x</td></tr></table>\n\n<h2 align=center>Title</h2>\n\n<hr>\n\n<br>\n";
     let d = parse_checked(t);
-    assert_eq!(
-        kinds(&d),
-        ["p", "p", "img", "p", "html", "h", "rule"],
-        "{d:#?}"
-    );
-    assert_eq!(para(&d, 0).text, "Click");
-    assert_eq!(styles_of(para(&d, 0), Style::BOLD), ["Click"]);
-    assert_eq!(para(&d, 1).text, "hidden");
+    assert_eq!(kinds(&d), ["p", "img", "p", "table", "h", "rule"], "{d:#?}");
+    assert_eq!(para(&d, 0).text, "hidden");
+    assert!(matches!(
+        &d.blocks[0].containers[0].kind,
+        ContainerKind::Alert { title: Some(t), folded: Some(true), .. } if t == "Click"
+    ));
     assert!(
-        matches!(&d.blocks[2].kind, BlockKind::Image { src, alt, .. } if src == "logo.png" && alt == "Logo")
+        matches!(&d.blocks[1].kind, BlockKind::Image { src, alt, .. } if src == "logo.png" && alt == "Logo")
     );
-    let i = para(&d, 3);
+    let i = para(&d, 2);
     assert_eq!(i.objects.len(), 1);
     assert!(i.text.ends_with("bold text"), "{:?}", i.text);
-    assert!(matches!(&d.blocks[4].kind, BlockKind::Html { text } if text.starts_with("<table>")));
-    match &d.blocks[5].kind {
+    assert_eq!(styles_of(i, Style::BOLD), ["bold"]);
+    assert!(matches!(&d.blocks[3].kind, BlockKind::Table { header, .. } if header[0].text == "x"));
+    match &d.blocks[4].kind {
         BlockKind::Heading {
             level,
             content,
@@ -742,7 +744,11 @@ fn html_blocks() {
 fn html_block_summary_line_range() {
     let d = parse_checked("<details>\n<summary>S</summary>\n</details>\n");
     assert_eq!(kinds(&d), ["p"]);
-    assert_eq!(d.blocks[0].lines, 1..2);
+    assert_eq!(d.blocks[0].lines, 0..1);
+    assert!(matches!(
+        &d.blocks[0].containers[0].kind,
+        ContainerKind::Alert { title: Some(t), .. } if t == "S"
+    ));
 }
 
 #[test]
@@ -1256,4 +1262,48 @@ fn a_padded_code_span_is_cut_at_exact_columns() {
     assert!(cols.len() > 20);
     assert_eq!(cols[0], 4096 + 2);
     assert!(cols.windows(2).all(|w| w[1] == w[0] + 4096), "{cols:?}");
+}
+
+#[test]
+fn blank_line_between_items_gives_paragraph_spacing() {
+    use Spacing::{None as N, Normal as P, Tight as T};
+    let cases: [(&str, &[Spacing]); 7] = [
+        ("- a\n\n- b\n\n- c\n", &[N, P, P]),
+        ("- a\n  - x\n\n- b\n", &[N, T, P]),
+        ("* a\n\n* b\n", &[N, P]),
+        ("1. a\n\n2. b\n3. c\n", &[N, P, T]),
+        ("- a\n  - x\n  - y\n\n  - z\n- b\n", &[N, T, T, P, T]),
+        ("- a\n- b\n", &[N, T]),
+        ("+ a\n\n  more\n+ b\n", &[N, P, T]),
+    ];
+    for (src, want) in cases {
+        let d = parse_checked(src);
+        let got: Vec<_> = d.blocks.iter().map(|b| b.spacing).collect();
+        assert_eq!(got, want, "{src:?}");
+    }
+}
+
+#[test]
+fn list_items_keep_their_bullet_char() {
+    let d = parse_checked("- a\n\n* b\n\n+ c\n  * d\n\n1. e\n");
+    let got: Vec<_> = d
+        .blocks
+        .iter()
+        .map(|b| match b.containers.last().map(|c| &c.kind) {
+            Some(ContainerKind::ListItem { bullet, .. }) => *bullet,
+            _ => b'?',
+        })
+        .collect();
+    assert_eq!(got, [b'-', b'*', b'+', b'*', 0]);
+    assert_ne!(d.blocks[0].hash, parse_checked("* a\n").blocks[0].hash);
+    let d = parse_checked("998. a\n999. b\n1000. c\n\n- x\n\n9. y\n");
+    let digits: Vec<_> = d
+        .blocks
+        .iter()
+        .map(|b| match b.containers[0].kind {
+            ContainerKind::ListItem { digits, .. } => digits,
+            _ => 99,
+        })
+        .collect();
+    assert_eq!(digits, [4, 4, 4, 0, 1]);
 }

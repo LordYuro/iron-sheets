@@ -105,7 +105,7 @@ fn main() {
                     ContainerKind::Alert { kind, title, .. } => {
                         format!("Alert({kind:?},{title:?})")
                     }
-                    ContainerKind::ListItem { ordered, task } => match (ordered, task) {
+                    ContainerKind::ListItem { ordered, task, .. } => match (ordered, task) {
                         (Some(n), None) => format!("Item#{n}"),
                         (None, None) => "Item".to_string(),
                         (o, Some(t)) => format!(

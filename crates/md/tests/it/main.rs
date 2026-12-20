@@ -3,6 +3,7 @@ mod edit;
 mod highlight;
 mod hl_incremental;
 mod hl_window;
+mod html_more;
 mod math_dollar;
 mod parse;
 mod pipe_image;

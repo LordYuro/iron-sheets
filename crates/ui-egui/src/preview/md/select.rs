@@ -354,6 +354,7 @@ pub struct Geo<'a> {
     pub x0: f32,
     pub right: f32,
     pub hoff: &'a rustc_hash::FxHashMap<usize, f32>,
+    pub stuck: Option<(usize, Rect)>,
 }
 
 type Layouts<'a> = &'a mut dyn FnMut(usize) -> Option<Arc<BlockLayout>>;
@@ -365,14 +366,18 @@ fn block_at(g: &Geo, y: f32) -> usize {
         .min(g.doc.blocks.len().saturating_sub(1))
 }
 
-fn hit(g: &Geo, layout: Layouts, p: Pos2) -> Option<Pos> {
+fn hit(g: &Geo, layout: Layouts, mut p: Pos2, header: bool) -> Option<Pos> {
     if g.doc.blocks.is_empty() {
         return None;
     }
-    let i = block_at(g, p.y);
+    let stuck = g.stuck.filter(|(_, bar)| header && bar.contains(p));
+    let i = stuck.map_or_else(|| block_at(g, p.y), |(i, _)| i);
     let top = g.origin.y + *g.tops.get(i)?;
     let l = layout(i)?;
     let (bx, by) = (g.x0 + l.indent, top + l.head_h);
+    if let Some((_, bar)) = stuck {
+        p.y = by + (p.y - bar.min.y);
+    }
     if let Some((bm, w)) = math_of(&l) {
         return Some(Pos {
             blk: i,
@@ -431,7 +436,7 @@ pub fn handle(
         out.ctx_line = ptr.and_then(line_at);
     }
     if bg.drag_started_by(PointerButton::Primary) {
-        if let Some(p) = origin.and_then(|o| hit(g, layout, o)) {
+        if let Some(p) = origin.and_then(|o| hit(g, layout, o, true)) {
             match sel {
                 Some(s) if shift => s.cursor = p,
                 _ => {
@@ -447,10 +452,17 @@ pub fn handle(
             return out;
         };
         let clip = ui.clip_rect();
+        let in_header = g.stuck.is_some_and(|(i, _)| {
+            s.anchor.blk == i
+                && layout(i).is_some_and(
+                    |l| matches!(&l.body, Body::Table(t) if s.anchor.seg < t.cols.len()),
+                )
+        });
         if let Some(h) = hit(
             g,
             layout,
             pos2(p.x, p.y.clamp(clip.min.y + 1.0, clip.max.y - 1.0)),
+            in_header,
         ) {
             s.cursor = h;
         }
@@ -464,7 +476,7 @@ pub fn handle(
             ui.ctx().request_repaint();
         }
     } else if bg.triple_clicked() || bg.double_clicked() {
-        let Some(h) = ptr.and_then(|p| hit(g, layout, p)) else {
+        let Some(h) = ptr.and_then(|p| hit(g, layout, p, true)) else {
             return out;
         };
         let n = |s: &Seg| s.galley.text().chars().count();
@@ -489,7 +501,7 @@ pub fn handle(
         match (ptr, sel.as_mut()) {
             (Some(p), _) if alt => out.line = line_at(p),
             (Some(p), Some(s)) if shift => {
-                if let Some(h) = hit(g, layout, p) {
+                if let Some(h) = hit(g, layout, p, true) {
                     s.cursor = h;
                 }
             }
