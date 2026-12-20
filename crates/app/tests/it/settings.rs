@@ -1,7 +1,7 @@
 use crate::common::*;
 use egui::{Event, Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::AppOptions;
 use iron_sheets::command::{Command, all_commands};
 use iron_sheets::keymap::Keymap;
@@ -132,6 +132,7 @@ fn recording_waits_until_every_key_is_released() {
         st.settings.open = true;
         st.settings.section = Section::Keyboard;
         st.settings.kb_filter = "synchronized".into();
+        st.settings.kb_show = iron_sheets::settings::KbShow::All;
         st.settings.recording = st.keymap.index_of("view.sync");
         st.settings.recording.expect("id")
     };
@@ -607,7 +608,7 @@ fn an_open_settings_window_adds_no_idle_frames() {
 }
 
 #[test]
-fn typst_settings_are_on_the_typst_page_and_link_to_their_home() {
+fn math_and_typst_settings_have_one_home_on_their_page() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![fx.notes()]));
     h.set_size(egui::vec2(1100.0, 800.0));
@@ -616,22 +617,18 @@ fn typst_settings_are_on_the_typst_page_and_link_to_their_home() {
     settle(&mut h);
     h.state_mut().app().state.settings.section = Section::Typst;
     settle(&mut h);
-    assert!(
-        h.query_all_by_label_contains("Typst in Markdown notes")
-            .count()
-            >= 1
-    );
     h.get_by_label_contains("Render math in Markdown");
-    shot(&mut h, "settings_typst_mirrors");
-    h.query_all_by_label_contains("Also in Preview › Math")
-        .next()
-        .expect("link")
-        .click();
+    h.get_by_label_contains("Markdown preview engine");
+    assert!(h.query_all_by_label_contains("Also in").next().is_none());
+    shot(&mut h, "settings_math_typst");
+    h.state_mut().app().state.settings.section = Section::Preview;
     settle(&mut h);
-    let st = &mut h.state_mut().app().state;
-    assert_eq!(st.settings.section, Section::Preview);
-    assert_eq!(st.settings.current, Some("Math"));
-    shot(&mut h, "settings_typst_jumped_home");
+    assert!(
+        h.query_all_by_label_contains("Render math in Markdown")
+            .next()
+            .is_none(),
+        "the Preview page no longer repeats the math rows"
+    );
 }
 
 #[test]
@@ -653,14 +650,16 @@ fn settings_history_breadcrumb_and_grouped_caret_rows() {
     settle(&mut h);
     assert_eq!(at(&mut h), (Section::Appearance, Some("Animations")));
     h.get_by_label("Appearance › Animations");
-    h.get_by_label("Caret trail");
-    h.get_by_label("Caret glide (ms)");
+    h.get_by_label("Animation speed");
+    assert!(
+        h.query_by_label("Caret trail").is_none(),
+        "one home: Editor"
+    );
     shot(&mut h, "settings_nav_animations");
-    h.get_all_by_label("Also in Editor › Caret")
-        .next()
-        .expect("caret rows link to the Editor page")
-        .click();
+    let now = h.ctx.input(|i| i.time);
+    st(&mut h).settings.go(Section::Editor, Some("Caret"), now);
     settle(&mut h);
+    h.get_by_label("Caret trail");
     assert_eq!(at(&mut h), (Section::Editor, Some("Caret")));
     h.get_by_label("Editor › Caret");
     shot(&mut h, "settings_nav_link");
@@ -786,4 +785,57 @@ fn link_registration_has_register_and_unregister_buttons_and_a_status_line() {
         h.state_mut().app().state.link_registration.is_none(),
         "only checked, nothing registered"
     );
+}
+
+#[test]
+fn changed_only_lists_rows_off_their_default_and_more_opens_for_them() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(egui::vec2(1100.0, 800.0));
+    {
+        let st = &mut h.state_mut().app().state;
+        st.config.caret_trail_opacity = 0.9;
+        st.settings.open = true;
+        st.settings.section = Section::Editor;
+    }
+    settle(&mut h);
+    h.state_mut().app().state.settings.current = None;
+    h.get_by_label("Jump to Caret").click();
+    settle(&mut h);
+    shot(&mut h, "settings_more_opened_by_a_change");
+    h.get_by_label_contains("Trail opacity");
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Changed only")
+        .click();
+    settle(&mut h);
+    h.get_by_label_contains("Trail opacity");
+    h.get_by_label("Changed settings");
+    assert!(
+        h.query_all_by_label_contains("Tab width").next().is_none(),
+        "rows at their default are hidden"
+    );
+    shot(&mut h, "settings_changed_only");
+}
+
+#[test]
+fn minimap_options_are_greyed_while_the_minimap_is_off() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(egui::vec2(1100.0, 800.0));
+    {
+        let st = &mut h.state_mut().app().state;
+        st.config.minimap = false;
+        st.settings.open = true;
+        st.settings.section = Section::Editor;
+    }
+    settle(&mut h);
+    let blocks = |h: &H| {
+        h.get_by_label_contains("Render characters as blocks")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(blocks(&h));
+    shot(&mut h, "settings_minimap_off");
+    h.state_mut().app().state.config.minimap = true;
+    settle(&mut h);
+    assert!(!blocks(&h));
 }

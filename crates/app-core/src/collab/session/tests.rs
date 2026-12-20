@@ -209,9 +209,10 @@ fn presence_shows_the_peers_caret_and_follows_edits() {
     );
     assert_eq!(
         remote(&h),
-        Some(("Guest".into(), None)),
-        "no name set: Guest, never the OS user name"
+        Some((super::my_name(&g.config), None)),
+        "no name set: Guest with a short id, never the OS user name"
     );
+    assert!(super::my_name(&g.config).starts_with("Guest"));
     assert_ne!(h.collab.me, g.collab.me);
     let before = g.collab.sessions[0].peers.first().map(|r| r.version);
     let sent = h.collab.sessions[0].sent.as_ref().map(|s| s.at);
@@ -2238,4 +2239,14 @@ fn a_left_guests_id_stays_reserved_for_that_guest() {
         pump(&mut h, &mut g, 10, |h, _| named(h, "Bob")),
         "Bob himself comes back under his id"
     );
+}
+
+#[test]
+fn an_unnamed_peer_is_guest_with_a_short_id_from_its_seed() {
+    let mut c = iron_sheets_core::config::AppConfig::default();
+    assert_eq!(super::my_name(&c), "Guest");
+    c.collab_seed = 0xABCD_1234;
+    assert_eq!(super::my_name(&c), "Guest 1234");
+    c.collab_name = "Ada".into();
+    assert_eq!(super::my_name(&c), "Ada");
 }

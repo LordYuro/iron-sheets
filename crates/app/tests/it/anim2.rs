@@ -211,6 +211,8 @@ fn settings_list_the_animation_switches() {
     st(&mut h).settings.section = iron_sheets::settings::Section::Appearance;
     h.set_size(vec2(1100.0, 900.0));
     run(&mut h, 10);
+    h.get_by_label("More (5)").click();
+    run(&mut h, 10);
     for label in ["Animations", "Animations: menus", "Animations: file tree"] {
         assert!(h.query_by_label(label).is_some(), "{label}");
     }

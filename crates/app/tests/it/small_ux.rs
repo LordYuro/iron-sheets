@@ -68,9 +68,32 @@ fn about_offers_the_readme_link() {
     let mut h = harness(fx.opts(vec![fx.notes()]));
     st(&mut h).commands.push(Command::About);
     settle(&mut h);
-    h.get_by_label(&format!("iron sheets {}", env!("CARGO_PKG_VERSION")));
-    h.get_by_label("README");
+    h.get_by_label_contains(&format!("iron sheets {}", env!("CARGO_PKG_VERSION")));
+    h.get_by_label("Open README");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close");
     shot(&mut h, "about_readme");
+}
+
+#[test]
+fn destructive_confirms_focus_cancel_and_name_the_action() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).commands.push(Command::AskClearUndoHistories);
+    settle(&mut h);
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel")
+            .is_focused()
+    );
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert!(st(&mut h).dialogs.current.is_none());
+    st(&mut h).commands.push(Command::DeleteWorkspace);
+    settle(&mut h);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Delete workspace");
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel")
+            .is_focused()
+    );
 }
 
 fn trash_open_note(keep: bool) -> (Fx, H, usize) {
@@ -245,4 +268,21 @@ fn newtab_quote_never_overlaps_recent_notes_small_window() {
 #[test]
 fn newtab_quote_never_overlaps_recent_notes_normal_window() {
     newtab_quote_and_recent(egui::vec2(1100.0, 720.0), "newtab_quote_normal", true);
+}
+
+#[test]
+fn a_status_error_offers_its_next_action() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    settle(&mut h);
+    st(&mut h)
+        .status
+        .error_with("Cannot open x.md: gone", "Retry", Command::About);
+    settle(&mut h);
+    shot(&mut h, "status_error_retry");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Retry")
+        .click();
+    settle(&mut h);
+    assert!(st(&mut h).dialogs.current.is_some(), "the action ran");
+    assert!(st(&mut h).status.current().is_none(), "the error is gone");
 }

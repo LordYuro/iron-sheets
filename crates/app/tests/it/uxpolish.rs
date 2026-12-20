@@ -203,6 +203,8 @@ fn preview_font_is_applied_from_the_view_menu_and_changes_the_preview() {
     );
     h.get_by_label("View").click();
     settle(&mut h);
+    h.get_by_label("Appearance").click();
+    settle(&mut h);
     h.get_by_label("Preview font").click();
     settle(&mut h);
     h.get_by_label("Ubuntu (sans-serif)").click();

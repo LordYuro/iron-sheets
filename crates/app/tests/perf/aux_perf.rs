@@ -381,3 +381,36 @@ fn viewer_and_tab_windows_cost_per_main_frame() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn settings_changed_only_frame_cost() {
+    for changed_only in [false, true] {
+        let fx = Fx::new();
+        let mut h = harness(fx.opts(vec![fx.notes()]));
+        {
+            let st = &mut h.state_mut().app().state;
+            st.config.caret_trail_opacity = 0.9;
+            st.commands.push(Command::OpenSettings);
+        }
+        for _ in 0..20 {
+            frame(&mut h, vec![]);
+        }
+        h.state_mut().app().state.settings.changed_only = changed_only;
+        for _ in 0..20 {
+            frame(&mut h, vec![]);
+        }
+        quiet(&mut h);
+        let moves: Vec<_> = (0..200)
+            .map(|i| {
+                let pos = egui::pos2(300.0 + (i % 50) as f32, 300.0);
+                frame(&mut h, vec![Event::PointerMoved(pos)])
+            })
+            .collect();
+        report(
+            &format!("settings changed_only={changed_only}"),
+            "pointer-move",
+            moves,
+            0,
+        );
+    }
+}

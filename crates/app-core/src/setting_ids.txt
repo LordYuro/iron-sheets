@@ -60,6 +60,9 @@ setting:Graph: colour by tag
 setting:Graph: show orphans
 setting:Graph: tag gravity
 setting:Hide folder notes
+setting:Hide new-tab images and quotes
+setting:Hide the caret trail
+setting:Hide the performance overlay
 setting:High contrast
 setting:Highlight the link target in the tree
 setting:Highlight the target of a hovered link in the tree=
@@ -67,6 +70,7 @@ setting:Highlight the target of a hovered link in the tree=off
 setting:Highlight the target of a hovered link in the tree=preview
 setting:Highlight the target of a hovered link in the tree=source
 setting:Highlight the visible part of big notes
+setting:Ignore colour overrides, themes and snippets
 setting:Indent guides
 setting:Inline HTML
 setting:Insert spaces for Tab
@@ -178,6 +182,7 @@ setting:Untitled notes when the default view is Preview=split
 setting:Update links on rename=
 setting:Update links on rename=always
 setting:Update links on rename=never
+setting:Use default fonts and sizes
 setting:Use editor font in preview
 setting:Use system fonts
 setting:Virtual links
@@ -192,6 +197,7 @@ settings.page:Extensions
 settings.page:Files & links
 settings.page:General
 settings.page:Keyboard
+settings.page:Math & Typst
 settings.page:Plugins
 settings.page:Preview
 settings.page:Toolbars

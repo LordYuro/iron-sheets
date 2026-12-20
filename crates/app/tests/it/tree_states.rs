@@ -71,6 +71,6 @@ fn no_roots_explains_and_offers_add() {
     let fx = Fx::new();
     let mut h = harness(fx.opts(vec![]));
     h.get_by_label("No folders in this workspace yet.");
-    assert!(h.get_all_by_label("Add folder").count() >= 1);
+    assert!(h.get_all_by_label("Add folder...").count() >= 1);
     eprintln!("screenshot {}", shot(&mut h, "tree_no_roots").display());
 }

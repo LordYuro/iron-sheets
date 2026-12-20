@@ -17,37 +17,34 @@ fn view_menu_has_submenus_and_marks_the_current_choice() {
     wait_background_idle(&mut h);
     h.get_by_label("View").click();
     settle(&mut h);
-    for g in [
-        "Sidebar",
-        "Editor mode",
-        "Dark mode",
-        "Zoom",
-        "Preview font",
-    ] {
+    for g in ["Sidebar", "Editor mode", "Panes", "Appearance", "Zoom"] {
         h.get_by_label(g);
     }
     assert!(
         h.query_by_label("Zoom in").is_none(),
         "grouped entries are inside their submenu"
     );
-    h.get_by_label_contains("Toggle line wrap");
+    h.get_by_label("Line wrap");
     let _ = shot(&mut h, "view_menu");
     h.get_by_label("Sidebar").click();
     settle(&mut h);
-    let files = h.get_by_label_contains("Show files");
+    let files = h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Files");
     assert_eq!(
         files.accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True),
         "Files is the current view"
     );
+    fn search(h: &H) -> egui_kittest::Node<'_> {
+        h.query_all_by_role(egui::accesskit::Role::RadioButton)
+            .find(|n| n.accesskit_node().label().as_deref() == Some("Search"))
+            .expect("Search row")
+    }
     assert_ne!(
-        h.get_by_label_contains("Show search")
-            .accesskit_node()
-            .toggled(),
+        search(&h).accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True)
     );
     let _ = shot(&mut h, "viewmenu_sidebar");
-    h.get_by_label_contains("Show search").click();
+    search(&h).click();
     settle(&mut h);
     assert_eq!(
         st(&mut h).sidebar_view,
@@ -58,7 +55,7 @@ fn view_menu_has_submenus_and_marks_the_current_choice() {
     h.get_by_label("Editor mode").click();
     settle(&mut h);
     assert!(
-        h.query_by_label_contains("Cycle view mode").is_some(),
+        h.query_by_label("Next view mode").is_some(),
         "the Editor mode submenu offers cycling"
     );
 }
@@ -107,7 +104,7 @@ fn preview_full_width_from_the_view_menu_and_the_context_menu() {
     settle(&mut h);
     h.get_by_label("Editor mode").click();
     settle(&mut h);
-    let item = h.get_by_label_contains("Toggle preview full width");
+    let item = h.get_by_label("Preview full width");
     assert_ne!(
         item.accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True),
@@ -178,4 +175,152 @@ fn compact_toolbar_button_does_not_clash_with_the_view_menu() {
         h.query_by_label_contains("View mode (Ctrl+E)").is_some(),
         "the Mode tooltip mentions Ctrl+E"
     );
+}
+
+#[test]
+fn edit_menu_select_all_and_undo_reach_the_editor() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(vec2(1100.0, 720.0));
+    let path = fx.notes().join("Welcome.md");
+    st(&mut h)
+        .commands
+        .push(iron_sheets_app_core::command::Command::OpenPath {
+            path: path.clone(),
+            new_tab: false,
+            line: None,
+        });
+    settle(&mut h);
+    st(&mut h).tabs.active_tab_mut().expect("tab").view =
+        iron_sheets_core::config::ViewMode::Source;
+    settle(&mut h);
+    let len = st(&mut h).docs.get(&path).expect("doc").text.len();
+    h.get_by_label("Edit").click();
+    settle(&mut h);
+    h.get_by_label_contains("Select all").click();
+    settle(&mut h);
+    let sel = st(&mut h)
+        .tabs
+        .active_tab()
+        .and_then(|t| t.cursor.clone())
+        .expect("cursor");
+    assert_eq!((sel.start.min(sel.end), sel.start.max(sel.end)), (0, len));
+    h.event(egui::Event::Text("x".into()));
+    settle(&mut h);
+    assert_eq!(st(&mut h).docs.get(&path).expect("doc").text, "x");
+    h.get_by_label("Edit").click();
+    settle(&mut h);
+    h.get_by_label_contains("Undo").click();
+    settle(&mut h);
+    assert_eq!(st(&mut h).docs.get(&path).expect("doc").text.len(), len);
+}
+
+fn open_welcome_with_find(h: &mut H, fx: &Fx) -> std::path::PathBuf {
+    h.set_size(vec2(1100.0, 720.0));
+    let path = fx.notes().join("Welcome.md");
+    st(h)
+        .commands
+        .push(iron_sheets_app_core::command::Command::OpenPath {
+            path: path.clone(),
+            new_tab: false,
+            line: None,
+        });
+    settle(h);
+    st(h).tabs.active_tab_mut().expect("tab").view = iron_sheets_core::config::ViewMode::Source;
+    settle(h);
+    st(h)
+        .commands
+        .push(iron_sheets_app_core::command::Command::FindInNote);
+    settle(h);
+    h.get_by_label("Find in note").type_text("wel");
+    settle(h);
+    path
+}
+
+fn edit_menu(h: &mut H, row: &str) {
+    h.get_by_label("Edit").click();
+    settle(h);
+    h.get_by_label_contains(row).click();
+    settle(h);
+}
+
+#[test]
+fn edit_menu_acts_on_the_focused_find_field_not_the_note() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let path = open_welcome_with_find(&mut h, &fx);
+    let before = st(&mut h).docs.get(&path).expect("doc").text.clone();
+    edit_menu(&mut h, "Select all");
+    h.event(egui::Event::Text("x".into()));
+    settle(&mut h);
+    assert_eq!(st(&mut h).docs.get(&path).expect("doc").text, before);
+    assert_eq!(h.get_by_label("Find in note").value().as_deref(), Some("x"));
+}
+
+#[test]
+fn edit_menu_cut_copy_paste_use_the_focused_find_field() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let path = open_welcome_with_find(&mut h, &fx);
+    let before = st(&mut h).docs.get(&path).expect("doc").text.clone();
+    let copied_after = |h: &mut H, row: &str| {
+        h.get_by_label("Edit").click();
+        settle(h);
+        h.get_by_label_contains(row).click();
+        let mut out = None;
+        for _ in 0..8 {
+            h.step();
+            out = out.or_else(|| {
+                h.output()
+                    .platform_output
+                    .commands
+                    .iter()
+                    .find_map(|c| match c {
+                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                        _ => None,
+                    })
+            });
+        }
+        settle(h);
+        out
+    };
+    edit_menu(&mut h, "Select all");
+    assert_eq!(copied_after(&mut h, "Copy").as_deref(), Some("wel"));
+    assert_eq!(copied_after(&mut h, "Cut").as_deref(), Some("wel"));
+    assert_eq!(h.get_by_label("Find in note").value().as_deref(), Some(""));
+    edit_menu(&mut h, "Paste");
+    h.event(egui::Event::Paste("abc".into()));
+    settle(&mut h);
+    assert_eq!(
+        h.get_by_label("Find in note").value().as_deref(),
+        Some("abc")
+    );
+    assert_eq!(st(&mut h).docs.get(&path).expect("doc").text, before);
+}
+
+#[test]
+fn edit_rows_are_disabled_without_an_editor() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(vec2(1100.0, 720.0));
+    let path = fx.notes().join("Welcome.md");
+    st(&mut h)
+        .commands
+        .push(iron_sheets_app_core::command::Command::OpenPath {
+            path,
+            new_tab: false,
+            line: None,
+        });
+    settle(&mut h);
+    st(&mut h).tabs.active_tab_mut().expect("tab").view =
+        iron_sheets_core::config::ViewMode::Preview;
+    settle(&mut h);
+    h.get_by_label("Edit").click();
+    settle(&mut h);
+    for row in ["Undo", "Cut", "Paste", "Select all"] {
+        assert!(
+            h.get_by_label_contains(row).accesskit_node().is_disabled(),
+            "{row}"
+        );
+    }
 }

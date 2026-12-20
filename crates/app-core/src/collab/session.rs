@@ -186,6 +186,9 @@ pub struct Collab {
 }
 
 pub fn my_name(config: &iron_sheets_core::config::AppConfig) -> String {
+    if config.collab_name.trim().is_empty() && config.collab_seed != 0 {
+        return format!("Guest {:04X}", config.collab_seed & 0xFFFF);
+    }
     wire::clean_name(&config.collab_name)
 }
 
@@ -495,7 +498,7 @@ pub fn session_of<'a>(c: &'a Collab, path: &Path) -> Option<&'a Session> {
     c.sessions.iter().find(|s| s.item_of(path).is_some())
 }
 
-fn active_session<U>(st: &AppState<U>) -> Option<&Session> {
+pub fn active_session<U>(st: &AppState<U>) -> Option<&Session> {
     session_of(&st.collab, st.tabs.active_path()?)
 }
 

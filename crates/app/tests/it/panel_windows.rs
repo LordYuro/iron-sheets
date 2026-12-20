@@ -114,7 +114,9 @@ fn a_sidebar_panel_dragged_out_of_the_app_gets_its_own_window_and_comes_back() {
         .map(|n| n.rect())
         .expect("outline tab in its window");
     right_click_at(&mut h, tab.center());
-    h.get_by_label("Move to the sidebar").click();
+    h.get_by_label("Move to").click();
+    settle(&mut h);
+    h.get_by_label("Sidebar").click();
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 0);
     assert!(in_sidebar(&mut h, outline), "back in the sidebar");

@@ -48,7 +48,7 @@ impl Section {
             Section::Preview => crate::tr_noop!("Preview"),
             Section::Toolbars => crate::tr_noop!("Toolbars"),
             Section::Files => crate::tr_noop!("Files & links"),
-            Section::Typst => crate::tr_noop!("Typst"),
+            Section::Typst => crate::tr_noop!("Math & Typst"),
             Section::Extensions => crate::tr_noop!("Extensions"),
             #[cfg(feature = "plugins")]
             Section::Plugins => crate::tr_noop!("Plugins"),
@@ -284,6 +284,8 @@ const fn item(
 use Section as S;
 pub type Heading = (&'static str, &'static [&'static str]);
 
+pub const MORE: &str = "\u{1}more";
+
 pub static LAYOUT: &[(Section, &[Heading])] = &[
     (
         S::General,
@@ -327,17 +329,6 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "iron-sheets links",
                 ],
             ),
-            (
-                crate::tr_noop!("Collaboration"),
-                &[
-                    "Name shown to collaborators",
-                    "Your caret colour",
-                    "Animate other people's carets",
-                    "Show other people's carets in the preview",
-                    "Mark other people's carets on the scroll bar",
-                    "When a host stops sharing",
-                ],
-            ),
             (crate::tr_noop!("Terminal"), &["Terminal shell"]),
             (crate::tr_noop!("Updates"), &["Automatic updates"]),
             (
@@ -356,13 +347,13 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Dark mode",
                     "Snippets",
                     "Professional mode",
+                    MORE,
                     "    Professional theme",
-                    "    Default fonts and sizes",
-                    "    No colour overrides, themes or snippets",
-                    "    No caret trail",
-                    "    No performance overlay",
-                    "    No new-tab image or quotes",
-                    "High contrast",
+                    "    Use default fonts and sizes",
+                    "    Ignore colour overrides, themes and snippets",
+                    "    Hide the caret trail",
+                    "    Hide the performance overlay",
+                    "    Hide new-tab images and quotes",
                 ],
             ),
             (
@@ -373,6 +364,8 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Colors"),
                 &[
                     "Accent",
+                    "High contrast",
+                    MORE,
                     "Editor background",
                     "Editor text",
                     "Link colour",
@@ -396,30 +389,26 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 &[
                     "Animations",
                     "Animation speed",
+                    MORE,
                     "Animations: menus",
                     "Animations: sidebar slide",
                     "Animations: file tree",
                     "Animations: zoom",
-                    "Animations: caret",
                     "Pulse search hits when jumping",
-                    "Caret glide (ms)",
-                    "Caret trail",
-                    "Trail length (ms)",
-                    "Trail opacity",
-                    "Trail width (fraction of caret height)",
                 ],
             ),
             (
                 crate::tr_noop!("New-tab page"),
                 &[
                     "New-tab buttons",
+                    "Recent notes in an empty tab",
+                    "Show 'Open random note'",
+                    MORE,
                     "New-tab quotes",
                     "Quotes file",
                     "    New-tab quote",
                     "New-tab background images",
                     "    New-tab background image",
-                    "Show 'Open random note'",
-                    "Recent notes in an empty tab",
                 ],
             ),
         ],
@@ -436,13 +425,14 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 &[
                     "Wrap long lines",
                     "Readable line length in editor",
-                    "Code block background in Source view",
                     "Show line numbers",
                     "Indent guides",
                     "Minimap",
                     "    Minimap width",
                     "    Minimap zoom",
                     "    Render characters as blocks",
+                    MORE,
+                    "Code block background in Source view",
                     "End space (fraction of viewport)",
                     "Top space (fraction of viewport)",
                     "Line spacing",
@@ -458,6 +448,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Tab width",
                     "Insert spaces for Tab",
                     "Auto-close brackets and quotes",
+                    MORE,
                     "Middle-click pastes the selection",
                     "Double-click on a table opens its source",
                     "Keep undo history after closing",
@@ -480,6 +471,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Animations: caret",
                     "Caret glide (ms)",
                     "Caret trail",
+                    MORE,
                     "Trail length (ms)",
                     "Trail opacity",
                     "Trail width (fraction of caret height)",
@@ -494,12 +486,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             ),
             (
                 crate::tr_noop!("Embeds"),
-                &[
-                    "Editable embed depth",
-                    "Show embeds in Source",
-                    "Maximum embed height (rows)",
-                    "Typst embeds show",
-                ],
+                &["Editable embed depth", "Show embeds in Source"],
             ),
         ],
     ),
@@ -521,34 +508,21 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Preview full width",
                     "Line breaks as typed",
                     "Show cursor in preview",
-                    "Markdown preview engine",
                 ],
             ),
             (
                 crate::tr_noop!("Embeds & hover"),
                 &[
                     "Embeds",
-                    "Typst embeds show",
                     "Page preview on hover",
+                    "Trust remote content",
+                    MORE,
+                    "Typst embeds show",
                     "Maximum embed depth",
                     "Maximum embed height (rows)",
                     "Page embed width (% of pane)",
                     "Default page embed height (px, 0 = natural)",
-                    "Trust remote content",
                     "Trusted folders",
-                ],
-            ),
-            (
-                crate::tr_noop!("Math"),
-                &[
-                    "Render math in Markdown",
-                    "Math syntax",
-                    "Fallback math syntax for empty blocks",
-                    "Lenient inline math",
-                    "Label display math with its syntax",
-                    "Label inline math with its syntax",
-                    "Syntax labels only in Auto mode",
-                    "Syntax labels in the source view too",
                 ],
             ),
             (
@@ -572,6 +546,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "    Live button",
                     "    Split button",
                     "    Preview button",
+                    MORE,
                     "Ctrl+E skips hidden view buttons",
                     "Toolbar: sync button",
                     "Toolbar: new tab button",
@@ -579,7 +554,6 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Toolbar: sidebar button",
                 ],
             ),
-            (crate::tr_noop!("Title bar"), &["Custom title bar"]),
             (crate::tr_noop!("Sidebar"), &["Sidebar views"]),
             (
                 crate::tr_noop!("Status bar"),
@@ -604,6 +578,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Hide files hidden by the OS",
                     "Show non-note files",
                     "Exclude patterns",
+                    MORE,
                     "Hidden folders",
                     "Search folders",
                     "New note extensions",
@@ -620,7 +595,6 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Hide extensions in file tree",
                     "Ellipsis position (%)",
                     "Folder indent (px)",
-                    "Animations: file tree",
                 ],
             ),
             (crate::tr_noop!("Links"), &["Update links on rename"]),
@@ -639,19 +613,24 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
         S::Typst,
         &[
             (
-                crate::tr_noop!("Typst in Markdown notes"),
+                crate::tr_noop!("Math"),
                 &[
-                    "Markdown preview engine",
-                    "Typst embeds show",
                     "Render math in Markdown",
                     "Math syntax",
+                    "Fallback math syntax for empty blocks",
+                    "Lenient inline math",
+                    MORE,
+                    "Label display math with its syntax",
+                    "Label inline math with its syntax",
+                    "Syntax labels only in Auto mode",
+                    "Syntax labels in the source view too",
                 ],
             ),
             (
-                crate::tr_noop!("Symbols & fonts"),
+                crate::tr_noop!("Typst"),
                 &[
+                    "Markdown preview engine",
                     "Symbol panel insert mode",
-                    "Fallback math syntax for empty blocks",
                     "Use system fonts",
                 ],
             ),
@@ -666,6 +645,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Ligatures"),
                 &[
                     "Ligatures",
+                    MORE,
                     "    Ligatures in code",
                     "    Ligatures in preview",
                 ],
@@ -676,6 +656,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Git"),
                 &[
                     "Git integration",
+                    MORE,
                     "    Git author name",
                     "    Git author email",
                     "    Author name in this workspace",
@@ -689,6 +670,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Calendar"),
                 &[
                     "Calendar",
+                    MORE,
                     "    Daily notes folder",
                     "    Daily notes workspace folder",
                     "    Daily note name",
@@ -702,6 +684,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Spell check"),
                 &[
                     "Spell check",
+                    MORE,
                     "    Check spelling inside quotation marks",
                     "    Check spelling in quote callouts",
                     "    Check partly formatted words whole",
@@ -726,6 +709,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 crate::tr_noop!("Virtual links"),
                 &[
                     crate::tr_noop!("Virtual links"),
+                    MORE,
                     crate::tr_noop!("    Match case"),
                     crate::tr_noop!("    Match words"),
                     crate::tr_noop!("    Link a note to itself"),
@@ -734,6 +718,17 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     crate::tr_noop!("    Excluded words"),
                     crate::tr_noop!("    Only these folders"),
                     crate::tr_noop!("    Excluded folders"),
+                ],
+            ),
+            (
+                crate::tr_noop!("Collaboration"),
+                &[
+                    "Name shown to collaborators",
+                    "Your caret colour",
+                    "Animate other people's carets",
+                    "Show other people's carets in the preview",
+                    "Mark other people's carets on the scroll bar",
+                    "When a host stops sharing",
                 ],
             ),
         ],
@@ -807,35 +802,35 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Appearance,
-        crate::tr_noop!("    Default fonts and sizes"),
+        crate::tr_noop!("    Use default fonts and sizes"),
         crate::tr_noop!("Professional mode uses the default fonts and font sizes"),
         false,
         Kind::Bool(|c| &mut c.pro_fonts),
     ),
     item(
         S::Appearance,
-        crate::tr_noop!("    No colour overrides, themes or snippets"),
+        crate::tr_noop!("    Ignore colour overrides, themes and snippets"),
         crate::tr_noop!("Professional mode ignores your colours, theme file and snippets"),
         false,
         Kind::Bool(|c| &mut c.pro_colors),
     ),
     item(
         S::Appearance,
-        crate::tr_noop!("    No caret trail"),
+        crate::tr_noop!("    Hide the caret trail"),
         crate::tr_noop!("Professional mode turns the caret trail off"),
         false,
         Kind::Bool(|c| &mut c.pro_effects),
     ),
     item(
         S::Appearance,
-        crate::tr_noop!("    No performance overlay"),
+        crate::tr_noop!("    Hide the performance overlay"),
         crate::tr_noop!("Professional mode hides the F12 performance overlay"),
         false,
         Kind::Bool(|c| &mut c.pro_overlay),
     ),
     item(
         S::Appearance,
-        crate::tr_noop!("    No new-tab image or quotes"),
+        crate::tr_noop!("    Hide new-tab images and quotes"),
         crate::tr_noop!("Professional mode hides the new-tab background image and quote"),
         false,
         Kind::Bool(|c| &mut c.pro_newtab),
@@ -1052,15 +1047,17 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("Name shown to collaborators"),
-        crate::tr_noop!("Shown at your caret in shared notes; empty = \"Guest\""),
+        crate::tr_noop!(
+            "Shown at your caret in shared notes; empty = \"Guest\" with a short random id"
+        ),
         false,
         Kind::Text(|c| &mut c.collab_name),
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("Your caret colour"),
         crate::tr_noop!(
             "Everyone in a shared note sees your caret and name flag in this colour; empty = a colour picked for you"
@@ -1070,7 +1067,7 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("Animate other people's carets"),
         crate::tr_noop!(
             "Off: collaborators' carets do not glide or blink; your own caret keeps its animation"
@@ -1080,7 +1077,7 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("Show other people's carets in the preview"),
         crate::tr_noop!(
             "Collaborators' carets in a shared note are also drawn in the Markdown preview, in their colours"
@@ -1090,7 +1087,7 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("Mark other people's carets on the scroll bar"),
         crate::tr_noop!(
             "When others are in the same note, a mark in their colour on the editor's scroll bar shows where their caret is"
@@ -1100,7 +1097,7 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(feature = "collab")]
     item(
-        S::General,
+        S::Extensions,
         crate::tr_noop!("When a host stops sharing"),
         crate::tr_noop!(
             "What happens to your copy of a note or folder someone stopped sharing with you"
@@ -1229,7 +1226,7 @@ pub static ITEMS: &[Item] = &[
         Kind::Bool(|c| &mut c.anim_zoom),
     ),
     item(
-        S::Appearance,
+        S::Editor,
         crate::tr_noop!("Animations: caret"),
         crate::tr_noop!("The text caret gliding to its new place and fading as it blinks"),
         false,
@@ -1837,7 +1834,7 @@ pub static ITEMS: &[Item] = &[
         Kind::Lines(|c| &mut c.trusted_folders, Some(PathKind::Folder)),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Render math in Markdown"),
         crate::tr_noop!("Typst math in $...$ and $$...$$"),
         false,
@@ -1871,7 +1868,7 @@ pub static ITEMS: &[Item] = &[
     ),
     #[cfg(all(feature = "pdf", feature = "pdf-view"))]
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Markdown preview engine"),
         crate::tr_noop!(
             "Built-in: the fast native preview. Typst (PDF): the note is converted to Typst and shown as pages, like its PDF export, with find, zoom and click-to-source"
@@ -1890,7 +1887,7 @@ pub static ITEMS: &[Item] = &[
         Kind::Choice(|c| &mut c.typst_embed, TYPST_EMBEDS),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Math syntax"),
         crate::tr_noop!(
             "Auto detects LaTeX or Typst per formula; inside $...$, $$...$$ and ```math; .typ notes stay Typst"
@@ -1899,7 +1896,7 @@ pub static ITEMS: &[Item] = &[
         Kind::MathSyntax,
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Fallback math syntax for empty blocks"),
         crate::tr_noop!(
             "With Math syntax Auto, a symbol inserted into an empty formula ($$ $$) has nothing to detect the syntax from; it is written in this one"
@@ -1908,7 +1905,7 @@ pub static ITEMS: &[Item] = &[
         Kind::Choice(|c| &mut c.math_empty_syntax, MATH_FALLBACKS),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Lenient inline math"),
         crate::tr_noop!(
             "$NN dot $ (a space before the closing $) is a formula too; off, such text stays text"
@@ -1917,28 +1914,28 @@ pub static ITEMS: &[Item] = &[
         Kind::Bool(|c| &mut c.math_lenient_inline),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Label display math with its syntax"),
         crate::tr_noop!("\"LaTeX\" or \"Typst\" over each $$...$$ formula"),
         false,
         Kind::Bool(|c| &mut c.math_badge_block),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Label inline math with its syntax"),
         crate::tr_noop!("\"L\" or \"T\" at the corner of each $...$ formula"),
         false,
         Kind::Bool(|c| &mut c.math_badge_inline),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Syntax labels only in Auto mode"),
         crate::tr_noop!("With a fixed math syntax every formula has it anyway"),
         false,
         Kind::Bool(|c| &mut c.math_badge_auto_only),
     ),
     item(
-        S::Preview,
+        S::Typst,
         crate::tr_noop!("Syntax labels in the source view too"),
         crate::tr_noop!("The labels switched on above, next to the formulas' source in the editor"),
         false,
@@ -2194,7 +2191,7 @@ pub static ITEMS: &[Item] = &[
         S::Files,
         crate::tr_noop!("Hide extensions in file tree"),
         crate::tr_noop!(
-            "Names in the file tree and on tabs are shown without these extensions: md, typ"
+            "Names in the file tree and on tabs are shown without the extensions listed here"
         ),
         false,
         Kind::Lines(|c| &mut c.tree_hide_exts, None),
@@ -2892,6 +2889,16 @@ pub struct SettingsUi {
     pub routed_gen: u64,
     pub transfer: Option<crossbeam_channel::Receiver<Transfer>>,
     pub confirm_reset: bool,
+    pub changed_only: bool,
+    pub kb_show: KbShow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum KbShow {
+    All,
+    #[default]
+    Bound,
+    Unbound,
 }
 
 pub enum Transfer {
@@ -3867,6 +3874,57 @@ pub fn keyboard_rows(keymap: &Keymap, filter: &str) -> Vec<usize> {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KbRow {
+    Group(&'static str),
+    Cmd(usize),
+}
+
+pub const KB_GROUPS: [&str; 9] = [
+    "File",
+    "Edit",
+    "View",
+    "Go",
+    "Workspace",
+    "Collaboration",
+    "Help",
+    crate::tr_noop!("Editor"),
+    crate::tr_noop!("Palette only"),
+];
+
+pub fn keyboard_groups(keymap: &Keymap, filter: &str, show: KbShow) -> Vec<KbRow> {
+    let group_of = |i: usize| {
+        let menu = match keymap.entries[i].scope {
+            crate::keymap::Scope::Command(c) => all_commands().get(c).and_then(|c| c.menu),
+            crate::keymap::Scope::Editor(_) => Some("Editor"),
+        };
+        KB_GROUPS
+            .iter()
+            .position(|g| Some(*g) == menu)
+            .unwrap_or(KB_GROUPS.len() - 1)
+    };
+    let searching = !filter.trim().is_empty();
+    let mut rows: Vec<(usize, usize)> = keyboard_rows(keymap, filter)
+        .into_iter()
+        .filter(|&i| match show {
+            _ if searching => true,
+            KbShow::All => true,
+            KbShow::Bound => !keymap.bindings[i].is_empty(),
+            KbShow::Unbound => keymap.bindings[i].is_empty(),
+        })
+        .map(|i| (group_of(i), i))
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    let mut out = Vec::with_capacity(rows.len() + KB_GROUPS.len());
+    for (k, (g, i)) in rows.iter().enumerate() {
+        if k == 0 || rows[k - 1].0 != *g {
+            out.push(KbRow::Group(KB_GROUPS[*g]));
+        }
+        out.push(KbRow::Cmd(*i));
+    }
+    out
+}
+
 pub fn matching_commands(query: &str) -> usize {
     let q = query.trim().to_lowercase();
     all_commands()
@@ -3917,7 +3975,7 @@ pub fn visible_items(search: &SettingsUi, section: Section) -> Vec<(&'static str
                 labels.iter().filter_map(move |l| {
                     ITEMS
                         .iter()
-                        .find(|i| i.label == *l && (!searching || i.section == *s))
+                        .find(|i| i.label == *l && i.section == *s)
                         .map(|i| (*h, i))
                 })
             })
@@ -3931,12 +3989,76 @@ pub fn visible_items(search: &SettingsUi, section: Section) -> Vec<(&'static str
         .collect()
 }
 
+pub fn in_more(section: Section, head: &str, label: &str) -> bool {
+    LAYOUT
+        .iter()
+        .filter(|(s, _)| *s == section)
+        .flat_map(|(_, heads)| heads.iter())
+        .find(|(h, _)| *h == head)
+        .and_then(|(_, ls)| {
+            Some((
+                ls.iter().position(|l| *l == MORE)?,
+                ls.iter().position(|l| *l == label)?,
+            ))
+        })
+        .is_some_and(|(m, i)| i > m)
+}
+
+pub fn parent_switch(label: &str) -> Option<fn(&mut AppConfig) -> &mut bool> {
+    type Switch = fn(&mut AppConfig) -> &mut bool;
+    static PARENTS: std::sync::LazyLock<rustc_hash::FxHashMap<&'static str, Switch>> =
+        std::sync::LazyLock::new(|| {
+            let switch = |label: &str| {
+                ITEMS.iter().find_map(|it| match it.kind {
+                    Kind::Bool(f) if it.label == label => Some(f),
+                    _ => None,
+                })
+            };
+            let mut m = rustc_hash::FxHashMap::default();
+            for (_, heads) in LAYOUT {
+                for (_, labels) in *heads {
+                    let mut parent = None;
+                    for l in *labels {
+                        if *l == MORE {
+                            continue;
+                        }
+                        if l.starts_with("    ") {
+                            if let Some(f) = parent {
+                                m.insert(*l, f);
+                            }
+                        } else {
+                            parent = switch(l);
+                        }
+                    }
+                }
+            }
+            m
+        });
+    PARENTS.get(label).copied()
+}
+
+pub fn needs_professional(label: &str) -> bool {
+    matches!(
+        label.trim_start(),
+        "Professional theme"
+            | "Use default fonts and sizes"
+            | "Ignore colour overrides, themes and snippets"
+            | "Hide the caret trail"
+            | "Hide the performance overlay"
+            | "Hide new-tab images and quotes"
+    )
+}
+
 pub fn headings(section: Section) -> Vec<&'static str> {
     LAYOUT
         .iter()
         .filter(|(s, _)| *s == section)
         .flat_map(|(_, heads)| heads.iter())
-        .filter(|(_, labels)| labels.iter().any(|l| ITEMS.iter().any(|i| i.label == *l)))
+        .filter(|(_, labels)| {
+            labels
+                .iter()
+                .any(|l| ITEMS.iter().any(|i| i.label == *l && i.section == section))
+        })
         .map(|(h, _)| *h)
         .collect()
 }
@@ -4486,21 +4608,16 @@ mod tests {
     #[test]
     fn every_option_is_placed_once_on_its_page() {
         for it in ITEMS {
-            let pages: Vec<Section> = places(it.label).into_iter().map(|(s, _)| s).collect();
             assert_eq!(
-                pages.iter().filter(|s| **s == it.section).count(),
-                1,
-                "{:?} once on its own page",
+                places(it.label),
+                places(it.label)
+                    .into_iter()
+                    .filter(|(s, _)| *s == it.section)
+                    .take(1)
+                    .collect::<Vec<_>>(),
+                "{:?} has exactly one home, on its own page",
                 it.label
             );
-            for p in &pages {
-                assert_eq!(
-                    pages.iter().filter(|s| *s == p).count(),
-                    1,
-                    "{:?} twice on a page",
-                    it.label
-                );
-            }
         }
         assert!(headings(Section::Appearance).contains(&"Colors"));
         let s = SettingsUi {
@@ -4526,12 +4643,111 @@ mod tests {
             "Trail opacity",
             "Trail width (fraction of caret height)",
         ] {
-            let p = places(l);
-            assert!(p.contains(&(Section::Appearance, "Animations")), "{l}");
-            assert!(p.contains(&(Section::Editor, "Caret")), "{l}");
+            assert_eq!(places(l), [(Section::Editor, "Caret")], "{l}");
         }
-        assert!(places("Animations: file tree").contains(&(Section::Files, "File tree")));
-        assert!(places("Custom title bar").contains(&(Section::Toolbars, "Title bar")));
+        assert_eq!(
+            places("Animations: file tree"),
+            [(Section::Appearance, "Animations")]
+        );
+        assert_eq!(
+            places("Custom title bar"),
+            [(Section::Appearance, "Interface")]
+        );
+    }
+
+    #[test]
+    fn keyboard_rows_are_grouped_by_menu_and_bound_by_default() {
+        let km = Keymap::defaults();
+        let rows = keyboard_groups(&km, "", KbShow::default());
+        assert_eq!(rows.first(), Some(&KbRow::Group("File")));
+        let cmds: Vec<usize> = rows
+            .iter()
+            .filter_map(|r| match r {
+                KbRow::Cmd(i) => Some(*i),
+                KbRow::Group(_) => None,
+            })
+            .collect();
+        assert!(cmds.iter().all(|&i| !km.bindings[i].is_empty()));
+        let all = keyboard_groups(&km, "", KbShow::All);
+        assert!(all.len() > rows.len());
+        let groups: Vec<&str> = all
+            .iter()
+            .filter_map(|r| match r {
+                KbRow::Group(g) => Some(*g),
+                KbRow::Cmd(_) => None,
+            })
+            .collect();
+        let mut sorted = groups.clone();
+        sorted.sort_by_key(|g| KB_GROUPS.iter().position(|k| k == g));
+        sorted.dedup();
+        assert_eq!(groups, sorted, "each group once, in menu order");
+        let unbound = keyboard_groups(&km, "", KbShow::Unbound);
+        assert!(unbound.iter().all(|r| match r {
+            KbRow::Cmd(i) => km.bindings[*i].is_empty(),
+            KbRow::Group(_) => true,
+        }));
+        assert!(groups.contains(&"Editor"));
+        let editor_key = km
+            .entries
+            .iter()
+            .position(|e| matches!(e.scope, crate::keymap::Scope::Editor(_)))
+            .expect("editor key");
+        let at = all.iter().position(|r| *r == KbRow::Cmd(editor_key));
+        let head = at.and_then(|at| {
+            all[..at].iter().rev().find_map(|r| match r {
+                KbRow::Group(g) => Some(*g),
+                KbRow::Cmd(_) => None,
+            })
+        });
+        assert_eq!(head, Some("Editor"));
+    }
+
+    #[test]
+    fn keyboard_filter_text_searches_bound_and_unbound() {
+        let km = Keymap::defaults();
+        let unbound = km
+            .entries
+            .iter()
+            .enumerate()
+            .find(|(i, e)| km.bindings[*i].is_empty() && e.title.len() > 6)
+            .map(|(_, e)| e.title)
+            .expect("an unbound command");
+        let rows = keyboard_groups(&km, unbound, KbShow::Bound);
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, KbRow::Cmd(i) if km.entries[*i].title == unbound))
+        );
+    }
+
+    #[test]
+    fn indented_rows_under_a_switch_know_it() {
+        let mut c = AppConfig::default();
+        let f = parent_switch("    Minimap width").expect("minimap is a switch");
+        c.minimap = false;
+        assert!(!*f(&mut c));
+        c.minimap = true;
+        assert!(*f(&mut c));
+        assert!(parent_switch("    Heading line spacing").is_none());
+        assert!(parent_switch("Minimap").is_none());
+    }
+
+    #[test]
+    fn rarely_changed_rows_sit_under_more() {
+        assert!(!in_more(Section::Appearance, "Colors", "Accent"));
+        assert!(in_more(Section::Appearance, "Colors", "Math colour"));
+        assert!(in_more(
+            Section::Appearance,
+            "Theme",
+            "    Hide the caret trail"
+        ));
+        assert!(needs_professional("    Hide the caret trail"));
+        assert!(!needs_professional("Professional mode"));
+        for (s, heads) in LAYOUT {
+            for (h, ls) in *heads {
+                let shown = ls.iter().position(|l| *l == MORE).unwrap_or(ls.len());
+                assert!(shown <= 8, "{s:?} {h}: {shown} rows before More");
+            }
+        }
     }
 
     #[test]

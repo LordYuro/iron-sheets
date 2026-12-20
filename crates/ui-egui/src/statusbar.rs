@@ -99,7 +99,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     let mut counts: Option<(String, f32)> = None;
     let mut pos: Option<(String, f32)> = None;
     let ws_floor = 90.0_f32.min(text_w(ui, &state.workspace.name) + pad + 14.0);
-    if let Some(path) = state.active_path() {
+    if let Some(path) = state.active_path().filter(|p| {
+        !matches!(
+            iron_sheets_core::kind::FileKind::from_path(p),
+            iron_sheets_core::kind::FileKind::Image | iron_sheets_core::kind::FileKind::Pdf
+        )
+    }) {
         if let Some(doc) = state.docs.get_mut(&path) {
             state.stats.update(
                 &path,
@@ -204,9 +209,17 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 .map(|t| (t.to_string(), false))
         })
         .or_else(|| state.copies.progress_text().map(|t| (t, false)));
+    let action = state
+        .status
+        .current()
+        .and_then(|m| m.action.as_ref())
+        .map(|(l, c)| (tr(l), c.clone()));
+    let action_w = action.as_ref().map_or(0.0, |(l, _)| {
+        text_w(ui, l) + 2.0 * ui.spacing().button_padding.x + GAP
+    });
     let msg_w = msg.as_ref().map_or(0.0, |(t, err)| {
         text_w(ui, t) + if *err { 22.0 } else { 0.0 }
-    });
+    }) + action_w;
     let watch_limit = state.watch_limit_hit();
     let watch_w = if watch_limit {
         text_w(ui, tr(WATCH_LIMIT_LABEL))
@@ -497,7 +510,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.visuals().text_color()
                 };
                 let btn_reserve = if *error {
-                    ui.spacing().interact_size.y + ui.spacing().item_spacing.x
+                    ui.spacing().interact_size.y + ui.spacing().item_spacing.x + action_w
                 } else {
                     0.0
                 };
@@ -511,6 +524,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 );
                 if *error {
                     resp.on_hover_text(text.as_str());
+                    if let Some((label, cmd)) = &action
+                        && ui.small_button(*label).clicked()
+                    {
+                        out.push(cmd.clone());
+                        dismiss_error = true;
+                    }
                     if crate::icons::button(ui, crate::icons::Icon::Close, tr("Dismiss error"))
                         .clicked()
                     {

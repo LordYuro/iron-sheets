@@ -92,7 +92,7 @@ fn the_tree_menu_new_note_leaves_the_caret_in_the_new_note() {
         h.step();
     }
     settle(&mut h);
-    h.get_by_label("New note").click();
+    h.get_by_label("New note here...").click();
     settle(&mut h);
     name_and_type(&mut h, &fx.notes(), "ByTree");
 }

@@ -43,7 +43,7 @@ fn the_new_note_name_starts_empty_with_a_faint_hint_and_an_extension_picker() {
     settle(&mut h);
 
     new_note(&mut h);
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(
         fx.notes().join("Untitled.md").exists(),
@@ -74,7 +74,7 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
     );
     assert_eq!(ext_shown(&h), ".log");
     shot(&mut h, "newnote_ext_added");
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(fx.notes().join("Untitled.log").exists());
     assert_eq!(st(&mut h).config.note_ext, "log");
@@ -91,7 +91,7 @@ fn the_extension_dropdown_picks_adds_and_remembers_an_extension() {
     settle(&mut h);
     h.event(egui::Event::Text("Todo".into()));
     settle(&mut h);
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(fx.notes().join("Todo.txt").exists());
     assert_eq!(st(&mut h).config.note_ext, "txt");
@@ -274,7 +274,7 @@ fn a_new_folder_starts_empty_with_a_faint_hint() {
         Some((String::new(), "New folder".into()))
     );
     shot(&mut h, "naming_new_folder_hint");
-    h.get_by_label("OK").click();
+    h.get_by_label("Create folder").click();
     settle(&mut h);
     assert!(fx.notes().join("New folder").is_dir());
 }
@@ -288,7 +288,11 @@ fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
     settle(&mut h);
     h.get_by_label("Not allowed in a name: : ?");
     shot(&mut h, "naming_invalid_marked");
-    h.get_by_label("OK").click();
+    assert!(
+        h.get_by_label("Create note").accesskit_node().is_disabled(),
+        "no create while the name is invalid"
+    );
+    h.key_press(egui::Key::Enter);
     settle(&mut h);
     assert!(prompt_value(&mut h).is_some(), "the dialog stays open");
     assert!(st(&mut h).status.current().is_none(), "no status error");
@@ -297,7 +301,7 @@ fn an_invalid_name_keeps_the_dialog_open_and_marks_the_characters() {
     h.key_press(egui::Key::Backspace);
     settle(&mut h);
     assert!(h.query_by_label("Not allowed in a name: : ?").is_none());
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(fx.notes().join("a.md").exists());
 }
@@ -384,7 +388,8 @@ fn rename_changes_the_extension_without_adding_it_to_the_note_list() {
     settle(&mut h);
     assert_eq!(ext_shown(&h), ".txt");
     shot(&mut h, "r2-rename-other-extension");
-    h.get_by_label("OK").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Rename")
+        .click();
     settle(&mut h);
     wait_background_idle(&mut h);
     if matches!(st(&mut h).dialogs.current, Some(Dialog::Confirm { .. })) {
@@ -455,4 +460,30 @@ fn rename_link_dialog_lists_each_change_and_can_remember_the_choice() {
         st(&mut h).config.update_links,
         iron_sheets_core::config::UpdateLinks::Always
     );
+}
+
+#[test]
+fn new_note_shows_its_folder_on_one_line_that_opens_the_list() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    new_note(&mut h);
+    assert!(h.query_by_label("Filter folders").is_none(), "list closed");
+    let folder = h.get_by_label_contains("Folder: notes");
+    let name = h.get_by_role_and_label(Role::TextInput, "Name");
+    assert!(name.rect().top() < folder.rect().top(), "Name comes first");
+    folder.click();
+    settle(&mut h);
+    h.get_by_label("Filter folders");
+    shot(&mut h, "newnote_folder_open");
+}
+
+#[test]
+fn new_folder_names_the_folder_it_goes_into() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    st(&mut h).commands.push(Command::NewFolder {
+        parent: Some(fx.notes().join("Projects")),
+    });
+    settle(&mut h);
+    h.get_by_label_contains("In folder: Projects");
 }

@@ -119,11 +119,18 @@ pub(super) fn execute(state: &mut CoreMut<'_>, cmd: Command) {
             state.settings.go(s, None, 0.0);
         }
         SetSetting { label, value } => crate::setting_cmds::run(state, label, value),
-        About => state.notify(
-            format!("iron sheets {}", env!("CARGO_PKG_VERSION")),
-            Some((tr("README"), Command::OpenUrl(crate::readme_url()))),
-            10,
-        ),
+        About => {
+            state.dialogs.confirm(
+                tr("About iron sheets"),
+                fill(
+                    tr("iron sheets {version}\nLicense: GPL-3.0-only. Third-party licenses: THIRD-PARTY-LICENSES.txt"),
+                    &[("version", env!("CARGO_PKG_VERSION"))],
+                ),
+                tr("Open README"),
+                vec![Command::OpenUrl(crate::readme_url())],
+            );
+            state.dialogs.cancel_label(tr("Close"));
+        }
         _ => {}
     }
 }

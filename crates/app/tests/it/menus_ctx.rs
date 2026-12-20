@@ -62,7 +62,7 @@ fn second_right_click_keeps_the_new_menu_open() {
     );
     right_click(&mut h, row);
     assert!(
-        has(&h, "Copy path"),
+        has(&h, "Copy as"),
         "row menu opens over the empty-space menu"
     );
     assert!(!h.query_by_label("Collapse all").is_some());

@@ -31,9 +31,14 @@ pub fn collect_shortcuts(ctx: &egui::Context, state: &mut AppState) {
     });
     for idx in hits {
         if all_commands()[idx].id == "file.rename"
-            && let Some(i) = crate::sidebar::files::focused_root(ctx, &state.workspace.roots)
+            && let Some(path) = crate::sidebar::files::focused_row(ctx)
         {
-            state.commands.push(Command::RenameRoot(i));
+            state.commands.push(
+                match state.workspace.roots.iter().position(|r| *r == path) {
+                    Some(i) => Command::RenameRoot(i),
+                    None => Command::Rename { path },
+                },
+            );
             continue;
         }
         if let Some(c) = (all_commands()[idx].make)(&state.tabs) {

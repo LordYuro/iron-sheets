@@ -90,7 +90,10 @@ fn preview_dead_link_click_confirms_then_cancel_and_create() {
         !missing.exists(),
         "dead link click must not silently create file"
     );
-    assert!(h.query_by_label("Note 'Missing' does not exist.").is_some());
+    assert!(
+        h.query_by_label_contains("Note 'Missing' does not exist.")
+            .is_some()
+    );
     assert!(h.query_by_label("Create").is_some());
     assert!(h.query_by_label("Cancel").is_some());
     shot(&mut h, "dead-link-confirm");
@@ -109,7 +112,10 @@ fn preview_dead_link_click_confirms_then_cancel_and_create() {
 
     let r = preview_hit(&mut h, "link:Missing");
     click_pos(&mut h, r.center(), Modifiers::NONE);
-    assert!(h.query_by_label("Note 'Missing' does not exist.").is_some());
+    assert!(
+        h.query_by_label_contains("Note 'Missing' does not exist.")
+            .is_some()
+    );
     h.key_press(Key::Enter);
     settle(&mut h);
     assert!(
@@ -155,7 +161,7 @@ fn links_panel_dead_link_click_and_enter_creates() {
         "Links panel click must confirm before creating"
     );
     assert!(
-        h.query_by_label("Note 'UnresolvedLink' does not exist.")
+        h.query_by_label_contains("Note 'UnresolvedLink' does not exist.")
             .is_some()
     );
 
@@ -203,7 +209,7 @@ fn editor_open_link_dead_note_prompts_cancel_and_create() {
         "Ctrl+click on dead wiki-link must not create silently"
     );
     assert!(
-        h.query_by_label("Note 'FromEditor' does not exist.")
+        h.query_by_label_contains("Note 'FromEditor' does not exist.")
             .is_some()
     );
 

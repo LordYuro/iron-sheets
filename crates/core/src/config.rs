@@ -746,7 +746,7 @@ impl Default for AppConfig {
             folder_notes: true,
             folder_note_hide: true,
             tree_highlight_link: false,
-            tree_hide_exts: vec!["md".into(), "typ".into()],
+            tree_hide_exts: vec!["md".into()],
             tree_ellipsis_pct: 75,
             tree_indent: 14,
             exclude_globs: DEFAULT_EXCLUDES
@@ -974,9 +974,31 @@ impl AppConfig {
             if let Some(rest) = id.strip_prefix("setting:Re-render Mermaid diagrams") {
                 *id = format!("setting:Re-render diagrams{rest}");
             }
+            for (from, to) in [
+                ("Default fonts and sizes", "Use default fonts and sizes"),
+                (
+                    "No colour overrides, themes or snippets",
+                    "Ignore colour overrides, themes and snippets",
+                ),
+                ("No caret trail", "Hide the caret trail"),
+                ("No performance overlay", "Hide the performance overlay"),
+                (
+                    "No new-tab image or quotes",
+                    "Hide new-tab images and quotes",
+                ),
+            ] {
+                if let Some(rest) = id
+                    .strip_prefix("setting:")
+                    .and_then(|r| r.strip_prefix(from))
+                    .filter(|r| r.is_empty() || r.starts_with('='))
+                {
+                    *id = format!("setting:{to}{rest}");
+                }
+            }
             match id.as_str() {
                 "setting:Editor font=" => *id = "setting:Editor font=hack".into(),
                 "setting:Preview font=" => *id = "setting:Preview font=sans".into(),
+                "settings.page:Typst" => *id = "settings.page:Math & Typst".into(),
                 _ => {}
             }
         }
@@ -1098,6 +1120,24 @@ mod tests {
         assert_eq!(
             c.palette_recent,
             ["setting:Preview font=sans", "setting:Editor font=lilex"]
+        );
+    }
+
+    #[test]
+    fn renamed_professional_rows_keep_their_buttons_and_recents() {
+        let mut c = AppConfig {
+            newtab_buttons: vec!["setting:No caret trail".into()],
+            palette_recent: vec![
+                "setting:No caret trailer".into(),
+                "settings.page:Typst".into(),
+            ],
+            ..AppConfig::default()
+        };
+        c.migrate(|_| None);
+        assert_eq!(c.newtab_buttons, ["setting:Hide the caret trail"]);
+        assert_eq!(
+            c.palette_recent,
+            ["setting:No caret trailer", "settings.page:Math & Typst"]
         );
     }
 
@@ -1635,7 +1675,7 @@ mod tests {
     #[test]
     fn tree_label_options_default_for_old_configs() {
         let c = AppConfig::from_json(br#"{"ui_zoom": 1.25}"#, "t").0;
-        assert_eq!(c.tree_hide_exts, ["md", "typ"]);
+        assert_eq!(c.tree_hide_exts, ["md"]);
         assert_eq!(c.tree_ellipsis_pct, 75);
         assert_eq!(c.tree_indent, 14);
         assert!(c.hide_os_hidden_files);

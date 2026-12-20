@@ -342,6 +342,15 @@ impl Find {
                 .on_hover_text(self.model.error_detail().unwrap_or(short));
         } else if self.stale {
             ui.label(egui::RichText::new(self.model.label()).weak());
+        } else if self.model.no_match() {
+            let col = ui.visuals().error_fg_color;
+            ui.painter().rect_stroke(
+                field,
+                2.0,
+                egui::Stroke::new(1.5, col),
+                egui::StrokeKind::Inside,
+            );
+            ui.label(egui::RichText::new(self.model.label()).color(col));
         } else {
             ui.label(self.model.label());
         }

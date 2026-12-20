@@ -48,7 +48,11 @@ pub(super) fn save_path_inner(state: &mut CoreMut<'_>, path: &Path, announce: bo
         }
         Ok(false) => true,
         Err(e) => {
-            state.status.error(cannot_save(path, &e.to_string()));
+            state.status.error_with(
+                cannot_save(path, &e.to_string()),
+                crate::tr_noop!("Retry"),
+                Command::SaveAll,
+            );
             false
         }
     }
@@ -176,7 +180,11 @@ pub(super) fn poll_saves_inner(state: &mut CoreMut<'_>) {
                 }
             }
             Some(e) => {
-                state.status.error(cannot_save(&f.path, &e));
+                state.status.error_with(
+                    cannot_save(&f.path, &e),
+                    crate::tr_noop!("Retry"),
+                    Command::SaveAll,
+                );
                 if f.reopen {
                     state.commands.push(Command::OpenPath {
                         path: f.path,
@@ -399,6 +407,25 @@ pub(super) fn prompt_save_as(
         execute_core(state, platform, Command::ActivateTab(i));
     }
     let name = suggested_name_parts(state.docs, &path);
+    let (dirs, sel) = folder_choices(state, want);
+    let dir = dirs.get(sel).map(|d| d.1.clone()).unwrap_or_default();
+    state.dialogs.prompt_in_folders(
+        tr("Save note as"),
+        tr("Name"),
+        "",
+        PromptAction::SaveUntitled { path, dir, after },
+        dirs,
+        sel,
+    );
+    state
+        .dialogs
+        .set_hint(&name, Some((vec!["md".into(), "typ".into()], 0)));
+}
+
+pub(super) fn folder_choices(
+    state: &mut CoreMut<'_>,
+    want: Option<PathBuf>,
+) -> (Vec<(String, PathBuf)>, usize) {
     let dirs: Vec<(String, PathBuf)> = if state.workspace.roots.is_empty() {
         save_as_dirs(std::env::current_dir())
     } else {
@@ -420,18 +447,7 @@ pub(super) fn prompt_save_as(
     let sel = want
         .and_then(|w| dirs.iter().position(|(_, p)| *p == w))
         .unwrap_or(0);
-    let dir = dirs.get(sel).map(|d| d.1.clone()).unwrap_or_default();
-    state.dialogs.prompt_in_folders(
-        tr("Save note as"),
-        tr("Name"),
-        "",
-        PromptAction::SaveUntitled { path, dir, after },
-        dirs,
-        sel,
-    );
-    state
-        .dialogs
-        .set_hint(&name, Some((vec!["md".into(), "typ".into()], 0)));
+    (dirs, sel)
 }
 
 pub(super) fn save_folders<'a>(

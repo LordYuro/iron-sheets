@@ -119,6 +119,7 @@ pub struct StatusMsg {
     pub text: String,
     pub error: bool,
     pub until: Instant,
+    pub action: Option<(&'static str, Command)>,
 }
 
 #[derive(Default)]
@@ -159,11 +160,19 @@ impl Status {
         self.push(text.into(), true, 8);
     }
 
+    pub fn error_with(&mut self, text: impl Into<String>, label: &'static str, cmd: Command) {
+        self.push(text.into(), true, 12);
+        if let Some(m) = self.msgs.last_mut() {
+            m.action = Some((label, cmd));
+        }
+    }
+
     fn push(&mut self, text: String, error: bool, secs: u64) {
         self.msgs.push(StatusMsg {
             text,
             error,
             until: Instant::now() + Duration::from_secs(secs),
+            action: None,
         });
         if self.msgs.len() > 20 {
             self.msgs.remove(0);

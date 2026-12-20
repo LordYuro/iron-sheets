@@ -705,9 +705,14 @@ impl App {
                 {
                     st.settings.focus_request = true;
                 }
+                if let Command::EditMenu(op) = c {
+                    crate::menu::edit_menu(ctx, st, op);
+                    continue;
+                }
                 command::execute(st, &mut platform, c);
             }
         }
+        crate::menu::remember_focus(ctx, st);
         st.ui.editor.commands_ran();
         if let Some(a) =
             anchor.filter(|_| sizes0 != (st.config.editor_font_size, st.config.preview_font_size))

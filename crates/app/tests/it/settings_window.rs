@@ -53,13 +53,18 @@ fn every_settings_page_scrolls_with_the_wheel() {
         open_settings(&mut h, s);
         let probe = if s == Section::Keyboard {
             let km = &h.state_mut().app().state.keymap;
-            tr(km.entries[settings::keyboard_rows(km, "")[0]].title).to_string()
+            first_bound(km)
         } else {
             let items = settings::visible_items(&SettingsUi::default(), s);
             let Some((_, first)) = items.first() else {
                 continue;
             };
-            if items.len() < 8 {
+            if items
+                .iter()
+                .filter(|(h, i)| !settings::in_more(s, h, i.label))
+                .count()
+                < 8
+            {
                 continue;
             }
             tr(first.label).to_string()
@@ -250,11 +255,16 @@ fn every_settings_page_scrolls_in_the_separate_window() {
         let probe = if s == Section::Keyboard {
             settings::with_lent(&mut h.state_mut().app().state, |st| {
                 let km = &st.keymap;
-                tr(km.entries[settings::keyboard_rows(km, "")[0]].title).to_string()
+                first_bound(km)
             })
         } else {
             let items = settings::visible_items(&SettingsUi::default(), s);
-            if items.len() < 8 {
+            if items
+                .iter()
+                .filter(|(h, i)| !settings::in_more(s, h, i.label))
+                .count()
+                < 8
+            {
                 continue;
             }
             tr(items[0].0).to_string()
@@ -429,7 +439,7 @@ fn the_palette_row_menu_removes_and_resets_shortcuts() {
     let mut h = harness(fx.opts(vec![fx.notes()]));
     palette_on(&mut h, ">cycle view");
     let row = h
-        .get_all_by_label_contains("Cycle")
+        .get_all_by_label_contains("Next view mode")
         .find(|n| n.rect().top() > 60.0)
         .map(|n| n.rect().center())
         .expect("command row");
@@ -890,4 +900,14 @@ fn an_empty_quote_list_does_not_keep_waking_the_main_window() {
         nstep(&mut h);
     }
     assert_eq!(main_asked(), asked);
+}
+
+fn first_bound(km: &iron_sheets::keymap::Keymap) -> String {
+    settings::keyboard_groups(km, "", settings::KbShow::default())
+        .into_iter()
+        .find_map(|r| match r {
+            settings::KbRow::Cmd(i) => Some(tr(km.entries[i].title).to_string()),
+            settings::KbRow::Group(_) => None,
+        })
+        .unwrap_or_default()
 }

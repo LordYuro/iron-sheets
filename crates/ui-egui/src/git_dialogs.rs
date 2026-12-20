@@ -468,7 +468,7 @@ fn show_picker(p: &mut Picker, ctx: &egui::Context, state: &mut AppState) -> boo
                 ),
                 &[("name", &name)],
             );
-            state.dialogs.confirm(
+            state.dialogs.confirm_safe(
                 tr("Delete branch"),
                 msg,
                 tr("Delete"),
@@ -550,7 +550,7 @@ fn show_remotes(r: &mut Remotes, ctx: &egui::Context, state: &mut AppState) -> b
                                         tr("Remove the remote {name}? Its remote-tracking branches are deleted from this repository; the server is not touched."),
                                         &[("name", &rm.name)],
                                     );
-                                    state.dialogs.confirm(
+                                    state.dialogs.confirm_safe(
                                         tr("Remove remote"),
                                         msg,
                                         tr("Remove"),
@@ -869,7 +869,7 @@ fn show_stashes(d: &mut Stashes, ctx: &egui::Context, state: &mut AppState) -> b
                     ("id", &st.oid[..st.oid.len().min(12)]),
                 ],
             );
-            state.dialogs.confirm(
+            state.dialogs.confirm_safe(
                 tr("Drop stash"),
                 msg,
                 tr("Drop"),

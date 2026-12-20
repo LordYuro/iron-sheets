@@ -236,7 +236,10 @@ fn tab_menu_free_space_and_empty_page() {
         "Reveal in file tree",
         "Copy iron-sheets link",
     ] {
-        assert!(h.query_by_label(item).is_some(), "menu item {item}");
+        assert!(
+            h.query_all_by_label_contains(item).next().is_some(),
+            "menu item {item}"
+        );
     }
     shot(&mut h, "dock_tab_menu");
     h.get_by_label("Copy iron-sheets link").click();
@@ -263,7 +266,7 @@ fn tab_menu_free_space_and_empty_page() {
     );
     st(&mut h).config.sidebar_visible = false;
     open_menu(&mut h);
-    h.get_by_label("Reveal in file tree").click();
+    h.get_by_label_contains("Reveal in file tree").click();
     settle(&mut h);
     assert!(st(&mut h).config.sidebar_visible, "the file tree shows");
     let roots = std::mem::take(&mut st(&mut h).workspace.roots);
@@ -581,11 +584,13 @@ fn a_tab_moves_to_a_window_through_the_menu_and_back() {
     let ideas = tab_id(&mut h, "Ideas.md");
     let at = tab_rect(&h, "Ideas.md").center();
     right_click(&mut h, at);
+    h.get_by_label("Move to").click();
+    settle(&mut h);
     assert!(
-        h.query_by_label("Move to main window").is_none(),
+        h.query_by_label("Main window").is_none(),
         "only in a window"
     );
-    h.get_by_label("Move to new window").click();
+    h.get_by_label("New window").click();
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 1);
     assert!(in_window(&mut h, ideas), "Ideas is in the window");
@@ -596,13 +601,13 @@ fn a_tab_moves_to_a_window_through_the_menu_and_back() {
     shot(&mut h, "dock_window_menu");
     let at = tab_rect(&h, "Ideas.md").center();
     right_click(&mut h, at);
+    h.get_by_label("Move to").click();
+    settle(&mut h);
     assert!(
-        h.get_by_label("Move to new window")
-            .accesskit_node()
-            .is_disabled(),
+        h.get_by_label("New window").accesskit_node().is_disabled(),
         "disabled for a window's only tab"
     );
-    h.get_by_label("Move to main window").click();
+    h.get_by_label("Main window").click();
     settle(&mut h);
     assert_eq!(st(&mut h).ui.dock.layout.windows().count(), 0);
     assert!(!in_window(&mut h, ideas));

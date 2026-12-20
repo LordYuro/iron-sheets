@@ -405,8 +405,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         l.images = crate::newtab::image_lines(ctx, state);
     }
     l.lists_fed = l.wants_lists;
+    let main = ctx.content_rect().size();
     let spec = crate::aux_window::AuxSpec {
         title: tr(SPEC.title),
+        default_size: SPEC.default_size.max(main * egui::vec2(0.7, 0.8)),
         ..SPEC
     };
     let mut changed = false;
@@ -566,7 +568,7 @@ fn content(
             egui::TextEdit::singleline(&mut ui_state.search)
                 .id(search_id())
                 .hint_text(tr("Search all settings"))
-                .desired_width(260.0),
+                .desired_width((ui.available_width() - 280.0).clamp(80.0, 260.0)),
         );
         let r = r.labelled_by(l.id);
         if focus_search || clear_on_esc {
@@ -579,6 +581,8 @@ fn content(
         {
             ui_state.search.clear();
         }
+        ui.checkbox(&mut ui_state.changed_only, tr("Changed only"))
+            .on_hover_text(tr("Show only options that differ from their default"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .button(tr("Reset all"))
@@ -630,7 +634,7 @@ fn content(
         if (searching || ui_state.section != Section::Keyboard) && kb_search(ui.ctx()).waiting {
             set_kb_search(ui.ctx(), KbSearch::default());
         }
-        if !searching && ui_state.section == Section::Keyboard {
+        if !searching && !ui_state.changed_only && ui_state.section == Section::Keyboard {
             *changed |= keyboard_section(ui, state, ui_state);
             return;
         }
@@ -643,9 +647,23 @@ fn content(
                 let now = ui.input(|i| i.time);
                 let (mut last, mut last_head): (Option<Section>, Option<&str>) = (None, None);
                 let sel_section = ui_state.section;
-                let visible = visible_items(ui_state, sel_section);
-                for (head, it) in visible {
-                    if searching && last != Some(it.section) {
+                let changed_only = ui_state.changed_only;
+                let cross = searching || changed_only;
+                let mut visible = if !searching && changed_only {
+                    Section::ALL
+                        .iter()
+                        .flat_map(|s| visible_items(ui_state, *s))
+                        .collect()
+                } else {
+                    visible_items(ui_state, sel_section)
+                };
+                if changed_only {
+                    visible.retain(|(_, it)| differs(state, ui_state, it));
+                }
+                let mut idx = 0;
+                while idx < visible.len() {
+                    let (head, it) = visible[idx];
+                    if cross && last != Some(it.section) {
                         ui.add_space(6.0);
                         ui.heading(tr(it.section.title()));
                         last = Some(it.section);
@@ -692,21 +710,51 @@ fn content(
                         }
                         last_head = Some(head);
                     }
+                    let sec = if cross { it.section } else { sel_section };
+                    if !cross && in_more(sec, head, it.label) {
+                        let end = visible[idx..]
+                            .iter()
+                            .position(|(h, _)| *h != head)
+                            .map_or(visible.len(), |n| idx + n);
+                        let group = &visible[idx..end];
+                        let open = group.iter().any(|(_, it)| differs(state, ui_state, it));
+                        let title = if sec == Section::Extensions {
+                            tr("Options ({n})")
+                        } else {
+                            tr("More ({n})")
+                        };
+                        egui::CollapsingHeader::new(fill(
+                            title,
+                            &[("n", &group.len().to_string())],
+                        ))
+                        .id_salt(("settings_more", sec, head))
+                        .default_open(open)
+                        .show(ui, |ui| {
+                            for (_, it) in group {
+                                *changed |= item_row(ui, state, ui_state, it);
+                            }
+                        });
+                        shown += group.len();
+                        idx = end;
+                        continue;
+                    }
                     shown += 1;
                     *changed |= item_row(ui, state, ui_state, it);
-                    let here = (if searching { it.section } else { sel_section }, head);
-                    also_links(ui, ui_state, it.label, here);
+                    idx += 1;
                 }
                 if ui.rect_contains_pointer(ui.clip_rect())
                     && ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)
                 {
                     ui_state.hold = false;
                 }
-                if ui_state.jump.is_none() && !ui_state.hold && !searching {
+                if ui_state.jump.is_none() && !ui_state.hold && !cross {
                     ui_state.current = current;
                 }
+                if changed_only && shown == 0 {
+                    ui.label(tr("No option differs from its default"));
+                }
                 if searching {
-                    if shown == 0 {
+                    if shown == 0 && !changed_only {
                         ui.label(tr("No matching option"));
                     }
                     let kb = matching_commands(&ui_state.search);
@@ -869,7 +917,9 @@ fn nav_bar(ui: &mut egui::Ui, ui_state: &mut SettingsUi, searching: bool) {
         ) {
             ui_state.go_forward(now);
         }
-        if !searching {
+        if ui_state.changed_only && !searching {
+            ui.label(RichText::new(tr("Changed settings")).strong());
+        } else if !searching {
             let place = match ui_state.current {
                 Some(h) if ui_state.section != Section::Keyboard => {
                     format!("{} › {}", tr(ui_state.section.title()), tr(h))
@@ -1230,32 +1280,36 @@ fn combo_icon(
     }
 }
 
-fn also_links(
-    ui: &mut egui::Ui,
-    ui_state: &mut SettingsUi,
-    label: &'static str,
-    here: (iron_sheets_app_core::settings_model::Section, &'static str),
-) {
-    let others: Vec<_> = iron_sheets_app_core::settings_model::places(label)
-        .into_iter()
-        .filter(|p| *p != here)
-        .collect();
-    if others.is_empty() {
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(20.0);
-        for (s, h) in others {
-            let place = format!("{} › {}", tr(s.title()), tr(h));
-            let text = fill(tr("Also in {place}"), &[("place", &place)]);
-            if ui.link(RichText::new(text).small()).clicked() {
-                ui_state.go(s, Some(h), ui.input(|i| i.time));
-            }
-        }
-    });
+fn differs(state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
+    let def = ui_state.defaults.get_or_insert_with(Default::default);
+    iron_sheets_app_core::settings_model::reset_item(
+        &it.kind,
+        (&mut state.config, def),
+        &mut state.workspace,
+        false,
+    )
 }
 
 fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: &Item) -> bool {
+    let parent_off = iron_sheets_app_core::settings_model::parent_switch(it.label)
+        .is_some_and(|f| !*f(&mut state.config));
+    if parent_off
+        || iron_sheets_app_core::settings_model::needs_professional(it.label)
+            && !state.config.professional
+    {
+        return ui
+            .add_enabled_ui(false, |ui| item_row_inner(ui, state, ui_state, it))
+            .inner;
+    }
+    item_row_inner(ui, state, ui_state, it)
+}
+
+fn item_row_inner(
+    ui: &mut egui::Ui,
+    state: &mut Lent,
+    ui_state: &mut SettingsUi,
+    it: &Item,
+) -> bool {
     let mut changed = false;
     state.shows_live |= live_row(&it.kind);
     ui.horizontal_wrapped(|ui| {
@@ -1778,7 +1832,10 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
             | Kind::Text(_)
             | Kind::DailyRoot
     );
-    if typed && !it.help.is_empty() {
+    let module = it.section == Section::Extensions
+        && matches!(it.kind, Kind::Bool(_))
+        && !it.label.starts_with(' ');
+    if (typed || module) && !it.help.is_empty() {
         ui.label(RichText::new(tr(it.help)).small().weak());
     }
     match iron_sheets_app_core::settings_model::example(it.label, &state.config)
@@ -2191,7 +2248,8 @@ fn match_hints(
                 .map(|(p, n)| match (p.trim(), n) {
                     ("", _) => None,
                     (p, _) if p.starts_with('#') => None,
-                    (_, 0) => hint(tr("matches nothing"), true),
+                    (p, 0) if iron_sheets_core::config::DEFAULT_EXCLUDES.contains(&p) => None,
+                    (_, 0) => hint(tr("matches nothing"), false),
                     _ => hint(
                         &trn("hides {n} file or folder", "hides {n} files or folders", n),
                         false,
@@ -2661,10 +2719,15 @@ fn plugins_row(
                     ui.weak(tr("Reading the plugins folder..."));
                 }
                 Some([]) => {
-                    ui.weak(fill(
-                        tr("No plugins in {path}"),
-                        &[("path", &dir.display().to_string())],
-                    ));
+                    let path = dir.display().to_string();
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(fill(tr("No plugins in {path}"), &[("path", &path)]))
+                                .weak(),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Wrap),
+                    )
+                    .on_hover_text(path);
                 }
                 Some(list) => {
                     for p in list {
@@ -2852,7 +2915,7 @@ fn plugins_row(
         } else {
             ui.weak(tr("Turn Plugins on to load them."));
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     install.rx.is_none(),
@@ -3074,9 +3137,10 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
     let gaps = 2.0 * ui.spacing().item_spacing.x;
     let k = ((ui.available_width() - gaps) / (COL_CMD + COL_KEYS + COL_REC)).clamp(0.3, 1.0);
     let (col_cmd, col_keys, col_rec) = (COL_CMD * k, COL_KEYS * k, COL_REC * k);
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         let l = ui.label(tr("Filter commands"));
-        ui.add(egui::TextEdit::singleline(&mut ui_state.kb_filter).desired_width(220.0))
+        let w = (ui.available_width() - 380.0).clamp(80.0, 220.0);
+        ui.add(egui::TextEdit::singleline(&mut ui_state.kb_filter).desired_width(w))
             .labelled_by(l.id);
         let pending = search
             .waiting
@@ -3101,10 +3165,28 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
                 found: None,
             };
         }
-        if ui.button(tr("Reset all shortcuts")).clicked() {
-            reset_all_bindings_of(&mut state.config, &mut state.keymap);
-            changed = true;
-            ui_state.note = tr("All shortcuts reset to their defaults").into();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(tr("Reset all shortcuts")).clicked() {
+                reset_all_bindings_of(&mut state.config, &mut state.keymap);
+                changed = true;
+                ui_state.note = tr("All shortcuts reset to their defaults").into();
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        let searching = !ui_state.kb_filter.trim().is_empty();
+        ui.add_enabled_ui(!searching, |ui| {
+            ui.label(tr("Show"));
+            for (v, t) in [
+                (KbShow::Bound, tr("Bound")),
+                (KbShow::Unbound, tr("Unbound")),
+                (KbShow::All, tr("All")),
+            ] {
+                ui.selectable_value(&mut ui_state.kb_show, v, t);
+            }
+        });
+        if searching {
+            ui.weak(tr("The filter searches all commands"));
         }
     });
     if let Some(sc) = search.found {
@@ -3135,20 +3217,32 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
     if !ui_state.note.is_empty() {
         ui.label(RichText::new(&ui_state.note).small());
     }
-    for (k, what) in FIXED_KEYS {
-        ui.label(
-            RichText::new(fill(
-                tr("Fixed: {key} - {action}"),
-                &[("key", k), ("action", tr(what))],
-            ))
-            .small()
-            .weak(),
-        );
-    }
+    egui::CollapsingHeader::new(fill(
+        tr("Fixed keys ({n})"),
+        &[("n", &FIXED_KEYS.len().to_string())],
+    ))
+    .default_open(false)
+    .show(ui, |ui| {
+        for (k, what) in FIXED_KEYS {
+            ui.label(
+                RichText::new(fill(
+                    tr("{key} - {action}"),
+                    &[("key", k), ("action", tr(what))],
+                ))
+                .small()
+                .weak(),
+            );
+        }
+    });
     ui.separator();
-    let rows = match search.found {
-        Some(sc) => state.keymap.others_with(&sc, usize::MAX),
-        None => keyboard_rows(&state.keymap, &ui_state.kb_filter),
+    let rows: Vec<KbRow> = match search.found {
+        Some(sc) => state
+            .keymap
+            .others_with(&sc, usize::MAX)
+            .into_iter()
+            .map(KbRow::Cmd)
+            .collect(),
+        None => keyboard_groups(&state.keymap, &ui_state.kb_filter, ui_state.kb_show),
     };
     let row_h = ui.spacing().interact_size.y + 6.0;
     ui.horizontal(|ui| {
@@ -3173,7 +3267,17 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
         row_h,
         rows.len(),
         |ui, range| {
-            for &i in &rows[range] {
+            for &r in &rows[range] {
+                let i = match r {
+                    KbRow::Cmd(i) => i,
+                    KbRow::Group(g) => {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(row_h);
+                            ui.label(RichText::new(tr(g)).strong());
+                        });
+                        continue;
+                    }
+                };
                 let e = &state.keymap.entries[i];
                 ui.horizontal(|ui| {
                     ui.set_min_height(row_h);

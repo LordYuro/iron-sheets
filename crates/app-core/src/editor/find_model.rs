@@ -571,13 +571,17 @@ impl FindModel {
         self.current().map(|m| m.b.clone())
     }
 
+    pub fn no_match(&self) -> bool {
+        !self.query.is_empty() && self.error().is_none() && self.matches.is_empty()
+    }
+
     pub fn label(&self) -> String {
         if self.query.is_empty() {
             "-/-".to_string()
         } else if self.error().is_some() {
             crate::i18n::tr("bad regex").to_string()
         } else if self.matches.is_empty() {
-            "0/0".to_string()
+            crate::i18n::tr("No matches").to_string()
         } else {
             format!("{}/{}", self.cur + 1, self.matches.len())
         }
@@ -828,7 +832,8 @@ mod tests {
         assert_eq!(f.matches().len(), 1);
         f.query = "zz".into();
         sync(&mut f, "ab AB", 1, 0);
-        assert_eq!(f.label(), "0/0");
+        assert_eq!(f.label(), "No matches");
+        assert!(f.no_match());
         assert_eq!(f.go(1), None);
     }
 

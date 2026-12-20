@@ -232,6 +232,7 @@ struct TreeFrame {
     indent: f32,
     folder_tips: bool,
     trust: (bool, Vec<String>),
+    rename_key: String,
     #[cfg(feature = "git")]
     git_snap: Option<std::sync::Arc<iron_sheets_app_core::git::GitSnapshot>>,
     #[cfg(feature = "collab")]
@@ -367,6 +368,11 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     }
     let roots = state.workspace.roots.clone();
     let f = TreeFrame {
+        rename_key: state
+            .keymap
+            .index_of("file.rename")
+            .map(|i| state.keymap.hint(i).to_string())
+            .unwrap_or_default(),
         n,
         row_h,
         now,
@@ -563,6 +569,13 @@ fn trash_cmd(items: Vec<TreeEntry>, roots: &[PathBuf]) -> Option<Command> {
 fn empty_workspace(ui: &mut egui::Ui, state: &mut AppState, take_focus: bool) {
     ui.add_space(8.0);
     ui.label(tr("No folders in this workspace yet."));
+    if state
+        .tabs
+        .active_tab()
+        .is_none_or(iron_sheets_app_core::tabs::Tab::is_blank)
+    {
+        return;
+    }
     let add_btn = ui.button(tr("Add folder"));
     if take_focus {
         add_btn.request_focus();
@@ -1012,12 +1025,9 @@ fn root_focus_id() -> Id {
     Id::NULL.with("iron_sheets_tree_root_focus")
 }
 
-pub fn focused_root(ctx: &egui::Context, roots: &[PathBuf]) -> Option<usize> {
+pub fn focused_row(ctx: &egui::Context) -> Option<PathBuf> {
     let (id, path) = ctx.data(|d| d.get_temp::<(Id, PathBuf)>(root_focus_id()))?;
-    if ctx.memory(egui::Memory::focused) != Some(id) {
-        return None;
-    }
-    roots.iter().position(|r| *r == path)
+    (ctx.memory(egui::Memory::focused) == Some(id)).then_some(path)
 }
 
 fn salted(id: Id, salt: u64) -> Id {
@@ -1212,7 +1222,7 @@ fn item_row(
     }
     guides(ui, rect, row.depth, f.indent);
     focus_ring(ui, rect, &resp);
-    if resp.has_focus() && root_idx.is_some() {
+    if resp.has_focus() {
         ui.ctx()
             .data_mut(|d| d.insert_temp(root_focus_id(), (resp.id, e.path.clone())));
     }
@@ -1726,6 +1736,15 @@ fn bg_menu(bg: &egui::Response, state: &AppState, f: &TreeFrame, o: &mut TreeOut
     });
 }
 
+fn item(ui: &mut egui::Ui, o: &mut TreeOut, text: &str, c: Command) -> egui::Response {
+    let r = ui.button(text);
+    if r.clicked() {
+        o.out.push(c);
+        ui.close();
+    }
+    r
+}
+
 fn paste_button(ui: &egui::Ui) -> egui::Button<'static> {
     egui::Button::new(tr("Paste")).shortcut_text(ui.ctx().format_shortcut(
         &egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::V),
@@ -2043,17 +2062,16 @@ impl TreeFrame {
         crate::anim::context_menu(resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
             let items = picked(marked, e);
             let mut extra: Vec<Command> = Vec::new();
-            let mut item = |ui: &mut egui::Ui, text: &str, c: Command| {
-                let r = ui.button(text);
-                if r.clicked() {
-                    o.out.push(c);
+            let open_external = |ui: &mut egui::Ui, o: &mut TreeOut| {
+                if ui.button(tr("Open in default app")).clicked() {
+                    o.out.push(Command::OpenExternal(e.path.clone()));
                     ui.close();
                 }
-                r
             };
             if !e.is_dir {
                 item(
                     ui,
+                    o,
                     tr("Open in new tab"),
                     Command::OpenPath {
                         path: e.path.clone(),
@@ -2061,186 +2079,50 @@ impl TreeFrame {
                         line: None,
                     },
                 );
+                open_external(ui, o);
+                ui.separator();
             }
-            item(
-                ui,
-                tr("Open in default app"),
-                Command::OpenExternal(e.path.clone()),
-            );
-            item(
-                ui,
-                tr("New note"),
-                Command::NewNote {
-                    dir: Some(dir_for_new.clone()),
-                },
-            );
-            item(
-                ui,
-                tr("New folder"),
-                Command::NewFolder {
-                    parent: Some(dir_for_new.clone()),
-                },
-            );
-            if e.is_dir && ui.button(tr("Show only this folder")).clicked() {
-                o.go = Some(vec![e.path.clone()]);
-                ui.close();
-            }
-            let dirs: Vec<PathBuf> = items
-                .iter()
-                .filter(|m| m.is_dir)
-                .map(|m| m.path.clone())
-                .collect();
-            if e.is_dir
-                && dirs.len() > 1
-                && ui
-                    .button(fill(
-                        tr("Show only these {n} folders"),
-                        &[("n", &dirs.len().to_string())],
-                    ))
-                    .on_hover_text(tr("Ctrl+click folders to pick them"))
-                    .clicked()
-            {
-                o.go = Some(dirs);
-                ui.close();
-            }
-            if e.is_dir && root_idx.is_none() {
-                item(ui, tr("Hide folder"), Command::HideFolder(e.path.clone())).on_hover_text(tr(
-                    "Not shown in the tree or quick open; links into it still work",
-                ));
-                item(
-                    ui,
-                    tr("Exclude folder"),
-                    Command::ExcludeFolder(e.path.clone()),
-                )
-                .on_hover_text(tr("Left out of the tree, the index, links and search"));
-            }
-            if e.is_dir && !self.roots.contains(&e.path) {
-                item(
-                    ui,
-                    tr("Set as root folder"),
-                    Command::AddRoot(e.path.clone()),
-                )
-                .on_hover_text(tr("Adds this folder to the workspace as its own root"));
-            }
-            match root_idx {
-                None => item(
-                    ui,
-                    tr("Rename..."),
-                    Command::Rename {
-                        path: e.path.clone(),
-                    },
-                ),
-                Some(i) => item(ui, tr("Rename..."), Command::RenameRoot(i)).on_hover_text(tr(
-                    "Changes the name shown in the workspace, not the folder on disk",
-                )),
-            };
-            if let Some(i) = root_idx.filter(|i| *i > 0) {
-                item(ui, tr("Move up"), Command::MoveRoot { from: i, to: i - 1 });
-            }
-            if let Some(i) = root_idx.filter(|i| i + 1 < self.roots.len()) {
-                item(
-                    ui,
-                    tr("Move down"),
-                    Command::MoveRoot { from: i, to: i + 1 },
-                );
-            }
-            if let Some(c) = trash_cmd(items.clone(), &self.roots) {
-                let text = match &c {
-                    Command::TrashMany(p) => {
-                        trn("Move {n} item to trash", "Move {n} items to trash", p.len())
-                    }
-                    _ => tr("Move to trash").to_string(),
-                };
-                item(ui, &text, c);
-            }
-            item(
-                ui,
-                tr("Reveal in file manager"),
-                Command::RevealInFileManager(e.path.clone()),
-            );
-            if e.is_dir && !self.trust.0 {
-                match iron_sheets_core::config::trusted_by(&self.trust.1, &e.path) {
-                    Some(f)
-                        if iron_sheets_core::config::trusted_folder_matches(
-                            &e.path.to_string_lossy(),
-                            f,
-                            cfg!(windows),
-                        ) =>
-                    {
-                        item(
-                            ui,
-                            tr("Stop trusting remote content"),
-                            Command::TrustRemote {
-                                dir: e.path.clone(),
-                                on: false,
-                            },
-                        );
-                    }
-                    Some(f) => {
-                        let parent = Path::new(f.trim())
-                            .file_name()
-                            .map_or_else(|| f.to_string(), |n| n.to_string_lossy().into_owned());
-                        ui.add_enabled(
-                            false,
-                            egui::Button::new(fill(
-                                tr("Trusted through {folder}"),
-                                &[("folder", &parent)],
-                            )),
-                        )
-                        .on_disabled_hover_text(f);
-                    }
-                    None => {
-                        item(
-                            ui,
-                            tr("Trust remote content in this folder"),
-                            Command::TrustRemote {
-                                dir: e.path.clone(),
-                                on: true,
-                            },
-                        )
-                        .on_hover_text(tr(
-                            "Embedded pages in notes here open with one click, without a question",
-                        ));
+            let new_items = |ui: &mut egui::Ui, o: &mut TreeOut| {
+                for (label, c) in [
+                    (
+                        tr("New note here..."),
+                        Command::NewNote {
+                            dir: Some(dir_for_new.clone()),
+                        },
+                    ),
+                    (
+                        tr("New folder here..."),
+                        Command::NewFolder {
+                            parent: Some(dir_for_new.clone()),
+                        },
+                    ),
+                ] {
+                    if ui.button(label).clicked() {
+                        o.out.push(c);
+                        ui.close();
                     }
                 }
+            };
+            if e.is_dir {
+                new_items(ui, o);
+                ui.separator();
             }
-            #[cfg(feature = "git")]
-            if !e.is_dir
-                && self
-                    .git_snap
-                    .as_ref()
-                    .is_some_and(|g| g.repo_for_path(&e.path).is_some())
-            {
-                item(
-                    ui,
-                    tr("Git: file history"),
-                    Command::Module {
-                        id: "git.history",
+            let rename = egui::Button::new(tr("Rename...")).shortcut_text(self.rename_key.as_str());
+            let r = ui.add(rename);
+            if r.clicked() {
+                o.out.push(match root_idx {
+                    None => Command::Rename {
                         path: e.path.clone(),
-                        arg: String::new(),
                     },
-                );
+                    Some(i) => Command::RenameRoot(i),
+                });
+                ui.close();
             }
-            #[cfg(feature = "collab")]
-            crate::collab::share_items(
-                ui,
-                &self.collab,
-                (&e.path, e.is_dir),
-                tr("Share..."),
-                &mut extra,
-            );
-            item(ui, tr("Copy path"), Command::CopyPath(e.path.clone()));
-            if !e.is_dir {
-                item(
-                    ui,
-                    tr("Copy iron-sheets link"),
-                    Command::CopyAppLink {
-                        path: e.path.clone(),
-                        at_caret: false,
-                    },
-                );
+            if root_idx.is_some() {
+                r.on_hover_text(tr(
+                    "Changes the name shown in the workspace, not the folder on disk",
+                ));
             }
-            item(ui, tr("Copy as file"), Command::CopyAsFile(e.path.clone()));
             let copy = egui::Button::new(match items.len() {
                 1 => tr("Copy").to_string(),
                 n => trn("Copy {n} item", "Copy {n} items", n),
@@ -2253,19 +2135,211 @@ impl TreeFrame {
                 o.copy = Some(items.iter().map(|m| m.path.clone()).collect());
                 ui.close();
             }
-            if ui.add_enabled(self.has_clip, paste_button(ui)).clicked() {
+            if self.has_clip && ui.add(paste_button(ui)).clicked() {
                 o.paste = Some(dir_for_new.clone());
                 ui.close();
             }
-            if let Some(i) = root_idx {
+            ui.menu_button(tr("Copy as"), |ui| {
+                item(ui, o, tr("Path"), Command::CopyPath(e.path.clone()));
+                if !e.is_dir {
+                    item(
+                        ui,
+                        o,
+                        tr("iron-sheets link"),
+                        Command::CopyAppLink {
+                            path: e.path.clone(),
+                            at_caret: false,
+                        },
+                    );
+                }
                 item(
                     ui,
-                    tr("Remove folder from workspace"),
-                    Command::RemoveRoot(i),
+                    o,
+                    tr("File (for other apps)"),
+                    Command::CopyAsFile(e.path.clone()),
                 );
+            });
+            ui.separator();
+            if !e.is_dir {
+                new_items(ui, o);
+                ui.separator();
+            }
+            if e.is_dir {
+                if ui.button(tr("Show only this folder")).clicked() {
+                    o.go = Some(vec![e.path.clone()]);
+                    ui.close();
+                }
+                let dirs: Vec<PathBuf> = items
+                    .iter()
+                    .filter(|m| m.is_dir)
+                    .map(|m| m.path.clone())
+                    .collect();
+                if dirs.len() > 1
+                    && ui
+                        .button(fill(
+                            tr("Show only these {n} folders"),
+                            &[("n", &dirs.len().to_string())],
+                        ))
+                        .on_hover_text(tr("Ctrl+click folders to pick them"))
+                        .clicked()
+                {
+                    o.go = Some(dirs);
+                    ui.close();
+                }
+                if root_idx.is_none() {
+                    ui.menu_button(tr("In this workspace"), |ui| {
+                        if ui
+                            .button(tr("Hide from tree (still indexed)"))
+                            .on_hover_text(tr(
+                                "Not shown in the tree or quick open; links into it still work",
+                            ))
+                            .clicked()
+                        {
+                            o.out.push(Command::HideFolder(e.path.clone()));
+                            ui.close();
+                        }
+                        if ui
+                            .button(tr("Exclude (not indexed or searched)"))
+                            .on_hover_text(tr("Left out of the tree, the index, links and search"))
+                            .clicked()
+                        {
+                            o.out.push(Command::ExcludeFolder(e.path.clone()));
+                            ui.close();
+                        }
+                        if !self.roots.contains(&e.path)
+                            && ui
+                                .button(tr("Make it a workspace folder"))
+                                .on_hover_text(tr(
+                                    "Adds this folder to the workspace as its own root",
+                                ))
+                                .clicked()
+                        {
+                            o.out.push(Command::AddRoot(e.path.clone()));
+                            ui.close();
+                        }
+                    });
+                }
+                if !self.trust.0 {
+                    self.trust_item(ui, &e.path, o);
+                }
+                if let Some(i) = root_idx.filter(|i| *i > 0) {
+                    if ui.button(tr("Move up")).clicked() {
+                        o.out.push(Command::MoveRoot { from: i, to: i - 1 });
+                        ui.close();
+                    }
+                }
+                if let Some(i) = root_idx.filter(|i| i + 1 < self.roots.len()) {
+                    if ui.button(tr("Move down")).clicked() {
+                        o.out.push(Command::MoveRoot { from: i, to: i + 1 });
+                        ui.close();
+                    }
+                }
+                ui.separator();
+            }
+            if ui.button(tr("Reveal in file manager")).clicked() {
+                o.out.push(Command::RevealInFileManager(e.path.clone()));
+                ui.close();
+            }
+            if e.is_dir {
+                open_external(ui, o);
+            }
+            #[cfg(feature = "git")]
+            if !e.is_dir
+                && self
+                    .git_snap
+                    .as_ref()
+                    .is_some_and(|g| g.repo_for_path(&e.path).is_some())
+                && ui.button(tr("Git: file history")).clicked()
+            {
+                o.out.push(Command::Module {
+                    id: "git.history",
+                    path: e.path.clone(),
+                    arg: String::new(),
+                });
+                ui.close();
+            }
+            #[cfg(feature = "collab")]
+            crate::collab::share_items(
+                ui,
+                &self.collab,
+                (&e.path, e.is_dir),
+                tr("Share..."),
+                &mut extra,
+            );
+            if let Some(c) = trash_cmd(items, &self.roots) {
+                let text = match &c {
+                    Command::TrashMany(p) => {
+                        trn("Move {n} item to trash", "Move {n} items to trash", p.len())
+                    }
+                    _ => tr("Move to trash").to_string(),
+                };
+                ui.separator();
+                let b = egui::Button::new(text).shortcut_text(ui.ctx().format_shortcut(
+                    &egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::Delete),
+                ));
+                if ui.add(b).clicked() {
+                    o.out.push(c);
+                    ui.close();
+                }
+            }
+            if let Some(i) = root_idx {
+                ui.separator();
+                if ui
+                    .button(tr("Remove from workspace (files stay on disk)"))
+                    .clicked()
+                {
+                    o.out.push(Command::RemoveRoot(i));
+                    ui.close();
+                }
             }
             o.out.append(&mut extra);
         });
+    }
+
+    fn trust_item(&self, ui: &mut egui::Ui, path: &Path, o: &mut TreeOut) {
+        match iron_sheets_core::config::trusted_by(&self.trust.1, path) {
+            Some(f)
+                if iron_sheets_core::config::trusted_folder_matches(
+                    &path.to_string_lossy(),
+                    f,
+                    cfg!(windows),
+                ) =>
+            {
+                item(
+                    ui,
+                    o,
+                    tr("Stop trusting remote content"),
+                    Command::TrustRemote {
+                        dir: path.to_path_buf(),
+                        on: false,
+                    },
+                );
+            }
+            Some(f) => {
+                let parent = Path::new(f.trim())
+                    .file_name()
+                    .map_or_else(|| f.to_string(), |n| n.to_string_lossy().into_owned());
+                ui.add_enabled(
+                    false,
+                    egui::Button::new(fill(tr("Trusted through {folder}"), &[("folder", &parent)])),
+                )
+                .on_disabled_hover_text(f);
+            }
+            None => {
+                item(
+                    ui,
+                    o,
+                    tr("Trust remote content in this folder"),
+                    Command::TrustRemote {
+                        dir: path.to_path_buf(),
+                        on: true,
+                    },
+                )
+                .on_hover_text(tr(
+                    "Embedded pages in notes here open with one click, without a question",
+                ));
+            }
+        }
     }
 
     #[cfg(feature = "git")]

@@ -362,7 +362,7 @@ fn ctrl_s_asks_for_a_name_and_moves_the_note_into_the_workspace() {
     key_with(&mut h, Modifiers::COMMAND, Key::S);
     assert!(dialog_is_save_prompt(&mut h));
     shot(&mut h, "untitled_save_as");
-    h.get_by_label("OK").click();
+    h.get_by_label("Save").click();
     settle(&mut h);
     let target = fx.notes().join("My new idea.md");
     assert_eq!(
@@ -397,7 +397,7 @@ fn save_as_never_overwrites_and_reports_the_clash() {
     key_with(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
     assert!(dialog_is_save_prompt(&mut h), "Ctrl+Shift+S is Save as");
     let before = std::fs::read_to_string(fx.notes().join("Welcome.md")).expect("read");
-    h.get_by_label("OK").click();
+    h.get_by_label("Save").click();
     settle(&mut h);
     assert_eq!(
         std::fs::read_to_string(fx.notes().join("Welcome.md")).expect("read"),
@@ -442,7 +442,7 @@ fn save_as_picks_the_target_folder_and_accepts_a_subfolder_path() {
         panic!("no prompt");
     }
     std::fs::create_dir(fx.journal().join("Projects2")).expect("mkdir");
-    h.get_by_label("OK").click();
+    h.get_by_label("Save").click();
     settle(&mut h);
     let target = fx.journal().join("Projects2").join("entry.typ");
     assert_eq!(
@@ -626,7 +626,7 @@ fn closing_an_untitled_note_with_save_saves_then_closes_it() {
     h.get_by_label("Save").click();
     settle(&mut h);
     assert!(dialog_is_save_prompt(&mut h));
-    h.get_by_label("OK").click();
+    h.get_by_label("Save").click();
     settle(&mut h);
     assert_eq!(
         std::fs::read_to_string(fx.notes().join("worth keeping.md")).expect("saved"),
@@ -711,14 +711,22 @@ fn quit_with_restore_off_and_an_empty_note_just_quits() {
 fn without_folders_the_empty_page_keeps_the_workspace_reachable() {
     let fx = Fx::new();
     let mut h = start(&fx, vec![], 400);
-    h.get_by_label("This workspace has no folders yet");
+    h.get_by_label("Add a folder with your notes");
+    let buttons: Vec<String> = h
+        .query_all_by_role(Role::Button)
+        .filter_map(|n| n.accesskit_node().label())
+        .filter(|l| l.starts_with("Add folder") || l.starts_with("Start an untitled"))
+        .collect();
     assert_eq!(
-        h.get_all_by_role_and_label(Role::Button, "Add folder by path...")
-            .count(),
-        2,
-        "sidebar and empty page"
+        buttons,
+        [
+            "Add folder...",
+            "Add folder by path...",
+            "Start an untitled note"
+        ],
+        "only on the empty page, Add folder first"
     );
-    h.get_by_role_and_label(Role::Button, "Open note Ctrl+O");
+    assert!(h.query_by_label("Open note... Ctrl+O").is_none());
     shot(&mut h, "untitled_no_roots");
     type_text(&mut h, "x");
     let p = st(&mut h).tabs.tabs[0].path.clone();

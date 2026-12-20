@@ -87,8 +87,8 @@ fn fresh_start_is_one_empty_tab_without_editor_preview_or_view_buttons() {
     }
     for label in [
         "New note... Ctrl+N",
-        "Open note Ctrl+O",
-        "Command palette Ctrl+P",
+        "Open note... Ctrl+O",
+        "Command palette... Ctrl+P",
         "Empty note (start typing)",
     ] {
         h.get_by_role_and_label(Role::Button, label);
@@ -145,7 +145,7 @@ fn creating_a_note_from_the_empty_tab_overwrites_it() {
     h.get_by_role_and_label(Role::Button, "New note... Ctrl+N")
         .click();
     settle(&mut h);
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert_eq!(st(&mut h).tabs.tabs.len(), 1, "no extra tab");
     assert!(
@@ -338,6 +338,8 @@ fn colour_rows_in_settings_show_both_variants_and_reset_one() {
     st(&mut h).settings.jump = Some("Colors");
     settle(&mut h);
     h.get_by_label("Accent");
+    h.get_by_label("More (16)").click();
+    settle(&mut h);
     h.get_by_label("Editor background");
     h.get_by_label("Math colour");
     shot(&mut h, "tabset_settings_colors");
@@ -376,6 +378,8 @@ fn settings_sections_with_the_new_items() {
         shot(&mut h, &format!("tabset_settings_{name}"));
     }
     st(&mut h).settings.section = Section::Toolbars;
+    settle(&mut h);
+    h.get_by_label("More (5)").click();
     settle(&mut h);
     h.get_by_label("Toolbar: new tab button");
     h.get_by_label("Status bar: workspace name");
