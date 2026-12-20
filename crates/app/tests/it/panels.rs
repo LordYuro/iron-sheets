@@ -399,7 +399,7 @@ fn links_panel_lists_backlinks_outgoing_and_tags() {
     }
     h.get_by_label("Welcome \u{2014} line 3");
     h.get_by_label("Old \u{2014} line 3");
-    h.get_by_label("-> Welcome \u{2014} line 3");
+    h.get_by_label("Link to Welcome \u{2014} line 3");
     h.get_by_label_contains("Backlinks (");
     h.get_by_label_contains("Outgoing (1)");
     shot(&mut h, "panels-08-links");

@@ -23,11 +23,27 @@ fn grid_id() -> egui::Id {
 
 pub use iron_sheets_app_core::settings_model::InsertMode;
 
-const INSERT_MODES: [(InsertMode, &str); 4] = [
-    (InsertMode::Auto, tr_noop!("Auto")),
-    (InsertMode::Name, tr_noop!("Name")),
-    (InsertMode::SymName, "#sym.name"),
-    (InsertMode::Character, tr_noop!("Char")),
+const INSERT_MODES: [(InsertMode, &str, &str); 4] = [
+    (
+        InsertMode::Auto,
+        tr_noop!("Auto"),
+        tr_noop!("alpha in math, #sym.alpha elsewhere"),
+    ),
+    (
+        InsertMode::Name,
+        tr_noop!("Name"),
+        tr_noop!("Inserts alpha"),
+    ),
+    (
+        InsertMode::SymName,
+        "#sym.name",
+        tr_noop!("Inserts #sym.alpha"),
+    ),
+    (
+        InsertMode::Character,
+        tr_noop!("Char"),
+        tr_noop!("Inserts α"),
+    ),
 ];
 
 pub use crate::editor::highlight::typst_in_math;
@@ -335,9 +351,11 @@ impl SymbolsPanel {
         self.poll();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = SPACING;
-            for (m, label) in INSERT_MODES {
+            ui.label(RichText::new(tr("Insert as:")).small());
+            for (m, label, tip) in INSERT_MODES {
                 if ui
                     .selectable_label(state.symbol_mode == m, RichText::new(tr(label)).small())
+                    .on_hover_text(tr(tip))
                     .clicked()
                 {
                     state.symbol_mode = m;

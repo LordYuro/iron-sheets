@@ -368,7 +368,7 @@ fn own_editor_find_bar_highlights_and_navigates() {
         m, n,
         "the match is painted differently from the text next to it"
     );
-    h.get_by_label("Replace…").click();
+    h.get_by_label("Show/hide replace").click();
     settle(&mut h);
     assert!(
         h.query_by_label("Replace all").is_some() && h.query_by_label("Replace").is_some(),

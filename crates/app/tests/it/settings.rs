@@ -131,7 +131,7 @@ fn recording_waits_until_every_key_is_released() {
         let st = &mut h.state_mut().app().state;
         st.settings.open = true;
         st.settings.section = Section::Keyboard;
-        st.settings.kb_filter = "synchronized".into();
+        st.settings.search = "synchronized".into();
         st.settings.kb_show = iron_sheets::settings::KbShow::All;
         st.settings.recording = st.keymap.index_of("view.sync");
         st.settings.recording.expect("id")
@@ -393,6 +393,7 @@ fn settings_window_sections_and_search() {
     }
     {
         let st = &mut h.state_mut().app().state;
+        st.settings.section = Section::General;
         st.settings.search = "font".into();
     }
     settle(&mut h);

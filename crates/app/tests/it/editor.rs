@@ -343,7 +343,7 @@ fn find_navigates_and_replaces() {
     key(&mut h, Key::F3);
     h.get_by_label("2/3");
     assert!(h.query_by_label("Replace all").is_none());
-    h.get_by_label("Replace…").click();
+    h.get_by_label("Show/hide replace").click();
     settle(&mut h);
     let r = h
         .get_all_by_role(Role::TextInput)

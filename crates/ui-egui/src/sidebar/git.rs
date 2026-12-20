@@ -514,25 +514,27 @@ impl GitPanel {
         crate::theme::name_field(&r, tr("Commit message"));
         let (name, email) =
             iron_sheets_app_core::git::identity(&state.config, &state.workspace.git);
-        let or = |v: &str, git: &str| {
-            if v.is_empty() {
-                git.to_string()
-            } else {
-                v.to_string()
-            }
+        let name = if name.is_empty() {
+            repo.identity.0.as_str()
+        } else {
+            name
         };
-        ui.label(
-            egui::RichText::new(fill(
+        let email = if email.is_empty() {
+            repo.identity.1.as_str()
+        } else {
+            email
+        };
+        let author = match (name.is_empty(), email.is_empty()) {
+            (true, true) => tr("No Git author set").to_string(),
+            (false, true) => fill(tr("Commits as {name}"), &[("name", name)]),
+            (true, false) => fill(tr("Commits as {name}"), &[("name", &format!("<{email}>"))]),
+            _ => fill(
                 tr("Commits as {name} <{email}>"),
-                &[
-                    ("name", &or(name, tr("user.name from Git"))),
-                    ("email", &or(email, tr("user.email from Git"))),
-                ],
-            ))
-            .small()
-            .weak(),
-        )
-        .on_hover_text(tr("Set the author in Settings, Extensions, Git"));
+                &[("name", name), ("email", email)],
+            ),
+        };
+        ui.label(egui::RichText::new(author).small().weak())
+            .on_hover_text(tr("Set the author in Settings, Extensions, Git"));
         let mut tick = amending;
         let pushed = repo.upstream.is_some() && repo.ahead == 0;
         ui.add_enabled(
@@ -1192,6 +1194,7 @@ mod tests {
             ahead: 0,
             behind: 0,
             aliases: Vec::new(),
+            identity: Default::default(),
         }
     }
 

@@ -27,12 +27,61 @@ pub(super) fn run_status(
     if !out.status.success() {
         return Err(io::Error::other("git status failed"));
     }
-    Ok(parse_porcelain_v2(
-        repo_root,
-        git_dir,
-        common_dir,
-        &out.stdout,
-    ))
+    let mut snap = parse_porcelain_v2(repo_root, git_dir, common_dir, &out.stdout);
+    snap.identity = identity(git_bin, repo_root, common_dir);
+    Ok(snap)
+}
+
+type Stamp = Vec<Option<std::time::SystemTime>>;
+type IdentityCache = FxHashMap<(String, PathBuf), (Stamp, (String, String))>;
+
+static IDENTITY: std::sync::LazyLock<parking_lot::Mutex<IdentityCache>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn config_stamp(common_dir: &Path) -> Stamp {
+    let var = |k| std::env::var_os(k).map(PathBuf::from);
+    let home = var("HOME").or_else(|| var("USERPROFILE"));
+    let xdg = var("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+    [
+        Some(common_dir.join("config")),
+        var("GIT_CONFIG_GLOBAL"),
+        home.map(|h| h.join(".gitconfig")),
+        xdg.map(|x| x.join("git").join("config")),
+    ]
+    .into_iter()
+    .map(|f| f.and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()))
+    .collect()
+}
+
+fn identity(git_bin: &str, repo_root: &Path, common_dir: &Path) -> (String, String) {
+    let key = (git_bin.to_string(), common_dir.to_path_buf());
+    let stamp = config_stamp(common_dir);
+    if let Some((s, id)) = IDENTITY.lock().get(&key)
+        && *s == stamp
+    {
+        return id.clone();
+    }
+    let id = output(git_cmd(git_bin, repo_root).args([
+        "config",
+        "--get-regexp",
+        r"^user\.(name|email)$",
+    ]))
+    .map(|o| parse_identity(&o.stdout))
+    .unwrap_or_default();
+    IDENTITY.lock().insert(key, (stamp, id.clone()));
+    id
+}
+
+fn parse_identity(bytes: &[u8]) -> (String, String) {
+    let (mut name, mut email) = (String::new(), String::new());
+    for line in String::from_utf8_lossy(bytes).lines() {
+        if let Some(v) = line.strip_prefix("user.name ") {
+            name = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("user.email ") {
+            email = v.trim().to_string();
+        }
+    }
+    (name, email)
 }
 
 fn map_xy(x: u8, y: u8) -> GitFileStatus {
@@ -216,6 +265,7 @@ fn parse_porcelain_v2(
         ahead,
         behind,
         aliases: Vec::new(),
+        identity: (String::new(), String::new()),
     }
 }
 
@@ -332,5 +382,74 @@ mod tests {
         let det = parse_porcelain_v2(repo, gd, gd, &det_raw);
         assert!(det.detached && !det.unborn);
         assert_eq!(det.branch_display(), "HEAD (abcdef1)");
+    }
+
+    #[test]
+    fn identity_lines_are_parsed() {
+        assert_eq!(
+            parse_identity(b"user.name Ann Real\nuser.email ann@example.org\n"),
+            ("Ann Real".to_string(), "ann@example.org".to_string())
+        );
+        assert_eq!(parse_identity(b""), (String::new(), String::new()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reads_the_git_identity() {
+        use crate::git::test_util::{isolated_git, new_repo};
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(bin) = isolated_git(tmp.path()) else {
+            return;
+        };
+        for (name, identity, want) in [
+            ("with", true, ("Test", "test@example.com")),
+            ("without", false, ("", "")),
+        ] {
+            let repo = tmp.path().join(name);
+            new_repo(&bin, &repo, identity);
+            let gd = repo.join(".git");
+            let snap = run_status(&bin, &repo, &gd, &gd).unwrap();
+            assert_eq!(
+                (snap.identity.0.as_str(), snap.identity.1.as_str()),
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identity_is_read_again_only_after_the_config_changes() {
+        use crate::git::test_util::{g, isolated_git, new_repo};
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let Some(inner) = isolated_git(tmp.path()) else {
+            return;
+        };
+        let log = tmp.path().join("calls.log");
+        let bin = tmp.path().join("git-logged");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *\"(name|email)\"*) echo x >> '{}';; esac\nexec '{}' \"$@\"\n",
+                log.display(),
+                inner
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = bin.to_string_lossy().into_owned();
+        let repo = tmp.path().join("r");
+        new_repo(&bin, &repo, true);
+        let gd = repo.join(".git");
+        let calls = || std::fs::read_to_string(&log).map_or(0, |t| t.lines().count());
+        let id = |b: &str| run_status(b, &repo, &gd, &gd).unwrap().identity;
+        assert_eq!(id(&bin).0, "Test");
+        assert_eq!(id(&bin).0, "Test");
+        assert_eq!(calls(), 1, "the second status reuses the identity");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        g(&bin, &repo, &["config", "user.name", "Other"]);
+        assert_eq!(id(&bin).0, "Other", "a config change is seen");
+        assert_eq!(calls(), 2);
     }
 }

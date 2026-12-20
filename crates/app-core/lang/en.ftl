@@ -1382,7 +1382,6 @@ none = None.
 not-indexed-yet-or-not-a = Not indexed yet (or not a note).
 outgoing-n = Outgoing ({ $n })
 tags-n = Tags ({ $n })
-target-line-line = -> { $target } — line { $line }
 unresolved = {" "}(unresolved)
 
 ## crates/app-core/src/sidebar/moves.rs
@@ -1814,7 +1813,6 @@ match-case-2 = Match case
 next = Next
 previous = Previous
 regular-expression = Regular expression
-replace = Replace…
 replace-all = Replace all
 replace-with = Replace with
 show-hide-replace = Show/hide replace
@@ -2211,6 +2209,7 @@ changed-settings = Changed settings
 changes-apply-to = Changes apply to:
 choose-a-language = Choose a language…
 clear-the-search = Clear the search
+command-name = Command name
 commands-bound-to-shortcut = Commands bound to { $shortcut }
 conflict-shortcut-is-used-by-commands = Conflict: { $shortcut } is used by { $commands }
 default = Default
@@ -2251,6 +2250,11 @@ more-n = More ({ $n })
 move-name-down = Move { $name } down
 move-name-up = Move { $name } up
 ms-ms-to-load = {" "}({ $ms } ms to load)
+n-matching-options-in-other-pages =
+    { $n ->
+        [one] { $n } matching option in other pages
+       *[other] { $n } matching options in other pages
+    }
 n-matching-shortcuts-in-keyboard =
     { $n ->
         [one] { $n } matching shortcut in Keyboard
@@ -2438,6 +2442,7 @@ commit-message = Commit message
 commit-message-ctrl-enter-to-commit = Commit message (Ctrl+Enter to commit)
 commit-n = Commit ({ $n })
 commit-the-staged-files-ctrl-enter = Commit the staged files (Ctrl+Enter in the message box)
+commits-as-name = Commits as { $name }
 commits-as-name-email = Commits as { $name } <{ $email }>
 delete-the-untracked-file-name = Delete the untracked file { $name }?
 delete-this-untracked-file-a-copy = Delete this untracked file (a copy is kept)
@@ -2457,6 +2462,7 @@ initializing = Initializing...
 list-add-rename-or-remove-remotes = List, add, rename or remove remotes
 loading-the-last-commit-s-message = Loading the last commit's message...
 more-git-actions = More Git actions
+no-git-author-set = No Git author set
 no-repository-in-the-folders-this = No repository in the folders this workspace looks in (Settings, Extensions, Git).
 not-staged = not staged
 nothing-is-staged = Nothing is staged
@@ -2481,8 +2487,6 @@ the-last-commit-is-already-on = The last commit is already on { $upstream }: ame
 the-last-commit-is-already-on-2 = The last commit is already on the upstream: amending it needs a force push.
 the-note-has-unsaved-edits-in = The note has unsaved edits in the editor; it will report that the file changed on disk.
 unstage-name = Unstage { $name }
-user-email-from-git = user.email from Git
-user-name-from-git = user.name from Git
 working-tree-clean-nothing-to-commit = Working tree clean. Nothing to commit.
 your-git-version-is-old-update = Your git { $version } is old; update it yourself if you see problems.
 
@@ -2527,6 +2531,7 @@ working-out-which-steps-to-undo = Working out which steps to undo…
 
 ## crates/ui-egui/src/sidebar/links.rs
 
+link-to-name = Link to { $name }
 no-note-with-this-name-in = No note with this name in the workspace
 
 ## crates/ui-egui/src/sidebar/mod.rs
@@ -2735,6 +2740,7 @@ compile-failed-n-errors =
         [one] compile failed: { $n } error
        *[other] compile failed: { $n } errors
     }
+compiled-in-ms-ms = Compiled in { $ms } ms
 compiling = compiling...
 copy-message = Copy message
 export-cancelled-the-note-was-closed = Export cancelled: the note was closed
@@ -2780,10 +2786,15 @@ vector-pages-one-file-per-page = Vector pages, one file per page unless merged
 
 ## crates/ui-egui/src/typst_ui/symbols.rs
 
+alpha-in-math-sym-alpha-elsewhere = alpha in math, #sym.alpha elsewhere
 candidates-appear-when-the-recognizer-is = Candidates appear when the recognizer is ready.
 char = Char
 clear-the-drawing = Clear the drawing
 draw-a-symbol-here = Draw a symbol here
+insert-as = Insert as:
+inserts = Inserts α
+inserts-alpha = Inserts alpha
+inserts-sym-alpha = Inserts #sym.alpha
 no-match-try-drawing-larger-or = No match. Try drawing larger or adding strokes.
 no-symbols-match = No symbols match.
 open-a-note-to-insert-a = Open a note to insert a symbol

@@ -3,7 +3,7 @@ use super::outline::{Jump, PanelNav};
 use crate::command::Command;
 use crate::state::AppState;
 use egui::{Align2, Sense, WidgetInfo, pos2, vec2};
-use iron_sheets_app_core::i18n::tr;
+use iron_sheets_app_core::i18n::{fill, tr};
 use std::path::Path;
 
 const ROW_H: f32 = 22.0;
@@ -129,12 +129,21 @@ impl LinksPanel {
         let res = area.show_rows(ui, ROW_H, rows.len(), |ui, range| {
             for i in range {
                 let row = &rows[i];
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                let sense = if matches!(row, LinkRow::Context { .. }) {
+                    Sense::CLICK
+                } else {
+                    Sense::click()
+                };
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), sense);
                 let mid = resp.middle_clicked();
                 let (hit, nt) = (resp.clicked() || mid, nt || mid);
                 if hit && row.command(None, false).is_some() {
-                    clicked = Some((i, row.clone()));
+                    let at = if matches!(row, LinkRow::Context { .. }) {
+                        i.saturating_sub(1)
+                    } else {
+                        i
+                    };
+                    clicked = Some((at, rows[at].clone()));
                 }
                 paint_row(
                     ui,
@@ -221,12 +230,32 @@ fn paint_row(
                 ui.visuals().hyperlink_color,
             );
         }
+        LinkRow::Context { text, .. } => {
+            resp.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, text));
+            if resp.hovered() {
+                painter.rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                text.clone(),
+                egui::TextStyle::Small.resolve(ui.style()),
+                ui.visuals().weak_text_color(),
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.right() - pos.x - 20.0);
+            let g = ui.painter().layout_job(job);
+            let at = pos2(pos.x + 16.0, rect.center().y - g.size().y / 2.0);
+            let elided = g.elided;
+            painter.galley(at, g, ui.visuals().weak_text_color());
+            if elided && resp.hovered() {
+                resp.on_hover_text(text);
+            }
+        }
         LinkRow::Out { text, resolved, .. } => {
             resp.widget_info(|| {
+                let name = fill(tr("Link to {name}"), &[("name", text)]);
                 let name = if *resolved {
-                    text.clone()
+                    name
                 } else {
-                    format!("{text} (unresolved)")
+                    format!("{name} (unresolved)")
                 };
                 WidgetInfo::labeled(egui::Role::Button, true, &name)
             });

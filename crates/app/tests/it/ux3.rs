@@ -90,7 +90,7 @@ fn find_in_a_multi_line_selection_counts_only_inside() {
     settle(&mut h);
     assert!(label(&h, "1/2"), "two of the four x are in the selection");
     shot(&mut h, "ux3_find_in_selection");
-    h.get_by_label("Replace…").click();
+    h.get_by_label("Show/hide replace").click();
     settle(&mut h);
     h.get_by_label("Replace with").type_text("y");
     settle(&mut h);

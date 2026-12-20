@@ -79,6 +79,12 @@ remove-item = { $item } entfernen
 reset-every-option-and-shortcut-to = Jede Option und jedes Tastenkürzel auf den Standard zurücksetzen
 search-all-settings = Alle Einstellungen durchsuchen
 search-settings = Einstellungen durchsuchen
+command-name = Befehlsname
+n-matching-options-in-other-pages =
+    { $n ->
+        [one] { $n } passende Option auf anderen Seiten
+       *[other] { $n } passende Optionen auf anderen Seiten
+    }
 
 ## crates/app-core/src/plugins/module.rs
 
@@ -751,7 +757,6 @@ none = Keine.
 not-indexed-yet-or-not-a = Noch nicht indiziert (oder keine Notiz).
 outgoing-n = Ausgehend ({ $n })
 tags-n = Tags ({ $n })
-target-line-line = -> { $target } — Zeile { $line }
 unresolved = {" "}(nicht aufgelöst)
 
 ## crates/app-core/src/sidebar/moves.rs
@@ -1436,7 +1441,6 @@ match-case-2 = Groß-/Kleinschreibung beachten
 next = Weiter
 previous = Zurück
 regular-expression = Regulärer Ausdruck
-replace = Ersetzen …
 replace-2 = Ersetzen
 replace-all = Alle ersetzen
 replace-with = Ersetzen durch
@@ -1892,6 +1896,7 @@ working-tree-clean-nothing-to-commit = Arbeitsverzeichnis sauber. Nichts zu comm
 
 ## crates/ui-egui/src/sidebar/links.rs
 
+link-to-name = Link zu { $name }
 no-note-with-this-name-in = Keine Notiz mit diesem Namen im Arbeitsbereich
 
 ## crates/ui-egui/src/sidebar/mod.rs
@@ -2085,6 +2090,7 @@ compile-failed-n-errors =
        *[other] Kompilieren fehlgeschlagen: { $n } Fehler
     }
 compiling = wird kompiliert …
+compiled-in-ms-ms = Kompiliert in { $ms } ms
 copy-message = Meldung kopieren
 fit-the-width-of-the-pane = An die Breite des Bereichs anpassen
 n-errors =
@@ -2109,6 +2115,11 @@ showing-last-good-pages = {" "}(letzte fehlerfreie Seiten werden gezeigt)
 
 candidates-appear-when-the-recognizer-is = Kandidaten erscheinen, sobald die Erkennung bereit ist.
 char = Zeichen
+insert-as = Einfügen als:
+inserts = Fügt α ein
+inserts-alpha = Fügt alpha ein
+inserts-sym-alpha = Fügt #sym.alpha ein
+alpha-in-math-sym-alpha-elsewhere = alpha in Mathe, sonst #sym.alpha
 clear-the-drawing = Zeichnung leeren
 draw-a-symbol-here = Zeichne hier ein Symbol
 no-match-try-drawing-larger-or = Kein Treffer. Zeichne größer oder mit mehr Strichen.
@@ -2707,11 +2718,11 @@ git-ignore-repositories-in-these-folders = Git: Repositorys in diesen Ordnern ig
 no-repository-found-in-this-workspace = Kein Repository in diesem Arbeitsbereich gefunden.
 turn-git-integration-on-to-see = Schalte die Git-Integration ein, um die Repositorys zu sehen.
 commits-as-name-email = Commits als { $name } <{ $email }>
+commits-as-name = Commits als { $name }
+no-git-author-set = Kein Git-Autor gesetzt
 every-repository-of-this-workspace-is = Alle Repositorys dieses Arbeitsbereichs sind ausgeblendet (Einstellungen, Erweiterungen, Git).
 no-repository-in-the-folders-this = Kein Repository in den Ordnern, in denen dieser Arbeitsbereich sucht (Einstellungen, Erweiterungen, Git).
 set-the-author-in-settings-extensions = Den Autor legst du in Einstellungen, Erweiterungen, Git fest
-user-email-from-git = user.email aus Git
-user-name-from-git = user.name aus Git
 input = Eingabe
 input-tick-events = Eingabe- und Tick-Ereignisse
 network-domains = Netzwerk ({ $domains })
