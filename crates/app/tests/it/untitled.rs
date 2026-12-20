@@ -571,7 +571,10 @@ fn save_as_browse_result_saves_and_closes_the_prompt_or_reports_no_dialog() {
         after: iron_sheets::dialogs::AfterSave::Nothing,
     })
     .expect("send");
-    settle(&mut h);
+    let start = std::time::Instant::now();
+    while st(&mut h).dialogs.current.is_some() && start.elapsed().as_secs() < 10 {
+        settle(&mut h);
+    }
     assert!(st(&mut h).dialogs.current.is_none());
     assert_eq!(std::fs::read_to_string(&to).expect("saved"), "browsed");
 }
