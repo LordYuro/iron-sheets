@@ -60,8 +60,9 @@ pub fn candidates(text: &str, skip: &[Range<usize>]) -> Vec<Range<usize>> {
         }
         if start >= chunk_end {
             let a = text[..start]
-                .rfind(char::is_whitespace)
-                .map_or(0, |i| i + 1);
+                .char_indices()
+                .rfind(|&(_, c)| c.is_whitespace())
+                .map_or(0, |(i, c)| i + c.len_utf8());
             chunk_end = text[end..]
                 .find(char::is_whitespace)
                 .map_or(text.len(), |i| end + i);
@@ -1351,6 +1352,14 @@ mod tests {
             .into_iter()
             .map(|r| text[r].to_string())
             .collect()
+    }
+
+    #[test]
+    fn words_after_multibyte_spaces_do_not_panic() {
+        assert_eq!(
+            words("ab\u{a0}cd 10\u{202f}km Haus", &[]),
+            ["ab", "cd", "km", "Haus"]
+        );
     }
 
     #[test]
