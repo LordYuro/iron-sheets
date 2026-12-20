@@ -280,7 +280,7 @@ fn new_note_prompt_creates_file() {
         .push(iron_sheets::command::Command::NewNote { dir: None });
     settle(&mut h);
     shot(&mut h, "09-new-note-prompt");
-    h.get_by_label("OK").click();
+    h.get_by_label("Create note").click();
     settle(&mut h);
     assert!(fx.notes().join("Untitled.md").exists());
     assert_eq!(h.state_mut().app().state.tabs.tabs.len(), 1);

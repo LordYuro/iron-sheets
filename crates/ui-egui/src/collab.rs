@@ -87,9 +87,7 @@ pub fn popups(ctx: &Context, st: &mut AppState) {
         return;
     };
     let (name, folder) = (file_name(&s.path), s.folder);
-    let always_id = egui::Id::NULL.with("collab_end_always");
-    let mut always = ctx.data(|d| d.get_temp::<bool>(always_id)).unwrap_or(false);
-    let mut choice: Option<&'static str> = None;
+    let mut choice: Option<bool> = None;
     let resp = egui::Modal::new(egui::Id::NULL.with(("collab_end", id))).show(ctx, |ui| {
         ui.set_width(420.0_f32.min((ctx.content_rect().width() - 40.0).max(160.0)));
         ui.heading(fill(
@@ -97,32 +95,28 @@ pub fn popups(ctx: &Context, st: &mut AppState) {
             &[("name", &name)],
         ));
         ui.label(if folder {
-            tr("Delete your copy of the folder, or keep it as your own?")
+            tr("Keep your copy of the folder as your own, or delete it?")
         } else {
-            tr("Delete your copy of the note, or keep it as your own?")
+            tr("Keep your copy of the note as your own, or delete it?")
         });
-        ui.checkbox(&mut always, tr("Always do this"))
-            .on_hover_text(tr("Changeable in Settings: When a host stops sharing"));
         ui.horizontal(|ui| {
-            if ui.button(tr("Delete copy")).clicked() {
-                choice = Some("delete");
+            let keep = ui.button(tr("Keep my copy"));
+            if ui.memory(|m| m.focused().is_none()) {
+                keep.request_focus();
             }
-            if ui.button(tr("Keep copy")).clicked() {
-                choice = Some("keep");
+            if keep.clicked() {
+                choice = Some(true);
+            }
+            if ui.button(tr("Delete my copy")).clicked() {
+                choice = Some(false);
             }
         });
     });
-    ctx.data_mut(|d| d.insert_temp(always_id, always));
-    if let Some(c) = choice {
-        if always {
-            st.config.collab_on_end = c.to_string();
-            st.touch_config();
-        }
-        ctx.data_mut(|d| d.remove::<bool>(always_id));
-        st.commands.push(Command::Collab(if c == "delete" {
-            Op::Stop(id)
-        } else {
+    if let Some(keep) = choice {
+        st.commands.push(Command::Collab(if keep {
             Op::Keep(id)
+        } else {
+            Op::Stop(id)
         }));
         st.collab.ask_end.remove(0);
     } else if resp.should_close() {
@@ -148,12 +142,14 @@ fn dot(ui: &mut egui::Ui, c: [u8; 3]) {
 
 fn me_section(ui: &mut egui::Ui, st: &mut AppState) -> bool {
     let mut changed = false;
+    changed |= session::ensure_seed(&mut st.config);
+    let hint = session::my_name(&st.config);
     ui.horizontal_wrapped(|ui| {
         let l = ui.label(tr("Name shown to collaborators"));
         let r = ui
             .add(
                 egui::TextEdit::singleline(&mut st.config.collab_name)
-                    .hint_text("Guest")
+                    .hint_text(hint)
                     .desired_width(ui.available_width().min(200.0)),
             )
             .labelled_by(l.id);
@@ -391,11 +387,11 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
             out.push(Command::Collab(Op::Retry(s.id)));
         }
         if s.conn == Conn::Ended {
-            if ui.button(tr("Delete copy")).clicked() {
-                out.push(Command::Collab(Op::Stop(s.id)));
-            }
-            if ui.button(tr("Keep copy")).clicked() {
+            if ui.button(tr("Keep my copy")).clicked() {
                 out.push(Command::Collab(Op::Keep(s.id)));
+            }
+            if ui.button(tr("Delete my copy")).clicked() {
+                out.push(Command::Collab(Op::Stop(s.id)));
             }
             return;
         }

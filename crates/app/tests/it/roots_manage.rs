@@ -1,7 +1,7 @@
 use crate::common::*;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Role};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets::command::Command;
 use iron_sheets::dialogs::{Dialog, PromptAction};
 use iron_sheets::state::AppState;
@@ -45,7 +45,7 @@ fn right_click(h: &mut H, label: &str) {
 
 fn menu(h: &mut H, label: &str, item: &str) {
     right_click(h, label);
-    h.get_by_label(item).click();
+    h.get_by_label_contains(item).click();
     settle(h);
 }
 
@@ -75,7 +75,7 @@ fn submit_name(h: &mut H, text: &str) {
         h.event(Event::Text(text.into()));
     }
     settle(h);
-    h.get_by_label("OK").click();
+    h.get_by_label("Rename").click();
     settle(h);
 }
 
@@ -84,7 +84,7 @@ fn rename_via_the_menu_shows_the_label_keeps_the_folder_and_persists() {
     let (fx, mut h) = setup();
     right_click(&mut h, "journal");
     shot(&mut h, "roots_menu");
-    h.get_by_label("Rename...").click();
+    h.get_by_label_contains("Rename...").click();
     settle(&mut h);
     shot(&mut h, "roots_rename_prompt");
     submit_name(&mut h, "Diary");
@@ -224,16 +224,18 @@ fn set_as_root_folder_is_offered_on_folders_only_and_sends_the_add() {
     st(&mut h).tree.set_expanded(&fx.notes(), true);
     settle(&mut h);
     right_click(&mut h, "notes");
-    assert!(h.query_by_label("Set as root folder").is_none());
+    assert!(h.query_by_label("In this workspace").is_none());
     h.key_press(Key::Escape);
     settle(&mut h);
     right_click(&mut h, "Welcome.md");
-    assert!(h.query_by_label("Set as root folder").is_none());
+    assert!(h.query_by_label("In this workspace").is_none());
     h.key_press(Key::Escape);
     settle(&mut h);
     right_click(&mut h, "Projects");
+    h.get_by_label("In this workspace").click();
+    settle(&mut h);
     shot(&mut h, "roots_set_as_root_menu");
-    h.get_by_label("Set as root folder").click();
+    h.get_by_label("Make it a workspace folder").click();
     h.step();
     assert!(
         st(&mut h)
@@ -259,8 +261,12 @@ fn set_as_root_folder_is_offered_on_folders_only_and_sends_the_add() {
         pointer(h, pos, PointerButton::Secondary, true);
         pointer(h, pos, PointerButton::Secondary, false);
         settle(h);
-        let has = |l: &str| h.query_by_label(l).is_some();
-        let r = (has("Move up"), has("Set as root folder"));
+        let up = h.query_by_label("Move up").is_some();
+        if let Some(n) = h.query_by_label("In this workspace") {
+            n.click();
+            settle(h);
+        }
+        let r = (up, h.query_by_label("Make it a workspace folder").is_some());
         h.key_press(Key::Escape);
         settle(h);
         r
@@ -271,4 +277,65 @@ fn set_as_root_folder_is_offered_on_folders_only_and_sends_the_add() {
         "the folder copy under notes is a folder, already a root"
     );
     assert_eq!(menu_at(&mut h, copies[1]), (true, false), "the root row");
+}
+
+#[test]
+fn f2_on_a_focused_file_row_renames_that_file_and_the_menu_says_f2() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    settle(&mut h);
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Welcome.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    right_click(&mut h, "Ideas.md");
+    let label = h
+        .get_by_label_contains("Rename...")
+        .accesskit_node()
+        .label()
+        .unwrap_or_default();
+    assert!(label.contains("F2"), "{label}");
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TreeItem, "Ideas.md").focus();
+    settle(&mut h);
+    h.key_press(Key::F2);
+    settle(&mut h);
+    assert!(
+        matches!(
+            &st(&mut h).dialogs.current,
+            Some(Dialog::Prompt { action: PromptAction::Rename { path }, .. })
+                if *path == fx.notes().join("Ideas.md")
+        ),
+        "{:?}",
+        st(&mut h).dialogs.current.as_ref().map(|_| ())
+    );
+}
+
+#[test]
+fn f2_in_the_editor_still_renames_the_tabs_file_after_a_tree_row_had_focus() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    settle(&mut h);
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fx.notes().join("Welcome.md"),
+        new_tab: false,
+        line: None,
+    });
+    settle(&mut h);
+    h.get_by_role_and_label(Role::TreeItem, "Ideas.md").focus();
+    settle(&mut h);
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    let editor = h.ctx.memory(egui::Memory::focused);
+    assert!(editor.is_some(), "Esc hands the focus back to the editor");
+    h.key_press(Key::F2);
+    settle(&mut h);
+    assert!(matches!(
+        &st(&mut h).dialogs.current,
+        Some(Dialog::Prompt { action: PromptAction::Rename { path }, .. })
+            if *path == fx.notes().join("Welcome.md")
+    ));
 }

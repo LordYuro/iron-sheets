@@ -480,12 +480,30 @@ fn apply_commands_respect_read_only_and_bad_ranges_and_set_the_caret() {
 fn about_shows_the_version_with_a_readme_link() {
     let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
     let _ = execute(&mut state, &mut TestPlatform, Command::About);
-    let n = state.notice.as_ref().expect("about notice");
-    assert!(n.text.contains(env!("CARGO_PKG_VERSION")));
+    let Some(Dialog::Confirm { message, on_ok, .. }) = state.dialogs.current.take() else {
+        panic!("about dialog");
+    };
+    assert!(message.contains(env!("CARGO_PKG_VERSION")));
     assert!(matches!(
-        &n.action,
-        Some((_, Command::OpenUrl(u))) if u == "https://github.com/Yato238minus1/iron-sheets/blob/main/README.md"
+        on_ok.as_slice(),
+        [Command::OpenUrl(u)] if u == "https://github.com/Yato238minus1/iron-sheets/blob/main/README.md"
     ));
+}
+
+#[test]
+fn clear_undo_histories_asks_first() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let make = all_commands()
+        .iter()
+        .find(|c| c.id == "history.clear")
+        .expect("command")
+        .make;
+    let cmd = make(&state.tabs).expect("enabled");
+    let _ = execute(&mut state, &mut TestPlatform, cmd);
+    let Some(Dialog::Confirm { on_ok, .. }) = state.dialogs.current.take() else {
+        panic!("confirm first");
+    };
+    assert!(matches!(on_ok.as_slice(), [Command::ClearUndoHistories]));
 }
 
 #[test]
@@ -833,6 +851,10 @@ fn write_errors_surface_as_before() {
             .current()
             .is_some_and(|m| m.error && m.text.contains("Cannot save"))
     );
+    assert!(matches!(
+        state.status.current().and_then(|m| m.action.as_ref()),
+        Some(("Retry", Command::SaveAll))
+    ));
 }
 
 #[test]
@@ -948,7 +970,10 @@ fn dead_wikilink_opens_confirmation_without_creating_file() {
     else {
         panic!("expected Confirm dialog");
     };
-    assert_eq!(message, "Note 'Missing' does not exist.");
+    assert!(
+        message.starts_with("Note 'Missing' does not exist. Create Missing.md in "),
+        "{message}"
+    );
     assert_eq!(ok_label, "Create");
     assert!(focus);
     for cmd in on_ok {
@@ -956,6 +981,34 @@ fn dead_wikilink_opens_confirmation_without_creating_file() {
     }
     assert!(missing.exists(), "confirming Create must create Missing.md");
     assert_eq!(state.tabs.active_path(), Some(missing.as_path()));
+}
+
+#[test]
+fn dead_wikilink_with_an_extension_creates_that_file() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "[[Report.typ]]")]);
+    let a = state.vault_path("a.md");
+    let report = a.parent().unwrap().join("Report.typ");
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::OpenLink {
+            note: "Report.typ".into(),
+            heading: None,
+            from: Some(a),
+            new_tab: false,
+        },
+    );
+    let Some(Dialog::Confirm { message, on_ok, .. }) = state.dialogs.current.take() else {
+        panic!("expected Confirm dialog");
+    };
+    assert!(
+        message.starts_with("Note 'Report.typ' does not exist. Create Report.typ in "),
+        "{message}"
+    );
+    for cmd in on_ok {
+        let _ = execute(&mut state, &mut TestPlatform, cmd);
+    }
+    assert!(report.exists());
 }
 
 #[test]
@@ -979,6 +1032,10 @@ fn dead_wikilink_without_roots_reports_error() {
             .current()
             .is_some_and(|m| m.error && m.text.contains("Add a folder"))
     );
+    assert!(matches!(
+        state.status.current().and_then(|m| m.action.as_ref()),
+        Some((_, Command::AddRootDialog))
+    ));
 }
 
 fn open_and_wait(state: &mut AppState<()>, path: &std::path::Path) {
@@ -1474,13 +1531,17 @@ fn history_back_failed_load_rolls_back_without_corrupting_history() {
     }
     assert_eq!(state.tabs.tabs[0].path, b);
     assert_eq!(state.tabs.tabs[0].hist_pos, 1);
-    assert_eq!(state.tabs.tabs[0].history, vec![a, b]);
+    assert_eq!(state.tabs.tabs[0].history, vec![a.clone(), b]);
     assert!(
         state
             .status
             .current()
             .is_some_and(|m| m.error && m.text.contains("Cannot open"))
     );
+    assert!(matches!(
+        state.status.current().and_then(|m| m.action.as_ref()),
+        Some(("Retry", Command::OpenPath { path, .. })) if *path == a
+    ));
 }
 
 #[test]
@@ -2837,7 +2898,7 @@ fn a_setting_toggled_from_the_palette_goes_global_unless_the_workspace_overrides
         entry_command("setting:Show line numbers", &st.tabs),
         Some(Command::SetSetting { value: None, .. })
     ));
-    assert_eq!(entry_title("file.new_note").as_deref(), Some("New note"));
+    assert_eq!(entry_title("file.new_note").as_deref(), Some("New note..."));
 }
 
 #[test]
@@ -2971,4 +3032,33 @@ fn remote_content_asks_outside_trusted_folders_and_opens_at_once_inside() {
         },
     );
     assert!(state.commands.is_empty() && state.dialogs.current.is_none());
+}
+
+#[test]
+fn retrying_a_failed_open_keeps_the_tab_choice_and_line() {
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    let gone = state.vault_path("a.md").with_file_name("dir.md");
+    std::fs::create_dir(&gone).unwrap();
+    state.docs.prefetch.request_open(&gone, state.waker.clone());
+    state
+        .docs
+        .prefetch
+        .wait_idle(std::time::Duration::from_secs(10));
+    let _ = execute(
+        &mut state,
+        &mut TestPlatform,
+        Command::OpenPath {
+            path: gone.clone(),
+            new_tab: true,
+            line: Some(3),
+        },
+    );
+    assert!(
+        matches!(
+            state.status.current().and_then(|m| m.action.as_ref()),
+            Some(("Retry", Command::OpenPath { path, new_tab: true, line: Some(3) })) if *path == gone
+        ),
+        "{:?}",
+        state.status.current().map(|m| &m.text)
+    );
 }

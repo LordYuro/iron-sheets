@@ -179,7 +179,7 @@ fn share_join_edit_and_the_host_leaving() {
         conn(g) == Some(Conn::Ended)
     });
     assert!(
-        g.query_by_label("Always do this").is_some(),
+        g.query_all_by_label("Keep my copy").next().is_some(),
         "asked what to do with the copy"
     );
     shot(&mut g, "collab_guest_host_left");
@@ -334,11 +334,14 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
         "Share this note's folder",
         "Share folder...",
         "Join shared note...",
-        "Stop sharing or leave this note",
         "Live collaboration panel",
     ] {
         assert!(h.query_by_label(item).is_some(), "menu item {item}");
     }
+    assert!(
+        h.query_by_label("Stop sharing").is_none(),
+        "nothing shared yet, nothing to stop"
+    );
     assert!(
         h.query_by_label("File").is_some(),
         "its own menu next to File"
@@ -393,7 +396,7 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
 
     h.get_by_label("Collaboration").click();
     settle(&mut h);
-    h.get_by_label("Stop sharing or leave this note").click();
+    h.get_by_label("Stop sharing").click();
     settle(&mut h);
     assert!(st(&mut h).collab.sessions.is_empty());
     h.get_by_label("Collaboration").click();
@@ -792,15 +795,16 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
     });
     hide_panel(&mut g);
     settle(&mut g);
-    assert!(g.query_by_label("Always do this").is_some());
-    shot(&mut g, "collab_end_popup");
-    g.get_by_label("Always do this").click();
-    settle(&mut g);
-    g.get_by_label("Keep copy").click();
-    settle(&mut g);
-    assert!(st(&mut g).collab.sessions.is_empty() && copy.exists());
-    assert_eq!(st(&mut g).config.collab_on_end, "keep", "remembered");
     assert!(g.query_by_label("Always do this").is_none());
+    shot(&mut g, "collab_end_popup");
+    g.key_press(egui::Key::Enter);
+    settle(&mut g);
+    assert!(
+        st(&mut g).collab.sessions.is_empty() && copy.exists(),
+        "Enter keeps the copy"
+    );
+    assert_ne!(st(&mut g).config.collab_on_end, "delete");
+    assert!(g.query_by_label("Keep my copy").is_none());
 }
 
 #[test]
@@ -1371,7 +1375,7 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
         conn(g) == Some(Conn::Ended)
     });
     assert!(
-        g.query_by_label("Always do this").is_some(),
+        g.query_all_by_label("Keep my copy").next().is_some(),
         "asked what to do with the copy, as when the host stops sharing"
     );
 }

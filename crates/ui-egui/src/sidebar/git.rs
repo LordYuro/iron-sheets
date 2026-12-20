@@ -231,7 +231,7 @@ fn ask_discard(state: &mut AppState, path: PathBuf, untracked: bool) {
             "The note has unsaved edits in the editor; it will report that the file changed on disk.",
         );
     }
-    state.dialogs.confirm(
+    state.dialogs.confirm_safe(
         tr("Discard changes"),
         msg,
         tr("Discard"),

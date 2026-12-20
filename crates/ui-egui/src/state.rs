@@ -90,6 +90,7 @@ pub struct EguiUi {
     #[cfg(feature = "graph")]
     pub graph: crate::graph::GraphUi,
     pub settings_win: Option<crate::settings::SettingsWindow>,
+    pub menu_focus: Option<(egui::Id, Option<egui::text_edit::TextEditState>)>,
 }
 
 pub type AppState = iron_sheets_app_core::state::AppState<EguiUi>;

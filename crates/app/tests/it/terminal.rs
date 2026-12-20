@@ -203,7 +203,13 @@ fn copy_events_interrupt_only_with_ctrl_and_closing_a_busy_terminal_asks() {
         "kept until confirmed"
     );
     let _ = shot(&mut h, "terminal_close_busy");
-    h.key_press(Key::Enter);
+    assert!(
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel")
+            .is_focused(),
+        "Enter keeps the program running"
+    );
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Close")
+        .click_accesskit();
     wait_for(&mut h, "the tab to close", |h| {
         !st(h).tabs.tabs.iter().any(|t| t.id == tab)
     });

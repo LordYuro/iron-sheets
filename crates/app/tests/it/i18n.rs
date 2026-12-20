@@ -101,10 +101,10 @@ fn palette_and_settings_in_german() {
     h.event(Event::Text("seitenleiste".into()));
     settle(&mut h);
     assert!(
-        h.query_by_label("Seitenleiste ein/aus").is_some(),
+        h.query_by_label("Seitenleiste").is_some(),
         "German command title in the palette"
     );
-    assert!(h.query_by_label("Toggle sidebar").is_none());
+    assert!(h.query_by_label("Sidebar").is_none());
     shot(&mut h, "i18n_palette_de");
     h.key_press(Key::Enter);
     settle(&mut h);

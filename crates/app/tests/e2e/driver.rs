@@ -439,16 +439,12 @@ pub fn switch_sidebar(h: &mut H, label: &str) {
     click_label(h, "View");
     click_label(h, "Sidebar");
     let item = match label {
-        "Files" => "Show files",
-        "Search" => "Show search",
-        "Outline" => "Show outline",
-        "Links" => "Show links",
-        "Symbols" => "Show symbols",
-        "Git" => "Show Git changes",
-        "Calendar" => "Show calendar",
+        "Git" => "Git changes",
         other => other,
     };
-    click_label(h, item);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, item)
+        .click();
+    settle(h);
 }
 
 pub fn find_tooltip_pos(

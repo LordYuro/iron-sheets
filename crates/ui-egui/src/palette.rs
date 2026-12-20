@@ -287,10 +287,14 @@ impl Palette {
                         };
                         let painter = ui.painter().with_clip_rect(rect);
                         let small = egui::TextStyle::Small.resolve(ui.style());
-                        let hint_galley = if row.hint.is_empty() {
+                        let hint = match row.kind {
+                            RowKind::Create(_) => state.palette.create_hint.clone(),
+                            _ => row.hint.clone(),
+                        };
+                        let hint_galley = if hint.is_empty() {
                             None
                         } else {
-                            Some(painter.layout_no_wrap(row.hint.clone(), small.clone(), weak))
+                            Some(painter.layout_no_wrap(hint, small.clone(), weak))
                         };
                         let hint_w = hint_galley.as_ref().map_or(0.0, |g| g.size().x);
                         let right_limit = if hint_galley.is_some() {

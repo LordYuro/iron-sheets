@@ -66,6 +66,8 @@ pub enum Dialog {
         dont_ask: Option<(bool, Vec<Command>, Vec<Command>)>,
         details: String,
         focus: bool,
+        safe: bool,
+        cancel_label: String,
     },
     Unsaved {
         message: String,
@@ -369,7 +371,28 @@ impl Dialogs {
             dont_ask: None,
             details: String::new(),
             focus: true,
+            safe: false,
+            cancel_label: String::new(),
         });
+    }
+
+    pub fn confirm_safe(
+        &mut self,
+        title: &str,
+        message: String,
+        ok_label: &str,
+        on_ok: Vec<Command>,
+    ) {
+        self.confirm(title, message, ok_label, on_ok);
+        if let Some(Dialog::Confirm { safe, .. }) = &mut self.current {
+            *safe = true;
+        }
+    }
+
+    pub fn cancel_label(&mut self, label: &str) {
+        if let Some(Dialog::Confirm { cancel_label, .. }) = &mut self.current {
+            *cancel_label = label.into();
+        }
     }
 
     pub fn confirm_dont_ask(
@@ -389,6 +412,8 @@ impl Dialogs {
             dont_ask: Some((false, if_checked, Vec::new())),
             details: String::new(),
             focus: true,
+            safe: false,
+            cancel_label: String::new(),
         });
     }
 
@@ -409,6 +434,8 @@ impl Dialogs {
             dont_ask: Some((false, remember_ok, remember_alt)),
             details: String::new(),
             focus: true,
+            safe: false,
+            cancel_label: String::new(),
         });
     }
 
@@ -430,6 +457,8 @@ impl Dialogs {
             dont_ask: None,
             details: String::new(),
             focus: true,
+            safe: false,
+            cancel_label: String::new(),
         });
     }
 

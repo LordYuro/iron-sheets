@@ -243,6 +243,7 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
     let Some(mut dlg) = d.current.take() else {
         ctx.data_mut(|data| {
             data.remove::<u8>(dlg_seen_id());
+            data.remove::<bool>(egui::Id::NULL.with("iron_sheets_prompt_dirs_open"));
             data.remove::<usize>(fb_sel_id());
         });
         return;
@@ -348,15 +349,17 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
                 dont_ask,
                 details,
                 focus,
+                safe,
+                cancel_label,
                 ..
             } => confirm(
                 ui,
                 (message, details),
-                ok_label,
+                (ok_label, cancel_label),
                 on_ok,
                 alt,
                 dont_ask,
-                focus,
+                (focus, *safe),
                 out,
             ),
             Dialog::Unsaved {
@@ -399,6 +402,7 @@ pub fn show(ctx: &egui::Context, d: &mut Dialogs, out: &mut Vec<Command>) {
         }
         ctx.data_mut(|data| {
             data.remove::<u8>(dlg_seen_id());
+            data.remove::<bool>(egui::Id::NULL.with("iron_sheets_prompt_dirs_open"));
             data.remove::<usize>(fb_sel_id());
         });
     } else {
@@ -449,101 +453,7 @@ fn prompt(
     let mut enter = false;
     let mut blocked = false;
     let name_id = egui::Id::NULL.with("iron_sheets_prompt_name");
-    if !dirs.is_empty() {
-        let filter_id = egui::Id::NULL.with("iron_sheets_prompt_dir_filter");
-        let sp = ui.spacing();
-        let row_h = sp
-            .interact_size
-            .y
-            .max(ui.text_style_height(&egui::TextStyle::Body) + 2.0 * sp.button_padding.y);
-        let pitch = row_h + sp.item_spacing.y;
-        let view_h = list_h.min(pitch * 8.0);
-        let mut reveal = *focus;
-        let typing = ui.memory(|m| m.has_focus(name_id) || m.has_focus(filter_id));
-        if typing && !dir_shown.is_empty() {
-            let (down, up) = ui.input_mut(|i| {
-                (
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                )
-            });
-            if down || up {
-                let next = match dir_shown.iter().position(|&i| i == *dir_sel) {
-                    None => 0,
-                    Some(p) if down => (p + 1).min(dir_shown.len() - 1),
-                    Some(p) => p.saturating_sub(1),
-                };
-                *dir_sel = dir_shown[next];
-                reveal = true;
-            }
-        }
-        ui.label(tr("Folder"));
-        ui.horizontal(|ui| {
-            let r = ui.add(
-                egui::TextEdit::singleline(dir_filter)
-                    .id(filter_id)
-                    .hint_text(tr("Filter folders"))
-                    .desired_width((field_w - 90.0).clamp(80.0, 260.0)),
-            );
-            crate::theme::name_field(&r, tr("Filter folders"));
-            if r.changed() {
-                *dir_shown = filter_dirs(dirs, dir_filter);
-                if !dir_filter.trim().is_empty() {
-                    if let Some(&first) = dir_shown.first() {
-                        *dir_sel = first;
-                    }
-                }
-                reveal = true;
-            }
-            enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if let Some(picking) = browse {
-                blocked = *picking;
-                if ui
-                    .add_enabled(!*picking, egui::Button::new(tr("Browse…")))
-                    .on_hover_text(tr("Choose the place in the system file dialog"))
-                    .clicked()
-                {
-                    *picking = true;
-                }
-            }
-        });
-        if dir_shown.is_empty() {
-            ui.weak(tr("No folder matches the filter"));
-        } else {
-            let mut area = egui::ScrollArea::vertical()
-                .id_salt("prompt_dirs")
-                .max_height(view_h)
-                .auto_shrink([false, true]);
-            if reveal {
-                let y = ui
-                    .ctx()
-                    .data(|d| d.get_temp::<f32>(prompt_dirs_y_id()))
-                    .unwrap_or(0.0);
-                if let Some(off) = dir_shown
-                    .iter()
-                    .position(|&i| i == *dir_sel)
-                    .and_then(|row| crate::sidebar::outline::reveal(row, pitch, y, view_h))
-                {
-                    area = area.vertical_scroll_offset(off);
-                }
-            }
-            let shown = area.show_rows(ui, row_h, dir_shown.len(), |ui, range| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                for &i in &dir_shown[range] {
-                    let (name, path) = &dirs[i];
-                    if ui
-                        .selectable_label(i == *dir_sel, name.as_str())
-                        .on_hover_text(path.display().to_string())
-                        .clicked()
-                    {
-                        *dir_sel = i;
-                    }
-                }
-            });
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(prompt_dirs_y_id(), shown.state.clamped_offset().y));
-        }
-    }
+    let reveal_dirs = *focus;
     let nested = match action {
         PromptAction::SaveUntitled { .. } => Some(true),
         PromptAction::NewNote { .. }
@@ -617,9 +527,149 @@ fn prompt(
     } else if let Some(e) = error {
         ui.colored_label(err, e.as_str());
     }
+    if let PromptAction::NewFolder { parent } = action {
+        let name = parent.file_name().map_or_else(
+            || parent.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        ui.weak(fill(tr("In folder: {folder}"), &[("folder", &name)]))
+            .on_hover_text(parent.display().to_string());
+    }
+    if !dirs.is_empty() {
+        let filter_id = egui::Id::NULL.with("iron_sheets_prompt_dir_filter");
+        let sp = ui.spacing();
+        let row_h = sp
+            .interact_size
+            .y
+            .max(ui.text_style_height(&egui::TextStyle::Body) + 2.0 * sp.button_padding.y);
+        let pitch = row_h + sp.item_spacing.y;
+        let view_h = list_h.min(pitch * 8.0);
+        let mut reveal = reveal_dirs;
+        let typing = ui.memory(|m| m.has_focus(name_id) || m.has_focus(filter_id));
+        if typing && !dir_shown.is_empty() {
+            let (down, up) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                )
+            });
+            if down || up {
+                let next = match dir_shown.iter().position(|&i| i == *dir_sel) {
+                    None => 0,
+                    Some(p) if down => (p + 1).min(dir_shown.len() - 1),
+                    Some(p) => p.saturating_sub(1),
+                };
+                *dir_sel = dir_shown[next];
+                reveal = true;
+            }
+        }
+        let open_id = egui::Id::NULL.with("iron_sheets_prompt_dirs_open");
+        let collapsible = matches!(action, PromptAction::NewNote { .. });
+        let mut open = !collapsible || ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        if collapsible {
+            let cur = dirs.get(*dir_sel).map_or("", |d| d.0.as_str());
+            let color = ui.visuals().weak_text_color();
+            let t = if open { 1.0 } else { 0.0 };
+            let chev = egui::Atom::paint(
+                egui::vec2(crate::anim::CHEVRON_SIZE, crate::anim::CHEVRON_SIZE),
+                move |ui, args| crate::anim::arrow(ui.painter(), args.rect.center(), t, color),
+            );
+            let text = fill(tr("Folder: {folder}"), &[("folder", cur)]);
+            let r = ui.add(egui::Button::new((text.clone(), chev)));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
+            if r.clicked() {
+                open = !open;
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
+        } else {
+            ui.label(tr("Folder"));
+        }
+        if open {
+            ui.horizontal(|ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(dir_filter)
+                        .id(filter_id)
+                        .hint_text(tr("Filter folders"))
+                        .desired_width((field_w - 90.0).clamp(80.0, 260.0)),
+                );
+                crate::theme::name_field(&r, tr("Filter folders"));
+                if r.changed() {
+                    *dir_shown = filter_dirs(dirs, dir_filter);
+                    if !dir_filter.trim().is_empty() {
+                        if let Some(&first) = dir_shown.first() {
+                            *dir_sel = first;
+                        }
+                    }
+                    reveal = true;
+                }
+                enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if let Some(picking) = browse {
+                    blocked = *picking;
+                    if ui
+                        .add_enabled(!*picking, egui::Button::new(tr("Browse…")))
+                        .on_hover_text(tr("Choose the place in the system file dialog"))
+                        .clicked()
+                    {
+                        *picking = true;
+                    }
+                }
+            });
+            if dir_shown.is_empty() {
+                ui.weak(tr("No folder matches the filter"));
+            } else {
+                let mut area = egui::ScrollArea::vertical()
+                    .id_salt("prompt_dirs")
+                    .max_height(view_h)
+                    .auto_shrink([false, true]);
+                if reveal {
+                    let y = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<f32>(prompt_dirs_y_id()))
+                        .unwrap_or(0.0);
+                    if let Some(off) = dir_shown
+                        .iter()
+                        .position(|&i| i == *dir_sel)
+                        .and_then(|row| crate::sidebar::outline::reveal(row, pitch, y, view_h))
+                    {
+                        area = area.vertical_scroll_offset(off);
+                    }
+                }
+                let shown = area.show_rows(ui, row_h, dir_shown.len(), |ui, range| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    for &i in &dir_shown[range] {
+                        let (name, path) = &dirs[i];
+                        if ui
+                            .selectable_label(i == *dir_sel, name.as_str())
+                            .on_hover_text(path.display().to_string())
+                            .clicked()
+                        {
+                            *dir_sel = i;
+                        }
+                    }
+                });
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(prompt_dirs_y_id(), shown.state.clamped_offset().y)
+                });
+            }
+        }
+    }
     enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let ok_label = match action {
+        PromptAction::SaveUntitled { .. } => tr("Save"),
+        PromptAction::NewNote { .. } => tr("Create note"),
+        PromptAction::NewFolder { .. } => tr("Create folder"),
+        PromptAction::NewWorkspace => tr("Create workspace"),
+        PromptAction::Rename { .. }
+        | PromptAction::RenameWorkspace
+        | PromptAction::RenameRoot { .. } => tr("Rename"),
+    };
+    let ok_enabled = problem.is_none() && !(value.trim().is_empty() && hint.is_empty());
     ui.horizontal(|ui| {
-        if ui.button("OK").clicked() || enter {
+        if ui
+            .add_enabled(ok_enabled, egui::Button::new(ok_label))
+            .clicked()
+            || enter
+        {
             if blocked {
                 *error = Some(tr("Finish or cancel the system file dialog first").into());
             } else if problem.is_some() {
@@ -629,8 +679,10 @@ fn prompt(
             } else if !dirs.is_empty() && !dir_shown.contains(dir_sel) {
                 *error = Some(tr("No folder matches the filter").into());
             } else {
-                if let (PromptAction::SaveUntitled { dir, .. }, Some((_, chosen))) =
-                    (&mut *action, dirs.get(*dir_sel))
+                if let (
+                    PromptAction::SaveUntitled { dir, .. } | PromptAction::NewNote { dir },
+                    Some((_, chosen)),
+                ) = (&mut *action, dirs.get(*dir_sel))
                 {
                     *dir = chosen.clone();
                 }
@@ -744,11 +796,11 @@ fn ext_picker(
 fn confirm(
     ui: &mut egui::Ui,
     (message, details): (&str, &str),
-    ok_label: &str,
+    (ok_label, cancel_label): (&str, &str),
     on_ok: &mut Vec<Command>,
     alt: &mut Option<(String, Vec<Command>)>,
     dont_ask: &mut Option<(bool, Vec<Command>, Vec<Command>)>,
-    focus: &mut bool,
+    (focus, safe): (&mut bool, bool),
     out: &mut Vec<Command>,
 ) -> bool {
     let mut close = false;
@@ -770,7 +822,7 @@ fn confirm(
     }
     ui.horizontal(|ui| {
         let ok_r = ui.button(ok_label);
-        if *focus {
+        if *focus && !safe {
             ok_r.request_focus();
             *focus = false;
         }
@@ -790,7 +842,17 @@ fn confirm(
                 close = true;
             }
         }
-        if ui.button(tr("Cancel")).clicked() {
+        let cancel = if cancel_label.is_empty() {
+            tr("Cancel")
+        } else {
+            cancel_label
+        };
+        let cancel_r = ui.button(cancel);
+        if *focus {
+            cancel_r.request_focus();
+            *focus = false;
+        }
+        if cancel_r.clicked() {
             close = true;
         }
     });

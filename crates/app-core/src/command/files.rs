@@ -99,16 +99,21 @@ pub(super) fn poll_trash_inner(state: &mut CoreMut<'_>) {
 
 pub(super) fn new_note_prompt(state: &mut CoreMut<'_>, dir: Option<PathBuf>) {
     let Some(dir) = dir.or_else(|| state.default_note_dir()) else {
-        state
-            .status
-            .error(tr("Add a folder to the workspace first"));
+        state.status.error_with(
+            tr("Add a folder to the workspace first"),
+            crate::tr_noop!("Add folder..."),
+            Command::AddRootDialog,
+        );
         return;
     };
-    state.dialogs.prompt(
+    let (dirs, sel) = super::save::folder_choices(state, Some(dir.clone()));
+    state.dialogs.prompt_in_folders(
         tr("New note"),
         tr("Name"),
         "",
         PromptAction::NewNote { dir },
+        dirs,
+        sel,
     );
     let list = note_ext_list(&state.config.note_exts);
     let last = clean_ext(&state.config.note_ext);
@@ -249,9 +254,11 @@ pub(super) fn new_folder_prompt(state: &mut CoreMut<'_>, parent: Option<PathBuf>
             );
             state.dialogs.set_hint(tr("New folder"), None);
         }
-        None => state
-            .status
-            .error(tr("Add a folder to the workspace first")),
+        None => state.status.error_with(
+            tr("Add a folder to the workspace first"),
+            crate::tr_noop!("Add folder..."),
+            Command::AddRootDialog,
+        ),
     }
 }
 

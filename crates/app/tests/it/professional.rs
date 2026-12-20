@@ -56,13 +56,17 @@ fn settings_list_the_professional_mode_options() {
     for _ in 0..10 {
         h.step();
     }
+    h.get_by_label("More (6)").click();
+    for _ in 0..10 {
+        h.step();
+    }
     for label in [
         "Professional theme",
-        "Default fonts and sizes",
-        "No colour overrides, themes or snippets",
-        "No caret trail",
-        "No performance overlay",
-        "No new-tab image or quotes",
+        "Use default fonts and sizes",
+        "Ignore colour overrides, themes and snippets",
+        "Hide the caret trail",
+        "Hide the performance overlay",
+        "Hide new-tab images and quotes",
     ] {
         assert!(h.query_by_label_contains(label).is_some(), "{label}");
     }

@@ -600,6 +600,9 @@ impl Dock {
             if let Some(op) = place_menu(ui, area, tab, alone, alone_in_area) {
                 self.asks.push((tab, op));
             }
+            if let Some(i) = note {
+                crate::tab_ui::tab_file_menu(ui, state, i, &mut out);
+            }
         });
         state.commands.extend(out);
     }
@@ -818,39 +821,16 @@ pub(crate) fn place_menu(
     alone_in_area: bool,
 ) -> Option<DockOp> {
     let files = tab == SidebarView::Files.tab_id();
-    let main = if area.is_window() && !is_view(tab) {
-        tr("Move to main window")
-    } else {
-        tr("Move to the main area")
-    };
     let window = if files {
-        tr("Open another file tree in a new window")
+        tr("Another file tree in a new window")
     } else {
-        tr("Move to new window")
+        tr("New window")
     };
-    let items = [
-        (!alone, tr("Split right"), DockOp::Split(Side::Right), true),
-        (!alone, tr("Split down"), DockOp::Split(Side::Bottom), true),
-        (
-            files || !(area.is_window() && alone_in_area),
-            window,
-            DockOp::NewWindow,
-            true,
-        ),
-        (true, main, DockOp::To(Area::Main), area != Area::Main),
-        (
-            true,
-            tr("Move to the sidebar"),
-            DockOp::To(Area::Left),
-            area != Area::Left,
-        ),
-        (
-            true,
-            tr("Move to the right sidebar"),
-            DockOp::To(Area::Right),
-            area != Area::Right,
-        ),
-    ];
+    let main = if area.is_window() && !is_view(tab) {
+        tr("Main window")
+    } else {
+        tr("Main area")
+    };
     let mut picked = None;
     if (files || crate::sidebar::trees::is_tree(tab))
         && ui.button(tr("Open another file tree")).clicked()
@@ -858,12 +838,46 @@ pub(crate) fn place_menu(
         picked = Some(DockOp::AnotherTree);
         ui.close();
     }
-    for (enabled, label, op, _) in items.into_iter().filter(|i| i.3) {
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-            picked = Some(op);
-            ui.close();
+    if !alone {
+        for (label, op) in [
+            (tr("Split right"), DockOp::Split(Side::Right)),
+            (tr("Split down"), DockOp::Split(Side::Bottom)),
+        ] {
+            if ui.button(label).clicked() {
+                picked = Some(op);
+                ui.close();
+            }
         }
     }
+    let items = [
+        (true, main, DockOp::To(Area::Main), area != Area::Main),
+        (
+            true,
+            tr("Sidebar"),
+            DockOp::To(Area::Left),
+            area != Area::Left,
+        ),
+        (
+            true,
+            tr("Right sidebar"),
+            DockOp::To(Area::Right),
+            area != Area::Right,
+        ),
+        (
+            files || !(area.is_window() && alone_in_area),
+            window,
+            DockOp::NewWindow,
+            true,
+        ),
+    ];
+    ui.menu_button(tr("Move to"), |ui| {
+        for (enabled, label, op, _) in items.into_iter().filter(|i| i.3) {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                picked = Some(op);
+                ui.close();
+            }
+        }
+    });
     picked
 }
 

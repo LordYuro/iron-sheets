@@ -188,13 +188,13 @@ pub(super) fn undo_remove_root(state: &mut CoreMut<'_>) {
 
 pub(super) fn delete_prompt(state: &mut CoreMut<'_>) {
     let n = state.workspace.name.clone();
-    state.dialogs.confirm(
+    state.dialogs.confirm_safe(
         tr("Delete workspace"),
         fill(
             tr("Delete workspace \"{name}\"? Your files are not touched."),
             &[("name", &n)],
         ),
-        tr("Delete"),
+        tr("Delete workspace"),
         vec![Command::DeleteWorkspaceConfirmed(n)],
     );
 }

@@ -86,7 +86,15 @@ pub(super) fn open_path_ex(
     let ready_ok = matches!(ready, Ok(true));
     match ready {
         Err(e) => {
-            state.status.error(cannot_open(&path, &e.to_string()));
+            state.status.error_with(
+                cannot_open(&path, &e.to_string()),
+                crate::tr_noop!("Retry"),
+                Command::OpenPath {
+                    path: path.clone(),
+                    new_tab,
+                    line,
+                },
+            );
             return None;
         }
         Ok(false) => state.docs.prefetch.request_open(&path, state.waker.clone()),
@@ -283,7 +291,15 @@ pub(super) fn poll_open_inner(state: &mut CoreMut<'_>) -> bool {
         match state.docs.take_open(&path) {
             Some(Ok(_)) => {}
             Some(Err(e)) => {
-                state.status.error(cannot_open(&path, &e.to_string()));
+                state.status.error_with(
+                    cannot_open(&path, &e.to_string()),
+                    crate::tr_noop!("Retry"),
+                    Command::OpenPath {
+                        path: path.clone(),
+                        new_tab: false,
+                        line: None,
+                    },
+                );
                 if let Some((old_pos, old, view)) = state.tabs.tabs[i].replaced_hist.take() {
                     state.tabs.tabs[i].restore_history_entry(old_pos, old, view);
                     return true;
@@ -410,20 +426,25 @@ pub(super) fn open_link(
             if name.is_empty() {
                 return;
             }
-            let dir = from
-                .as_deref()
-                .map(parent_of)
-                .filter(|d| d.is_dir())
-                .or_else(|| state.workspace.roots.first().cloned());
-            if dir.is_none() {
-                state
-                    .status
-                    .error(tr("Add a folder to the workspace first"));
+            let Some((folder, _)) = new_link_dir(state.workspace, from.as_deref()) else {
+                state.status.error_with(
+                    tr("Add a folder to the workspace first"),
+                    crate::tr_noop!("Add folder..."),
+                    Command::AddRootDialog,
+                );
                 return;
-            }
+            };
+            let (stem, ext) = link_file(name);
             state.dialogs.confirm(
                 tr("Create note"),
-                fill(tr("Note '{name}' does not exist."), &[("name", name)]),
+                fill(
+                    tr("Note '{name}' does not exist. Create {file} in {folder}?"),
+                    &[
+                        ("name", name),
+                        ("file", &format!("{stem}.{ext}")),
+                        ("folder", &folder),
+                    ],
+                ),
                 tr("Create"),
                 vec![Command::CreateLinkedNote {
                     note: note.to_string(),
@@ -433,6 +454,37 @@ pub(super) fn open_link(
             );
         }
     }
+}
+
+fn link_file(name: &str) -> (&str, &str) {
+    let p = Path::new(name);
+    match (
+        p.file_stem().and_then(|s| s.to_str()),
+        p.extension().and_then(|e| e.to_str()),
+    ) {
+        (Some(stem), Some(ext))
+            if matches!(
+                iron_sheets_core::kind::FileKind::from_ext(ext),
+                iron_sheets_core::kind::FileKind::Markdown
+                    | iron_sheets_core::kind::FileKind::Typst
+            ) =>
+        {
+            (stem, ext)
+        }
+        _ => (name, "md"),
+    }
+}
+
+pub fn new_link_dir(ws: &Workspace, from: Option<&Path>) -> Option<(String, PathBuf)> {
+    let dir = from
+        .map(parent_of)
+        .filter(|d| d.is_dir())
+        .or_else(|| ws.roots.first().cloned())?;
+    let label = super::save::save_folders(ws, std::iter::once(dir.as_path()))
+        .into_iter()
+        .find(|(_, p)| *p == dir)
+        .map_or_else(|| dir.display().to_string(), |(l, _)| l);
+    Some((label, dir))
 }
 
 pub(super) fn create_linked_note(
@@ -445,17 +497,16 @@ pub(super) fn create_linked_note(
     if name.is_empty() {
         return;
     }
-    let dir = from
-        .map(parent_of)
-        .filter(|d| d.is_dir())
-        .or_else(|| state.workspace.roots.first().cloned());
-    let Some(dir) = dir else {
-        state
-            .status
-            .error(tr("Add a folder to the workspace first"));
+    let Some((_, dir)) = new_link_dir(state.workspace, from) else {
+        state.status.error_with(
+            tr("Add a folder to the workspace first"),
+            crate::tr_noop!("Add folder..."),
+            Command::AddRootDialog,
+        );
         return;
     };
-    match ops::create_note(&dir, name, "md", "") {
+    let (stem, ext) = link_file(name);
+    match ops::create_note(&dir, stem, ext, "") {
         Ok(p) => {
             state.tree.invalidate(&dir);
             state.indexer.file_changed(p.clone());

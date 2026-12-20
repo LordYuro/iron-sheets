@@ -313,7 +313,9 @@ fn t1_f10_excalidraw_text_search_and_rename_relink() {
     });
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "ArchRenamed.excalidraw");
-    click_label(&mut h, "OK");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Rename")
+        .click();
+    settle(&mut h);
 
     wait_until(
         &mut h,

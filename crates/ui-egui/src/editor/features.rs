@@ -66,7 +66,7 @@ fn cursor_range(tab: &crate::tabs::Tab, doc: &iron_sheets_app_core::docs::Doc) -
     })
 }
 
-fn editor_id(tab: &crate::tabs::Tab) -> Id {
+pub(crate) fn editor_id(tab: &crate::tabs::Tab) -> Id {
     Id::NULL.with(("editor", tab.id, tab.nav_gen))
 }
 

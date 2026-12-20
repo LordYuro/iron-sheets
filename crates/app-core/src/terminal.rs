@@ -676,16 +676,12 @@ fn ask_close<U>(st: &mut AppState<U>, i: Option<usize>, cmd: Command) -> Option<
     if t.term.is_none() || !st.terms.get(t.id).is_some_and(Session::busy) {
         return Some(cmd);
     }
-    st.dialogs.current = Some(crate::dialogs::Dialog::Confirm {
-        title: tr("Close terminal?").into(),
-        message: tr("A program is still running in this terminal. Closing the tab ends it.").into(),
-        ok_label: tr("Close").into(),
-        on_ok: vec![Command::CloseTerminal(t.id)],
-        alt: None,
-        dont_ask: None,
-        details: String::new(),
-        focus: true,
-    });
+    st.dialogs.confirm_safe(
+        tr("Close terminal?"),
+        tr("A program is still running in this terminal. Closing the tab ends it.").into(),
+        tr("Close"),
+        vec![Command::CloseTerminal(t.id)],
+    );
     None
 }
 

@@ -162,6 +162,7 @@ pub(crate) fn view_controls(
     let show_modes = state.config.toolbar_view_buttons;
     let kind = FileKind::from_path(&t.path);
     let show_sync = state.config.toolbar_sync_button
+        && t.view == ViewMode::Split
         && !matches!(
             kind,
             FileKind::Excalidraw | FileKind::Typst | FileKind::Svg | FileKind::Html
@@ -311,7 +312,8 @@ pub(crate) fn tab_menu(
     };
     let at = group.iter().position(|id| *id == t.id).unwrap_or(0);
     let (before, after) = (&group[..at], group.get(at + 1..).unwrap_or_default());
-    if ui.button(tr("Close")).clicked() {
+    let close = egui::Button::new(tr("Close")).shortcut_text(key_hint(&state.keymap, "tab.close"));
+    if ui.add(close).clicked() {
         out.push(Command::CloseTab(i));
         ui.close();
     }
@@ -329,42 +331,60 @@ pub(crate) fn tab_menu(
             ui.close();
         }
     }
-    if !t.is_empty() && !state.tabs.is_untitled(&t.path) {
-        if ui.button(tr("Copy path")).clicked() {
-            out.push(Command::CopyPath(t.path.clone()));
-            ui.close();
-        }
-        if ui.button(tr("Reveal in file manager")).clicked() {
-            out.push(Command::RevealInFileManager(t.path.clone()));
-            ui.close();
-        }
-        if ui.button(tr("Reveal in file tree")).clicked() {
-            out.push(Command::RevealInTree(t.path.clone()));
-            ui.close();
-        }
-        let linkable =
-            iron_sheets_core::applink::AppLink::for_file(&state.workspace.roots, &t.path).is_some();
-        if ui
-            .add_enabled(linkable, egui::Button::new(tr("Copy iron-sheets link")))
-            .clicked()
-        {
-            out.push(Command::CopyAppLink {
-                path: t.path.clone(),
-                at_caret: false,
-            });
-            ui.close();
-        }
-        #[cfg(feature = "collab")]
-        if t.path.is_file() {
-            crate::collab::share_items(
-                ui,
-                &crate::collab::marks(state),
-                (&t.path, false),
-                tr("Share this note"),
-                out,
-            );
-        }
+}
+
+pub(crate) fn tab_file_menu(ui: &mut egui::Ui, state: &AppState, i: usize, out: &mut Vec<Command>) {
+    let Some(t) = state.tabs.tabs.get(i) else {
+        return;
+    };
+    if t.is_empty() || state.tabs.is_untitled(&t.path) {
+        return;
     }
+    ui.separator();
+    let tree = egui::Button::new(tr("Reveal in file tree"))
+        .shortcut_text(key_hint(&state.keymap, "file.reveal_tree"));
+    if ui.add(tree).clicked() {
+        out.push(Command::RevealInTree(t.path.clone()));
+        ui.close();
+    }
+    if ui.button(tr("Reveal in file manager")).clicked() {
+        out.push(Command::RevealInFileManager(t.path.clone()));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(tr("Copy path")).clicked() {
+        out.push(Command::CopyPath(t.path.clone()));
+        ui.close();
+    }
+    let linkable =
+        iron_sheets_core::applink::AppLink::for_file(&state.workspace.roots, &t.path).is_some();
+    if ui
+        .add_enabled(linkable, egui::Button::new(tr("Copy iron-sheets link")))
+        .clicked()
+    {
+        out.push(Command::CopyAppLink {
+            path: t.path.clone(),
+            at_caret: false,
+        });
+        ui.close();
+    }
+    #[cfg(feature = "collab")]
+    if t.path.is_file() {
+        crate::collab::share_items(
+            ui,
+            &crate::collab::marks(state),
+            (&t.path, false),
+            tr("Share this note"),
+            out,
+        );
+    }
+}
+
+fn key_hint<'a>(keymap: &'a crate::keymap::Keymap, id: &str) -> &'a str {
+    crate::command::all_commands()
+        .iter()
+        .position(|c| c.id == id)
+        .map_or("", |i| keymap.hint(i))
 }
 
 pub(crate) fn open_tabs_menu<'a>(
@@ -571,34 +591,42 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let no_roots = state.workspace.roots.is_empty();
     let take_focus = std::mem::take(&mut state.focus_empty_page);
-    let mut rows: Vec<(String, &str, Command)> = state
-        .config
-        .newtab_buttons
-        .iter()
-        .filter(|id| {
-            !iron_sheets_app_core::command::hidden(&state.config, id)
-                && !(no_roots && *id == "file.random_note")
-        })
-        .filter_map(|id| {
-            let (label, cmd) = iron_sheets_app_core::setting_cmds::newtab_button(id, &state.tabs)?;
-            Some((label, hint_of(state, id), cmd))
-        })
-        .collect();
-    if no_roots {
-        rows.push((tr("Add folder").into(), "", Command::AddRootDialog));
-        rows.push((
-            tr("Add folder by path...").into(),
-            "",
-            Command::AddRootByPath,
-        ));
-    }
+    let rows: Vec<(String, &str, Command)> = if no_roots {
+        vec![
+            (tr("Add folder...").into(), "", Command::AddRootDialog),
+            (
+                tr("Add folder by path...").into(),
+                "",
+                Command::AddRootByPath,
+            ),
+            (
+                tr("Start an untitled note").into(),
+                hint_of(state, "file.new_untitled"),
+                Command::StartUntitled {
+                    text: String::new(),
+                },
+            ),
+        ]
+    } else {
+        state
+            .config
+            .newtab_buttons
+            .iter()
+            .filter(|id| !iron_sheets_app_core::command::hidden(&state.config, id))
+            .filter_map(|id| {
+                let (label, cmd) =
+                    iron_sheets_app_core::setting_cmds::newtab_button(id, &state.tabs)?;
+                Some((label, hint_of(state, id), cmd))
+            })
+            .collect()
+    };
     ui.vertical_centered(|ui| {
         ui.set_max_width(420.0);
         let body = 70.0 + 32.0 * rows.len() as f32;
         ui.add_space(((ui.available_height() - body) * 0.3).clamp(0.0, 120.0));
         ui.label(
             egui::RichText::new(if no_roots {
-                tr("This workspace has no folders yet")
+                tr("Add a folder with your notes")
             } else {
                 tr("New tab")
             })

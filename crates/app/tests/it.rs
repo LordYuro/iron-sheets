@@ -346,6 +346,14 @@ mod ux_m2_dialogs_find;
 mod ux_m2_polish_a11y;
 #[path = "it/ux_m2_sidebar.rs"]
 mod ux_m2_sidebar;
+#[cfg(all(
+    feature = "typst",
+    feature = "pdf-view",
+    feature = "calendar",
+    feature = "graph"
+))]
+#[path = "it/ux_tour.rs"]
+mod ux_tour;
 #[path = "it/ux_w1.rs"]
 mod ux_w1;
 #[path = "it/ux_w3.rs"]

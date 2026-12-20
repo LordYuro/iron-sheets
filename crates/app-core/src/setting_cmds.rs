@@ -189,9 +189,7 @@ pub fn newtab_entries(cfg: &AppConfig) -> impl Iterator<Item = (&'static str, St
 
 pub fn newtab_label(id: &str) -> Option<String> {
     let own = match id {
-        "file.new_note" => tr("New note..."),
         "file.new_untitled" => tr("Empty note (start typing)"),
-        "file.quick_open" => tr("Open note"),
         "web.new" => tr("Browser tab"),
         _ => return entry_title(id),
     };
@@ -308,7 +306,7 @@ mod tests {
         assert!(matches!(cmd, crate::command::Command::NewNote { .. }));
         assert_eq!(
             newtab_button("edit.palette", &tabs).map(|b| b.0).as_deref(),
-            Some("Command palette")
+            Some("Command palette...")
         );
         assert_eq!(
             newtab_button("setting:Show line numbers", &tabs)

@@ -492,17 +492,13 @@ fn folder_browser_go_is_an_icon() {
         h.query_all_by_label("Projects")
             .any(|n| n.rect().top() > 150.0)
     });
-    one_line_inside(
-        &h,
-        &["Go"],
-        Rect::from_min_size(egui::Pos2::ZERO, vec2(1100.0, 720.0)),
-        "folder browser",
-    );
+    let below_menu = Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(1100.0, 720.0));
+    one_line_inside(&h, &["Go"], below_menu, "folder browser");
     assert!(
-        control(&h, "Go").rect().width() < 30.0,
+        control_in(&h, "Go", below_menu).rect().width() < 30.0,
         "an icon: {:?}",
-        control(&h, "Go").rect()
+        control_in(&h, "Go", below_menu).rect()
     );
-    has_tooltip(&mut h, "Go", "Go to this folder");
+    has_tooltip_in(&mut h, "Go", "Go to this folder", below_menu);
     let _ = shot(&mut h, "compact_dialog_folder_browser");
 }

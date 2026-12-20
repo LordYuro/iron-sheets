@@ -38,7 +38,8 @@ pub(crate) use files::focus_editor_on;
 pub use files::{clean_ext, name_problem, poll_trash};
 pub(crate) use nav::open_created;
 pub use nav::{
-    LinkPrefetch, PendingLink, poll_open, prefetch_link_targets, prefetch_restored_tabs,
+    LinkPrefetch, PendingLink, new_link_dir, poll_open, prefetch_link_targets,
+    prefetch_restored_tabs,
 };
 use nav::{create_linked_note, open_hit, open_link, open_path};
 pub use save::{
@@ -300,6 +301,8 @@ pub enum Command {
     ExportPdf,
     Export,
     About,
+    AskClearUndoHistories,
+    EditMenu(EditMenuOp),
     RegexHelp,
     OpenSettings,
     OpenSettingsAt(crate::settings_model::Section),
@@ -334,29 +337,24 @@ pub enum Command {
     QuitNow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditMenuOp {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
 pub struct CommandInfo {
     pub id: &'static str,
     pub title: &'static str,
     pub menu: Option<&'static str>,
-    pub group: Option<&'static str>,
     pub shortcut: Option<Shortcut>,
     pub extra_shortcut: Option<Shortcut>,
     pub make: fn(&Tabs) -> Option<Command>,
 }
-
-impl CommandInfo {
-    const fn in_group(mut self, group: &'static str) -> Self {
-        self.group = Some(group);
-        self
-    }
-}
-
-const SIDEBAR: &str = crate::tr_noop!("Sidebar");
-const EDITOR_MODE: &str = crate::tr_noop!("Editor mode");
-const PANES: &str = crate::tr_noop!("Panes");
-const THEME: &str = crate::tr_noop!("Dark mode");
-const ZOOM: &str = crate::tr_noop!("Zoom");
-pub const MENU_GROUPS: &[&str] = &[SIDEBAR, PANES, EDITOR_MODE, THEME, ZOOM];
 
 const fn sc(m: Mods, k: Key) -> Option<Shortcut> {
     Some(Shortcut::new(m, k))
@@ -403,13 +401,45 @@ fn active_untitled(s: &Tabs) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+pub const TITLE_ALIASES: &[(&str, &str)] = &[
+    ("file.quick_open", crate::tr_noop!("Quick open")),
+    ("file.open", crate::tr_noop!("Open file...")),
+    ("nav.back", crate::tr_noop!("Navigate back")),
+    ("nav.forward", crate::tr_noop!("Navigate forward")),
+    ("pane.next", crate::tr_noop!("Focus next pane")),
+    ("pane.previous", crate::tr_noop!("Focus previous pane")),
+    ("view.cycle", crate::tr_noop!("Cycle view mode")),
+    (
+        "view.sync",
+        crate::tr_noop!("Toggle synchronized scrolling"),
+    ),
+    (
+        "view.full_width",
+        crate::tr_noop!("Toggle preview full width"),
+    ),
+    (
+        "view.professional",
+        crate::tr_noop!("Toggle professional mode"),
+    ),
+    ("view.wrap", crate::tr_noop!("Toggle line wrap")),
+    ("view.typewriter", crate::tr_noop!("Toggle typewriter mode")),
+    ("view.graph", crate::tr_noop!("Open graph view")),
+    ("view.fullscreen", crate::tr_noop!("Toggle fullscreen")),
+    ("view.perf", crate::tr_noop!("Toggle performance overlay")),
+    (
+        "ws.add_folder",
+        crate::tr_noop!("Add folder to workspace..."),
+    ),
+    ("view.sidebar", crate::tr_noop!("Toggle sidebar")),
+    ("pane.toggle_right", crate::tr_noop!("Toggle right sidebar")),
+];
+
 macro_rules! cmd {
     ($id:expr, $title:expr, $menu:expr, $sc:expr, $make:expr) => {
         CommandInfo {
             id: $id,
             title: $title,
             menu: $menu,
-            group: None,
             shortcut: $sc,
             extra_shortcut: None,
             make: $make,
@@ -420,7 +450,6 @@ macro_rules! cmd {
             id: $id,
             title: $title,
             menu: $menu,
-            group: None,
             shortcut: $sc,
             extra_shortcut: $extra,
             make: $make,
@@ -448,21 +477,21 @@ pub const FONT_MAX: f32 = 60.0;
 static COMMANDS: &[CommandInfo] = &[
     cmd!(
         "file.new_note",
-        crate::tr_noop!("New note"),
+        crate::tr_noop!("New note..."),
         Some("File"),
         sc(C, Key::N),
         |_| Some(Command::NewNote { dir: None })
     ),
     cmd!(
         "file.new_folder",
-        crate::tr_noop!("New folder"),
+        crate::tr_noop!("New folder..."),
         Some("File"),
         None,
         |_| { Some(Command::NewFolder { parent: None }) }
     ),
     cmd!(
         "file.open",
-        crate::tr_noop!("Open file..."),
+        crate::tr_noop!("Open file from disk..."),
         Some("File"),
         None,
         |_| Some(Command::OpenFileDialog)
@@ -490,7 +519,7 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "file.quick_open",
-        crate::tr_noop!("Quick open"),
+        crate::tr_noop!("Open note..."),
         Some("File"),
         sc(C, Key::O),
         |_| Some(Command::QuickOpen)
@@ -498,7 +527,7 @@ static COMMANDS: &[CommandInfo] = &[
     cmd!(
         "file.search_all",
         crate::tr_noop!("Search file names and contents"),
-        Some("File"),
+        Some("Edit"),
         sc(Mods::COMMAND.plus(Mods::ALT), Key::O),
         |_| Some(Command::SearchAll)
     ),
@@ -694,7 +723,7 @@ static COMMANDS: &[CommandInfo] = &[
     cmd!(
         "file.random_note",
         crate::tr_noop!("Open random note"),
-        Some("File"),
+        None,
         None,
         |_| Some(Command::OpenRandomNote)
     ),
@@ -742,7 +771,7 @@ static COMMANDS: &[CommandInfo] = &[
         "app.quit",
         crate::tr_noop!("Quit"),
         Some("File"),
-        None,
+        sc(C, Key::Q),
         |_| Some(Command::Quit)
     ),
     cmd!(
@@ -751,6 +780,52 @@ static COMMANDS: &[CommandInfo] = &[
         Some("File"),
         None,
         |_| Some(Command::Restart)
+    ),
+    cmd!(
+        "edit.undo",
+        crate::tr_noop!("Undo"),
+        Some("Edit"),
+        None,
+        |s| s.active_path().map(|_| Command::EditMenu(EditMenuOp::Undo))
+    ),
+    cmd!(
+        "edit.redo",
+        crate::tr_noop!("Redo"),
+        Some("Edit"),
+        None,
+        |s| s.active_path().map(|_| Command::EditMenu(EditMenuOp::Redo))
+    ),
+    cmd!(
+        "edit.cut",
+        crate::tr_noop!("Cut"),
+        Some("Edit"),
+        None,
+        |s| s.active_path().map(|_| Command::EditMenu(EditMenuOp::Cut))
+    ),
+    cmd!(
+        "edit.copy",
+        crate::tr_noop!("Copy"),
+        Some("Edit"),
+        None,
+        |s| s.active_path().map(|_| Command::EditMenu(EditMenuOp::Copy))
+    ),
+    cmd!(
+        "edit.paste",
+        crate::tr_noop!("Paste"),
+        Some("Edit"),
+        None,
+        |s| s
+            .active_path()
+            .map(|_| Command::EditMenu(EditMenuOp::Paste))
+    ),
+    cmd!(
+        "edit.select_all",
+        crate::tr_noop!("Select all"),
+        Some("Edit"),
+        None,
+        |s| s
+            .active_path()
+            .map(|_| Command::EditMenu(EditMenuOp::SelectAll))
     ),
     cmd!(
         "edit.find",
@@ -768,8 +843,8 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "edit.palette",
-        crate::tr_noop!("Command palette"),
-        Some("Edit"),
+        crate::tr_noop!("Command palette..."),
+        Some("View"),
         sc(C, Key::P),
         sc(CS, Key::P),
         |_| Some(Command::CommandPalette)
@@ -929,8 +1004,8 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "nav.back",
-        crate::tr_noop!("Navigate back"),
-        Some("Edit"),
+        crate::tr_noop!("Back"),
+        Some("Go"),
         sc(Mods::ALT, Key::ArrowLeft),
         |s| s
             .active_tab()
@@ -939,8 +1014,8 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "nav.forward",
-        crate::tr_noop!("Navigate forward"),
-        Some("Edit"),
+        crate::tr_noop!("Forward"),
+        Some("Go"),
         sc(Mods::ALT, Key::ArrowRight),
         |s| s
             .active_tab()
@@ -950,14 +1025,14 @@ static COMMANDS: &[CommandInfo] = &[
     cmd!(
         "tab.next",
         crate::tr_noop!("Next tab"),
-        Some("Edit"),
+        Some("Go"),
         sc(Mods::CTRL, Key::Tab),
         |_| Some(Command::NextTab)
     ),
     cmd!(
         "tab.prev",
         crate::tr_noop!("Previous tab"),
-        Some("Edit"),
+        Some("Go"),
         sc(Mods::CTRL.plus(Mods::SHIFT), Key::Tab),
         |_| Some(Command::PrevTab)
     ),
@@ -972,31 +1047,29 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "view.sidebar",
-        crate::tr_noop!("Toggle sidebar"),
+        crate::tr_noop!("Sidebar"),
         Some("View"),
         sc(C, Key::B),
         sc(C, Key::Backslash),
         |_| Some(Command::ToggleSidebar)
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.focus_sidebar",
         crate::tr_noop!("Focus sidebar"),
         Some("View"),
         sc(CS, Key::E),
         |_| Some(Command::FocusSidebar)
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.wrap",
-        crate::tr_noop!("Toggle line wrap"),
+        crate::tr_noop!("Line wrap"),
         Some("View"),
         sc(Mods::ALT, Key::Z),
         |_| Some(Command::ToggleWrap)
     ),
     cmd!(
         "view.typewriter",
-        crate::tr_noop!("Toggle typewriter mode"),
+        crate::tr_noop!("Typewriter mode"),
         Some("View"),
         None,
         |_| Some(Command::ToggleTypewriter)
@@ -1007,48 +1080,42 @@ static COMMANDS: &[CommandInfo] = &[
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Files))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.another_tree",
         crate::tr_noop!("Open another file tree"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::AnotherTree))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.search",
         crate::tr_noop!("Show search"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Search))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.outline",
         crate::tr_noop!("Show outline"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Outline))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.links",
         crate::tr_noop!("Show links"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Links))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.symbols",
         crate::tr_noop!("Show symbols"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Symbols))
-    )
-    .in_group(SIDEBAR),
+    ),
     #[cfg(feature = "calendar")]
     cmd!(
         "view.calendar",
@@ -1056,132 +1123,116 @@ static COMMANDS: &[CommandInfo] = &[
         Some("View"),
         None,
         |_| { Some(Command::SetSidebarView(SidebarView::Calendar)) }
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.history",
         crate::tr_noop!("Show change history"),
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::History))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "pane.split_right",
         crate::tr_noop!("Split right"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::Split(Side::Right)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.split_down",
         crate::tr_noop!("Split down"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::Split(Side::Bottom)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.split_left",
         crate::tr_noop!("Split left"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::Split(Side::Left)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.split_up",
         crate::tr_noop!("Split up"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::Split(Side::Top)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.next",
-        crate::tr_noop!("Focus next pane"),
-        Some("View"),
+        crate::tr_noop!("Next pane"),
+        Some("Go"),
         None,
         |_| Some(Command::Dock(DockOp::FocusStep { forward: true }))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.previous",
-        crate::tr_noop!("Focus previous pane"),
-        Some("View"),
+        crate::tr_noop!("Previous pane"),
+        Some("Go"),
         None,
         |_| Some(Command::Dock(DockOp::FocusStep { forward: false }))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.move_next",
         crate::tr_noop!("Move tab to next pane"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::MoveStep { forward: true }))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.move_previous",
         crate::tr_noop!("Move tab to previous pane"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::MoveStep { forward: false }))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.to_main",
         crate::tr_noop!("Move tab to the main area"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::To(Area::Main)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.to_left",
         crate::tr_noop!("Move tab to the sidebar"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::To(Area::Left)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.to_right",
         crate::tr_noop!("Move tab to the right sidebar"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::To(Area::Right)))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.to_window",
         crate::tr_noop!("Move tab to new window"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::NewWindow))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.toggle_right",
-        crate::tr_noop!("Toggle right sidebar"),
+        crate::tr_noop!("Right sidebar"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::ToggleRight))
-    )
-    .in_group(PANES),
+    ),
     cmd!(
         "pane.reset",
         crate::tr_noop!("Reset pane layout"),
         Some("View"),
         None,
         |_| Some(Command::Dock(DockOp::Reset))
-    )
-    .in_group(PANES),
+    ),
     #[cfg(feature = "graph")]
     cmd!(
         "view.graph",
-        crate::tr_noop!("Open graph view"),
+        crate::tr_noop!("Graph view"),
         Some("View"),
         None,
         |_| Some(Command::OpenGraph)
@@ -1199,10 +1250,10 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "history.clear",
-        crate::tr_noop!("Clear undo histories"),
+        crate::tr_noop!("Clear undo histories..."),
         Some("Edit"),
         None,
-        |_| Some(Command::ClearUndoHistories)
+        |_| Some(Command::AskClearUndoHistories)
     ),
     #[cfg(feature = "plugins")]
     cmd!(
@@ -1227,8 +1278,7 @@ static COMMANDS: &[CommandInfo] = &[
         Some("View"),
         None,
         |_| Some(Command::SetSidebarView(SidebarView::Git))
-    )
-    .in_group(SIDEBAR),
+    ),
     cmd!(
         "view.collapse_tree",
         crate::tr_noop!("Collapse all folders in the file tree"),
@@ -1334,80 +1384,70 @@ static COMMANDS: &[CommandInfo] = &[
         Some("View"),
         sc(Mods::ALT, Key::Num1),
         |_| Some(Command::SetViewMode(ViewMode::Source))
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.split",
         crate::tr_noop!("Split mode"),
         Some("View"),
         sc(Mods::ALT, Key::Num3),
         |_| Some(Command::SetViewMode(ViewMode::Split))
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.preview",
         crate::tr_noop!("Preview mode"),
         Some("View"),
         sc(Mods::ALT, Key::Num4),
         |_| Some(Command::SetViewMode(ViewMode::Preview))
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.live",
         crate::tr_noop!("Live preview mode"),
         Some("View"),
         sc(Mods::ALT, Key::Num2),
         |_| Some(Command::SetViewMode(ViewMode::Live))
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.cycle",
-        crate::tr_noop!("Cycle view mode"),
+        crate::tr_noop!("Next view mode"),
         Some("View"),
         sc(C, Key::E),
         |_| Some(Command::CycleViewMode)
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.sync",
-        crate::tr_noop!("Toggle synchronized scrolling"),
+        crate::tr_noop!("Synchronized scrolling"),
         Some("View"),
         None,
         |_| Some(Command::ToggleSyncScroll)
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.full_width",
-        crate::tr_noop!("Toggle preview full width"),
+        crate::tr_noop!("Preview full width"),
         Some("View"),
         None,
         |_| Some(Command::TogglePreviewFullWidth)
-    )
-    .in_group(EDITOR_MODE),
+    ),
     cmd!(
         "view.theme_system",
         crate::tr_noop!("Dark mode: follow the system"),
         Some("View"),
         None,
         |_| Some(Command::SetTheme(ThemePref::System))
-    )
-    .in_group(THEME),
+    ),
     cmd!(
         "view.theme_light",
         crate::tr_noop!("Dark mode: light"),
         Some("View"),
         None,
         |_| Some(Command::SetTheme(ThemePref::Light))
-    )
-    .in_group(THEME),
+    ),
     cmd!(
         "view.theme_dark",
         crate::tr_noop!("Dark mode: dark"),
         Some("View"),
         None,
         |_| { Some(Command::SetTheme(ThemePref::Dark)) }
-    )
-    .in_group(THEME),
+    ),
     cmd!(
         "view.zoom_in",
         crate::tr_noop!("Zoom in"),
@@ -1415,24 +1455,21 @@ static COMMANDS: &[CommandInfo] = &[
         sc(C, Key::Plus),
         sc(C, Key::Equals),
         |_| Some(Command::ZoomIn)
-    )
-    .in_group(ZOOM),
+    ),
     cmd!(
         "view.zoom_out",
         crate::tr_noop!("Zoom out"),
         Some("View"),
         sc(C, Key::Minus),
         |_| Some(Command::ZoomOut)
-    )
-    .in_group(ZOOM),
+    ),
     cmd!(
         "view.zoom_reset",
         crate::tr_noop!("Reset zoom and font sizes"),
         Some("View"),
         sc(C, Key::Num0),
         |_| Some(Command::ZoomReset)
-    )
-    .in_group(ZOOM),
+    ),
     cmd!(
         "view.font_up",
         crate::tr_noop!("Larger editor and preview font"),
@@ -1449,21 +1486,21 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "view.fullscreen",
-        crate::tr_noop!("Toggle fullscreen"),
+        crate::tr_noop!("Full screen"),
         Some("View"),
         sc(Mods::NONE, Key::F11),
         |_| Some(Command::ToggleFullscreen)
     ),
     cmd!(
         "view.perf",
-        crate::tr_noop!("Toggle performance overlay"),
+        crate::tr_noop!("Performance overlay"),
         Some("View"),
         sc(Mods::NONE, Key::F12),
         |_| Some(Command::TogglePerfOverlay)
     ),
     cmd!(
         "view.professional",
-        crate::tr_noop!("Toggle professional mode"),
+        crate::tr_noop!("Professional mode"),
         Some("View"),
         None,
         |_| Some(Command::ToggleProfessional)
@@ -1491,7 +1528,7 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     cmd!(
         "ws.add_folder",
-        crate::tr_noop!("Add folder to workspace..."),
+        crate::tr_noop!("Add folder..."),
         Some("Workspace"),
         None,
         |_| Some(Command::AddRootDialog)
@@ -1565,10 +1602,26 @@ static COMMANDS: &[CommandInfo] = &[
     #[cfg(feature = "updater")]
     cmd!(
         "help.check_updates",
-        crate::tr_noop!("Check for updates"),
+        crate::tr_noop!("Check for updates..."),
         Some("Help"),
         None,
         |_| Some(Command::Update(crate::update::Op::Check))
+    ),
+    cmd!(
+        "help.keys",
+        crate::tr_noop!("Keyboard shortcuts"),
+        Some("Help"),
+        None,
+        |_| Some(Command::OpenSettingsAt(
+            crate::settings_model::Section::Keyboard
+        ))
+    ),
+    cmd!(
+        "help.readme",
+        crate::tr_noop!("Open README"),
+        Some("Help"),
+        None,
+        |_| Some(Command::OpenUrl(crate::readme_url()))
     ),
     cmd!(
         "help.regex",
@@ -1673,6 +1726,7 @@ fn execute_inner(
 ) -> Option<Command> {
     match cmd {
         c @ (Command::AddRootDialog
+        | Command::EditMenu(_)
         | Command::OpenFileDialog
         | Command::ExportSettings
         | Command::ImportSettings
@@ -1795,6 +1849,12 @@ fn execute_core(state: &mut CoreMut<'_>, platform: &mut dyn Platform, cmd: Comma
         #[cfg(feature = "terminal")]
         NewTerminal | CloseTerminal(_) => {}
         CopyAppLink { .. } | AppLinks(_) | Restart => {}
+        AskClearUndoHistories => state.dialogs.confirm_safe(
+            tr("Clear undo histories"),
+            tr("Clear the undo history of all open notes? This cannot be undone.").into(),
+            tr("Clear"),
+            vec![Command::ClearUndoHistories],
+        ),
         ClearUndoHistories => {
             state
                 .docs

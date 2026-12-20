@@ -37,7 +37,7 @@ pub enum Effective {
     Tags,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RowKind {
     File(PathBuf),
     Folder(PathBuf),
@@ -583,6 +583,7 @@ fn spawn_worker() -> Option<Worker> {
 #[derive(Default)]
 pub struct PaletteModel {
     pub open: bool,
+    pub create_hint: String,
     pub mode: PaletteMode,
     pub query: String,
     pub open_seq: u32,
@@ -834,6 +835,7 @@ impl PaletteModel {
             }
         }
         let st = state.indexer.status();
+        let first = self.shown.is_none();
         self.refresh_with_parts(
             (&state.indexer, &state.waker),
             &state.tabs,
@@ -842,6 +844,21 @@ impl PaletteModel {
             (&state.tree, &state.workspace),
             st.scanning.then_some(st.notes),
         );
+        if first {
+            self.create_hint =
+                crate::command::new_link_dir(&state.workspace, state.tabs.active_path())
+                    .map(|(l, _)| fill(tr("in {folder}"), &[("folder", &l)]))
+                    .unwrap_or_default();
+        }
+        if first
+            && self.sel == 0
+            && self.mode == PaletteMode::Files
+            && self.query.trim().is_empty()
+            && self.rows.len() > 1
+            && matches!(&self.rows[0].kind, RowKind::File(p) if Some(p.as_path()) == state.tabs.active_path())
+        {
+            self.sel = 1;
+        }
         self.search_content(state);
     }
 
@@ -1060,25 +1077,47 @@ impl PaletteModel {
                         hint,
                     }
                 };
+                let aliases = crate::command::TITLE_ALIASES
+                    .iter()
+                    .filter_map(|(id, old)| {
+                        cmds.iter()
+                            .position(|c| c.id == *id && !crate::command::hidden(config, c.id))
+                            .map(|i| ((RowKind::Cmd(i), true), tr(old)))
+                    });
                 let shown = cmds
                     .iter()
                     .enumerate()
                     .filter(|(_, c)| !crate::command::hidden(config, c.id))
-                    .map(|(i, c)| (RowKind::Cmd(i), tr(c.title)))
+                    .map(|(i, c)| ((RowKind::Cmd(i), false), tr(c.title)))
                     .chain(
                         set_titles
                             .iter()
                             .enumerate()
                             .filter(|&(i, _)| sets[i].offered())
-                            .map(|(i, t)| (RowKind::Setting(i), t.as_str())),
+                            .map(|(i, t)| ((RowKind::Setting(i), false), t.as_str())),
                     );
                 #[cfg(feature = "plugins")]
                 let shown = shown.chain(
                     self.plugin_cmds
                         .iter()
-                        .map(|c| (RowKind::PluginCmd(c.id.clone()), c.title.as_str())),
+                        .map(|c| ((RowKind::PluginCmd(c.id.clone()), false), c.title.as_str())),
                 );
-                let ranked = fuzzy_rank(&q, shown, LIMIT);
+                let shown = shown.chain(aliases.filter(|_| !q.trim().is_empty()));
+                let mut seen = rustc_hash::FxHashSet::default();
+                let ranked: Vec<(RowKind, Vec<u32>)> = fuzzy_rank(&q, shown, LIMIT)
+                    .into_iter()
+                    .filter(|((k, _), _)| seen.insert(k.clone()))
+                    .map(|((k, alias), m)| {
+                        (
+                            k,
+                            if alias {
+                                Vec::new()
+                            } else {
+                                m.positions.to_vec()
+                            },
+                        )
+                    })
+                    .collect();
                 if q.trim().is_empty() {
                     let top: Vec<RowKind> = recent
                         .iter()
@@ -1099,15 +1138,12 @@ impl PaletteModel {
                         ranked
                             .into_iter()
                             .filter(|(k, _)| !top.contains(k))
-                            .map(|(k, m)| mk(k, m.positions.to_vec())),
+                            .map(|(k, pos)| mk(k, pos)),
                     );
                     rows.truncate(LIMIT);
                     rows
                 } else {
-                    ranked
-                        .into_iter()
-                        .map(|(k, m)| mk(k, m.positions.to_vec()))
-                        .collect()
+                    ranked.into_iter().map(|(k, pos)| mk(k, pos)).collect()
                 }
             }
             Effective::Tags => ix
@@ -1696,6 +1732,7 @@ mod tests {
             (rows[0].name.as_str(), rows[0].hint.as_str()),
             ("Ideas.md", "open")
         );
+        assert_eq!(m.selected(), 1, "the note already shown is not preselected");
         assert_eq!(
             (rows[1].name.as_str(), rows[1].hint.as_str()),
             ("Welcome.md", "closed")
@@ -1797,7 +1834,7 @@ mod tests {
         let first = m.rows()[0].name.clone();
         m.query = "toggle sidebar".into();
         m.refresh(&state);
-        assert_eq!(m.rows()[0].name, "Toggle sidebar");
+        assert_eq!(m.rows()[0].name, "Sidebar", "the old title still finds it");
         m.activate(0, false, &mut state);
         assert_eq!(
             state.config.palette_recent,
@@ -1805,16 +1842,21 @@ mod tests {
         );
         m.begin(PaletteMode::Commands);
         m.refresh(&state);
-        assert_eq!(m.rows()[0].name, "Toggle sidebar");
+        assert_eq!(m.rows()[0].name, "Sidebar");
         assert_eq!(
-            m.rows()
-                .iter()
-                .filter(|r| r.name == "Toggle sidebar")
-                .count(),
+            m.rows().iter().filter(|r| r.name == "Sidebar").count(),
             1,
             "listed once"
         );
-        assert!(m.rows().iter().any(|r| r.name == first) || first == "Toggle sidebar");
+        assert!(m.rows().iter().any(|r| r.name == first) || first == "Sidebar");
+        m.query = "quick open".into();
+        m.refresh(&state);
+        assert_eq!(m.rows()[0].name, "Open note...");
+        assert_eq!(
+            m.rows().iter().filter(|r| r.name == "Open note...").count(),
+            1,
+            "an alias hit is not listed twice"
+        );
         m.query = "save".into();
         m.refresh(&state);
         assert!(m.rows()[0].name.to_lowercase().contains("save"));

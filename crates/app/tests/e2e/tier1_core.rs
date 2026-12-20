@@ -50,7 +50,7 @@ fn t1_f1_add_root_drop_and_remove_undo() {
     h.get_by_role_and_label(Role::TreeItem, "extra")
         .click_secondary();
     settle(&mut h);
-    click_label(&mut h, "Remove folder from workspace");
+    click_label(&mut h, "Remove from workspace (files stay on disk)");
     assert!(h.query_by_role_and_label(Role::TreeItem, "extra").is_none());
     assert!(
         h.query_by_label_contains("Removed extra from workspace")
@@ -75,7 +75,7 @@ fn t1_f1_workspace_switch_create_rename() {
     click_label(&mut h, "Workspace");
     click_label(&mut h, "New workspace...");
     type_text(&mut h, "Work2");
-    click_label(&mut h, "OK");
+    click_label(&mut h, "Create workspace");
     wait_until(&mut h, Duration::from_secs(30), "switched to Work2", |h| {
         h.query_by_label("Work2").is_some()
             && h.query_by_label("No folders in this workspace yet.")
@@ -86,7 +86,8 @@ fn t1_f1_workspace_switch_create_rename() {
     click_label(&mut h, "Rename workspace...");
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "RenamedWs");
-    click_label(&mut h, "OK");
+    h.get_by_role_and_label(Role::Button, "Rename").click();
+    settle(&mut h);
     wait_until(&mut h, Duration::from_secs(30), "workspace renamed", |h| {
         h.query_by_label("RenamedWs").is_some()
     });
@@ -124,10 +125,10 @@ fn t1_f1_tree_crud_new_rename_trash() {
     h.get_by_role_and_label(Role::TreeItem, "notes")
         .click_secondary();
     settle(&mut h);
-    click_label(&mut h, "New note");
+    click_label(&mut h, "New note here...");
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "CreatedNote");
-    click_label(&mut h, "OK");
+    click_label(&mut h, "Create note");
     let created = fx.notes().join("CreatedNote.md");
     wait_until(
         &mut h,
@@ -139,10 +140,10 @@ fn t1_f1_tree_crud_new_rename_trash() {
     h.get_by_role_and_label(Role::TreeItem, "notes")
         .click_secondary();
     settle(&mut h);
-    click_label(&mut h, "New folder");
+    click_label(&mut h, "New folder here...");
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "CreatedDir");
-    click_label(&mut h, "OK");
+    click_label(&mut h, "Create folder");
     let created_dir = fx.notes().join("CreatedDir");
     wait_until(
         &mut h,
@@ -155,7 +156,8 @@ fn t1_f1_tree_crud_new_rename_trash() {
     press_key(&mut h, Key::F2);
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "RenamedNote");
-    click_label(&mut h, "OK");
+    h.get_by_role_and_label(Role::Button, "Rename").click();
+    settle(&mut h);
     let renamed = fx.notes().join("RenamedNote.md");
     wait_until(
         &mut h,
@@ -167,7 +169,11 @@ fn t1_f1_tree_crud_new_rename_trash() {
     h.get_by_role_and_label(Role::TreeItem, "RenamedNote.md")
         .click_secondary();
     settle(&mut h);
-    click_label(&mut h, "Move to trash");
+    h.get_all_by_label_contains("Move to trash")
+        .next()
+        .expect("trash item")
+        .click();
+    settle(&mut h);
     assert!(
         h.query_all_by_role(Role::Dialog).next().is_some(),
         "trash confirmation dialog shown"
@@ -263,7 +269,7 @@ fn t1_f2_untitled_type_autosave_saveas() {
     assert!(h.query_all_by_role(Role::Dialog).next().is_some());
     press_shortcut(&mut h, Modifiers::COMMAND, Key::A);
     type_text(&mut h, "SavedIdea");
-    click_label(&mut h, "OK");
+    click_label(&mut h, "Save");
 
     let target = fx.notes().join("SavedIdea.md");
     wait_until(

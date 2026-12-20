@@ -324,7 +324,6 @@ cannot-save-error = Speichern nicht möglich: { $error }
 close-all-tabs = Alle Tabs schließen
 close-tab = Tab schließen
 close-tabs-to-the-right = Tabs rechts schließen
-command-palette = Befehlspalette
 copy-path = Pfad kopieren
 cycle-view-mode = Ansichtsmodus wechseln
 delete-workspace = Arbeitsbereich löschen …
@@ -437,7 +436,6 @@ create = Erstellen
 create-note = Notiz erstellen
 created-path = { $path } erstellt
 index-busy-link-to-note-not = Der Index ist noch beschäftigt: Link auf „{ $note }“ nicht geöffnet, bitte noch einmal klicken
-note-name-does-not-exist = Die Notiz „{ $name }“ existiert nicht.
 only-http-https-and-mailto-links = Nur http-, https- und mailto-Links können geöffnet werden
 path-is-a-folder = { $path } ist ein Ordner
 
@@ -1014,7 +1012,7 @@ high-contrast = Hoher Kontrast
 higher-makes-every-transition-faster-lower = Höher macht jeden Übergang schneller, niedriger langsamer (1 = Standard)
 highlight-the-link-target-in-the = Linkziel im Dateibaum hervorheben
 hide-extensions-in-file-tree = Dateiendungen im Dateibaum ausblenden
-names-in-the-file-tree-and = Namen im Dateibaum und auf Tabs erscheinen ohne diese Endungen: md, typ
+names-in-the-file-tree-and-2 = Namen im Dateibaum und auf Tabs erscheinen ohne die hier aufgeführten Endungen
 ellipsis-position = Position der Auslassungspunkte (%)
 where-a-long-name-in-the = Wo ein langer Name im Dateibaum gekürzt wird: 0 am Anfang, 100 am Ende
 highlight-the-visible-part-of-big = Den sichtbaren Teil großer Notizen hervorheben
@@ -1141,15 +1139,10 @@ professional-theme = {"    "}Farbschema im Profimodus
 dark-mode-while-professional-mode-is = Dunkelmodus, solange der Profimodus an ist
 follow-the-system = Wie das System
 unchanged = Unverändert
-default-fonts-and-sizes = {"    "}Standardschriften und -größen
 professional-mode-uses-the-default-fonts = Der Profimodus nutzt die Standardschriften und -schriftgrößen
-no-colour-overrides-themes-or-snippets = {"    "}Keine eigenen Farben, Farbschemas oder Snippets
 professional-mode-ignores-your-colours-theme = Der Profimodus ignoriert deine Farben, die Farbschema-Datei und Snippets
-no-caret-trail = {"    "}Keine Spur der Schreibmarke
 professional-mode-turns-the-caret-trail = Der Profimodus schaltet die Spur der Schreibmarke aus
-no-performance-overlay = {"    "}Keine Leistungsanzeige
 professional-mode-hides-the-f12-performance = Der Profimodus blendet die F12-Leistungsanzeige aus
-no-new-tab-image-or-quotes = {"    "}Kein Bild und kein Zitat in neuen Tabs
 professional-mode-hides-the-new-tab = Der Profimodus blendet Hintergrundbild und Zitat in neuen Tabs aus
 quote-colour = Farbe für Zitate
 quotes-file = Zitatdatei
@@ -1189,7 +1182,7 @@ indent-guides = Einrückungslinien
 thin-vertical-lines-at-each-indentation = Dünne senkrechte Linien auf jeder Einrückungsebene (Tabulatorbreite) im Quelltext- und Live-Editor
 show-non-note-files = Dateien zeigen, die keine Notizen sind
 show-the-active-branch-and-dirty = Den aktiven Branch und die Zahl der Änderungen in der Statusleiste zeigen, Dateistatus im Dateibaum und Änderungsmarken in der Editor-Spalte (nutzt das System-git)
-shown-at-your-caret-in-shared = Erscheint an deiner Schreibmarke in geteilten Notizen; leer = „Guest“
+shown-at-your-caret-in-shared-2 = Erscheint an deiner Schreibmarke in geteilten Notizen; leer = „Guest“ mit einer kurzen Zufallskennung
 shown-for-the-active-note = Für die aktive Notiz gezeigt
 sidebar-views = Ansichten der Seitenleiste
 shows-and-hides-the-sidebar-left-2 = Blendet die Seitenleiste ein und aus, links von den Schaltflächen „Zurück“ und „Vorwärts“ des Hauptbereichs; Strg+B und das Menü „Ansicht“ bleiben
@@ -1227,7 +1220,6 @@ stronger-text-and-border-colours = Kräftigere Text- und Rahmenfarben
 subfolder-of-the-note-s-folder = Unterordner im Ordner der Notiz
 sym-name = #sym.name
 symbol-panel-insert-mode = Einfügemodus im Symbolbereich
-symbols-fonts = Symbole & Schriften
 synchronized-scroll-alignment = Ausrichtung beim synchronen Scrollen
 synchronized-scrolling = Synchrones Scrollen
 synchronized-scrolling-the-view-menu-and = Synchrones Scrollen; das Menü „Ansicht“ und die Befehlspalette bleiben
@@ -1249,7 +1241,6 @@ the-sidebar-sliding-out-and-in = Die Seitenleiste gleitet mit Strg+B heraus und 
 the-text-caret-gliding-to-its = Die Schreibmarke gleitet an ihre neue Stelle und blinkt weich
 the-workspace-button-the-workspace-menu = Die Schaltfläche des Arbeitsbereichs; das Menü Arbeitsbereich bleibt
 thickness-of-the-smear-s-tail = Dicke der Spur im Verhältnis zur Höhe der Schreibmarke, 0 bis 1
-title-bar = Titelleiste
 toolbar-new-tab-button = Symbolleiste: Schaltfläche „Neuer Tab“
 toolbar-back-and-forward-buttons = Symbolleiste: Schaltflächen „Zurück“ und „Vorwärts“
 toolbar-sync-button = Symbolleiste: Schaltfläche „Sync“
@@ -1360,9 +1351,6 @@ could-not-open-a-window-its =
 drag-a-view-here-or-pick = Ziehe eine Ansicht hierher oder wähle oben eine aus
 move-to-main-window = Ins Hauptfenster verschieben
 
-move-to-new-window = In neues Fenster verschieben
-move-to-the-main-area = In den Hauptbereich verschieben
-move-to-the-sidebar = In die Seitenleiste verschieben
 new-window = Neues Fenster
 not-saved-to-a-folder-yet = Noch in keinem Ordner gespeichert (Strg+S)
 release-to-open-in-a-new = Loslassen, um in einem neuen Fenster zu öffnen
@@ -1381,10 +1369,8 @@ move-tab-to-new-window = Tab in neues Fenster verschieben
 toggle-right-sidebar = Rechte Seitenleiste ein/aus
 reset-pane-layout = Bereichsaufteilung zurücksetzen
 panes = Bereiche
-move-to-the-right-sidebar = In die rechte Seitenleiste verschieben
 resize-the-panes = Größe der Bereiche ändern
 the-right-sidebar-is-empty-move = Die rechte Seitenleiste ist leer; verschiebe zuerst einen Tab oder eine Ansicht dorthin
-open-another-file-tree-in-a = Weiteren Dateibaum in neuem Fenster öffnen
 the-tab-is-already-alone-in = Der Tab ist bereits allein in seinem Fenster
 nothing-to-move-the-tab-is = Nichts zu verschieben: Der Tab ist allein in seinem Bereich oder schon dort
 unsaved-changes-in-name-answer-in = Ungespeicherte Änderungen in { $name }: bitte im Hauptfenster antworten
@@ -1745,7 +1731,6 @@ conflict-shortcut-is-used-by-commands = Konflikt: { $shortcut } wird verwendet v
 filter-commands = Befehle filtern
 find-by-shortcut = Nach Kürzel suchen
 first-folder = Erster Ordner
-fixed-key-action = Fest: { $key } – { $action }
 id-missing = { $id } (fehlt)
 jump-to-heading = Zu { $heading } springen
 low-contrast-ratio-1 = geringer Kontrast ({ $ratio }:1)
@@ -1803,14 +1788,12 @@ adds-this-folder-to-the-workspace = Fügt diesen Ordner als eigenen Stammordner 
 changes-the-name-shown-in-the = Ändert den im Arbeitsbereich angezeigten Namen, nicht den Ordner auf der Festplatte
 move-down = Nach unten
 move-up = Nach oben
-set-as-root-folder = Als Stammordner festlegen
 add-folder = Ordner hinzufügen
 add-folder-to-workspace-2 = Ordner zum Arbeitsbereich hinzufügen
 ascending = Aufsteigend
 can-t-read-folder-error = Ordner kann nicht gelesen werden: { $error }
 collapse-all = Alle einklappen
 collapse-all-folders-in-the-file = Alle Ordner im Dateibaum einklappen
-copy-as-file = Als Datei kopieren
 copied-n-items-paste-them-into =
 { $n ->
 [one] { $n } Element kopiert: füge es in einen Ordner des Dateibaums ein
@@ -1835,11 +1818,8 @@ dragging-out-of-the-window-is = Herausziehen aus dem Fenster wird hier nicht unt
 empty = (leer)
 no-folders-in-this-workspace-yet = Noch keine Ordner in diesem Arbeitsbereich.
 order = Reihenfolge
-remove-folder-from-workspace = Ordner aus dem Arbeitsbereich entfernen
 reveal-active-note = Aktive Notiz zeigen
 show-only-this-folder = Nur diesen Ordner zeigen
-hide-folder = Ordner ausblenden
-exclude-folder = Ordner ausschließen
 not-shown-in-the-tree-or-2 = Nicht im Dateibaum und beim Schnellöffnen gezeigt; Links dorthin funktionieren weiter
 left-out-of-the-tree-the = Aus Dateibaum, Index, Links und Suche ausgelassen
 cannot-exclude-pattern-add-a-pattern = { $pattern } lässt sich nicht ausschließen: Muster unter Einstellungen > Ausschlussmuster eintragen
@@ -2017,7 +1997,6 @@ mode = Modus
 new-note-2 = Neue Notiz …
 new-tab-click-to-use-it = Neuer Tab: Klicken zum Verwenden
 open-in-system-browser = Im Systembrowser öffnen
-open-note = Notiz öffnen
 open-tabs = Offene Tabs
 preview-only = Nur Vorschau
 recent-notes = Zuletzt geöffnete Notizen
@@ -2027,7 +2006,6 @@ split-divider = Trennlinie
 start-typing-to-begin-an-untitled = Tippe los, um eine unbenannte Notiz zu beginnen.
 sync = Sync
 sync-scrolling = Synchrones Scrollen
-this-workspace-has-no-folders-yet = Dieser Arbeitsbereich hat noch keine Ordner
 view-mode = Ansichtsmodus
 
 ## crates/ui-egui/src/theme.rs
@@ -2238,7 +2216,6 @@ vector-pages-one-file-per-page = Vektorseiten, eine Datei pro Seite, sofern nich
 an-export-of-this-note-is = Ein Export dieser Notiz läuft noch
 export-cancelled-the-note-was-closed = Export abgebrochen: die Notiz wurde geschlossen
 export-stopped-the-note-has-compile = Export angehalten: die Notiz hat Kompilierfehler (siehe Vorschau)
-also-in-place = Auch in { $place }
 back-alt-left = Zurück (Alt+Links)
 forward-alt-right = Vorwärts (Alt+Rechts)
 hides-n-files-or-folders =
@@ -2246,7 +2223,6 @@ hides-n-files-or-folders =
         [one] verbirgt { $n } Datei oder Ordner
        *[other] verbirgt { $n } Dateien oder Ordner
     }
-typst-in-markdown-notes = Typst in Markdown-Notizen
 
 ## crates/app-core/src/command/mod.rs, settings_model.rs (view mode, new tab)
 
@@ -2264,7 +2240,6 @@ index-busy-try-again = Der Index ist noch beschäftigt: bitte erneut versuchen
 
 ## crates/app-core/src/update.rs, crates/ui-egui/src/update.rs (updater)
 
-check-for-updates = Nach Updates suchen
 automatic-updates = Automatische Updates
 check-and-notify = Suchen und benachrichtigen
 download-and-install-automatically = Automatisch herunterladen und installieren
@@ -2390,7 +2365,6 @@ the-program-s-path-cannot-be = der Pfad des Programms lässt sich nicht in einen
 ## crates/app-core/src/command/mod.rs, view.rs (Help menu)
 
 regex-help = Hilfe zu regulären Ausdrücken
-readme = README
 
 ## crates/app-core/src/settings_model.rs (deleted notes)
 
@@ -2463,16 +2437,10 @@ mark-other-people-s-carets-on = Textcursor der anderen auf der Bildlaufleiste ma
 when-others-are-in-the-same = Sind andere in derselben Notiz, zeigt eine Markierung in ihrer Farbe auf der Bildlaufleiste des Editors, wo ihr Textcursor steht
 what-happens-to-your-copy-of = Was mit deiner Kopie einer Notiz oder eines Ordners geschieht, wenn jemand das Teilen mit dir beendet
 when-a-host-stops-sharing = Wenn ein Host das Teilen beendet
-always-do-this = Immer so machen
 an-iron-sheets-join-link-with = Ein iron-sheets://join-Link mit dem Ticket: wer ihn öffnet, kann der Freigabe nach einer Rückfrage beitreten
-changeable-in-settings-when-a-host = Änderbar in den Einstellungen: Wenn ein Host das Teilen beendet
 copy-link = Link kopieren
-delete-copy = Kopie löschen
-delete-your-copy-of-the-folder = Deine Kopie des Ordners löschen oder als deine eigene behalten?
-delete-your-copy-of-the-note = Deine Kopie der Notiz löschen oder als deine eigene behalten?
 follow = Folgen
 ticket-or-iron-sheets-join-link = Ticket oder iron-sheets://join-Link
-keep-copy = Kopie behalten
 link-copied-opening-it-offers-to = Link kopiert: wer ihn öffnet, kann der Freigabe beitreten
 open-the-note-name-is-on = Die Notiz öffnen, in der { $name } ist, und mit { $name } scrollen
 or-scroll-yourself-or-press-esc = Oder selbst scrollen oder Esc drücken
@@ -2850,3 +2818,80 @@ folder-is-still-trusted-trust-remote = { $folder } bleibt vertrauenswürdig: „
 no-text-in-this-page-source = Kein Text auf dieser Seite; die Quelltextansicht zeigt die Datei
 the-preview-could-not-be-built = Die Vorschau konnte nicht erstellt werden; die Quelltextansicht zeigt die Datei
 trusted-through-folder = Vertrauenswürdig über { $folder }
+
+## UX pass: menus, context menus, dialogs, settings
+
+clear-the-undo-history-of-all = Den Rückgängig-Verlauf aller offenen Notizen löschen? Das lässt sich nicht rückgängig machen.
+keyboard-shortcuts = Tastenkürzel
+open-readme = README öffnen
+redo = Wiederholen
+note-name-does-not-exist-create-2 = Die Notiz „{ $name }“ existiert nicht. { $file } in { $folder } anlegen?
+iron-sheets-version-license-gpl-3 = iron sheets { $version }{"\u000A"}Lizenz: GPL-3.0-only. Lizenzen von Drittanbietern: THIRD-PARTY-LICENSES.txt
+hide-new-tab-images-and-quotes = {"    "}Bilder und Zitate im neuen Tab ausblenden
+hide-the-caret-trail = {"    "}Spur der Schreibmarke ausblenden
+hide-the-performance-overlay = {"    "}Leistungsanzeige ausblenden
+ignore-colour-overrides-themes-and-snippets = {"    "}Eigene Farben, Farbschemata und Snippets ignorieren
+math-typst = Mathe & Typst
+palette-only = Nur in der Palette
+use-default-fonts-and-sizes = {"    "}Standardschriften und -größen verwenden
+delete-my-copy = Meine Kopie löschen
+keep-my-copy = Meine Kopie behalten
+keep-your-copy-of-the-folder = Deine Kopie des Ordners als eigene behalten oder löschen?
+keep-your-copy-of-the-note = Deine Kopie der Notiz als eigene behalten oder löschen?
+create-folder = Ordner anlegen
+create-workspace = Arbeitsbereich anlegen
+another-file-tree-in-a-new = Weiterer Dateibaum in neuem Fenster
+main-area = Hauptbereich
+main-window = Hauptfenster
+move-to = Verschieben nach
+right-sidebar = Rechte Seitenleiste
+active-note = Aktive Notiz
+change-history = Änderungsverlauf
+check-for-updates-2 = Nach Updates suchen …
+clear-undo-histories-2 = Rückgängig-Verläufe löschen …
+command-palette-2 = Befehlspalette …
+full-screen = Vollbild
+git-changes = Git-Änderungen
+import-export-settings = Einstellungen importieren / exportieren
+leave-share = Freigabe verlassen
+line-wrap = Zeilenumbruch
+move-tab-to = Tab verschieben nach
+new-folder-2 = Neuer Ordner …
+next-pane = Nächster Bereich
+next-view-mode = Nächster Ansichtsmodus
+open-file-from-disk = Datei vom Datenträger öffnen …
+open-note-2 = Notiz öffnen …
+other-formats = Andere Formate …
+pdf = PDF …
+performance-overlay = Leistungsanzeige
+plugin-panels = Plugin-Bereiche
+previous-pane = Vorheriger Bereich
+show-only-its-folder-in-the = Nur ihren Ordner im Dateibaum zeigen
+undo-remove-folder-name = Entfernen von „{ $name }“ rückgängig machen
+in-folder-2 = in { $folder }
+bound = Belegt
+changed-only = Nur geänderte
+fixed-keys-n = Feste Tasten ({ $n })
+key-action = { $key } – { $action }
+more-n = Mehr ({ $n })
+no-option-differs-from-its-default = Keine Option weicht vom Standard ab
+options-n = Optionen ({ $n })
+show-only-options-that-differ-from = Nur Optionen zeigen, die vom Standard abweichen
+unbound-2 = Unbelegt
+copy-as = Kopieren als
+exclude-not-indexed-or-searched = Ausschließen (nicht indiziert oder durchsucht)
+file-for-other-apps = Datei (für andere Programme)
+hide-from-tree-still-indexed = Im Baum ausblenden (weiter indiziert)
+in-this-workspace = In diesem Arbeitsbereich
+iron-sheets-link = iron-sheets-Link
+make-it-a-workspace-folder = Zum Ordner des Arbeitsbereichs machen
+new-folder-here = Neuer Ordner hier …
+new-note-here = Neue Notiz hier …
+path = Pfad
+remove-from-workspace-files-stay-on = Aus dem Arbeitsbereich entfernen (Dateien bleiben erhalten)
+add-a-folder-with-your-notes = Füge einen Ordner mit deinen Notizen hinzu
+start-an-untitled-note = Unbenannte Notiz beginnen
+folder-folder = Ordner: { $folder }
+in-folder-folder = Im Ordner: { $folder }
+changed-settings = Geänderte Einstellungen
+the-filter-searches-all-commands = Der Filter durchsucht alle Befehle

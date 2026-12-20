@@ -1037,16 +1037,23 @@ impl PdfPreview {
 
         let professional = state.config.professional;
         self.professional = professional;
-        toolbar(
-            ui,
-            tab_id,
-            &path,
-            &mut tab_st,
-            page_count,
-            &mut commands,
-            (&mut copy_page_link, &mut copy_sel_link),
-            professional,
-        );
+        let failed = self.worker_error.is_some()
+            || self
+                .docs
+                .get(&path)
+                .is_some_and(|d| matches!(d.state, PdfDocState::Failed(_)));
+        ui.add_enabled_ui(!failed, |ui| {
+            toolbar(
+                ui,
+                tab_id,
+                &path,
+                &mut tab_st,
+                page_count,
+                &mut commands,
+                (&mut copy_page_link, &mut copy_sel_link),
+                professional,
+            );
+        });
         let chosen_invert = tab_st.dark_invert;
         tab_st.dark_invert = chosen_invert && !professional;
         self.dark_invert_by_path.insert(path.clone(), chosen_invert);

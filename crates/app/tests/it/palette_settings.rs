@@ -92,7 +92,7 @@ fn new_tab_buttons_come_from_the_config_and_are_edited_in_settings() {
     o.config.newtab_buttons = vec!["edit.palette".into(), "setting:Show line numbers".into()];
     let mut h = harness(o);
     settle(&mut h);
-    h.get_by_label_contains("Command palette Ctrl");
+    h.get_by_label_contains("Command palette... Ctrl");
     assert!(
         h.query_by_role_and_label(Role::Button, "New note... Ctrl+N")
             .is_none()
@@ -153,7 +153,7 @@ fn new_tab_buttons_come_from_the_config_and_are_edited_in_settings() {
         ],
         "dragging a name moves it"
     );
-    h.get_by_label("Remove Command palette").click();
+    h.get_by_label("Remove Command palette...").click();
     settle(&mut h);
     assert_eq!(
         list(&mut h),

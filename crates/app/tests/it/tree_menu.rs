@@ -1,6 +1,6 @@
 use crate::common::*;
 use egui::{Event, Modifiers, PointerButton};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use iron_sheets_app_core::command::Command;
 
 fn right_click(h: &mut egui_kittest::Harness<'static, Slot>, label: &str) {
@@ -67,7 +67,9 @@ fn hide_folder_hides_the_row_but_keeps_links_into_it() {
     let excludes = h.state_mut().app().state.config.exclude_globs.clone();
     right_click(&mut h, "Projects");
     shot(&mut h, "tree_menu_folder");
-    h.get_by_label("Hide folder").click();
+    h.get_by_label("In this workspace").click();
+    settle(&mut h);
+    h.get_by_label("Hide from tree (still indexed)").click();
     settle(&mut h);
     let st = &mut h.state_mut().app().state;
     assert_eq!(st.config.tree_hide_globs, ["/Projects"]);
@@ -91,7 +93,9 @@ fn exclude_folder_adds_an_exclude_pattern_and_drops_it_from_the_index() {
     let mut h = harness(fx.opts(vec![fx.notes()]));
     settle(&mut h);
     right_click(&mut h, "Projects");
-    h.get_by_label("Exclude folder").click();
+    h.get_by_label("In this workspace").click();
+    settle(&mut h);
+    h.get_by_label("Exclude (not indexed or searched)").click();
     settle(&mut h);
     let st = &mut h.state_mut().app().state;
     assert!(st.config.exclude_globs.iter().any(|g| g == "/Projects"));
@@ -268,4 +272,40 @@ fn folder_indent_follows_the_setting() {
     h.state_mut().app().state.config.tree_indent = 32;
     settle(&mut h);
     shot(&mut h, "tree_indent_32");
+}
+
+fn menu_buttons(h: &egui_kittest::Harness<'static, Slot>) -> Vec<String> {
+    let mut b: Vec<(f32, String)> = h
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .filter(|n| n.rect().left() > 30.0)
+        .filter_map(|n| Some((n.rect().top(), n.accesskit_node().label()?)))
+        .collect();
+    b.sort_by(|x, y| x.0.total_cmp(&y.0));
+    b.into_iter().map(|x| x.1).collect()
+}
+
+#[test]
+fn row_menus_put_delete_last_with_its_key_and_group_the_rest() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes(), fx.journal()]));
+    settle(&mut h);
+    right_click(&mut h, "Welcome.md");
+    let file = menu_buttons(&h);
+    let last = file.last().cloned().unwrap_or_default();
+    assert!(last.starts_with("Move to trash"), "delete last: {file:?}");
+    assert!(last.contains("Del"), "shortcut shown: {file:?}");
+    assert!(
+        file.iter().any(|l| l == "Copy as") && !file.iter().any(|l| l == "Copy path"),
+        "copy variants sit in a submenu: {file:?}"
+    );
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    right_click(&mut h, "journal");
+    let root = menu_buttons(&h);
+    assert_eq!(
+        root.last().map(String::as_str),
+        Some("Remove from workspace (files stay on disk)"),
+        "{root:?}"
+    );
+    shot(&mut h, "tree_menu_root_after");
 }
