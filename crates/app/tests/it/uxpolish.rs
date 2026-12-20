@@ -207,7 +207,7 @@ fn preview_font_is_applied_from_the_view_menu_and_changes_the_preview() {
     settle(&mut h);
     h.get_by_label("Ubuntu (sans-serif)").click();
     settle(&mut h);
-    assert_eq!(st(&mut h).config.preview_font, "");
+    assert_eq!(st(&mut h).config.preview_font, "sans");
     let _ = shot(&mut h, "uxpolish_preview_font_ubuntu");
 }
 

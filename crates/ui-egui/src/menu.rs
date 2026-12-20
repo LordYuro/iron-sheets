@@ -89,8 +89,18 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                             } else {
                                 state.config.preview_font.as_str()
                             };
-                            for (id, label) in iron_sheets_app_core::settings_model::PREVIEW_FONTS {
-                                if ui.selectable_label(cur == *id, *label).clicked() {
+                            let fonts = iron_sheets_app_core::settings_model::PREVIEW_FONTS
+                                .iter()
+                                .filter(|(id, _)| {
+                                    iron_sheets_app_core::setting_cmds::choice_offered(id)
+                                });
+                            let cur = if cur.is_empty() {
+                                fonts.clone().next().map_or("", |f| f.0)
+                            } else {
+                                cur
+                            };
+                            for (id, label) in fonts {
+                                if ui.selectable_label(cur == *id, tr(label)).clicked() {
                                     out.push(Command::SetPreviewFont(id.to_string()));
                                     ui.close();
                                 }

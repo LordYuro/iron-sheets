@@ -21,15 +21,21 @@ const FULL: bool = cfg!(all(
     feature = "collab",
     feature = "plugins",
 ));
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+const OPINIONATED: bool = !FULL && cfg!(feature = "opinionated");
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub const ASSET: Option<&str> = Some(if FULL {
     "iron-sheets-full-x86_64-pc-windows-msvc.exe"
+} else if OPINIONATED {
+    "iron-sheets-opinionated-x86_64-pc-windows-msvc.exe"
 } else {
     "iron-sheets-x86_64-pc-windows-msvc.exe"
 });
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub const ASSET: Option<&str> = Some(if FULL {
     "iron-sheets-full-x86_64-unknown-linux-gnu"
+} else if OPINIONATED {
+    "iron-sheets-opinionated-x86_64-unknown-linux-gnu"
 } else {
     "iron-sheets-x86_64-unknown-linux-gnu"
 });

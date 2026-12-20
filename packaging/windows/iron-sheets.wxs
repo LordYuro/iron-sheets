@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Per-user MSI for iron sheets (WiX v5, built by .github/workflows/release.yml; manual steps in docs/guide.md and
+  docs/issues/release-windows-msi-unverified.md).
+  wix build packaging/windows/iron-sheets.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+    -d Version=0.2.0 -d Exe=target/release/iron-sheets.exe -o dist/iron-sheets-0.2.0-x86_64-pc-windows-msvc.msi
+  The iron-sheets:// keys match crates/app-core/src/applink.rs (REG_KEY, reg_commands), so the in-app
+  Register/Unregister buttons and this installer write the same values.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="iron sheets" Manufacturer="iron sheets" Version="$(var.Version)" Scope="perUser"
+           UpgradeCode="F2BF4C90-69C9-470C-B589-126F9557283A">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of iron sheets is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="icon.ico" SourceFile="$(sys.SOURCEFILEDIR)..\..\assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="icon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Yato238minus1/iron-sheets" />
+    <!-- The Windows Installer entry is hidden; the own entry below runs `msiexec /i`, so Uninstall opens the maintenance
+         dialogs and Remove always asks whether to delete the configuration. ARPNOMODIFY disables the unused Change button. -->
+    <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="DELETECONFIG" Secure="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="iron sheets" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <Component Id="App" Directory="INSTALLFOLDER">
+        <File Id="Exe" Source="$(var.Exe)" Name="iron-sheets.exe" KeyPath="no" />
+        <File Id="License" Source="$(sys.SOURCEFILEDIR)..\..\LICENSE" Name="LICENSE.txt" KeyPath="no" />
+        <File Id="ThirdParty" Source="$(sys.SOURCEFILEDIR)..\..\THIRD-PARTY-LICENSES.txt" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\iron sheets" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RemoveFile Id="UpdaterLeftovers" Directory="INSTALLFOLDER" Name="iron-sheets.exe.*" On="uninstall" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveUserPrograms" Directory="UserProgramsFolder" On="uninstall" />
+      </Component>
+
+      <Component Id="UninstallEntry" Directory="INSTALLFOLDER">
+        <RegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\iron-sheets">
+          <RegistryValue Name="DisplayName" Type="string" Value="iron sheets" KeyPath="yes" />
+          <RegistryValue Name="DisplayIcon" Type="string" Value="[INSTALLFOLDER]iron-sheets.exe,0" />
+          <RegistryValue Name="DisplayVersion" Type="string" Value="[ProductVersion]" />
+          <RegistryValue Name="Publisher" Type="string" Value="[Manufacturer]" />
+          <RegistryValue Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" />
+          <RegistryValue Name="URLInfoAbout" Type="string" Value="[ARPURLINFOABOUT]" />
+          <RegistryValue Name="UninstallString" Type="expandable" Value="[SystemFolder]msiexec.exe /i [ProductCode]" />
+          <RegistryValue Name="NoModify" Type="integer" Value="1" />
+          <RegistryValue Name="NoRepair" Type="integer" Value="1" />
+        </RegistryKey>
+        <RemoveRegistryKey Action="removeOnUninstall" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\iron-sheets" />
+      </Component>
+
+      <Component Id="StartMenu" Directory="ProgramMenuFolder">
+        <Shortcut Id="StartMenuShortcut" Name="iron sheets" Target="[INSTALLFOLDER]iron-sheets.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\iron sheets" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="LinkHandler" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets" Type="string" Value="URL:iron-sheets link" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets" Name="URL Protocol" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]iron-sheets.exe&quot; --open-link &quot;%1&quot;" />
+      </Component>
+
+      <Component Id="OpenWith" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets.note" Type="string" Value="iron sheets note" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets.note\DefaultIcon" Type="string" Value="&quot;[INSTALLFOLDER]iron-sheets.exe&quot;,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\iron-sheets.note\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]iron-sheets.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\Applications\iron-sheets.exe" Name="FriendlyAppName" Type="string" Value="iron sheets" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\Applications\iron-sheets.exe\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]iron-sheets.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.md\OpenWithProgids" Name="iron-sheets.note" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.markdown\OpenWithProgids" Name="iron-sheets.note" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.typ\OpenWithProgids" Name="iron-sheets.note" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.txt\OpenWithProgids" Name="iron-sheets.note" Type="string" Value="" />
+      </Component>
+
+      <Component Id="DeleteConfig" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\iron sheets" Name="DeleteConfigOnRequest" Type="integer" Value="1" KeyPath="yes" />
+        <util:RemoveFolderEx Id="RemoveConfigDir" Property="CONFIGDIR" On="uninstall" />
+        <util:RemoveFolderEx Id="RemoveCacheDir" Property="CACHEDIR" On="uninstall" />
+      </Component>
+    </Feature>
+
+    <!-- crates/core/src/paths.rs: ProjectDirs("", "", "iron-sheets") puts config under %APPDATA%\iron-sheets and the cache under %LOCALAPPDATA%\iron-sheets. -->
+    <SetProperty Id="CONFIGDIR" Value="[AppDataFolder]iron-sheets\" After="LaunchConditions" Sequence="execute" Condition="DELETECONFIG = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <SetProperty Id="CACHEDIR" Value="[LocalAppDataFolder]iron-sheets\" After="LaunchConditions" Sequence="execute" Condition="DELETECONFIG = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+
+    <UIRef Id="IronSheetsUI" />
+  </Package>
+
+  <Fragment>
+    <UI Id="IronSheetsUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="WelcomeDlg" />
+      <DialogRef Id="MaintenanceWelcomeDlg" />
+      <DialogRef Id="MaintenanceTypeDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+      <DialogRef Id="ExitDialog" />
+
+      <Dialog Id="DeleteConfigDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="15" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Delete configuration?" />
+        <Control Id="Description" Type="Text" X="15" Y="40" Width="340" Height="66" NoPrefix="yes" Text="Ticked, this also deletes %APPDATA%\iron-sheets and %LOCALAPPDATA%\iron-sheets: settings, workspaces, untitled notes (config\untitled), notes received through live share (config\shared), note history (cache\history) and other caches. Notes in your own folders are not touched." />
+        <Control Id="DeleteBox" Type="CheckBox" X="15" Y="112" Width="340" Height="18" Property="DELETECONFIG" CheckBoxValue="1" Text="&amp;Delete configuration" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="MaintenanceTypeDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed AND WixUI_InstallMode = &quot;Repair&quot;" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="DeleteConfigDlg" Condition="Installed AND WixUI_InstallMode = &quot;Remove&quot;" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="DeleteConfigDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Fragment>
+</Wix>

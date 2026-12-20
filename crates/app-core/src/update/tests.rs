@@ -298,7 +298,10 @@ fn no_release_yet_is_silent_at_startup_and_reported_when_asked() {
 #[test]
 fn asset_name_matches_build_flavor_and_startup_cleans_leftover_old() {
     #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
-    assert_eq!(NAME.starts_with("iron-sheets-full-"), FULL);
+    {
+        assert_eq!(NAME.starts_with("iron-sheets-full-"), FULL);
+        assert_eq!(NAME.starts_with("iron-sheets-opinionated-"), OPINIONATED);
+    }
     let (dir, mut st) = state_with(&[]);
     let exe = fake_exe(dir.path());
     let old = sibling(&exe, ".old");

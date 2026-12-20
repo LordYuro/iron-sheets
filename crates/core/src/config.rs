@@ -974,6 +974,11 @@ impl AppConfig {
             if let Some(rest) = id.strip_prefix("setting:Re-render Mermaid diagrams") {
                 *id = format!("setting:Re-render diagrams{rest}");
             }
+            match id.as_str() {
+                "setting:Editor font=" => *id = "setting:Editor font=hack".into(),
+                "setting:Preview font=" => *id = "setting:Preview font=sans".into(),
+                _ => {}
+            }
         }
         let old = std::mem::take(&mut c.newtab_image);
         if !old.trim().is_empty() && !c.newtab_images.contains(&old) {
@@ -1075,6 +1080,25 @@ mod tests {
         c.trusted_folders.clear();
         c.trust_remote = true;
         assert!(c.remote_trusted(&base.join("other.md")));
+    }
+
+    #[test]
+    fn buttons_for_the_old_default_fonts_keep_hack_and_ubuntu() {
+        let mut c = AppConfig {
+            newtab_buttons: vec!["setting:Editor font=".into()],
+            palette_recent: vec![
+                "setting:Preview font=".into(),
+                "setting:Editor font=lilex".into(),
+            ],
+            ..AppConfig::default()
+        };
+        c.migrate(|_| None);
+        c.migrate(|_| None);
+        assert_eq!(c.newtab_buttons, ["setting:Editor font=hack"]);
+        assert_eq!(
+            c.palette_recent,
+            ["setting:Preview font=sans", "setting:Editor font=lilex"]
+        );
     }
 
     #[test]

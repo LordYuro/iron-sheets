@@ -1,17 +1,18 @@
 #!/bin/bash
 # Packs a release build into dist/ for the GitHub release (.github/workflows/release.yml, docs/release.md).
-# usage: scripts/package-release.sh <target> [default|full]   after `cargo build -p iron-sheets --release [--all-features]`
-#   x86_64-unknown-linux-gnu: iron-sheets[-full]-<version>-<target>.tar.gz (binary, desktop file, icons, install script)
-#   x86_64-pc-windows-msvc:   iron-sheets[-full]-<version>-<target>.zip (the .exe)
-# Both also get the bare executable as iron-sheets[-full]-<target>[.exe]: the asset the in-app updater downloads.
+# usage: scripts/package-release.sh <target> [default|full|opinionated]
+#   after `cargo build -p iron-sheets --release [--all-features | --no-default-features --features opinionated]`
+#   x86_64-unknown-linux-gnu: iron-sheets[-full|-opinionated]-<version>-<target>.tar.gz (binary, desktop file, icons, install script)
+#   x86_64-pc-windows-msvc:   iron-sheets[-full|-opinionated]-<version>-<target>.zip (the .exe)
+# Both also get the bare executable as iron-sheets[-variant]-<target>[.exe]: the asset the in-app updater downloads.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 target=$1
 variant=${2:-default}
 case $variant in
   default) stem=iron-sheets ;;
-  full) stem=iron-sheets-full ;;
-  *) echo "unknown variant: $variant (expected default or full)" >&2; exit 1 ;;
+  full | opinionated) stem=iron-sheets-$variant ;;
+  *) echo "unknown variant: $variant (expected default, full or opinionated)" >&2; exit 1 ;;
 esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 name=$stem-$version-$target

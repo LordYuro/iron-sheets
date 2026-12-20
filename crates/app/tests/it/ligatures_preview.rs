@@ -20,9 +20,8 @@ fn setup(lilex: bool) -> (Fx, H) {
     let p = fx.notes().join("LigP.md");
     std::fs::write(&p, NOTE).expect("write note");
     let mut o = fx.opts(vec![fx.notes()]);
-    if lilex {
-        o.config.editor_font = "lilex".into();
-    }
+    o.config.editor_font = if lilex { "lilex" } else { "hack" }.into();
+    o.config.preview_font = "sans".into();
     let mut h = harness_dt(o, 0.05);
     {
         let st = &mut h.state_mut().app().state;
