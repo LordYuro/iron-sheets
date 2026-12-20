@@ -667,6 +667,7 @@ fn install_fonts_with_extra(
     for f in [FontFamily::Proportional, FontFamily::Monospace] {
         defs.families.entry(f).or_default().push("symbols".into());
     }
+    crate::icons::add_font(&mut defs);
     defaults_prop.push("symbols".into());
     defaults_mono.push("symbols".into());
     let want_lilex_explicit = (choice.editor == "lilex" && choice.editor_file.trim().is_empty())

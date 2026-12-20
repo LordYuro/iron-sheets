@@ -72,3 +72,54 @@ fn d2_animated_edges_frame_time_shown_and_scrolled_away() {
         stats(off)
     );
 }
+
+fn icon_frames(animations: bool) -> Vec<Duration> {
+    let fx = Fx::new();
+    let p = fx.notes().join("icons.md");
+    std::fs::write(
+        &p,
+        "# I\n\n```d2\ndirection: right\napi: Pricing API\ncache: \"Price cache\\n200 ms\" {width: 120}\ndb: \"Catalog DB\\n1200 ms\" {width: 120}\napi -> db: {icon.style.animated: 1200ms}\napi -> cache: {icon.style.animated: 200ms}\n```\n",
+    )
+    .expect("write");
+    let mut o = fx.opts(vec![fx.notes()]);
+    o.config.render_d2 = true;
+    o.config.animations = animations;
+    let mut h = harness(o);
+    let st = &mut h.state_mut().app().state;
+    st.commands.push(Command::OpenPath {
+        path: p,
+        new_tab: true,
+        line: None,
+    });
+    st.commands.push(Command::SetViewMode(ViewMode::Preview));
+    let t = Instant::now();
+    let shown = |h: &mut crate::common::Slot| {
+        h.app()
+            .state
+            .ui
+            .md_preview
+            .hits
+            .iter()
+            .any(|(_, l)| l == "diagram-text")
+    };
+    while !shown(h.state_mut()) && t.elapsed() < Duration::from_secs(60) {
+        frame(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(shown(h.state_mut()), "the diagram renders");
+    for _ in 0..10 {
+        frame(&mut h, vec![]);
+    }
+    (0..120).map(|_| frame(&mut h, vec![])).collect()
+}
+
+#[test]
+fn d2_two_moving_icons_frame_time() {
+    let still = icon_frames(false);
+    let moving = icon_frames(true);
+    eprintln!(
+        "[d2, 2 moving icons, preview] animations off {}; on {}",
+        stats(still),
+        stats(moving)
+    );
+}

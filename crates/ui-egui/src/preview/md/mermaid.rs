@@ -85,6 +85,7 @@ pub struct DiagramText {
     pub labels: Vec<Label>,
     pub edges: Vec<Edge>,
     pub flows: Vec<Flow>,
+    pub motions: Vec<Motion>,
     pub boards: Vec<String>,
 }
 
@@ -95,6 +96,15 @@ pub struct Flow {
     pub width: f32,
     pub dash: [f32; 2],
     pub speed: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    pub route: Vec<egui::Pos2>,
+    pub shape: Vec<egui::Pos2>,
+    pub color: egui::Color32,
+    pub travel: f32,
+    pub period: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

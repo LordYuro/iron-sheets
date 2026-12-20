@@ -216,3 +216,108 @@ fn with_animations_off_the_dashes_stand_still() {
     );
     shot(&mut h, "d2-animated-off");
 }
+
+const ICONS: &str = "# Icons\n\n```d2\ndirection: right\napi: Pricing API\ncache: \"Price cache\\n200 ms\" {width: 120}\ndb: \"Catalog DB\\n1200 ms\" {width: 120}\napi -> db: {icon.style.animated: 1200ms}\napi -> cache: {icon.style.animated: 200ms}\n```\n\n";
+
+fn diagram_pixels(h: &mut H, name: &str) -> Vec<image::Rgba<u8>> {
+    let r = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .md_preview
+        .hits
+        .iter()
+        .find(|(_, l)| l == "diagram")
+        .map(|(r, _)| *r)
+        .expect("diagram");
+    let img = image::open(shot(h, name)).expect("png").into_rgba8();
+    let ppp = img.width() as f32 / h.ctx.content_rect().width();
+    let (x0, y0) = ((r.min.x * ppp) as u32, (r.min.y * ppp) as u32);
+    let (x1, y1) = ((r.max.x * ppp) as u32, (r.max.y * ppp) as u32);
+    (y0..y1.min(img.height()))
+        .flat_map(|y| (x0..x1.min(img.width())).map(move |x| (x, y)))
+        .map(|(x, y)| *img.get_pixel(x, y))
+        .collect()
+}
+
+#[test]
+fn connection_icons_move_along_their_edges_in_preview_and_viewer() {
+    let (_fx, mut h) = open_note(ICONS, ThemePref::Light, true, |h| {
+        count(h, "diagram-text") == 1
+    });
+    h.step();
+    assert!(
+        repaint_delay(&h) <= Duration::from_millis(40),
+        "the icons move: {:?}",
+        repaint_delay(&h)
+    );
+    let a = diagram_pixels(&mut h, "d2-icons-a");
+    for _ in 0..3 {
+        h.step();
+    }
+    let b = diagram_pixels(&mut h, "d2-icons-b");
+    assert!(a != b, "the picture changes as the icons travel");
+    let pic = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .md_preview
+        .hits
+        .iter()
+        .find(|(_, l)| l == "diagram")
+        .map(|(r, _)| *r)
+        .expect("diagram");
+    h.event(egui::Event::PointerMoved(pic.center()));
+    h.step();
+    h.step();
+    let full = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .md_preview
+        .hits
+        .iter()
+        .find(|(_, l)| l == "view-fullscreen")
+        .map(|(r, _)| *r)
+        .expect("fullscreen button");
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: full.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    }
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+    }
+    h.get_by_label("Zoom in");
+    assert!(
+        repaint_delay(&h) <= Duration::from_millis(40),
+        "the icons move in the viewer: {:?}",
+        repaint_delay(&h)
+    );
+    shot(&mut h, "d2-icons-viewer");
+}
+
+#[test]
+fn with_animations_off_connection_icons_stand_still() {
+    let (_fx, mut h) = open_with(ICONS, ThemePref::Light, true, false, |h| {
+        count(h, "diagram-text") == 1
+    });
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+    }
+    assert!(
+        repaint_delay(&h) > Duration::from_millis(40),
+        "no animation repaints: {:?}",
+        repaint_delay(&h)
+    );
+    shot(&mut h, "d2-icons-off");
+}

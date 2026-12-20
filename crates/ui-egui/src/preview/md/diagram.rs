@@ -1,6 +1,6 @@
 use super::images::ImageCache;
 use super::layout::{LinkAction, LinkSpan, TextBox, layout_job};
-use super::mermaid::{DiagramText, Flow, Label, Link};
+use super::mermaid::{DiagramText, Flow, Label, Link, Motion};
 use super::select::{Pos, Sel, seg_range, sel_rects, slice_text, word_range};
 use crate::aux_window::AuxSpec;
 use crate::command::Command;
@@ -492,8 +492,12 @@ pub fn near_path(points: &[Pos2], p: Pos2) -> f32 {
 }
 
 pub fn path_middle(points: &[Pos2]) -> Option<Pos2> {
+    path_at(points, 0.5)
+}
+
+fn path_at(points: &[Pos2], frac: f32) -> Option<Pos2> {
     let total: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let mut left = total / 2.0;
+    let mut left = total * frac;
     for w in points.windows(2) {
         let d = w[0].distance(w[1]);
         if d >= left && d > 0.0 {
@@ -553,8 +557,21 @@ pub fn flow_dashes(f: &Flow, (min, s): (Pos2, f32), t: f64, holes: &[Rect]) -> V
     v
 }
 
+pub fn motion_spots(m: &Motion, t: f64) -> Vec<Pos2> {
+    let (travel, period) = (f64::from(m.travel), f64::from(m.period));
+    if travel <= 0.0 || period <= 0.0 {
+        return vec![];
+    }
+    let first = t.rem_euclid(period);
+    (0..64)
+        .map(|k| first + f64::from(k) * period)
+        .take_while(|age| *age < travel)
+        .filter_map(|age| path_at(&m.route, (age / travel) as f32))
+        .collect()
+}
+
 pub fn paint_flows(painter: &egui::Painter, r: Rect, t: &DiagramText) {
-    if t.flows.is_empty() {
+    if t.flows.is_empty() && t.motions.is_empty() {
         return;
     }
     let ctx = painter.ctx();
@@ -576,6 +593,21 @@ pub fn paint_flows(painter: &egui::Painter, r: Rect, t: &DiagramText) {
         let stroke = egui::Stroke::new(f.width * s, f.color);
         for d in flow_dashes(f, (r.min, s), now, &holes) {
             painter.line(d, stroke);
+        }
+    }
+    for m in &t.motions {
+        let mut spots = motion_spots(m, now);
+        if !live {
+            spots.truncate(1);
+        }
+        for p in spots {
+            let c = r.min + p.to_vec2() * s;
+            let pts = m.shape.iter().map(|q| c + q.to_vec2() * s).collect();
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                m.color,
+                egui::Stroke::NONE,
+            ));
         }
     }
     if live && painter.clip_rect().intersects(r) {
@@ -614,6 +646,36 @@ mod tests {
             holed
                 .iter()
                 .all(|d| !hole.contains(path_middle(d).unwrap()))
+        );
+    }
+
+    #[test]
+    fn moving_icons_launch_every_period_and_vanish_at_the_end() {
+        let m = Motion {
+            route: vec![pos2(0.0, 0.0), pos2(40.0, 0.0), pos2(100.0, 0.0)],
+            shape: vec![],
+            color: Color32::WHITE,
+            travel: 1.0,
+            period: 0.5,
+        };
+        let xs = |t| motion_spots(&m, t).iter().map(|p| p.x).collect::<Vec<_>>();
+        assert_eq!(xs(0.0), [0.0, 50.0]);
+        assert_eq!(xs(0.25), [25.0, 75.0]);
+        assert_eq!(xs(1.75), [25.0, 75.0]);
+        let one = Motion {
+            travel: 0.2,
+            period: 0.2,
+            ..m
+        };
+        assert_eq!(motion_spots(&one, 0.1), [pos2(50.0, 0.0)]);
+        let sparse = Motion {
+            travel: 0.5,
+            period: 2.0,
+            ..one
+        };
+        assert!(
+            motion_spots(&sparse, 1.0).is_empty(),
+            "between launches nothing moves"
         );
     }
 

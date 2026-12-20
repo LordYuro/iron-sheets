@@ -1,4 +1,6 @@
-use super::mermaid::{DiagramText, Edge, Fail, Flow, Job, Label, Link, Rendered, Syntax, fail};
+use super::mermaid::{
+    DiagramText, Edge, Fail, Flow, Job, Label, Link, Motion, Rendered, Syntax, fail,
+};
 use super::svgfonts::fonts;
 use egui::ColorImage;
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -393,12 +395,65 @@ fn flows(tree: &resvg::usvg::Tree, speeds: &[f32]) -> Vec<Flow> {
     out
 }
 
+fn motions(tree: &resvg::usvg::Tree, icons: &[[f32; 2]]) -> Vec<Motion> {
+    use resvg::usvg::{Group, Node, Paint};
+    type Parts = Vec<(
+        Option<Vec<egui::Pos2>>,
+        Vec<egui::Pos2>,
+        Option<egui::Color32>,
+    )>;
+    fn walk(g: &Group, icon: Option<usize>, out: &mut Parts) {
+        let id = |s: &str, pre: &str| s.strip_prefix(pre)?.parse::<usize>().ok();
+        for n in g.children() {
+            match n {
+                Node::Group(c) => walk(c, id(c.id(), "iron-icon-").or(icon), out),
+                Node::Path(p) => {
+                    let ts = p.abs_transform();
+                    if let Some(k) = id(p.id(), "iron-route-").filter(|k| *k < out.len()) {
+                        out[k].0 = flatten(p.data(), ts).into_iter().next();
+                    }
+                    let (Some(k), Some(fill)) = (icon.filter(|k| *k < out.len()), p.fill()) else {
+                        continue;
+                    };
+                    let o = egui::pos2(ts.tx, ts.ty).to_vec2();
+                    out[k].1 = flatten(p.data(), ts)
+                        .concat()
+                        .into_iter()
+                        .map(|q| q - o)
+                        .collect();
+                    if let Paint::Color(c) = fill.paint() {
+                        out[k].2 = Some(egui::Color32::from_rgb(c.red, c.green, c.blue));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut parts: Parts = vec![(None, vec![], None); icons.len()];
+    if !icons.is_empty() {
+        walk(tree.root(), None, &mut parts);
+    }
+    parts
+        .into_iter()
+        .zip(icons)
+        .filter_map(|((route, shape, color), &[travel, period])| {
+            Some(Motion {
+                route: route.filter(|r| r.len() >= 2)?,
+                shape: (shape.len() >= 3).then_some(shape)?,
+                color: color.unwrap_or(egui::Color32::GRAY),
+                travel,
+                period,
+            })
+        })
+        .collect()
+}
+
 fn rasterise(
     svg: &str,
     fonts: Arc<resvg::usvg::fontdb::Database>,
     (job, deco): (&Job, Option<Deco>),
     (nodes, (mut edges, anchors)): (&[NodeBox], Edges),
-    (speeds, boards): (&[f32], Vec<String>),
+    (speeds, icons, boards): (&[f32], &[[f32; 2]], Vec<String>),
 ) -> Result<Rendered, String> {
     let opts = usvg_options(fonts);
     let mut tree = resvg::usvg::Tree::from_str(svg, &opts).map_err(|e| e.to_string())?;
@@ -464,11 +519,16 @@ fn rasterise(
     for f in &mut flows {
         f.points.iter_mut().for_each(|p| *p += d);
     }
+    let mut motions = motions(&tree, icons);
+    for m in &mut motions {
+        m.route.iter_mut().for_each(|p| *p += d);
+    }
     let text = Arc::new(DiagramText {
         size: [nw, nh],
         labels,
         edges,
         flows,
+        motions,
         boards,
     });
     Ok(Rendered {
@@ -660,7 +720,7 @@ fn render_now(job: &Job, fonts: Arc<resvg::usvg::fontdb::Database>) -> Result<Re
         fonts,
         (job, Some(deco)),
         (&node_boxes(&parsed.graph, &layout), edges(&layout)),
-        (&[], vec![]),
+        (&[], &[], vec![]),
     )
 }
 
@@ -676,7 +736,7 @@ fn render_d2(
         fonts,
         (job, None),
         (&[], (vec![], vec![])),
-        (&d.speeds, d.boards),
+        (&d.speeds, &d.icons, d.boards),
     )
 }
 
@@ -1047,7 +1107,7 @@ mod tests {
                 fonts(),
                 (&job(""), None),
                 (&[], (vec![], vec![])),
-                (&[], vec![])
+                (&[], &[], vec![])
             )
             .is_ok()
         );
@@ -1246,6 +1306,69 @@ mod tests {
 
     #[cfg(feature = "d2")]
     #[test]
+    fn d2_moving_icons_follow_their_connection_and_nothing_stays_at_the_origin() {
+        let nodes = "direction: right\napi: Pricing API\ncache: \"Price cache\\n200 ms\" {width: 120}\ndb: \"Catalog DB\\n1200 ms\" {width: 120}\n";
+        let r = render(&d2(&format!(
+            "{nodes}api -> db: {{icon.style.animated: 1200ms}}\napi -> cache: {{icon.style.animated: 200ms}}\n"
+        )))
+        .unwrap();
+        let plain = render(&d2(&format!("{nodes}api -> db\napi -> cache\n"))).unwrap();
+        let mut times: Vec<[f32; 2]> = r
+            .text
+            .motions
+            .iter()
+            .map(|m| [m.travel, m.period])
+            .collect();
+        times.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(times, [[0.2, 0.2], [1.2, 1.2]], "{:?}", r.text.motions);
+        for m in &r.text.motions {
+            let (a, b) = (m.route[0], m.route[m.route.len() - 1]);
+            assert!(
+                b.x > a.x + 20.0,
+                "the route runs right, api to the target: {m:?}"
+            );
+            assert!(
+                m.route.iter().all(|p| p.x >= 0.0
+                    && p.y >= 0.0
+                    && p.x <= r.text.size[0]
+                    && p.y <= r.text.size[1]),
+                "{m:?}"
+            );
+            let c = m
+                .shape
+                .iter()
+                .fold(egui::Vec2::ZERO, |s, p| s + p.to_vec2())
+                / m.shape.len() as f32;
+            assert!(
+                m.shape.len() >= 3 && c.length() < 0.5,
+                "the dot is centred on its spot: {m:?}"
+            );
+            assert_eq!(m.color.a(), 255, "{m:?}");
+        }
+        assert_eq!(
+            r.text.size, plain.text.size,
+            "no icon at the origin widens the diagram"
+        );
+        assert!(
+            r.image.pixels() == plain.image.pixels(),
+            "no static icon in the raster"
+        );
+        let rate = render(&d2("x -> y: {icon.style.animated: 2/s}\n")).unwrap();
+        let [m] = rate.text.motions.as_slice() else {
+            panic!("{:?}", rate.text.motions)
+        };
+        let len: f32 = m.route.windows(2).map(|w| w[0].distance(w[1])).sum();
+        assert_eq!(m.period, 0.5);
+        assert!((m.travel - len / 180.0).abs() < 0.01, "{m:?} over {len}");
+        let stopped = render(&d2("x -> y: {icon.style.animated: 0/s}\n")).unwrap();
+        let plain = render(&d2("x -> y\n")).unwrap();
+        assert!(stopped.text.motions.is_empty());
+        assert_eq!(stopped.text.size, plain.text.size);
+        assert!(stopped.image.pixels() == plain.image.pixels());
+    }
+
+    #[cfg(feature = "d2")]
+    #[test]
     fn d2_flows_leave_out_the_dashes_under_their_label() {
         let r = render(&d2("x -> y: a long label here {style.animated: true}\n")).unwrap();
         let f = &r.text.flows[0];
@@ -1375,7 +1498,7 @@ mod tests {
                     fonts(),
                     (&j, None),
                     (&[], (vec![], vec![])),
-                    (&d.speeds, d.boards),
+                    (&d.speeds, &d.icons, d.boards),
                 )
                 .unwrap();
                 let b = t.elapsed().as_secs_f64() * 1e3;
