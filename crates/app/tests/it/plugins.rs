@@ -628,6 +628,9 @@ fn sample_wordcount_plugin_counts_decorates_and_lists_todos() {
     std::fs::write(fx.notes().join("Done.md"), "nothing open\n").expect("note");
     let mut o = fx.opts(vec![fx.notes()]);
     plugins::grant(&mut o.config, "sample-wordcount", true, false);
+    if let Some(g) = o.config.plugins.get_mut("sample-wordcount") {
+        g.visual = true;
+    }
     let mut h = harness(o);
     wait(&mut h, "sample-wordcount listed", |s| {
         s.modules
