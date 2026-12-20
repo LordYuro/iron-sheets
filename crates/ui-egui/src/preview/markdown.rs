@@ -805,11 +805,15 @@ fn get_layout(
         dv.tops_dirty = true;
         dv.urgent |= keep;
     }
-    dv.exact[i] = true;
+    let waits = l.pending
+        && matches!(&doc.blocks[i].kind, BlockKind::Code { lang, .. } if mermaid::is_diagram_lang(lang));
+    dv.exact[i] = !waits;
     if hit {
         return l;
     }
-    c.hcache.insert(k, l.height);
+    if !waits {
+        c.hcache.insert(k, l.height);
+    }
     if keep {
         c.lcache.insert(
             k,
@@ -865,6 +869,7 @@ struct Pc<'a> {
     find_cache: &'a mut FindCache,
     find_cur: Option<Rect>,
     sticky: Option<Rect>,
+    clicked: (bool, bool),
 }
 
 fn slot_rect(galley: &Galley, s: &layout::Slot, pos: Pos2) -> Option<Rect> {
@@ -1293,7 +1298,7 @@ fn paint_tb(ui: &mut egui::Ui, pc: &mut Pc, pos: Pos2, tb: &TextBox, id: Id, seg
     ui.painter()
         .galley(pos, tb.galley.clone(), Color32::PLACEHOLDER);
     let rect = Rect::from_min_size(pos, tb.size());
-    let resp = (!tb.links.is_empty()).then(|| ui.interact(rect, id, Sense::click()));
+    let resp = (!tb.links.is_empty()).then(|| ui.interact(rect, id, Sense::hover()));
     let mut over_image = false;
     for s in tb
         .slots
@@ -1385,7 +1390,12 @@ fn paint_tb(ui: &mut egui::Ui, pc: &mut Pc, pos: Pos2, tb: &TextBox, id: Id, seg
                 .push((r.translate(pos.to_vec2()), format!("link:{}", l.tip)));
         }
     }
-    if let Some(hp) = resp.hover_pos() {
+    let hp = ui.input(|i| i.pointer.hover_pos());
+    if let Some(hp) = hp.filter(|hp| {
+        ui.rect_contains_pointer(rect)
+            && ctx.dragged_id().is_none()
+            && !pc.sticky.is_some_and(|s| s.contains(*hp))
+    }) {
         if let Some(ci) = char_at_pos(&tb.galley, hp - pos) {
             if let Some(l) = tb.links.iter().find(|l| l.chars.contains(&ci)) {
                 if matches!(l.action, LinkAction::Target(_)) {
@@ -1407,9 +1417,10 @@ fn paint_tb(ui: &mut egui::Ui, pc: &mut Pc, pos: Pos2, tb: &TextBox, id: Id, seg
                 egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
                     ui.label(tip);
                 });
-                let new_tab = ctx.input(|i| i.modifiers.command) || resp.middle_clicked();
-                if resp.clicked() || resp.middle_clicked() {
-                    click_link(pc, l, new_tab);
+                let (click, middle) = pc.clicked;
+                let m = ctx.input(|i| i.modifiers);
+                if middle || (click && !m.alt && !m.shift) {
+                    click_link(pc, l, middle || m.command);
                 }
             }
         }
@@ -1521,6 +1532,17 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
     let stroke = Stroke::new(1.0, st.table_border);
     let mut y = origin.y;
     let total_h: f32 = t.rows_h.iter().sum();
+    let (clip, head) = (ui.clip_rect(), t.rows_h[0]);
+    let top = clip.top();
+    let bar =
+        (origin.y < top && origin.y + total_h > top + 2.0 * head && head < clip.height() / 3.0)
+            .then(|| {
+                let y = top.min(origin.y + total_h - head);
+                Rect::from_min_size(pos2(origin.x, y), vec2(t.total_w, head))
+            });
+    if bar.is_some() {
+        pc.sticky = bar;
+    }
     ui.painter().rect_filled(
         Rect::from_min_size(origin, vec2(t.total_w, t.rows_h[0])),
         0.0,
@@ -1546,13 +1568,14 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
         x += w;
         ui.painter().vline(x, origin.y..=origin.y + total_h, stroke);
     }
-    let (clip, head) = (ui.clip_rect(), t.rows_h[0]);
-    let top = clip.top();
-    if origin.y < top && origin.y + total_h > top + 2.0 * head && head < clip.height() / 3.0 {
-        let y = top.min(origin.y + total_h - head);
-        let bar = Rect::from_min_size(pos2(origin.x, y), vec2(t.total_w, head));
-        ui.interact(bar, id.with("sticky"), Sense::click_and_drag());
-        pc.sticky = Some(bar);
+    if let Some(bar) = bar {
+        let y = bar.min.y;
+        let rs = ui.interact(bar, id.with("sticky"), Sense::click_and_drag());
+        let clicked = std::mem::replace(
+            &mut pc.clicked,
+            (rs.clicked(), rs.clicked_by(egui::PointerButton::Middle)),
+        );
+        pc.sticky = None;
         let seen = pc.find_seen;
         pc.find_seen = (pc.cur, 0);
         ui.painter().rect_filled(bar, 0.0, ui.visuals().panel_fill);
@@ -1570,6 +1593,8 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
         ui.painter()
             .hline(origin.x..=origin.x + t.total_w, y + head, stroke);
         pc.find_seen = seen;
+        pc.clicked = clicked;
+        pc.sticky = Some(bar);
         pc.hits.push((bar, "table-sticky-header".into()));
     }
 }
@@ -2646,6 +2671,11 @@ impl MarkdownPreview {
         self.core.images.texture(path).map(|t| t.resolution())
     }
 
+    #[doc(hidden)]
+    pub fn keep_textures(&mut self, n: usize) {
+        self.core.images.keep_recent(n);
+    }
+
     pub(crate) fn images_mut(&mut self) -> &mut ImageCache {
         &mut self.core.images
     }
@@ -3038,6 +3068,7 @@ impl MarkdownPreview {
             vh,
             anchor_force,
         );
+        scroll.content_h = dv.total;
         if scroll.hold_restored_line(user_input(&ctx)) {
             ctx.request_repaint();
         }
@@ -3459,6 +3490,7 @@ impl MarkdownPreview {
                 find_cache,
                 find_cur: None,
                 sticky: None,
+                clicked: (bg.clicked(), bg.clicked_by(egui::PointerButton::Middle)),
             };
             for (i, &t) in tops.iter().enumerate().take(b).skip(a) {
                 if hidden.get(i).is_some_and(|h| *h) {
@@ -3751,15 +3783,16 @@ impl MarkdownPreview {
             );
             let imgs = &mut self.core.images;
             match &l.body {
-                Body::Image { path, .. } => imgs.want(path),
+                Body::Image { path, .. } => imgs.prefetch(path),
+                Body::Diagram(d) => imgs.prefetch(&d.path),
                 #[cfg(feature = "excalidraw")]
-                Body::Excalidraw(e) => imgs.want(&e.path),
+                Body::Excalidraw(e) => imgs.prefetch(&e.path),
                 Body::Text { tb, .. } => {
                     for s in &tb.slots {
                         match &s.content {
-                            SlotContent::Image(p) => imgs.want(p),
+                            SlotContent::Image(p) => imgs.prefetch(p),
                             #[cfg(feature = "excalidraw")]
-                            SlotContent::Excalidraw { tex_key: p, .. } => imgs.want(p),
+                            SlotContent::Excalidraw { tex_key: p, .. } => imgs.prefetch(p),
                             _ => {}
                         }
                     }
