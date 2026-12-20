@@ -258,7 +258,11 @@ pub struct DiagramBody {
     pub shapes: Vec<(Rect, usize)>,
     pub edges: Vec<DiagramEdge>,
     pub err: Option<Arc<Galley>>,
+    pub bar: f32,
+    pub board: String,
 }
+
+pub const BOARD_BAR: f32 = 1.8;
 
 pub const ERROR_RED: Color32 = Color32::from_rgb(220, 70, 70);
 
@@ -326,7 +330,9 @@ impl BlockLayout {
 
     pub fn diagrams_current(&self, images: &ImageCache) -> bool {
         match &self.body {
-            Body::Diagram(d) => images.slot_key(d.slot) == Some(d.key.as_path()),
+            Body::Diagram(d) => {
+                images.slot_key(d.slot) == Some(d.key.as_path()) && images.board(d.slot) == d.board
+            }
             #[cfg(feature = "excalidraw")]
             Body::Excalidraw(e) => images.slot_key(e.slot) == Some(e.key.as_path()),
             Body::Embed(e) => e.items.iter().all(|(_, _, l)| l.diagrams_current(images)),
@@ -1852,9 +1858,10 @@ fn mermaid_body(
     use std::hash::BuildHasher;
     let (dark, ppp) = (env.style.dark, env.ppp);
     let scale = mermaid::scale(env.style.body_size);
-    let (path, job) = mermaid::job(syntax, src, dark, w, ppp, scale);
     let slot =
         rustc_hash::FxBuildHasher.hash_one((env.note, env.mermaid_ordinal, !env.stack.is_empty()));
+    let board = env.images.board(slot).to_string();
+    let (path, job) = mermaid::job(syntax, (src, &board), dark, w, ppp, scale);
     let m = env.images.mermaid(&path, slot, env.mermaid_hold, || job);
     *pending |= m.pending;
     match m.info {
@@ -1862,6 +1869,7 @@ fn mermaid_body(
             let size = mermaid::shown_size(dims, w, scale);
             let (mut texts, mut shapes, mut h) = (Vec::new(), Vec::new(), size.y);
             let (mut nodes, mut edges, mut label_edges) = (Vec::new(), Vec::new(), Vec::new());
+            let mut bar = 0.0;
             if let Some(t) = env.images.texts(&m.path) {
                 nodes = t.labels.iter().map(|l| l.node.clone()).collect();
                 let sc = size.x / t.size[0].max(1.0);
@@ -1889,6 +1897,16 @@ fn mermaid_body(
                     .map(|(p, tb)| (p.to_vec2(), tb))
                     .collect();
                 shapes = diagram::label_shapes(&t, sc);
+                if !t.boards.is_empty() {
+                    bar = env.style.body_size * BOARD_BAR;
+                    let d = vec2(0.0, bar);
+                    texts.iter_mut().for_each(|(p, _)| *p += d);
+                    shapes.iter_mut().for_each(|(r, _)| *r = r.translate(d));
+                    edges
+                        .iter_mut()
+                        .for_each(|e| e.points.iter_mut().for_each(|p| *p += d));
+                    h += bar;
+                }
             }
             let err = m.err.map(|e| {
                 let f = FontId::new(env.style.body_size * 0.9, families().preview);
@@ -1922,6 +1940,8 @@ fn mermaid_body(
                     shapes,
                     edges,
                     err,
+                    bar,
+                    board,
                 })),
                 h,
                 None,

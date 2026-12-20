@@ -162,7 +162,13 @@ fn engine(name: Option<&str>) -> Result<EngineKind, String> {
     })
 }
 
-pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<String, String> {
+pub struct D2Svg {
+    pub svg: String,
+    pub boards: Vec<String>,
+    pub speeds: Vec<f32>,
+}
+
+pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<D2Svg, String> {
     let parsed = d2_rs_language::parse("", job.source.as_bytes(), None);
     if let Some(e) = parsed.error {
         return Err(e.to_string());
@@ -185,9 +191,14 @@ pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<String, String> {
     };
     let palette = theme.and_then(d2_rs_core::theme::palette);
     let rules = palette.map(|p| p.special_rules);
+    let targets = compiler::board_targets(&compiler, root);
+    let board = targets
+        .iter()
+        .find(|(name, _)| *name == job.board)
+        .map_or(root, |(_, id)| *id);
     let (mut graph, labels, styles) = compiler::lower_render_graph_with_measurer(
         &compiler,
-        root,
+        board,
         &Measurer(fonts()?),
         rules.is_some_and(|r| r.caps_lock),
         rules.is_some_and(|r| r.mono),
@@ -210,7 +221,50 @@ pub fn svg(job: &Job, cancel: &CancellationToken) -> Result<String, String> {
     let sketch = config.sketch.unwrap_or(false);
     let bytes = d2_rs_render::render_d2svg(&graph, &layout, &labels, &styles, &opts, sketch)?;
     let svg = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Ok(rewrite_fonts(&svg, sketch))
+    let (svg, speeds) = mark_flows(&rewrite_fonts(&svg, sketch));
+    Ok(D2Svg {
+        svg,
+        boards: targets.into_iter().map(|(name, _)| name).collect(),
+        speeds,
+    })
+}
+
+fn css_num(tag: &str, key: &str) -> Option<f32> {
+    let v = &tag[tag.rfind(key)? + key.len()..];
+    let v = v.trim_start();
+    let n = v
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
+        .unwrap_or(v.len());
+    v[..n].parse().ok()
+}
+
+pub fn mark_flows(svg: &str) -> (String, Vec<f32>) {
+    let mut out = String::with_capacity(svg.len());
+    let mut speeds = Vec::new();
+    let mut rest = svg;
+    while let Some(i) = rest.find("<path ") {
+        let (head, tail) = rest.split_at(i + "<path".len());
+        out.push_str(head);
+        let tag = &tail[..tail.find('>').unwrap_or(tail.len())];
+        if tag.contains("animated-connection") {
+            let offset = css_num(tag, "stroke-dashoffset:").unwrap_or(0.0);
+            let secs = css_num(tag, "dashdraw").unwrap_or(0.0);
+            let dir = if tag.contains("animation-direction: reverse") {
+                -1.0
+            } else {
+                1.0
+            };
+            let speed = if secs > 0.0 { dir * offset / secs } else { 0.0 };
+            out.push_str(&format!(" id=\"iron-flow-{}\"", speeds.len()));
+            if !tag.contains("stroke-opacity") {
+                out.push_str(" stroke-opacity=\"0\"");
+            }
+            speeds.push(speed);
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    (out, speeds)
 }
 
 fn face_css(face: &str, sketch: bool) -> Option<String> {
@@ -262,6 +316,28 @@ pub fn rewrite_fonts(svg: &str, sketch: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animated_connections_get_an_id_a_hidden_shaft_and_their_speed() {
+        let svg = r#"<g><path d="M0 0" class="connection animated-connection stroke-B1" style="stroke-width:2;stroke-dasharray:6,4;stroke-dashoffset:-100;animation: dashdraw 2s linear infinite;" /><path d="M1 1" class="connection" /><path d="M2 2" class="connection animated-connection" stroke-opacity="0" style="stroke-dashoffset:-100;animation: dashdraw 2s linear infinite;animation-direction: reverse;"/></g>"#;
+        let (out, speeds) = mark_flows(svg);
+        assert_eq!(
+            speeds,
+            [-50.0, 50.0],
+            "dashdraw runs 0 -> offset, reversed back"
+        );
+        assert!(
+            out.contains(r#"<path id="iron-flow-0" stroke-opacity="0" d="M0 0""#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<path d="M1 1" class="connection" />"#),
+            "{out}"
+        );
+        assert!(out.contains(r#"<path id="iron-flow-1" d="M2 2""#), "{out}");
+        assert_eq!(out.matches("stroke-opacity").count(), 2);
+        assert_eq!(mark_flows("<svg/>"), ("<svg/>".to_string(), vec![]));
+    }
     #[test]
     fn d2_font_names_become_the_bundled_families() {
         let src = ".d2-1 .text-bold{font-family:d2-1-font-bold}@font-face{font-family:d2-1-font-bold;src:url(x)}.d2-1 .text{font-family: \"d2-1-font-regular\";}.m{font-family:d2-1-font-mono-italic}.s{font-family:d2-1-font-semibold}.k{font-family:Arial}";

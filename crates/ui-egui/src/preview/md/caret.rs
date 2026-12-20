@@ -183,7 +183,10 @@ pub fn locate(
                 }
             }
             let Some((k, s, e, off)) = label else {
-                return Some(Mark::Outline(Rect::from_min_size(pos2(bx, by), d.size)));
+                return Some(Mark::Outline(Rect::from_min_size(
+                    pos2(bx, by + d.bar),
+                    d.size,
+                )));
             };
             let (p, tb) = &d.texts[k];
             let shown: String = tb.galley.text().chars().skip(off).collect();

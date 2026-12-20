@@ -35,6 +35,7 @@ mod caret;
 mod d2_render;
 #[path = "md/diagram.rs"]
 mod diagram;
+pub(crate) use diagram::paint_flows;
 #[path = "md/embed.rs"]
 pub(crate) mod embed;
 #[path = "md/html_file.rs"]
@@ -2311,16 +2312,30 @@ fn paint_diagram(
     (at, first_line): (Pos2, u32),
     id: Id,
 ) {
-    let r = Rect::from_min_size(at, d.size);
+    let r = Rect::from_min_size(at, d.size + vec2(0.0, d.bar));
+    let pic = Rect::from_min_max(at + vec2(0.0, d.bar), r.max);
     let tex = pc
         .images
         .tiles(&d.path)
         .or_else(|| same_shape(pc.images, d.slot, d.size));
     match tex {
-        Some(t) => t.paint(ui.painter(), r),
+        Some(t) => t.paint(ui.painter(), pic),
         None => {
-            ui.painter().rect_filled(r, 2.0, pc.style.code_bg);
-            pc.hits.push((r, "diagram-blank".into()));
+            ui.painter().rect_filled(pic, 2.0, pc.style.code_bg);
+            pc.hits.push((pic, "diagram-blank".into()));
+        }
+    }
+    if let Some(t) = pc.images.texts(&d.path) {
+        diagram::paint_flows(ui.painter(), pic, &t);
+        if d.bar > 0.0 {
+            board_bar(
+                ui,
+                pc,
+                d,
+                Rect::from_min_max(at, pos2(r.max.x, pic.min.y)),
+                &t.boards,
+                id,
+            );
         }
     }
     pc.hits.push((r, "diagram".into()));
@@ -2354,14 +2369,67 @@ fn paint_diagram(
         diagram_edges(ui, pc, d, r, first_line);
     }
     if let Some(g) = &d.err {
-        ui.painter().galley(
-            pos2(at.x, at.y + d.size.y + 4.0),
-            g.clone(),
-            Color32::PLACEHOLDER,
-        );
+        ui.painter()
+            .galley(pos2(at.x, r.max.y + 4.0), g.clone(), Color32::PLACEHOLDER);
     }
-    if let Some(w) = view_buttons(ui, pc, r, id) {
+    if let Some(w) = view_buttons(ui, pc, pic, id) {
         pc.open_diagram = Some((d.slot, w));
+    }
+}
+
+fn board_bar(ui: &egui::Ui, pc: &mut Pc, d: &DiagramBody, bar: Rect, boards: &[String], id: Id) {
+    let st = pc.style;
+    let at = boards
+        .iter()
+        .position(|b| *b == d.board)
+        .map_or(0, |i| i + 1);
+    let n = boards.len() + 1;
+    let side = bar.height() - 4.0;
+    let mut x = bar.min.x;
+    let mut pick = None;
+    for (k, (tip, icon, to)) in [
+        (tr("Previous board"), Icon::Left, (at + n - 1) % n),
+        (tr("Next board"), Icon::Right, (at + 1) % n),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Rect::from_min_size(pos2(x, bar.min.y + 2.0), vec2(side * 1.3, side));
+        x = b.max.x + 4.0;
+        let rs = ui
+            .interact(b, id.with(("diagram-board", k)), Sense::click())
+            .on_hover_text(tip)
+            .on_hover_cursor(CursorIcon::PointingHand);
+        crate::icons::name(&rs, tip);
+        let fill = if rs.hovered() { 0.7 } else { 0.45 };
+        ui.painter()
+            .rect_filled(b, 3.0, st.rule.gamma_multiply(fill));
+        crate::icons::paint(ui.painter(), b, icon, st.text);
+        pc.hits.push((b, format!("diagram-board-{k}")));
+        if rs.clicked() {
+            pick = Some(to);
+        }
+    }
+    let name = match at {
+        0 => tr("Main board").to_string(),
+        i => boards[i - 1].clone(),
+    };
+    let line = bar.with_max_x(bar.max.x.max(ui.max_rect().max.x));
+    ui.painter()
+        .with_clip_rect(line.intersect(ui.clip_rect()))
+        .text(
+            pos2(x + 4.0, bar.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("{name}  {}/{n}", at + 1),
+            FontId::new(bar.height() * 0.5, crate::theme::families().preview),
+            st.text,
+        );
+    if let Some(i) = pick {
+        let b = i
+            .checked_sub(1)
+            .map_or_else(String::new, |i| boards[i].clone());
+        pc.images.set_board(d.slot, b);
+        ui.ctx().request_repaint();
     }
 }
 

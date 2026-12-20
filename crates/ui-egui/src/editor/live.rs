@@ -1109,6 +1109,9 @@ impl Live {
                     Some(t) => {
                         t.paint(p.painter, r);
                         p.painted += 1;
+                        if let Some(t) = p.images.texts(path) {
+                            crate::preview::markdown::paint_flows(p.painter, r, &t);
+                        }
                     }
                     None => {
                         p.painter.rect_filled(r, 4.0, p.placeholder);
@@ -1920,7 +1923,7 @@ fn image_look(src: &str, alt: &str, wiki: bool, key: u64, env: &mut LookEnv<'_>)
 fn mermaid_look(syntax: mermaid::Syntax, src: &str, nth: usize, env: &mut LookEnv<'_>) -> Look {
     let (dark, ppp) = (env.ctx.global_style().visuals.dark_mode, env.ppp);
     let scale = mermaid::scale(env.style.font_id.size);
-    let (key, job) = mermaid::job(syntax, src, dark, env.width, ppp, scale);
+    let (key, job) = mermaid::job(syntax, (src, ""), dark, env.width, ppp, scale);
     let slot = std::hash::BuildHasher::hash_one(
         &rustc_hash::FxBuildHasher,
         ("live", env.note, env.tab, nth),
