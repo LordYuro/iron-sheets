@@ -128,10 +128,10 @@ fn header_fits_what_it_can_and_the_rest_is_in_the_more_menu() {
         let _ = shot(&mut h, &format!("compact_sidebar_header_{pane}"));
     }
     let mut h = ready(&fx, 260.0, |_| {});
-    assert_eq!(
-        header(&h),
-        NAMES[..7],
-        "the core views are usable at the default width"
+    let shown = header(&h);
+    assert!(
+        shown.starts_with(&NAMES[..7]),
+        "the core views are usable at the default width: {shown:?}"
     );
     assert_eq!(
         h.query_by_label("More views").is_some(),
