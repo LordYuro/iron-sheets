@@ -297,3 +297,106 @@ fn big_notes_get_heading_and_list_spacing() {
         "list: {base:?} -> {now:?}"
     );
 }
+
+#[test]
+fn wrapped_rows_can_use_their_own_spacing() {
+    let long = "word ".repeat(120);
+    let text = format!("{long}\n\nshort\n\nend\n");
+    let (_fx, mut h, path) = open(&text, ViewMode::Source);
+    h.set_size(egui::vec2(700.0, 900.0));
+    settle(&mut h);
+    set(&mut h, |c| c.line_spacing = 2.0);
+    let d = |h: &mut H| {
+        let y = [0, 2, 4].map(|l| y_of(h, false, l));
+        (y[1] - y[0], y[2] - y[1])
+    };
+    let (wrapped_same, single_same) = d(&mut h);
+    set(&mut h, |c| {
+        c.wrap_same_spacing = false;
+        c.wrap_line_spacing = 1.0;
+    });
+    let (wrapped, single) = d(&mut h);
+    shot(&mut h, "spacing_wrapped_rows_own");
+    let row = single_same / 4.0;
+    let rows = ((wrapped_same - 2.0 * row) / (2.0 * row)).round();
+    assert!(rows >= 3.0, "the long line wraps: {rows} rows");
+    assert!(
+        (single - single_same).abs() < 1.0,
+        "separate lines keep their spacing: {single_same} -> {single}"
+    );
+    let want = (rows - 1.0) * row + 4.0 * row;
+    assert!(
+        (wrapped - want).abs() < 0.05 * want,
+        "wrapped rows use the wrapped spacing: {wrapped_same} -> {wrapped}, want {want} (row {row})"
+    );
+
+    let id = st(&mut h).tabs.active_tab().expect("tab").id;
+    let rect = |h: &mut H, b: usize| st(h).ui.editor.caret_rect(id, b).expect("caret rect");
+    let first = rect(&mut h, 10);
+    let second = (0..long.len())
+        .map(|b| rect(&mut h, b))
+        .find(|r| r.center().y > first.center().y + 4.0)
+        .expect("a second row");
+    assert!(
+        (second.center().y - first.center().y - row).abs() < 2.0,
+        "rows of the wrapped line are one font row apart: {first:?} {second:?}"
+    );
+    click(&mut h, egui::pos2(first.left() + 2.0, second.center().y));
+    let (l, col) = caret(&mut h, &path);
+    let at = rect(&mut h, col);
+    assert!(
+        l == 0 && (at.center().y - second.center().y).abs() < 2.0,
+        "a click on the second row lands there: line {l}, col {col}, {at:?}"
+    );
+    h.key_press(egui::Key::ArrowUp);
+    settle(&mut h);
+    let (l, up) = caret(&mut h, &path);
+    assert!(
+        l == 0 && (rect(&mut h, up).center().y - first.center().y).abs() < 2.0,
+        "Up goes to the first row: line {l}, col {up}"
+    );
+    h.key_press(egui::Key::ArrowDown);
+    settle(&mut h);
+    let (l, down) = caret(&mut h, &path);
+    assert!(
+        l == 0 && (rect(&mut h, down).center().y - second.center().y).abs() < 2.0,
+        "Down goes back to the second row: line {l}, col {down}"
+    );
+}
+
+#[test]
+fn a_wider_wrapped_spacing_never_spreads_separate_lines() {
+    let text = "one\n\ntwo\n\nthree\n";
+    let (_fx, mut h, _) = open(text, ViewMode::Source);
+    let ys = |h: &mut H| [0, 2, 4].map(|l| y_of(h, false, l));
+    let base = ys(&mut h);
+    set(&mut h, |c| {
+        c.wrap_same_spacing = false;
+        c.wrap_line_spacing = 2.0;
+    });
+    let now = ys(&mut h);
+    assert!(
+        (now[2] - now[0] - (base[2] - base[0])).abs() < 1.0,
+        "wrapped spacing 2 over line spacing 1 keeps the lines: {base:?} -> {now:?}"
+    );
+}
+
+#[test]
+fn the_caret_on_an_empty_line_sits_where_typed_text_will_be() {
+    let text = "one\n\nx\n\nend\n";
+    let (_fx, mut h, _) = open(text, ViewMode::Source);
+    set(&mut h, |c| {
+        c.line_spacing = 2.0;
+        c.wrap_same_spacing = false;
+        c.wrap_line_spacing = 1.0;
+    });
+    let id = st(&mut h).tabs.active_tab().expect("tab").id;
+    let rect = |h: &mut H, b: usize| st(h).ui.editor.caret_rect(id, b).expect("caret rect");
+    let (empty, typed) = (rect(&mut h, 4), rect(&mut h, 5));
+    let rows = y_of(&mut h, false, 2) - y_of(&mut h, false, 1);
+    assert!(
+        (typed.center().y - empty.center().y - rows).abs() < 1.0,
+        "empty line caret {empty:?}, text caret {typed:?}, rows {rows} apart"
+    );
+    assert!((empty.height() - typed.height()).abs() < 1.0);
+}

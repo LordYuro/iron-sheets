@@ -357,6 +357,8 @@ mod ux_w3_symbols;
 mod uxfix;
 #[path = "it/uxpolish.rs"]
 mod uxpolish;
+#[path = "it/view_switch.rs"]
+mod view_switch;
 #[path = "it/viewer_window.rs"]
 mod viewer_window;
 #[path = "it/viewmenu.rs"]

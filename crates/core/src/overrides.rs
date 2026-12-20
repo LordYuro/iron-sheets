@@ -65,6 +65,8 @@ pub const WORKSPACE_KEYS: &[&str] = &[
     "line_spacing",
     "heading_spacing",
     "list_spacing",
+    "wrap_same_spacing",
+    "wrap_line_spacing",
     "editor_font",
     "editor_font_file",
     "editor_wrap",
@@ -362,6 +364,19 @@ mod tests {
         match v {
             Value::Object(m) => m,
             _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn every_spacing_setting_is_per_workspace() {
+        for k in [
+            "line_spacing",
+            "heading_spacing",
+            "list_spacing",
+            "wrap_same_spacing",
+            "wrap_line_spacing",
+        ] {
+            assert!(workspace_key(k), "{k}");
         }
     }
 

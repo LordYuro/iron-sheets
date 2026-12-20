@@ -887,6 +887,17 @@ fn split(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
         }
     };
     let (l, r) = (fix(l), fix(r));
+    let is_editor = |m: ViewMode| m != ViewMode::Preview;
+    let shown = if narrow && l == ViewMode::Preview {
+        r
+    } else {
+        l
+    };
+    state.tabs.tabs[i].split_shown = if narrow || is_editor(l) == is_editor(r) {
+        (is_editor(shown), !is_editor(shown))
+    } else {
+        (true, true)
+    };
     if narrow {
         with_view(
             state,
@@ -923,7 +934,6 @@ fn split(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
         [div.center_top(), div.center_bottom()],
         Stroke::new(1.0, line_color),
     );
-    let is_editor = |m: ViewMode| m != ViewMode::Preview;
     if is_editor(l) != is_editor(r) {
         let (editor_rect, preview_rect, editor_mode) = if is_editor(l) {
             (left, right, l)

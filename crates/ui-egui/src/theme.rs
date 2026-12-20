@@ -65,6 +65,7 @@ pub struct EditorStyle {
     pub ligatures_in_code: bool,
     pub font_ligates: bool,
     pub spacing: [f32; 3],
+    pub wrap_spacing: f32,
     pub vlink: Color32,
 }
 
@@ -136,6 +137,7 @@ impl EditorStyle {
             ligatures_in_code: false,
             font_ligates: false,
             spacing: [1.0; 3],
+            wrap_spacing: 1.0,
             vlink: color32(m.vlink),
         }
     }
@@ -436,9 +438,18 @@ impl Theme {
             if let Some(delta) = font_size_delta {
                 self.editor.font_id.size = (self.editor.font_id.size + delta).clamp(6.0, 72.0);
             }
+            self.editor.wrap_spacing = if config.wrap_same_spacing {
+                self.editor.spacing[0]
+            } else {
+                config
+                    .wrap_line_spacing
+                    .clamp(0.5, 3.0)
+                    .min(self.editor.spacing[0])
+            };
             if let Some(scale) = line_height_scale {
                 let s = scale.clamp(0.8, 2.5);
                 self.editor.spacing = self.editor.spacing.map(|v| v * s);
+                self.editor.wrap_spacing *= s;
             }
             if let Some(ff) = font_family {
                 match ff {

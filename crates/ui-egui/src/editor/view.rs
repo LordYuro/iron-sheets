@@ -110,6 +110,14 @@ impl Canvas<'_> {
     }
 
     pub fn caret_rect_at(&self, at: usize, prefer_next_row: bool) -> Option<Rect> {
+        self.rect_at(at, prefer_next_row, true)
+    }
+
+    fn row_rect_at(&self, at: usize) -> Option<Rect> {
+        self.rect_at(at, false, false)
+    }
+
+    fn rect_at(&self, at: usize, prefer_next_row: bool, text: bool) -> Option<Rect> {
         let at = floor_boundary(self.text, at).min(self.text.len());
         if let Some(r) = self.grid_caret(at) {
             return Some(r);
@@ -122,13 +130,41 @@ impl Canvas<'_> {
             prefer_next_row,
             ..CCursor::new(self.text[r.start..at].chars().count())
         };
-        Some(
-            self.fit(
-                &r,
-                g.pos_from_cursor(cursor)
-                    .translate(self.origin.to_vec2() + egui::Vec2::Y * y),
-            ),
-        )
+        let c = if text {
+            self.text_caret(g, cursor)
+        } else {
+            g.pos_from_cursor(cursor)
+        };
+        Some(self.fit(&r, c.translate(self.origin.to_vec2() + egui::Vec2::Y * y)))
+    }
+
+    fn text_caret(&self, g: &egui::Galley, cursor: CCursor) -> Rect {
+        let lc = g.layout_from_cursor(cursor);
+        let c = g.pos_from_layout_cursor(&lc);
+        let Some(row) = g.rows.get(lc.row) else {
+            return c;
+        };
+        let glyphs = &row.row.glyphs;
+        let col = lc.column.0;
+        let seen = [col.checked_sub(1), Some(col)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| glyphs.get(i))
+            .find(|g| g.font_height >= 1.0);
+        let (top, h) = match seen {
+            Some(gl) => (row.pos.y + gl.pos.y - gl.font_ascent, gl.font_height),
+            None if !glyphs.is_empty() => return c,
+            None => {
+                let (h, band) = self
+                    .lines
+                    .font_and_row_height()
+                    .unwrap_or((c.height(), c.height()));
+                let band = band.min(c.height());
+                let h = h.min(band);
+                (c.max.y - (band + h) / 2.0, h)
+            }
+        };
+        Rect::from_min_max(egui::pos2(c.min.x, top), egui::pos2(c.min.x, top + h))
     }
 
     fn fit(&self, r: &Range<usize>, mut c: Rect) -> Rect {
@@ -163,7 +199,7 @@ impl Canvas<'_> {
             Some(
                 self.fit(
                     &r,
-                    g.pos_from_cursor(CCursor::new(c))
+                    self.text_caret(g, CCursor::new(c))
                         .translate(self.origin.to_vec2() + egui::Vec2::Y * y),
                 ),
             )
@@ -709,6 +745,7 @@ pub struct TabView {
     origin: Pos2,
     clip: Option<Rect>,
     show_x: Option<f32>,
+    #[cfg(feature = "collab")]
     followed_at: Option<(usize, f32)>,
     x_offset: f32,
     wrap_delta: f32,
@@ -2807,7 +2844,15 @@ fn key_nav(p: &mut Pass<'_>, out: &mut Typed, nav: Nav, extend: bool, fresh: boo
     };
     if !extend && cur.is_empty() && p.sel.ranges().len() == 1 {
         let r = p.range.clone().unwrap_or(0..doc.text.len());
-        let row = |b: usize| at(entry, b, false);
+        let row = |b: usize| {
+            (Canvas {
+                live: entry.live.as_ref(),
+                lines: &entry.lines,
+                text: &doc.text,
+                origin: Pos2::ZERO,
+            })
+            .row_rect_at(b)
+        };
         let edge = env.nested.and_then(|_| match nav {
             Nav::Up | Nav::Page(-1) => row(cur.head)
                 .zip(row(r.start))
@@ -3066,6 +3111,7 @@ fn lay_out(
     let mut pin_bottom = false;
     if len == 0 {
         entry.ver = None;
+        entry.key.2 = u64::MAX;
         entry.lines.clear();
         entry.live = None;
         entry.view.comp = None;
@@ -3914,8 +3960,8 @@ fn caret_content_rect(env: &Env<'_>, text: &str, head: usize, entry: &Cached) ->
         .as_ref()
         .and_then(|c| {
             Some(
-                c.galley
-                    .pos_from_cursor(CCursor::new(c.caret))
+                canvas
+                    .text_caret(&c.galley, CCursor::new(c.caret))
                     .translate(egui::Vec2::Y * canvas.lines.paragraph(c.unit)?.0),
             )
         })

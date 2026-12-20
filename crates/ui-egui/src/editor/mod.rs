@@ -297,6 +297,13 @@ impl paragraphs::Sections for LazySections<'_> {
         }
     }
 
+    fn wrap_factor(&self) -> f32 {
+        match self {
+            LazySections::Big(s) => s.wrap_factor(),
+            LazySections::Inc(s) => s.wrap_factor(),
+        }
+    }
+
     fn pending(&self) -> bool {
         match self {
             LazySections::Big(s) => s.pending(),

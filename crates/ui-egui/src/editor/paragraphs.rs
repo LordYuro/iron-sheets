@@ -13,6 +13,9 @@ pub trait Sections {
     fn line_factor(&self, _text: &str, _start: usize) -> f32 {
         1.0
     }
+    fn wrap_factor(&self) -> f32 {
+        self.line_factor("", 0)
+    }
     fn sections(&self, text: &str, start: usize, end: usize, out: &mut Vec<LayoutSection>);
     fn pending(&self) -> bool {
         false
@@ -133,6 +136,7 @@ struct Metrics {
     glyph: Glyph,
     adv: f32,
     row_h: f32,
+    lead: f32,
 }
 
 #[derive(Default)]
@@ -785,7 +789,7 @@ impl LineCache {
         }
         let mut secs = Vec::new();
         src.sections(&prog.job.text, start, end, &mut secs);
-        let base_k = src.line_factor("", 0);
+        let base_k = src.wrap_factor();
         crate::theme::stretch_rows(ui.ctx(), &mut secs, base_k);
         let first = crate::theme::first_row_height(
             ui.ctx(),
@@ -911,6 +915,12 @@ impl LineCache {
         f32::from_bits(self.ppp)
     }
 
+    pub fn font_and_row_height(&self) -> Option<(f32, f32)> {
+        self.metrics
+            .as_ref()
+            .map(|m| (m.glyph.font_height, m.row_h))
+    }
+
     fn reset_metrics(&mut self) {
         self.w_max.set(f32::NAN);
         self.metrics = None;
@@ -919,7 +929,7 @@ impl LineCache {
         self.prog = None;
     }
 
-    fn make_metrics(&mut self, ui: &egui::Ui, fmt: egui::text::TextFormat) {
+    fn make_metrics(&mut self, ui: &egui::Ui, fmt: egui::text::TextFormat, first_h: f32) {
         let g = ui.fonts_mut(|f| f.layout_job(LayoutJob::single_section("m".repeat(16), fmt)));
         let Some(pr) = g.rows.first() else { return };
         let row = (*pr.row).clone();
@@ -939,6 +949,7 @@ impl LineCache {
             glyph,
             adv: adv.max(0.5),
             row_h,
+            lead: (first_h - row_h).max(0.0),
         });
     }
 
@@ -957,7 +968,7 @@ impl LineCache {
         } else {
             usize::MAX
         };
-        let row_h = m.row_h;
+        let (row_h, lead) = (m.row_h, m.lead);
         let mut lens: Vec<u32> = Vec::new();
         let mut left = n;
         while left > cols {
@@ -968,12 +979,15 @@ impl LineCache {
         let mut rows: Vec<PlacedRow> = Vec::with_capacity(lens.len() + usize::from(trailing));
         let mut width = 0.0f32;
         for (i, &k) in lens.iter().enumerate() {
-            let Some(row) = self.row_of(k) else {
+            let Some(mut row) = self.row_of(k) else {
                 return self.dummy();
             };
+            if i == 0 && lead > 0.0 {
+                Arc::make_mut(&mut row).size.y += lead;
+            }
             width = width.max(row.size.x);
             rows.push(PlacedRow {
-                pos: egui::pos2(0.0, i as f32 * row_h),
+                pos: egui::pos2(0.0, i as f32 * row_h + if i > 0 { lead } else { 0.0 }),
                 row,
                 ends_with_newline: trailing && i + 1 == lens.len(),
             });
@@ -983,7 +997,7 @@ impl LineCache {
                 return self.dummy();
             };
             rows.push(PlacedRow {
-                pos: egui::pos2(0.0, rows.len() as f32 * row_h),
+                pos: egui::pos2(0.0, rows.len() as f32 * row_h + lead),
                 row,
                 ends_with_newline: false,
             });
@@ -994,7 +1008,7 @@ impl LineCache {
         let mut g = m.template.clone();
         g.rect = Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(width, rows.len() as f32 * row_h),
+            egui::vec2(width, rows.len() as f32 * row_h + lead),
         );
         g.rows = rows;
         g.mesh_bounds = Rect::NOTHING;
@@ -1153,7 +1167,7 @@ impl LineCache {
         prog.paras[i].pending = src.pending();
         prog.paras[i].state = src.state(start, end);
         prog.paras[i].replaced = min_h.is_some();
-        let base_k = src.line_factor("", 0);
+        let base_k = src.wrap_factor();
         crate::theme::stretch_rows(ui.ctx(), &mut secs, base_k);
         let first = crate::theme::first_row_height(ui.ctx(), &secs, factor / base_k);
         let unit = shown.as_deref().unwrap_or(&prog.job.text[start..end]);
@@ -1235,9 +1249,11 @@ impl LineCache {
                 byte_range: ByteIndex(0)..ByteIndex(0),
                 format: base.clone(),
             }];
-            crate::theme::stretch_rows(ui.ctx(), &mut b, src.line_factor("", 0));
+            let k = src.wrap_factor();
+            crate::theme::stretch_rows(ui.ctx(), &mut b, k);
+            let first = crate::theme::first_row_height(ui.ctx(), &b, src.line_factor("", 0) / k);
             let [b] = b;
-            self.make_metrics(ui, b.format);
+            self.make_metrics(ui, b.format, first);
         }
         let anchor = old.as_ref().filter(|o| !o.ys.is_empty()).map(|o| {
             let i = o.ys.partition_point(|&y| y <= view.y).saturating_sub(1);

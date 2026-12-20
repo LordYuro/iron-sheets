@@ -47,6 +47,8 @@ pub struct Tab {
     pub term: Option<PathBuf>,
     pub pane: Option<String>,
     pub split_modes: (ViewMode, ViewMode),
+    pub split_lines: (Option<f32>, Option<f32>),
+    pub split_shown: (bool, bool),
     pub restore: Option<Restore>,
     pub pdf: Option<iron_sheets_core::workspace::PdfView>,
     pub seed: u64,
@@ -136,6 +138,8 @@ impl Tab {
             nav_gen: 0,
             split_ratio: 0.5,
             split_modes: (ViewMode::Source, ViewMode::Preview),
+            split_lines: (None, None),
+            split_shown: (true, true),
             editor_scroll: PaneScroll::default(),
             preview_scroll: PaneScroll::default(),
             resync: false,
@@ -231,6 +235,7 @@ impl Tab {
         self.nav_gen += 1;
         self.editor_scroll = PaneScroll::default();
         self.preview_scroll = PaneScroll::default();
+        self.split_lines = (None, None);
         self.pending_cursor = None;
         self.pending_line = None;
         self.pending_hit = None;
