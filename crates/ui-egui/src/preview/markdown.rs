@@ -1460,7 +1460,7 @@ fn paint_tb(ui: &mut egui::Ui, pc: &mut Pc, pos: Pos2, tb: &TextBox, id: Id, seg
                 }
                 let tip = l.tip.clone();
                 egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
-                    ui.label(tip);
+                    crate::theme::tip_label(ui, tip);
                 });
                 let (click, middle) = pc.clicked;
                 let m = ctx.input(|i| i.modifiers);

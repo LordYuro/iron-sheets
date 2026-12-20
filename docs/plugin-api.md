@@ -221,7 +221,7 @@ Every field on the returned JSON object is optional (`{}` is valid).
   - `status_items`: `[{id, text, tooltip?, side: "left"|"right", priority, color?, cmd?, arg?}]`
   - `toolbar_buttons`: `[{id, label, tooltip?, location: "menu_bar"|"tab_bar", active, cmd, arg?}]`
   - `context_menu`: `[{id, label, target: "editor"|"all"|"source"|"live"|"preview", when_selection, cmd, arg?}]` (`editor` = Source + Live, `all` = every surface including the preview)
-  - `huds`: `[{id, anchor: "top_left"|"top_right"|"bottom_left"|"bottom_right"|"center"|"caret", offset: [x,y], width?, title?, interactive, widgets: [UiWidget...], clear?}]`
+  - `huds`: `[{id, anchor: "top_left"|"top_right"|"bottom_left"|"bottom_right"|"center"|"caret", offset: [x,y], width? (default: text wraps at the tooltip width, 320 px at 100 %), title?, interactive, widgets: [UiWidget...], clear?}]`
   - `panel` / `pane`: `{title, rows?, cols?, cells?, widgets?: [UiWidget...], canvas?: "<layer_id>"}`
   - `UiWidget` kinds: `label`, `heading`, `button`, `toggle`, `slider`, `select`, `text_input`, `color_picker`, `progress`, `sparkline`, `canvas`, `separator`, `row`, `column`.
 - **Layered 2D Draw Lists (`draw_layers`)**:

@@ -181,12 +181,7 @@ pub(crate) fn view_controls(
     let controls = state.ui.theme.controls;
     let view = t.view;
     let all: [(&str, ViewMode, &str, Icon); 4] = [
-        (
-            tr("Source"),
-            ViewMode::Source,
-            tr("Editor only"),
-            Icon::Source,
-        ),
+        (tr("Source"), ViewMode::Source, "", Icon::Source),
         (
             tr("Live"),
             ViewMode::Live,
@@ -199,12 +194,7 @@ pub(crate) fn view_controls(
             tr("Editor and preview side by side"),
             Icon::Split,
         ),
-        (
-            tr("Preview"),
-            ViewMode::Preview,
-            tr("Preview only"),
-            Icon::Preview,
-        ),
+        (tr("Preview"), ViewMode::Preview, "", Icon::Preview),
     ];
     let c = &state.config;
     let wanted = |m: ViewMode| match m {
@@ -232,11 +222,13 @@ pub(crate) fn view_controls(
             |ui| {
                 if show_modes {
                     for &(label, m, tip, _) in modes {
-                        if ui
-                            .selectable_label(view == m, label)
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
+                        let r = ui.selectable_label(view == m, label);
+                        let r = if tip.is_empty() {
+                            r
+                        } else {
+                            r.on_hover_text(tip)
+                        };
+                        if r.clicked() {
                             out.push(Command::SetViewMode(m));
                             ui.close();
                         }
@@ -466,7 +458,9 @@ fn segmented(
                 label,
                 &format!("view.{}", format!("{m:?}").to_lowercase()),
             ));
-            ui.weak(hint);
+            if !hint.is_empty() {
+                ui.weak(hint);
+            }
         });
         span = Some(span.map_or(r.rect, |s| s.union(r.rect)));
         if r.clicked() {

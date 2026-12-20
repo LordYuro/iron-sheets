@@ -701,6 +701,7 @@ fn page_view(
             .fixed_pos(caret.min)
             .interactable(false)
             .show(ui.ctx(), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(job));
             });
         ui.data_mut(|d| d.insert_temp(key("preedit"), preedit));

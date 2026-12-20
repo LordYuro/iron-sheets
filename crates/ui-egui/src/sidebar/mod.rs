@@ -39,12 +39,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, area: Area, shift: f32) {
 type View = (&'static str, &'static str, SidebarView);
 
 const ALL_VIEWS: &[View] = &[
-    (tr_noop!("Files"), tr_noop!("File tree"), SidebarView::Files),
-    (
-        tr_noop!("Search"),
-        tr_noop!("Search the workspace"),
-        SidebarView::Search,
-    ),
+    (tr_noop!("Files"), "", SidebarView::Files),
+    (tr_noop!("Search"), "", SidebarView::Search),
     (
         tr_noop!("Outline"),
         tr_noop!("Headings of the open note"),
@@ -237,15 +233,18 @@ fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
             if v == SidebarView::Collab {
                 crate::collab::badge(ui.painter(), r.rect, state.collab.unread());
             }
-            ui.ctx()
-                .accesskit_node_builder(r.id, |b| b.set_description(tr(hint)));
+            if !hint.is_empty() {
+                ui.ctx()
+                    .accesskit_node_builder(r.id, |b| b.set_description(tr(hint)));
+            }
             let r = r.on_hover_ui(|ui| {
-                ui.label(crate::tab_ui::tip_with_key(
-                    &state.keymap,
-                    tr(label),
-                    &id(v),
-                ));
-                ui.weak(tr(hint));
+                crate::theme::tip_label(
+                    ui,
+                    crate::tab_ui::tip_with_key(&state.keymap, tr(label), &id(v)),
+                );
+                if !hint.is_empty() {
+                    ui.weak(tr(hint));
+                }
                 #[cfg(feature = "collab")]
                 if let Some(t) =
                     crate::collab::unread_tip(state).filter(|_| v == SidebarView::Collab)
@@ -292,7 +291,7 @@ fn show_strip(ui: &mut egui::Ui, state: &mut AppState) {
                             .on_hover_ui(|ui| {
                                 ui.label(crate::tab_ui::tip_with_key(
                                     &state.keymap,
-                                    tr(hint),
+                                    tr(if hint.is_empty() { label } else { hint }),
                                     &id(v),
                                 ));
                             })

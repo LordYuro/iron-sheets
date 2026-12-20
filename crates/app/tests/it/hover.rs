@@ -596,3 +596,61 @@ fn typst_embeds_show_their_source_when_set() {
     settle(&mut h);
     shot(&mut h, "typst-embed-back-to-pages");
 }
+
+#[test]
+fn a_tooltip_whose_text_grows_while_open_does_not_wrap_at_the_old_width() {
+    let long = "a longer tooltip text that grows while the tooltip stays open";
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(800.0, 300.0))
+        .build_ui_state(
+            move |ui, grown: &mut bool| {
+                let r = ui.button("target");
+                egui::Tooltip::for_widget(&r).show(|ui| {
+                    iron_sheets::theme::tip_label(ui, if *grown { long } else { "short" });
+                });
+            },
+            false,
+        );
+    h.get_by_label("target").hover();
+    h.run_steps(3);
+    *h.state_mut() = true;
+    h.run_steps(3);
+    let tip = h.get_by_label(long).rect();
+    assert!(
+        tip.height() < 2.0 * 16.0,
+        "the grown text stays on one line: {tip:?}"
+    );
+}
+
+#[test]
+fn settings_help_shows_once_as_a_tooltip_or_inline() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let tip = "Wrap the editor in a centred 900 px column";
+    {
+        let st = &mut h.state_mut().app().state;
+        st.settings.open = true;
+        st.settings.search = "readable line".into();
+    }
+    settle(&mut h);
+    assert!(h.query_by_label(tip).is_none(), "hidden until hovered");
+    h.get_by_label("Readable line length in editor").hover();
+    h.run_steps(4);
+    assert!(h.query_by_label(tip).is_some(), "shown on hover");
+    shot(&mut h, "settings_row_help_tooltip");
+
+    let inline = "Left out of everything, search included; globs such as node_modules, *.bak";
+    h.event(Event::PointerMoved(egui::pos2(900.0, 600.0)));
+    h.state_mut().app().state.settings.search = "exclude patterns".into();
+    settle(&mut h);
+    assert_eq!(h.query_all_by_label(inline).count(), 1, "printed inline");
+    let row = h.get_by_label("node_modules").rect().left_center() - egui::vec2(50.0, 0.0);
+    h.event(Event::PointerMoved(row));
+    h.run_steps(4);
+    assert_eq!(
+        h.query_all_by_label(inline).count(),
+        1,
+        "and not again on hover"
+    );
+    shot(&mut h, "settings_row_help_inline");
+}

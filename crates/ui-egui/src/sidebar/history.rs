@@ -421,12 +421,14 @@ impl HistoryPanel {
                         }
                         Some(_) => {}
                         None => {
-                            ui.weak(tr("Someone else's step: only the host or its author can undo it"));
+                            ui.weak(tr(
+                                "Someone else's step: only the host or its author can undo it",
+                            ));
                         }
                     }
                     if ui
                         .button(tr("Restore this version"))
-                        .on_hover_text(tr("Replaces the note with its text right after this step, as one new edit"))
+                        .on_hover_text(tr("Restore the note to this step (one new edit)"))
                         .clicked()
                     {
                         out.push(Command::RestoreText {
@@ -435,7 +437,11 @@ impl HistoryPanel {
                             text: d.after.clone(),
                         });
                     }
-                    if ui.button(tr("Copy")).on_hover_text(tr("Copies the added lines")).clicked() {
+                    if ui
+                        .button(tr("Copy"))
+                        .on_hover_text(tr("Copies the added lines"))
+                        .clicked()
+                    {
                         ui.ctx().copy_text(d.added.join("\n"));
                     }
                 });

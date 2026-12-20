@@ -68,9 +68,8 @@ pub fn message_text(m: &StatusMsg) -> Cow<'_, str> {
 }
 
 pub const WATCH_LIMIT_LABEL: &str = crate::tr_noop!("File watching limit reached");
-pub const WATCH_LIMIT_TIP: &str = crate::tr_noop!(
-    "Changes in some folders are not detected. Raise fs.inotify.max_user_watches (sysctl), then press Rescan."
-);
+pub const WATCH_LIMIT_TIP: &str =
+    crate::tr_noop!("Some changes go unnoticed: raise fs.inotify.max_user_watches, then Rescan");
 
 pub fn activity_text(
     link_pending: bool,

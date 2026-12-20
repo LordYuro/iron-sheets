@@ -794,7 +794,7 @@ fn tab_tip(resp: &egui::Response, state: &AppState, i: usize) {
         return;
     }
     resp.clone().on_hover_ui(|ui| {
-        ui.label(t.path.display().to_string());
+        crate::theme::tip_label(ui, t.path.display().to_string());
         #[cfg(feature = "collab")]
         if let Some(tip) = crate::collab::tab_tip(state, &t.path) {
             ui.label(tip);

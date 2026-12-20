@@ -498,19 +498,22 @@ fn reset_focus_id() -> egui::Id {
 fn confirm_reset(ctx: &egui::Context, ui_state: &mut SettingsUi) -> bool {
     let mut ok = false;
     let r = egui::Modal::new(egui::Id::NULL.with("settings_reset_all")).show(ctx, |ui| {
+        ui.set_max_width(420.0);
         ui.heading(tr("Reset all"));
         ui.separator();
-        ui.label(tr("Reset every option and shortcut to its default?"));
+        ui.label(tr(
+            "Reset every option and shortcut to its default and clear this workspace's own values? This cannot be undone.",
+        ));
         ui.horizontal(|ui| {
-            let reset = ui.button(tr("Reset"));
-            if reset
+            let cancel = ui.button(tr("Cancel"));
+            if cancel
                 .ctx
                 .data_mut(|d| d.remove_temp::<bool>(reset_focus_id()).is_some())
             {
-                reset.request_focus();
+                cancel.request_focus();
             }
-            ok = reset.clicked();
-            if ui.button(tr("Cancel")).clicked() || ok {
+            ok = ui.button(tr("Reset")).clicked();
+            if cancel.clicked() || ok {
                 ui_state.confirm_reset = false;
             }
         });
@@ -1169,11 +1172,10 @@ fn pick_row(
                     ui.allocate_space(row);
                     continue;
                 }
-                if ui
-                    .selectable_label(cur == s, short(s))
-                    .on_hover_text(s)
-                    .clicked()
-                {
+                let text = short(s);
+                let r = ui.selectable_label(cur == s, &text);
+                let r = if text == *s { r } else { r.on_hover_text(s) };
+                if r.clicked() {
                     *cur = s.clone();
                     changed = true;
                 }
@@ -1304,6 +1306,22 @@ fn item_row(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it: 
     item_row_inner(ui, state, ui_state, it)
 }
 
+fn help_inline(it: &Item) -> bool {
+    let typed = matches!(
+        it.kind,
+        Kind::Lines(..)
+            | Kind::WsLines(..)
+            | Kind::WsText(_)
+            | Kind::Path(..)
+            | Kind::Text(_)
+            | Kind::DailyRoot
+    );
+    typed
+        || it.section == Section::Extensions
+            && matches!(it.kind, Kind::Bool(_))
+            && !it.label.starts_with(' ')
+}
+
 fn item_row_inner(
     ui: &mut egui::Ui,
     state: &mut Lent,
@@ -1312,6 +1330,14 @@ fn item_row_inner(
 ) -> bool {
     let mut changed = false;
     state.shows_live |= live_row(&it.kind);
+    let inline = help_inline(it) && !it.help.is_empty();
+    let tip = |r: egui::Response| {
+        if inline || it.help.is_empty() {
+            r
+        } else {
+            r.on_hover_text(tr(it.help))
+        }
+    };
     ui.horizontal_wrapped(|ui| {
         (|ui: &mut egui::Ui| {
             let cfg = &mut state.config;
@@ -1325,14 +1351,14 @@ fn item_row_inner(
             };
             let lab = match &it.kind {
                 Kind::Bool(f) => {
-                    let r = ui.checkbox(f(cfg), label).on_hover_text(tr(it.help));
+                    let r = tip(ui.checkbox(f(cfg), label));
                     changed |= r.changed();
                     None
                 }
                 _ => Some(ui.label(label)),
             };
             let Some(lab) = lab else { return };
-            let lab = lab.on_hover_text(tr(it.help));
+            let lab = tip(lab);
             match &it.kind {
                 Kind::Bool(_) => {}
                 Kind::F32(f, lo, hi) if it.label == ZOOM_LABEL => {
@@ -1823,19 +1849,7 @@ fn item_row_inner(
         }
         changed |= scope_mark(ui, state, ui_state, it);
     });
-    let typed = matches!(
-        it.kind,
-        Kind::Lines(..)
-            | Kind::WsLines(..)
-            | Kind::WsText(_)
-            | Kind::Path(..)
-            | Kind::Text(_)
-            | Kind::DailyRoot
-    );
-    let module = it.section == Section::Extensions
-        && matches!(it.kind, Kind::Bool(_))
-        && !it.label.starts_with(' ');
-    if (typed || module) && !it.help.is_empty() {
+    if inline {
         ui.label(RichText::new(tr(it.help)).small().weak());
     }
     match iron_sheets_app_core::settings_model::example(it.label, &state.config)
@@ -1881,9 +1895,7 @@ fn scope_mark(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut SettingsUi, it
         ui.label(RichText::new(tr("Set for this workspace")).small().strong());
         let reset = ui
             .small_button(tr("Use the value for all workspaces"))
-            .on_hover_text(tr(
-                "Remove this workspace's own value; the row follows the setting for all workspaces again",
-            ))
+            .on_hover_text(tr("Follow the setting for all workspaces again"))
             .clicked();
         if reset {
             state
@@ -2079,9 +2091,7 @@ fn git_repos_row(ui: &mut egui::Ui, state: &mut Lent) -> bool {
 }
 
 fn item_text(ui: &mut egui::Ui, text: &str) -> bool {
-    let r = ui
-        .add(egui::Label::new(text).sense(egui::Sense::click()))
-        .on_hover_text(tr("Click to edit"));
+    let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
     let tip = fill(tr("Edit {item}"), &[("item", text)]);
     r.clicked() || crate::icons::button(ui, crate::icons::Icon::Edit, &tip).clicked()
 }
@@ -2114,16 +2124,13 @@ fn browse_button(
     status: &mut iron_sheets_app_core::state::Status,
 ) -> bool {
     let free = ui_state.browse.is_none();
-    let tip = tr("Choose with the system file dialog");
     let mut folder = matches!(kind, PathKind::Folder | PathKind::WsFolder);
     let mut clicked = ui
         .add_enabled(free, egui::Button::new(tr("Browse…")))
-        .on_hover_text(tip)
         .clicked();
     if kind == PathKind::FileOrFolder
         && ui
             .add_enabled(free, egui::Button::new(tr("Browse folder…")))
-            .on_hover_text(tip)
             .clicked()
     {
         (clicked, folder) = (true, true);
@@ -2831,10 +2838,8 @@ fn plugins_row(
                                             &want.network_domains
                                         };
                                         let doms = shown.join(", ");
-                                        let label = fill(
-                                            tr("network ({domains})"),
-                                            &[("domains", &doms)],
-                                        );
+                                        let label =
+                                            fill(tr("network ({domains})"), &[("domains", &doms)]);
                                         if ui.checkbox(&mut n.network, label).changed() {
                                             if n.network {
                                                 n.network_domains = want.network_domains.clone();
@@ -2874,7 +2879,9 @@ fn plugins_row(
                                     install.rx.is_none(),
                                     egui::Button::new(tr("Replace (.wasm)…")),
                                 )
-                                .on_hover_text(tr("Remove this plugin folder and replace it with a chosen .wasm or plugin.toml"))
+                                .on_hover_text(tr(
+                                    "Replace this plugin with another .wasm or plugin.toml",
+                                ))
                                 .clicked()
                             {
                                 match spawn_plugin_picker(
@@ -3154,9 +3161,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
         };
         if ui
             .selectable_label(search.waiting, text)
-            .on_hover_text(tr(
-                "Press a key combination to list the commands bound to it",
-            ))
+            .on_hover_text(tr("Press keys to find their command"))
             .clicked()
         {
             crate::keys_egui::reset_capture(ui.ctx());

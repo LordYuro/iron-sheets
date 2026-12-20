@@ -10,6 +10,7 @@ pub fn show_overlay(perf: &Perf, ctx: &egui::Context) {
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.monospace(format!("fps: {} (last second)", perf.fps()));
                 ui.monospace(format!(

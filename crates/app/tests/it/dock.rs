@@ -696,10 +696,10 @@ fn a_tab_dropped_on_the_new_window_target_becomes_a_window() {
         h.step();
     }
     h.step();
+    let hint = h.get_by_label("Release to open in a new window").rect();
     assert!(
-        h.query_by_label("Release to open in a new window")
-            .is_some(),
-        "the hint at the pointer"
+        hint.width() > 2.0 * hint.height(),
+        "the hint stays on one line: {hint:?}"
     );
     shot(&mut h, "dock_new_window_target");
     h.event(Event::PointerButton {

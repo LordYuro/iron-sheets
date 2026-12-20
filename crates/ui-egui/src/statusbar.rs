@@ -476,7 +476,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 need_gap = true;
                 if ui
                     .small_button(tr(PRO_LABEL))
-                    .on_hover_text(tr("Customisation is hidden. Click to turn off"))
+                    .on_hover_text(tr("Click to turn off"))
                     .clicked()
                 {
                     out.push(Command::ToggleProfessional);
@@ -517,13 +517,16 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                 let max_lbl_w = (ui.available_width() - btn_reserve).max(0.0);
                 let shown_text =
                     crate::elide::elide_end(text, max_lbl_w, |t| text_w_cached(ui, font_gen, t));
+                let elided = shown_text != *text;
                 let resp = ui.add(
                     egui::Label::new(egui::RichText::new(shown_text).color(color))
                         .selectable(false)
                         .sense(egui::Sense::hover()),
                 );
                 if *error {
-                    resp.on_hover_text(text.as_str());
+                    if elided {
+                        resp.on_hover_text(text.as_str());
+                    }
                     if let Some((label, cmd)) = &action
                         && ui.small_button(*label).clicked()
                     {
@@ -876,11 +879,14 @@ mod git_seg {
             match self {
                 GitSeg::Unavailable => {
                     ui.add(
-                        egui::Label::new(egui::RichText::new(tr("Git unavailable")).color(ui.visuals().weak_text_color()))
-                            .selectable(false)
-                            .sense(egui::Sense::hover()),
+                        egui::Label::new(
+                            egui::RichText::new(tr("Git unavailable"))
+                                .color(ui.visuals().weak_text_color()),
+                        )
+                        .selectable(false)
+                        .sense(egui::Sense::hover()),
                     )
-                    .on_hover_text(tr("System git executable was not found; install git to see branch and file status"));
+                    .on_hover_text(tr("git not found: install it for branch and file status"));
                     None
                 }
                 GitSeg::Branch {
