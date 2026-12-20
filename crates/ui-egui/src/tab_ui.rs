@@ -338,6 +338,22 @@ pub(crate) fn tab_menu(
             out.push(Command::RevealInFileManager(t.path.clone()));
             ui.close();
         }
+        if ui.button(tr("Reveal in file tree")).clicked() {
+            out.push(Command::RevealInTree(t.path.clone()));
+            ui.close();
+        }
+        let linkable =
+            iron_sheets_core::applink::AppLink::for_file(&state.workspace.roots, &t.path).is_some();
+        if ui
+            .add_enabled(linkable, egui::Button::new(tr("Copy iron-sheets link")))
+            .clicked()
+        {
+            out.push(Command::CopyAppLink {
+                path: t.path.clone(),
+                at_caret: false,
+            });
+            ui.close();
+        }
         #[cfg(feature = "collab")]
         if t.path.is_file() {
             crate::collab::share_items(

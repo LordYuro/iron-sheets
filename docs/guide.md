@@ -46,7 +46,7 @@ Inline HTML (module "Inline HTML", Settings > Modules, on by default): `<kbd>Ctr
 Instead of the usual `()[]`, `[[]]` is also supported. Hovering with CTRL also shows a popup to the linked file.
 
 ### iron-sheets links
-"Copy iron-sheets link" (file tree context menu, editor context menu, palette `file.copy_app_link`) copies a link such as `iron-sheets://open?root=Notes&path=Projects/Plan.md&line=12`: the name of the workspace folder (its name on disk, not a label given to it in the workspace), the path inside it (always `/`, percent-encoded) and, from the editor or palette, the caret's line. Someone with a workspace folder of the same name and the same layout opens the same note with it, wherever the folder is on their disk. A `#Heading` at the end opens at that heading instead of a line. Such a link opens when clicked in a note (`[text](iron-sheets://open?...)`) or passed on the command line (`iron-sheets --open-link "iron-sheets://open?..."`, which takes nothing else, or as a plain argument; in the workspace that would open anyway). A missing folder or file is a notice with the next step (add the folder, show the folder); a path with `..` or an absolute path is refused. To open them from a browser or another program, press Settings > General > "Register iron-sheets links" once: on Windows it writes `HKCU\Software\Classes\iron-sheets` (current user only), on Linux `~/.local/share/applications/iron-sheets-links.desktop` plus `xdg-mime default`. Nothing is registered without that button; "Unregister" next to it removes the registration again (the desktop file, or the registry key; only while links open in this program, another program's registration is left alone), and the line below the buttons says where such links open now (this program, another program with its command, or not registered; checked in the background when the row is shown). A link opened from outside while iron sheets runs goes to the running program (it opens there and its window is raised; the second process exits at once); only when none runs does it start a new one. The running program listens on a loopback port named, with a random token, in the file `link-handoff` of its cache folder. Limits: [issues/appcore-applink-limits.md](issues/appcore-applink-limits.md).
+"Copy iron-sheets link" (file tree context menu, editor context menu, palette `file.copy_app_link`) copies a link such as `iron-sheets://open?root=Notes&path=Projects/Plan.md&line=12`: the name of the workspace folder (its name on disk, not a label given to it in the workspace), the path inside it (always `/`, percent-encoded) and, from the editor or palette, the caret's line. Someone with a workspace folder of the same name and the same layout opens the same note with it, wherever the folder is on their disk. A `#Heading` at the end opens at that heading instead of a line. A tab's right-click menu has "Copy iron-sheets link" (without a line) and "Reveal in file tree" too. Such a link opens when clicked in a note (`[text](iron-sheets://open?...)`, `<iron-sheets://open?...>`; `iron-sheets:open?...` and a trailing `/` after `open` work too) or passed on the command line (`iron-sheets --open-link "iron-sheets://open?..."`, which takes nothing else, or as a plain argument; in the workspace that would open anyway). A missing folder or file is a notice with the next step (add the folder, show the folder); a path with `..` or an absolute path is refused. To open them from a browser or another program, press Settings > General > "Register iron-sheets links" once: on Windows it writes `HKCU\Software\Classes\iron-sheets` (current user only), on Linux `~/.local/share/applications/iron-sheets-links.desktop` plus `xdg-mime default`. Nothing is registered without that button; "Unregister" next to it removes the registration again (the desktop file, or the registry key; only while links open in this program, another program's registration is left alone), and the line below the buttons says where such links open now (this program, another program with its command, or not registered; checked in the background when the row is shown). A link opened from outside while iron sheets runs goes to the running program (it opens there and its window is raised; the second process exits at once); only when none runs does it start a new one. The running program listens on a loopback port named, with a random token, in the file `link-handoff` of its cache folder. Limits: [issues/appcore-applink-limits.md](issues/appcore-applink-limits.md).
 
 **Restart.** "Restart iron sheets" (palette `app.restart`, no default key; bind one in Settings > Keyboard) quits like Quit (unsaved notes are saved or asked about; cancelling that question cancels the restart) and then starts the same program file with the same command-line arguments (except `--open-link` and its link). When the program file cannot be found the app stays open and says so in the status bar.
 
@@ -261,15 +261,17 @@ cargo run -p iron-sheets --release --features collab
    **Share...** (a tab's right-click menu has **Share this note**). The "Live collaboration" panel opens (a sidebar
    view like the calendar: drag its tab into the main area or the other sidebar like any view; its sections You,
    Share, Active shares and Join a share fold with a click or Tab + Enter on their heading and stay folded after a
-   restart) with **Copy ticket**
-   and **Copy link** (also **Collaboration > Copy ticket**). For a password, type it into "Password (optional)" in
-   the panel's Share section before sharing; it is used for that one share.
-2. Send the ticket (a long text starting with `iron-sheets-share-2-`) or the link (`iron-sheets://join?ticket=...`)
+   restart) with **Copy link** (its **Details** show the ticket text itself, wrapped and selectable). For a password,
+   type it into "Password (optional)" in the panel's Share section before sharing; it is used for that one share.
+2. Send the link (`iron-sheets://join?ticket=...`) or the ticket (a text starting with `iron-sheets-share-3-`)
    to the other person, for example in a chat; tell the password another way (aloud, another messenger).
 3. **Guest:** **Collaboration > Join shared note...** opens the panel; paste the ticket or the link into the join
-   field (a link becomes its ticket; opening such a link with the app, once Settings > General > "Register
-   iron-sheets links" was pressed, fills the field too, it never joins by itself). A share with a password shows a
-   Password field. A note opens as a file in `<config>/shared/`, a folder arrives as a folder there with the same
+   field (a link becomes its ticket), or open the link: a click on it in a note (preview, or Ctrl+click in the
+   editor) or, once Settings > General > "Register iron-sheets links" was pressed, a click in a browser or chat. A link
+   never joins by itself: it fills in the ticket, and the panel names the share (note or folder) and says that joining
+   connects to its host and shares your IP address with them. Join has the focus, so Enter joins and Esc cancels; a
+   share with a password puts the focus on its Password field instead (Enter there joins). A password typed for another
+   ticket is cleared. A note opens as a file in `<config>/shared/`, a folder arrives as a folder there with the same
    subfolders and file names (a `.typ` stays `.typ`, a `.txt` stays `.txt`; an extension that is not a plain text
    format gets `.txt` appended), listed in the sidebar as "Shared with me". Notes the host adds to a shared folder
    while it is shared appear on the guests' side too.
@@ -277,14 +279,17 @@ cargo run -p iron-sheets --release --features collab
 No server, account or port forwarding: the apps connect directly (encrypted; a public relay helps when a router blocks
 the direct way). The status bar shows "N people" while connected, a shared note's tab and its file tree row (or a shared folder's row) carry a link icon (hover: who shares it and the share's name, then who else is in it), small
 dots in the people's colours sit on the tab and on the file tree row of the note someone is in, and the panel lists
-every share with who is in it and where their caret is (**Go to** or a click on their colour dot jumps there, **Follow**
+every share with who is in it and where their caret is (**Go to** or a click on their colour dot opens the note at their
+exact caret, also in the preview, **Follow**
 opens the note they are on and keeps their view in yours: their top line when they scroll, their caret whenever it moves,
-in Source, Live, Split and Preview, also to the next note they switch to, until you scroll, type or click in the note
+in Source, Live, Split and Preview, sideways too when their caret is in a wide code block or table of the preview or in
+a long line of the editor without line wrapping, also to the next note they switch to, until you scroll, type or click in the note
 yourself, press Esc, click "Following ..." in the status bar or **Stop following**). When someone in the same note has
 their caret above or below what you see, a small tag with their name in their colour sits at the top or bottom edge of
-the editor; a click scrolls to their caret. Settings > General > "Mark other people's carets on the scroll bar" (off by
-default) adds a mark in their colour on the editor's scroll bar. Other people's carets also show in the Markdown
-preview (Settings > General > "Show other people's carets in the preview", on by default).
+the editor or the Markdown preview; a click scrolls to their caret. Settings > General > "Mark other people's carets on
+the scroll bar" (off by default) adds a mark in their colour on the scroll bar of the editor and the preview. Other
+people's selections show in the Markdown preview in their colour, and their carets too (Settings > General > "Show
+other people's carets in the preview", on by default).
 **Stop sharing** (host: in the panel, **Collaboration > Stop sharing or leave this note**, or the right-click menu of
 the shared note or folder) or **Leave** (guest) ends it; the host's notes on disk are the originals, Leave deletes the
 guest's copies (and the "shared" folder once it is empty). When the host stops sharing, each guest is asked whether to

@@ -10,6 +10,8 @@ mod minimap;
 pub use iron_sheets_app_core::editor::{find_model, floor_boundary, wiki_model};
 mod paragraphs;
 mod view;
+#[cfg(feature = "collab")]
+pub(crate) use view::peers;
 pub(crate) use view::request_plain_paste;
 
 use crate::command::Command;

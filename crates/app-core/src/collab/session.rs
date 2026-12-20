@@ -51,12 +51,12 @@ pub enum Op {
     PickFolder,
     OpenPanel,
     Join(String),
+    JoinLink(String),
     Retry(u64),
     Stop(u64),
     Keep(u64),
     StopActive,
     StopPath(PathBuf),
-    CopyTicket,
     CopyLink(u64),
     Follow(u64, u64),
     Unfollow,
@@ -168,6 +168,7 @@ pub struct Collab {
     pub join_password: String,
     pub join_error: Option<String>,
     pub join_focus: bool,
+    pub join_confirm: bool,
     pub password: String,
     pub ask_end: Vec<u64>,
     pub follow: Option<Following>,
@@ -393,8 +394,17 @@ pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
                     .error(tr("Cannot share: save the note as a file first")),
             }
         }
-        op @ (Op::PickFolder | Op::CopyTicket | Op::CopyLink(_)) => {
+        op @ (Op::PickFolder | Op::CopyLink(_)) => {
             return Some(Command::Collab(op));
+        }
+        Op::JoinLink(ticket) => {
+            let c = &mut st.collab;
+            if c.join_text != ticket {
+                c.join_password.clear();
+            }
+            (c.join_text, c.join_error) = (ticket, None);
+            (c.join_focus, c.join_confirm) = (true, true);
+            open_panel(st);
         }
         Op::Join(ticket) => {
             open_panel(st);
@@ -405,7 +415,7 @@ pub fn execute<U>(st: &mut AppState<U>, cmd: Command) -> Option<Command> {
                     st.collab.join_error = None;
                 }
                 Err(e) => {
-                    st.collab.join_text = wire::ticket_text(&ticket).to_string();
+                    st.collab.join_text = wire::ticket_text(&ticket);
                     st.collab.join_password = password;
                     st.collab.join_error = Some(e);
                 }
@@ -487,14 +497,6 @@ pub fn session_of<'a>(c: &'a Collab, path: &Path) -> Option<&'a Session> {
 
 fn active_session<U>(st: &AppState<U>) -> Option<&Session> {
     session_of(&st.collab, st.tabs.active_path()?)
-}
-
-pub fn ticket_to_copy<U>(st: &AppState<U>) -> Option<String> {
-    let live = |s: &&Session| s.host && matches!(s.conn, Conn::Waiting | Conn::Connected);
-    active_session(st)
-        .filter(live)
-        .or_else(|| st.collab.sessions.iter().rev().find(live))
-        .and_then(|s| s.ticket.clone())
 }
 
 pub fn stop<U>(st: &mut AppState<U>, id: u64) {
@@ -879,7 +881,7 @@ fn join<U>(st: &mut AppState<U>, ticket: &str, password: Option<&str>) -> Result
         });
         s
     };
-    (s.ticket, s.note, s.token, s.addr) = (Some(ticket.to_string()), t.note, t.token, t.addr);
+    (s.ticket, s.note, s.token, s.addr) = (Some(ticket), t.note, t.token, t.addr);
     s.key = st.collab.key;
     s.password = password.filter(|_| t.password).map(str::to_string);
     s.start(&*net, st.waker.clone());

@@ -801,4 +801,36 @@ mod tests {
         );
         assert!(matches!(next_event(&grx), NetEvent::Closed(0, _)));
     }
+
+    #[test]
+    fn a_typical_ticket_is_short() {
+        let relay: iroh::RelayUrl = "https://euc1-1.relay.n0.iroh.link./"
+            .parse()
+            .expect("relay url");
+        let ips = [
+            "192.168.178.23:51234",
+            "203.0.113.77:51234",
+            "[2001:db8:4f2a:1c00:1234:5678:9abc:def0]:51235",
+            "[2001:db8:4f2a:1c00:a1b2:c3d4:e5f6:789a]:51235",
+        ];
+        let addr = iroh::EndpointAddr::from_parts(
+            iroh::SecretKey::from_bytes(&[3; 32]).public(),
+            std::iter::once(iroh::TransportAddr::Relay(relay)).chain(
+                ips.iter()
+                    .map(|a| iroh::TransportAddr::Ip(a.parse().expect("socket address"))),
+            ),
+        );
+        let t = wire::Ticket {
+            note: [7; 16],
+            token: [9; 16],
+            folder: false,
+            password: false,
+            name: "Meeting notes.md".into(),
+            addr: postcard::to_stdvec(&addr).expect("postcard"),
+        };
+        let s = t.encode();
+        eprintln!("typical ticket: {} chars", s.len());
+        assert!(s.len() <= 260, "{} chars, 380 as hex: {s}", s.len());
+        assert_eq!(wire::Ticket::parse(&s), Ok(t));
+    }
 }

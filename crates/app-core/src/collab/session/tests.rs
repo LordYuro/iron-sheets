@@ -79,6 +79,27 @@ fn host_and_guest(
 }
 
 #[test]
+fn a_join_link_only_asks_and_never_reuses_another_tickets_password() {
+    let ((_hd, mut h), (_gd, mut g), _hp, ticket) = host_and_guest(Arc::new(Memory::default()));
+    g.collab.join_text = "iron-sheets-share-3-other".into();
+    g.collab.join_password = "stale-password".into();
+    run(&mut g, Op::JoinLink(ticket.clone()));
+    assert!(
+        g.collab.sessions.is_empty(),
+        "a link does not join by itself"
+    );
+    assert_eq!(g.collab.join_text, ticket);
+    assert!(g.collab.join_confirm && g.collab.join_password.is_empty());
+    g.collab.join_password = "typed".into();
+    run(&mut g, Op::JoinLink(ticket.clone()));
+    assert_eq!(g.collab.join_password, "typed", "the same ticket keeps it");
+    g.collab.join_password.clear();
+    run(&mut g, Op::Join(ticket));
+    assert!(pump(&mut h, &mut g, 10, |h, g| conn(h) == Conn::Connected
+        && conn(g) == Conn::Connected));
+}
+
+#[test]
 fn share_join_edit_both_ways_reconnect_and_leave() {
     let ((_hd, mut h), (_gd, mut g), hp, ticket) = host_and_guest(Arc::new(Memory::default()));
     run(&mut g, Op::Join(ticket.clone()));
@@ -846,7 +867,7 @@ fn caret_colour_and_file_travel_with_presence_and_menu_ops_find_the_session() {
     let ((_hd, mut h), (_gd, mut g), hp, ticket) = host_and_guest(Arc::new(Memory::default()));
     h.config.collab_color = "#123456".into();
     put_caret(&mut h, &hp, 3);
-    run(&mut g, Op::Join(ticket.clone()));
+    run(&mut g, Op::Join(ticket));
     assert!(pump(&mut h, &mut g, 10, |_, g| g.collab.sessions[0]
         .peers
         .first()
@@ -871,19 +892,6 @@ fn caret_colour_and_file_travel_with_presence_and_menu_ops_find_the_session() {
         .peers
         .first()
         .is_some_and(|p| p.color == [0xab, 0xcd, 0xef])));
-    assert_eq!(ticket_to_copy(&h).as_deref(), Some(ticket.as_str()));
-    assert_eq!(
-        ticket_to_copy(&g),
-        None,
-        "guests have no ticket to hand out"
-    );
-    assert!(
-        matches!(
-            execute(&mut h, Command::Collab(Op::CopyTicket)),
-            Some(Command::Collab(Op::CopyTicket))
-        ),
-        "the clipboard is the frontend's"
-    );
     run(&mut h, Op::StopActive);
     assert!(h.collab.sessions.is_empty() && !h.docs.get(&hp).expect("doc").is_shared());
     run(&mut h, Op::StopActive);

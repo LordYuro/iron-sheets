@@ -10,17 +10,6 @@ use std::sync::Arc;
 
 pub fn frontend(st: &mut AppState, platform: &mut dyn Platform, waker: &Arc<dyn Waker>, op: Op) {
     match op {
-        Op::CopyTicket => match session::ticket_to_copy(st) {
-            Some(t) => {
-                platform.clipboard_set(&t);
-                st.status.info(tr(
-                    "Ticket copied: send it to the people you want to edit with",
-                ));
-            }
-            None => st
-                .status
-                .error(tr("Nothing is shared yet: share a note or a folder first")),
-        },
         Op::CopyLink(id) => {
             if let Some(l) = st
                 .collab
@@ -30,9 +19,8 @@ pub fn frontend(st: &mut AppState, platform: &mut dyn Platform, waker: &Arc<dyn 
                 .and_then(session::link_of)
             {
                 platform.clipboard_set(&l);
-                st.status.info(tr(
-                    "Link copied: whoever opens it gets the join field filled in",
-                ));
+                st.status
+                    .info(tr("Link copied: opening it offers to join the share"));
             }
         }
         #[cfg(feature = "pdf-view")]
@@ -265,20 +253,39 @@ fn status(s: &Session) -> (String, bool) {
     }
 }
 
-fn line_of(st: &AppState, path: &Path, at: usize) -> Option<usize> {
-    let text = &st.docs.get(path)?.text;
-    Some(text.get(..at)?.matches('\n').count())
+fn caret_of(st: &AppState, path: &Path, p: &Peer) -> Option<(u32, u32)> {
+    use iron_sheets_app_core::editor::selection::{Sel, Selections};
+    let doc = st.docs.get(path)?;
+    let (a, h) = p.sel?;
+    let sel = Selections::new(vec![Sel::new(a, h)], 0);
+    let head = doc.map_selections(p.version, &sel)?.primary().head;
+    let before = doc.text.get(..head)?;
+    let start = before.rfind('\n').map_or(0, |i| i + 1);
+    Some((
+        u32::try_from(before.matches('\n').count()).ok()?,
+        u32::try_from(before[start..].chars().count()).ok()?,
+    ))
 }
 
 fn peer_row(ui: &mut egui::Ui, st: &AppState, s: &Session, p: &Peer, out: &mut Vec<Command>) {
     ui.horizontal_wrapped(|ui| {
         ui.add_space(12.0);
         let item = p.item.and_then(|i| s.items.iter().find(|it| it.id == i));
-        let line = item.and_then(|it| p.sel.and_then(|(_, h)| line_of(st, &it.path, h)));
-        let go = item.map(|it| Command::OpenPath {
-            path: it.path.clone(),
-            new_tab: false,
-            line: line.and_then(|l| u32::try_from(l).ok()),
+        let caret = item.and_then(|it| caret_of(st, &it.path, p));
+        let line = caret.map(|c| c.0 as usize);
+        let go = item.map(|it| match caret {
+            Some((line, col)) => Command::OpenHit {
+                path: it.path.clone(),
+                new_tab: false,
+                line,
+                col,
+                len: 0,
+            },
+            None => Command::OpenPath {
+                path: it.path.clone(),
+                new_tab: false,
+                line: None,
+            },
         });
         let tip = fill(tr("Show {name}'s caret"), &[("name", &p.name)]);
         let (rect, r) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::click());
@@ -368,23 +375,14 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
         .as_deref()
         .filter(|_| s.host && matches!(s.conn, Conn::Waiting | Conn::Connected));
     ui.horizontal_wrapped(|ui| {
-        if let Some(t) = ticket {
-            if ui
-                .button(tr("Copy ticket"))
-                .on_hover_text(tr("Send it to the people you want to edit with"))
-                .clicked()
-            {
-                ui.ctx().copy_text(t.to_string());
-            }
+        if ticket.is_some() {
             if ui
                 .button(tr("Copy link"))
-                .on_hover_text(tr("An iron-sheets://join link with the ticket: opening it fills in the join field"))
+                .on_hover_text(tr("An iron-sheets://join link with the ticket: opening it offers to join the share"))
                 .clicked()
             {
                 out.push(Command::Collab(Op::CopyLink(s.id)));
             }
-        }
-        if ticket.is_some() {
             ui.weak(tr(
                 "Anyone with the ticket can join and edit; it holds your IP addresses. Stop sharing revokes it.",
             ));
@@ -429,8 +427,9 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
         .show(ui, |ui| {
             if let Some(mut t) = ticket {
                 ui.add(
-                    egui::TextEdit::singleline(&mut t)
+                    egui::TextEdit::multiline(&mut t)
                         .desired_width(f32::INFINITY)
+                        .desired_rows(1)
                         .font(egui::TextStyle::Monospace),
                 );
             }
@@ -542,14 +541,14 @@ fn join_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
     let r = ui
         .add(
             egui::TextEdit::singleline(&mut c.join_text)
-                .hint_text("iron-sheets-share-2-...")
+                .hint_text("iron-sheets-share-3-...")
                 .desired_width(f32::INFINITY),
         )
         .labelled_by(l.id);
     if r.changed() {
         let t = wire::ticket_text(&c.join_text);
         if t != c.join_text {
-            c.join_text = t.to_string();
+            c.join_text = t;
         }
     }
     if c.join_focus {
@@ -557,7 +556,22 @@ fn join_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
         c.join_focus = false;
     }
     let mut enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if wire::Ticket::parse(&c.join_text).is_ok_and(|t| t.password) {
+    let ticket = wire::Ticket::parse(&c.join_text).ok();
+    let confirm = std::mem::take(&mut c.join_confirm);
+    if let Some(t) = &ticket {
+        let kind = if t.folder {
+            tr("a shared folder")
+        } else {
+            tr("a shared note")
+        };
+        ui.label(fill(
+            tr("{name} ({kind}). Joining connects to its host and shares your IP address with them."),
+            &[("name", &t.name.replace(char::is_control, " ")), ("kind", kind)],
+        ));
+    }
+    let idle = confirm && ui.memory(|m| m.focused().is_none());
+    let mut cancel = r.lost_focus();
+    if ticket.as_ref().is_some_and(|t| t.password) {
         ui.horizontal_wrapped(|ui| {
             let l = ui.label(tr("Password"));
             let p = ui
@@ -567,16 +581,23 @@ fn join_ui(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) {
                         .desired_width(160.0),
                 )
                 .labelled_by(l.id);
+            if idle {
+                p.request_focus();
+            }
+            cancel |= p.lost_focus();
             enter |= p.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         });
     }
     let ready = !c.join_text.trim().is_empty();
-    if (ui
-        .add_enabled(ready, egui::Button::new(tr("Join")))
-        .clicked()
-        || enter)
-        && ready
-    {
+    let join = ui.add_enabled(ready, egui::Button::new(tr("Join")));
+    if idle && ticket.as_ref().is_some_and(|t| !t.password) {
+        join.request_focus();
+    }
+    if (cancel || join.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        c.join_text.clear();
+        c.join_password.clear();
+        c.join_error = None;
+    } else if (join.clicked() || enter) && ready {
         out.push(Command::Collab(Op::Join(c.join_text.clone())));
     }
     if let Some(e) = &c.join_error {
@@ -728,23 +749,74 @@ pub fn share_items(
     }
 }
 
-pub fn peer_heads(st: &AppState, path: &Path) -> Vec<(usize, [u8; 3])> {
-    let (Some(s), Some(doc)) = (session_of(st, path), st.docs.get(path)) else {
-        return Vec::new();
-    };
-    let Some(item) = s.item_of(path).map(|i| i.id) else {
-        return Vec::new();
-    };
-    s.peers_in(item)
-        .filter_map(|r| {
-            let (a, h) = r.sel?;
-            let sel = iron_sheets_app_core::editor::selection::Selections::new(
-                vec![iron_sheets_app_core::editor::selection::Sel::new(a, h)],
-                0,
-            );
-            Some((doc.map_selections(r.version, &sel)?.primary().head, r.color))
-        })
-        .collect()
+pub fn edge_tags(
+    ui: &mut egui::Ui,
+    spots: &[(u64, &str, Color32, egui::Rect)],
+    s: &mut iron_sheets_app_core::scrollsync::PaneScroll,
+    area: egui::Rect,
+    marks: bool,
+) {
+    use egui::{Rect, Sense, pos2, vec2};
+    let painter = ui.painter_at(area);
+    let mut x = [area.right() - 14.0; 2];
+    for &(id, name, color, r) in spots {
+        if marks && s.content_h > 0.0 {
+            let y = area.top() + r.center().y / s.content_h * area.height();
+            let mark = Rect::from_center_size(pos2(area.right() - 4.0, y), vec2(7.0, 3.0));
+            painter.rect_filled(mark, 1.0, color);
+        }
+        let up = r.bottom() < s.offset;
+        if !up && r.top() <= s.offset + s.viewport_h {
+            continue;
+        }
+        let ink =
+            if u32::from(color.r()) * 299 + u32::from(color.g()) * 587 + u32::from(color.b()) * 114
+                > 150_000
+            {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+        let font = egui::FontId::proportional(12.0);
+        let g = painter.layout_no_wrap(name.to_string(), font, ink);
+        let size = vec2(g.size().x + 22.0, g.size().y + 4.0);
+        let side = usize::from(!up);
+        let y = if up {
+            area.top() + 4.0
+        } else {
+            area.bottom() - 4.0 - size.y
+        };
+        let chip = Rect::from_min_size(pos2(x[side] - size.x, y), size);
+        x[side] = chip.left() - 4.0;
+        let tip = fill(tr("Show {name}'s caret"), &[("name", name)]);
+        let resp = ui
+            .interact(chip, ui.scope_id().with(("peer_edge", id)), Sense::click())
+            .on_hover_text(tip.clone())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip.clone()));
+        painter.rect_filled(chip, 4.0, color);
+        let (c, h) = (pos2(chip.left() + 9.0, chip.center().y), 4.0);
+        let tri = if up {
+            vec![
+                pos2(c.x - h, c.y + h / 2.0),
+                pos2(c.x + h, c.y + h / 2.0),
+                pos2(c.x, c.y - h),
+            ]
+        } else {
+            vec![
+                pos2(c.x - h, c.y - h / 2.0),
+                pos2(c.x + h, c.y - h / 2.0),
+                pos2(c.x, c.y + h),
+            ]
+        };
+        painter.add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
+        painter.galley(pos2(chip.left() + 17.0, chip.top() + 2.0), g, ink);
+        if resp.clicked() {
+            s.force = Some((r.center().y - s.viewport_h / 2.0).clamp(0.0, s.max_offset()));
+            s.touched = true;
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 pub fn clock(at: u64) -> String {

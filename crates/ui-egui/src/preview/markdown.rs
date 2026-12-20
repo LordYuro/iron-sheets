@@ -344,6 +344,19 @@ struct Core {
 #[cfg(feature = "collab")]
 type CommentBand = (std::ops::RangeInclusive<usize>, Color32, (u64, u64), String);
 
+#[cfg(feature = "collab")]
+type Spot = (usize, std::ops::Range<usize>, usize);
+
+#[cfg(feature = "collab")]
+#[derive(Default)]
+struct PeerMarks {
+    sels: Vec<(Spot, Spot, Color32)>,
+    tags: Vec<(u64, String, Color32, usize)>,
+    follow: Option<Spot>,
+    shown: Option<(u64, usize)>,
+    marks: bool,
+}
+
 #[derive(Default)]
 pub struct MarkdownPreview {
     docs: FxHashMap<PathBuf, DocView>,
@@ -351,6 +364,8 @@ pub struct MarkdownPreview {
     hit: Option<(usize, std::ops::Range<usize>, std::ops::Range<usize>, f32)>,
     #[cfg(feature = "collab")]
     comment_bands: Vec<CommentBand>,
+    #[cfg(feature = "collab")]
+    peers: PeerMarks,
     inline_html: Option<(bool, bool)>,
     worker: Option<ParseWorker>,
     core: Core,
@@ -1681,10 +1696,19 @@ fn hit_rects(
                 pos2(e.left().max(a.left() + 2.0), a.bottom()),
             )]
         }
-        (Some(Mark::Caret(a)), Some(Mark::Caret(e))) if e.top() > a.top() => vec![
-            Rect::from_min_max(a.left_top(), pos2(body.2, a.bottom())),
-            Rect::from_min_max(pos2(body.0, e.top()), e.left_bottom()),
-        ],
+        (Some(Mark::Caret(a)), Some(Mark::Caret(e))) if e.top() > a.top() => {
+            let mut v = vec![
+                Rect::from_min_max(a.left_top(), pos2(body.2, a.bottom())),
+                Rect::from_min_max(pos2(body.0, e.top()), e.left_bottom()),
+            ];
+            if e.top() > a.bottom() + 0.5 {
+                v.push(Rect::from_min_max(
+                    pos2(body.0, a.bottom()),
+                    pos2(body.2, e.top()),
+                ));
+            }
+            v
+        }
         (Some(Mark::Outline(m)), _) => vec![m],
         (Some(Mark::Path(points)), _) => vec![Rect::from_points(&points)],
         (Some(Mark::Caret(a)), _) => vec![a.expand2(vec2(1.0, 0.0))],
@@ -2714,6 +2738,43 @@ fn paint_embed(ui: &mut egui::Ui, pc: &mut Pc, e: &EmbedLayout, frame: Rect, id:
 }
 
 impl MarkdownPreview {
+    #[cfg(feature = "collab")]
+    fn peer_marks(
+        &mut self,
+        state: &AppState,
+        path: &Path,
+        docp: &Document,
+        li: &iron_sheets_app_core::editor::buffer::LineIndex,
+        text: &str,
+    ) -> Vec<(usize, Option<Color32>)> {
+        let m = &mut self.peers;
+        m.marks = state.config.collab_scrollbar_marks;
+        let Some(doc) = state.docs.get(path) else {
+            return Vec::new();
+        };
+        let spot = |at: usize| caret_spot(docp, li, text, at.min(text.len()));
+        let mut heads = Vec::new();
+        for p in crate::editor::peers(&state.collab, path, doc) {
+            let Some(head) = spot(p.sel.head) else {
+                continue;
+            };
+            m.tags.push((p.id, p.name.to_string(), p.color, head.0));
+            let r = p.sel.range();
+            if !r.is_empty()
+                && let (Some(a), Some(b)) = (spot(r.start), spot(r.end))
+            {
+                m.sels.push((a, b, p.color.gamma_multiply(0.3)));
+            }
+            if p.followed {
+                m.follow = Some(head);
+            }
+            if state.config.collab_preview_carets {
+                heads.push((p.sel.head, Some(p.color)));
+            }
+        }
+        heads
+    }
+
     pub fn in_flight_decodes(&self) -> usize {
         self.core.images.in_flight()
     }
@@ -2998,7 +3059,12 @@ impl MarkdownPreview {
         self.hit = None;
         let mut hit_reveal = None;
         #[cfg(feature = "collab")]
-        self.comment_bands.clear();
+        {
+            self.comment_bands.clear();
+            self.peers.sels.clear();
+            self.peers.tags.clear();
+            self.peers.follow = None;
+        }
         let lines = (dv.parsed_version == version)
             .then(|| state.docs.get(&path).and_then(|d| d.current_lines()))
             .flatten();
@@ -3013,10 +3079,7 @@ impl MarkdownPreview {
                 .map(|c| (c.start, None))
                 .filter(|_| state.config.preview_show_caret && popup.is_none());
             #[cfg(feature = "collab")]
-            let peers = crate::collab::peer_heads(state, &path)
-                .into_iter()
-                .filter(|_| state.config.collab_preview_carets)
-                .map(|(at, c)| (at, Some(crate::collab::color32(c))));
+            let peers = self.peer_marks(state, &path, &docp, li, text);
             #[cfg(not(feature = "collab"))]
             let peers = std::iter::empty();
             for (at, color) in own.into_iter().chain(peers) {
@@ -3157,6 +3220,25 @@ impl MarkdownPreview {
         );
         if popup.is_none() {
             stale_badge(ui, &ctx, &dv, pane_rect);
+            #[cfg(feature = "collab")]
+            {
+                let spots: Vec<_> = self
+                    .peers
+                    .tags
+                    .iter()
+                    .filter_map(|(id, name, c, i)| {
+                        let top = *dv.tops.get(*i)?;
+                        let h = dv.heights.get(*i).copied().unwrap_or(0.0);
+                        Some((
+                            *id,
+                            name.as_str(),
+                            *c,
+                            Rect::from_min_size(pos2(0.0, top), vec2(1.0, h)),
+                        ))
+                    })
+                    .collect();
+                crate::collab::edge_tags(ui, &spots, scroll, pane_rect, self.peers.marks);
+            }
         }
         let window = popup.is_none();
         self.open_viewers(
@@ -3418,6 +3500,12 @@ impl MarkdownPreview {
         let caret_at = self.carets.clone();
         let hit = self.hit.clone();
         #[cfg(feature = "collab")]
+        let (psels, pfollow, mut pshown) = (
+            std::mem::take(&mut self.peers.sels),
+            self.peers.follow.clone(),
+            self.peers.shown,
+        );
+        #[cfg(feature = "collab")]
         let bands = std::mem::take(&mut self.comment_bands);
         let find = self.find.as_ref().filter(|_| own);
         let find_cache = &mut self.find_cache;
@@ -3626,6 +3714,53 @@ impl MarkdownPreview {
                         pc.hits.push((rect, "search-hit".into()));
                     }
                 }
+                #[cfg(feature = "collab")]
+                for ((ia, sa, a), (ib, sb, b), c) in &psels {
+                    if i < *ia || i > *ib {
+                        continue;
+                    }
+                    let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
+                    let body = (x0 + l.indent - dx, top + l.head_h, x0 + col_w);
+                    let end_of = |s: &std::ops::Range<usize>| {
+                        pc.text.get(s.clone()).map_or(s.start, |t| {
+                            s.start + t.trim_end_matches(['\n', '\r']).len()
+                        })
+                    };
+                    let part = match (i == *ia, i == *ib) {
+                        (true, true) => Some((sa, *a..*b)),
+                        (true, false) => Some((sa, *a..end_of(sa).max(*a))),
+                        (false, true) => Some((sb, sb.start..*b)),
+                        (false, false) => None,
+                    };
+                    let rects = match part {
+                        Some((src, r)) => {
+                            hit_rects(pc.text, &docp.blocks[i], src.clone(), &l, body, &r)
+                        }
+                        None => vec![Rect::from_min_size(pos2(x0, top), vec2(col_w, l.height))],
+                    };
+                    for r in rects {
+                        ui.painter().rect_filled(r, 2.0, *c);
+                    }
+                }
+                #[cfg(feature = "collab")]
+                if let Some((_, src, at)) = pfollow
+                    .as_ref()
+                    .filter(|f| f.0 == i && pshown != Some((tab_id, f.2)))
+                {
+                    let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
+                    let (lo, hi) = (x0 + l.indent, x0 + col_w);
+                    let body = (lo - dx, top + l.head_h, hi);
+                    if let Some(caret::Mark::Caret(r)) =
+                        caret::locate(pc.text, &docp.blocks[i], src.clone(), &l, body, *at)
+                    {
+                        if r.left() < lo || r.right() > hi {
+                            pc.pending_x
+                                .insert(i, (dx + r.center().x - (lo + hi) / 2.0).max(0.0));
+                            ui.ctx().request_repaint();
+                        }
+                        pshown = Some((tab_id, *at));
+                    }
+                }
                 for (_, src, at, color) in caret_at.iter().filter(|c| c.0 == i) {
                     let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
                     if let Some(r) = paint_caret(
@@ -3719,6 +3854,11 @@ impl MarkdownPreview {
         }
         self.textures_painted = painted;
         self.find_follow = follow;
+        #[cfg(feature = "collab")]
+        {
+            self.peers.shown = pshown.filter(|(t, _)| pfollow.is_some() || *t != tab_id);
+            self.peers.sels = psels;
+        }
         out
     }
 

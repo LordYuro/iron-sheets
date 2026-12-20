@@ -210,19 +210,22 @@ fn tab_menu_free_space_and_empty_page() {
     );
     assert!(st(&mut h).tabs.active_is_empty());
     h.get_by_label("Close Welcome.md");
-    let at = tab_rect(&h, "Welcome.md").center();
-    h.event(Event::PointerMoved(at));
-    h.step();
-    for pressed in [true, false] {
-        h.event(Event::PointerButton {
-            pos: at,
-            button: PointerButton::Secondary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        });
+    let open_menu = |h: &mut H| {
+        let at = tab_rect(h, "Welcome.md").center();
+        h.event(Event::PointerMoved(at));
         h.step();
-    }
-    settle(&mut h);
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.step();
+        }
+        settle(h);
+    };
+    open_menu(&mut h);
     for item in [
         "Close",
         "Close others",
@@ -230,10 +233,51 @@ fn tab_menu_free_space_and_empty_page() {
         "Close all",
         "Copy path",
         "Reveal in file manager",
+        "Reveal in file tree",
+        "Copy iron-sheets link",
     ] {
         assert!(h.query_by_label(item).is_some(), "menu item {item}");
     }
     shot(&mut h, "dock_tab_menu");
+    h.get_by_label("Copy iron-sheets link").click();
+    let mut copied = None;
+    for _ in 0..6 {
+        h.step();
+        copied = copied.or_else(|| {
+            h.output()
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                    _ => None,
+                })
+        });
+    }
+    let link = copied.expect("a link on the clipboard");
+    assert!(
+        link.starts_with("iron-sheets://open?")
+            && link.contains("Welcome.md")
+            && !link.contains("line="),
+        "{link}"
+    );
+    st(&mut h).config.sidebar_visible = false;
+    open_menu(&mut h);
+    h.get_by_label("Reveal in file tree").click();
+    settle(&mut h);
+    assert!(st(&mut h).config.sidebar_visible, "the file tree shows");
+    let roots = std::mem::take(&mut st(&mut h).workspace.roots);
+    open_menu(&mut h);
+    assert!(
+        h.get_by_label("Copy iron-sheets link")
+            .accesskit_node()
+            .is_disabled(),
+        "no link for a file outside every root"
+    );
+    st(&mut h).workspace.roots = roots;
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    open_menu(&mut h);
     h.get_by_label("Close others").click();
     settle(&mut h);
     assert_eq!(core_ids(&mut h).len(), 1);

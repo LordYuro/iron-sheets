@@ -709,6 +709,7 @@ pub struct TabView {
     origin: Pos2,
     clip: Option<Rect>,
     show_x: Option<f32>,
+    followed_at: Option<(usize, f32)>,
     x_offset: f32,
     wrap_delta: f32,
     gesture: Option<Gesture>,
@@ -2170,7 +2171,7 @@ pub(super) fn show_tab(
         let marks = state.config.collab_scrollbar_marks;
         peer_edges(
             ui,
-            &doc.text,
+            (&doc.text, env.wrap_on, env.view_w),
             entry,
             &peers,
             &mut tab.editor_scroll,
@@ -3379,11 +3380,12 @@ fn keep_place(
 }
 
 #[cfg_attr(not(feature = "collab"), allow(dead_code))]
-pub(super) struct RemoteCaret<'a> {
-    id: u64,
-    pub(super) color: Color32,
-    name: &'a str,
-    pub(super) sel: Sel,
+pub(crate) struct RemoteCaret<'a> {
+    pub(crate) id: u64,
+    pub(crate) color: Color32,
+    pub(crate) name: &'a str,
+    pub(crate) sel: Sel,
+    pub(crate) followed: bool,
 }
 
 #[cfg_attr(not(feature = "collab"), allow(dead_code))]
@@ -3414,7 +3416,7 @@ fn comment_marks(
 }
 
 #[cfg(feature = "collab")]
-pub(super) fn peers<'a>(
+pub(crate) fn peers<'a>(
     collab: &'a iron_sheets_app_core::collab::session::Collab,
     note: &std::path::Path,
     doc: &Doc,
@@ -3425,6 +3427,7 @@ pub(super) fn peers<'a>(
     let Some(item) = s.item_of(note).map(|i| i.id) else {
         return Vec::new();
     };
+    let followed = collab.follow.as_ref().filter(|f| f.session == s.id);
     s.peers_in(item)
         .filter_map(|r| {
             let (a, h) = r.sel?;
@@ -3436,6 +3439,7 @@ pub(super) fn peers<'a>(
                 color: crate::collab::color32(r.color),
                 name: r.name.as_str(),
                 sel,
+                followed: followed.is_some_and(|f| f.peer == r.id),
             })
         })
         .collect()
@@ -3444,88 +3448,42 @@ pub(super) fn peers<'a>(
 #[cfg(feature = "collab")]
 fn peer_edges(
     ui: &mut Ui,
-    text: &str,
-    entry: &Cached,
+    (text, wrap_on, view_w): (&str, bool, f32),
+    entry: &mut Cached,
     peers: &[RemoteCaret<'_>],
     s: &mut PaneScroll,
     area: Rect,
     marks: bool,
 ) {
-    use egui::{pos2, vec2};
     let canvas = Canvas {
         live: entry.live.as_ref(),
         lines: &entry.lines,
         text,
         origin: Pos2::ZERO,
     };
-    let painter = ui.painter_at(area);
-    let mut x = [area.right() - 14.0; 2];
-    for p in peers {
-        let Some(r) = canvas.caret_rect_at(p.sel.head, false) else {
-            continue;
-        };
-        if marks && s.content_h > 0.0 {
-            let y = area.top() + r.center().y / s.content_h * area.height();
-            let mark = Rect::from_center_size(pos2(area.right() - 4.0, y), vec2(7.0, 3.0));
-            painter.rect_filled(mark, 1.0, p.color);
-        }
-        let up = r.bottom() < s.offset;
-        if !up && r.top() <= s.offset + s.viewport_h {
-            continue;
-        }
-        let ink = if u32::from(p.color.r()) * 299
-            + u32::from(p.color.g()) * 587
-            + u32::from(p.color.b()) * 114
-            > 150_000
-        {
-            Color32::BLACK
-        } else {
-            Color32::WHITE
-        };
-        let font = egui::FontId::proportional(12.0);
-        let g = painter.layout_no_wrap(p.name.to_string(), font, ink);
-        let size = vec2(g.size().x + 22.0, g.size().y + 4.0);
-        let side = usize::from(!up);
-        let y = if up {
-            area.top() + 4.0
-        } else {
-            area.bottom() - 4.0 - size.y
-        };
-        let chip = Rect::from_min_size(pos2(x[side] - size.x, y), size);
-        x[side] = chip.left() - 4.0;
-        let tip = fill(tr("Show {name}'s caret"), &[("name", p.name)]);
-        let resp = ui
-            .interact(
-                chip,
-                ui.scope_id().with(("peer_edge", p.id)),
-                Sense::click(),
-            )
-            .on_hover_text(tip.clone())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tip.clone()));
-        painter.rect_filled(chip, 4.0, p.color);
-        let (c, h) = (pos2(chip.left() + 9.0, chip.center().y), 4.0);
-        let tri = if up {
-            vec![
-                pos2(c.x - h, c.y + h / 2.0),
-                pos2(c.x + h, c.y + h / 2.0),
-                pos2(c.x, c.y - h),
-            ]
-        } else {
-            vec![
-                pos2(c.x - h, c.y - h / 2.0),
-                pos2(c.x + h, c.y - h / 2.0),
-                pos2(c.x, c.y + h),
-            ]
-        };
-        painter.add(egui::Shape::convex_polygon(tri, ink, egui::Stroke::NONE));
-        painter.galley(pos2(chip.left() + 17.0, chip.top() + 2.0), g, ink);
-        if resp.clicked() {
-            s.force = Some((r.center().y - s.viewport_h / 2.0).clamp(0.0, s.max_offset()));
-            s.touched = true;
-            ui.ctx().request_repaint();
-        }
+    let mut followed = None;
+    let spots: Vec<(u64, &str, Color32, Rect)> = peers
+        .iter()
+        .filter_map(|p| {
+            let r = canvas.caret_rect_at(p.sel.head, false)?;
+            if p.followed {
+                followed = Some((p.sel.head, r));
+            }
+            Some((p.id, p.name, p.color, r))
+        })
+        .collect();
+    let at = followed
+        .map(|(h, r)| (h, r.min.x))
+        .filter(|_| !wrap_on && view_w > 1.0);
+    if at.is_some()
+        && at != entry.view.followed_at
+        && let Some((_, r)) = followed
+        && let Some(x) = jump_x(r, entry.view.x_offset, view_w)
+    {
+        entry.view.show_x = Some(x);
     }
+    entry.view.followed_at = at;
+    crate::collab::edge_tags(ui, &spots, s, area, marks);
 }
 
 #[allow(clippy::too_many_arguments)]

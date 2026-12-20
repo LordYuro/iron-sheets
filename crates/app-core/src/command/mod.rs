@@ -669,14 +669,6 @@ static COMMANDS: &[CommandInfo] = &[
     ),
     #[cfg(feature = "collab")]
     cmd!(
-        "collab.copy_ticket",
-        crate::tr_noop!("Copy ticket"),
-        Some("Collaboration"),
-        None,
-        |_| Some(Command::Collab(crate::collab::session::Op::CopyTicket))
-    ),
-    #[cfg(feature = "collab")]
-    cmd!(
         "collab.stop",
         crate::tr_noop!("Stop sharing or leave this note"),
         Some("Collaboration"),
