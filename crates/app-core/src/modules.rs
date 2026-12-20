@@ -39,7 +39,14 @@ pub struct DecoExtra {
     pub inline_before: Option<InlineTag>,
     pub inline_after: Option<InlineTag>,
     pub glyph_replace: Option<String>,
+    pub surfaces: u8,
+    pub tooltip: Option<String>,
 }
+
+pub const SURFACE_SOURCE: u8 = 1;
+pub const SURFACE_LIVE: u8 = 2;
+pub const SURFACE_PREVIEW: u8 = 4;
+pub const SURFACES_LISTED: u8 = 0x80;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deco {
@@ -55,6 +62,12 @@ impl Deco {
             style,
             extra: None,
         }
+    }
+
+    pub fn shown_on(&self, surface: u8) -> bool {
+        self.extra
+            .as_ref()
+            .is_none_or(|x| x.surfaces == 0 || x.surfaces & surface & !SURFACES_LISTED != 0)
     }
 }
 

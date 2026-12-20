@@ -239,6 +239,183 @@ fn plugin_decorations_render_and_an_edit_asks_only_its_paragraph_again() {
     );
 }
 
+const SURFACE_NOTE: &str = "# A longer title\n\nFirst paragraph of the note.\n\nSecond paragraph, plain words.\n\nThird paragraph stays as it is.\n";
+
+#[test]
+fn one_old_abi_decoration_shows_in_source_live_and_preview() {
+    use iron_sheets::core::plugins::Surface;
+    use iron_sheets_core::config::ViewMode;
+    let fx = Fx::new();
+    let p = fx.notes().join("Surfaces.md");
+    std::fs::write(&p, SURFACE_NOTE).expect("note");
+    let manifest = format!("{}viewport = true\n", plugins::DECORATE);
+    plugins::install(&fx.dirs(), "deco", &manifest, &plugins::decorate());
+    let mut o = fx.opts(vec![fx.notes()]);
+    plugins::grant(&mut o.config, "deco", true, false);
+    let mut h = harness(o);
+    h.set_size(vec2(900.0, 500.0));
+    open_note(&mut h, &p);
+    for (mode, surface, name) in [
+        (ViewMode::Source, Surface::Source, "plugins_surface_source"),
+        (ViewMode::Live, Surface::Live, "plugins_surface_live"),
+        (
+            ViewMode::Preview,
+            Surface::Preview,
+            "plugins_surface_preview",
+        ),
+    ] {
+        st(&mut h).commands.push(Command::SetViewMode(mode));
+        settle(&mut h);
+        wait(&mut h, "decorations", |s| {
+            let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+            host.cached() >= 4 && host.in_flight() == 0
+        });
+        wait(&mut h, "the snapshot of this surface", |s| {
+            let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+            host.last_editor_snap()
+                .is_some_and(|e| e.surface == surface)
+        });
+        settle(&mut h);
+        let snap = host(&mut h).last_editor_snap().cloned().expect("snapshot");
+        assert_eq!(snap.surfaces.len(), 1, "{mode:?}: {:?}", snap.surfaces);
+        assert_eq!(snap.surfaces[0].surface, surface);
+        assert_eq!(
+            snap.visible_headings.first().map(|v| v.text.as_str()),
+            Some("A longer title"),
+            "{mode:?}"
+        );
+        assert_eq!(snap.visible_lines, [0, 6], "{mode:?}");
+        let png = shot(&mut h, name);
+        let img = image::open(png).expect("png").to_rgba8();
+        let red = img
+            .pixels()
+            .filter(|p| p.0[0] > 180 && p.0[1] < 120 && p.0[2] < 120)
+            .count();
+        assert!(
+            red >= 12,
+            "{mode:?}: squiggles under the paragraphs: {red} red pixels"
+        );
+    }
+}
+
+const ONLY_SPAN: &str = r##","decos":[{"range":[0,5],"fg":"#ff0000ff","surfaces":["preview"],"tooltip":"Plugin tip"}]}"##;
+
+const ONLY_MANIFEST: &str = "[permissions]\nread = true\nvisual = true\n[events]\ndecorate = true\ncontext_menu = true\n[[context_menu]]\nid = \"say\"\ntitle = \"Say surface\"\ncmd = \"say\"\ntarget = \"preview\"\n";
+
+fn right_click(h: &mut H, pos: egui::Pos2) {
+    h.event(Event::PointerMoved(pos));
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    settle(h);
+}
+
+fn red_text(png: std::path::PathBuf) -> usize {
+    image::open(png)
+        .expect("png")
+        .to_rgba8()
+        .pixels()
+        .filter(|p| p.0[0] > 200 && p.0[1] < 70 && p.0[2] < 70)
+        .count()
+}
+
+#[test]
+fn a_preview_only_span_recolours_shows_a_tooltip_and_a_preview_menu_item() {
+    use iron_sheets_core::config::ViewMode;
+    let fx = Fx::new();
+    let p = fx.notes().join("Only.md");
+    std::fs::write(
+        &p,
+        "Hello paragraph number one.\n\nAnother paragraph in colour.\n",
+    )
+    .expect("note");
+    plugins::install(
+        &fx.dirs(),
+        "only",
+        ONLY_MANIFEST,
+        &plugins::decorate_with(ONLY_SPAN),
+    );
+    let mut o = fx.opts(vec![fx.notes()]);
+    plugins::grant(&mut o.config, "only", true, false);
+    if let Some(g) = o.config.plugins.get_mut("only") {
+        g.visual = true;
+    }
+    let mut h = harness(o);
+    h.set_size(vec2(900.0, 500.0));
+    open_note(&mut h, &p);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    let decorated = |s: &mut AppState| {
+        let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+        host.cached() >= 2 && host.in_flight() == 0
+    };
+    wait(&mut h, "decorations", decorated);
+    settle(&mut h);
+    let source = red_text(shot(&mut h, "plugins_only_source"));
+    assert!(
+        source < 5,
+        "a preview-only span is not shown in Source: {source}"
+    );
+    right_click(&mut h, egui::pos2(400.0, 116.0));
+    assert!(
+        h.query_by_label_contains("Cut").is_some() && h.query_by_label("Say surface").is_none(),
+        "the editor menu is open and has no preview-only item"
+    );
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+    wait(&mut h, "decorations", decorated);
+    settle(&mut h);
+    let preview = red_text(shot(&mut h, "plugins_only_preview"));
+    assert!(
+        preview >= 30,
+        "the span's text is red in the preview: {preview}"
+    );
+    let computed = st(&mut h).ui.md_preview.plugin_deco_computes();
+    for _ in 0..10 {
+        h.step();
+    }
+    assert_eq!(
+        st(&mut h).ui.md_preview.plugin_deco_computes(),
+        computed,
+        "decorations are cached per block, not mapped per frame"
+    );
+    let (_, r) = st(&mut h).ui.md_preview.block_rects[0];
+    let hover = r.left_top() + vec2(14.0, 10.0);
+    h.event(Event::PointerMoved(hover));
+    let t = Instant::now();
+    while h.query_by_label("Plugin tip").is_none() {
+        assert!(t.elapsed() < Duration::from_secs(10), "tooltip shows");
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shot(&mut h, "plugins_only_tooltip");
+    right_click(&mut h, hover);
+    h.get_by_label("Say surface").click();
+    settle(&mut h);
+    let host = host(&mut h);
+    let info = host
+        .plugins()
+        .and_then(|ps| ps.iter().find(|p| p.id() == "only"))
+        .expect("plugin listed");
+    assert!(
+        !matches!(host.state(info), PluginState::Failed(_)),
+        "the menu click ran without failing the plugin: {:?}",
+        info.log
+    );
+}
+
 fn write_reply(version: u64) -> String {
     format!(
         r#"{{"toast":"edited","edits":[{{"path":"Write.md","version":{version},"range":[0,5],"text":"HELLO"}},{{"path":"Write.md","version":{version},"range":[6,11],"text":"WORLD"}}],"create":{{"dir":"","name":"Made by plugin.md","text":"made"}}}}"#
@@ -908,4 +1085,322 @@ fn sample_chess_plays_moves_by_clicking_and_writes_the_pgn() {
     });
     settle(&mut h);
     shot(&mut h, "plugins_chess_illegal_edit");
+}
+
+const GREEN_SPAN: &str = r##","decos":[{"range":[0,4],"style":"highlight","bg":"#00ff00ff"}]}"##;
+
+fn green_in(png: &Path, r: egui::Rect) -> usize {
+    let img = image::open(png).expect("png").to_rgba8();
+    let (w, h) = img.dimensions();
+    let (x0, y0) = (r.left().max(0.0) as u32, r.top().max(0.0) as u32);
+    let (x1, y1) = ((r.right() as u32).min(w), (r.bottom() as u32).min(h));
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = img.get_pixel(x, y).0;
+            p[1] > 200 && p[0] < 80 && p[2] < 80
+        })
+        .count()
+}
+
+fn decorated_preview(fx: &Fx, name: &str, text: &str, span: &str) -> (H, std::path::PathBuf) {
+    use iron_sheets_core::config::ViewMode;
+    let p = fx.notes().join(name);
+    std::fs::write(&p, text).expect("note");
+    let manifest = format!("{}viewport = true\n", plugins::DECORATE);
+    plugins::install(&fx.dirs(), "deco", &manifest, &plugins::decorate_with(span));
+    let mut o = fx.opts(vec![fx.notes()]);
+    plugins::grant(&mut o.config, "deco", true, false);
+    let mut h = harness(o);
+    h.ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    h.set_size(vec2(900.0, 600.0));
+    open_note(&mut h, &p);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+    preview_answered(&mut h);
+    (h, p)
+}
+
+fn preview_answered(h: &mut H) {
+    wait(h, "decorations", |s| {
+        let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+        host.cached() >= 1 && host.in_flight() == 0
+    });
+    settle(h);
+}
+
+fn block_rect(h: &mut H, i: usize) -> egui::Rect {
+    st(h)
+        .ui
+        .md_preview
+        .block_rects
+        .iter()
+        .find(|(k, _)| *k == i)
+        .map(|(_, r)| *r)
+        .expect("block painted")
+}
+
+#[test]
+fn a_preview_background_shows_inside_code_blocks_callouts_and_table_headers() {
+    let fx = Fx::new();
+    let text = "Intro words of the note.\n\n````text\nCODE line one here\n````\n\n> [!NOTE]\n> CALLOUT body words\n\n| HEADER | other |\n|--------|-------|\n| cell 1 | cell2 |\n";
+    let (mut h, _) = decorated_preview(&fx, "Fills.md", text, GREEN_SPAN);
+    let png = shot(&mut h, "plugins_preview_fills");
+    for (i, what) in [
+        (0, "paragraph"),
+        (1, "code block"),
+        (2, "callout"),
+        (3, "table header"),
+    ] {
+        let r = block_rect(&mut h, i);
+        let n = green_in(&png, r);
+        assert!(
+            n >= 20,
+            "{what}: the background is not covered by the block's fill ({n} green pixels in {r:?})"
+        );
+    }
+}
+
+#[test]
+fn a_preview_decoration_follows_a_source_change_the_render_hides() {
+    let fx = Fx::new();
+    let (mut h, p) = decorated_preview(&fx, "Stale.md", "- abcdefgh item\n", GREEN_SPAN);
+    let r = block_rect(&mut h, 0);
+    let before = green_in(&shot(&mut h, "plugins_stale_before"), r);
+    assert!(before >= 20, "'ab' is green: {before}");
+    if let Some(d) = st(&mut h).docs.get_mut(&p) {
+        d.apply_edit(1..2, "   ");
+    }
+    settle(&mut h);
+    preview_answered(&mut h);
+    let r = block_rect(&mut h, 0);
+    let after = green_in(&shot(&mut h, "plugins_stale_after"), r);
+    assert!(
+        after < 5,
+        "the range now covers only the marker and spaces: {after} green pixels (before {before})"
+    );
+}
+
+#[test]
+fn a_preview_span_over_multibyte_text_covers_its_characters() {
+    let fx = Fx::new();
+    let span = r##","decos":[{"range":[0,6],"style":"highlight","bg":"#00ff00ff"}]}"##;
+    let (mut h, _) = decorated_preview(&fx, "Cjk.md", "漢字かなカナ and more words\n", span);
+    let r = block_rect(&mut h, 0);
+    let png = shot(&mut h, "plugins_preview_cjk");
+    let img = image::open(&png).expect("png").to_rgba8();
+    let green: Vec<u32> = (r.top() as u32..r.bottom() as u32)
+        .flat_map(|y| (r.left() as u32..r.right() as u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let p = img.get_pixel(x, y).0;
+            p[1] > 200 && p[0] < 80 && p[2] < 80
+        })
+        .map(|(x, _)| x)
+        .collect();
+    let (lo, hi) = (
+        green.iter().min().copied().unwrap_or(0),
+        green.iter().max().copied().unwrap_or(0),
+    );
+    let w = hi.saturating_sub(lo) as f32;
+    assert!(!green.is_empty(), "the first two characters are green");
+    assert!(
+        (lo as f32 - r.left()).abs() < 12.0,
+        "the span starts at the text: {lo} vs {r:?}"
+    );
+    assert!(
+        (12.0..60.0).contains(&w),
+        "two wide characters, not six bytes: {w} px"
+    );
+}
+
+#[test]
+fn split_view_reports_both_surfaces_in_one_snapshot() {
+    use iron_sheets::core::plugins::Surface;
+    use iron_sheets_core::config::ViewMode;
+    let fx = Fx::new();
+    let (mut h, _) = decorated_preview(&fx, "Split.md", SURFACE_NOTE, GREEN_SPAN);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Split));
+    settle(&mut h);
+    wait(&mut h, "two surfaces", |s| {
+        let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+        host.last_editor_snap()
+            .is_some_and(|e| e.surfaces.len() == 2)
+    });
+    let snap = host(&mut h).last_editor_snap().cloned().expect("snapshot");
+    let kinds: Vec<Surface> = snap.surfaces.iter().map(|s| s.surface).collect();
+    assert_eq!(kinds, [Surface::Source, Surface::Preview]);
+    assert_eq!(
+        snap.surface,
+        Surface::Source,
+        "the top level mirrors the first"
+    );
+    let (a, b) = (snap.surfaces[0].rect, snap.surfaces[1].rect);
+    assert!(
+        a[0] + a[2] <= b[0] + 1.0,
+        "editor left of preview: {a:?} {b:?}"
+    );
+    shot(&mut h, "plugins_split_surfaces");
+}
+
+fn toast_if(needle: &str, toast: &str) -> Vec<u8> {
+    let reply = format!(r#"{{"toast":"{toast}"}}"#);
+    let n = needle.len();
+    let wat = format!(
+        r#"(module
+  (import "iron" "args" (func $args (param i32)))
+  (import "iron" "reply" (func $reply (param i32 i32)))
+  (memory (export "memory") 48)
+  (data (i32.const 0) "{reply}")
+  (data (i32.const 512) "{{}}")
+  (data (i32.const 2097152) "{needle}")
+  (func (export "iron_call") (param $len i32) (result i32)
+    (local $i i32) (local $j i32)
+    (call $args (i32.const 65536))
+    (block $found
+      (block $none
+        (loop $scan
+          (br_if $none (i32.gt_u (i32.add (local.get $i) (i32.const {n})) (local.get $len)))
+          (local.set $j (i32.const 0))
+          (block $miss
+            (loop $cmp
+              (br_if $found (i32.eq (local.get $j) (i32.const {n})))
+              (br_if $miss (i32.ne
+                (i32.load8_u (i32.add (i32.const 65536) (i32.add (local.get $i) (local.get $j))))
+                (i32.load8_u (i32.add (i32.const 2097152) (local.get $j)))))
+              (local.set $j (i32.add (local.get $j) (i32.const 1)))
+              (br $cmp)))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $scan)))
+      (call $reply (i32.const 512) (i32.const 2))
+      (return (i32.const 0)))
+    (call $reply (i32.const 0) (i32.const {rl}))
+    (i32.const 0)))"#,
+        reply = reply.replace('\\', "\\\\").replace('"', "\\\""),
+        needle = needle.replace('\\', "\\\\").replace('"', "\\\""),
+        rl = reply.len(),
+    );
+    wat::parse_str(wat).expect("fixture compiles")
+}
+
+#[test]
+fn the_preview_context_menu_event_names_the_preview_and_has_no_selection() {
+    use iron_sheets_core::config::ViewMode;
+    let fx = Fx::new();
+    let p = fx.notes().join("Menu.md");
+    std::fs::write(&p, "Some words in a paragraph.\n").expect("note");
+    let manifest = "[permissions]\nread = true\nvisual = true\n[events]\nstartup = true\ncontext_menu = true\n[[context_menu]]\nid = \"probe\"\ntitle = \"Probe surface\"\ncmd = \"probe\"\ntarget = \"all\"\n";
+    plugins::install(
+        &fx.dirs(),
+        "probe",
+        manifest,
+        &toast_if(
+            r#""selection":null,"text":null,"surface":"preview""#,
+            "preview event",
+        ),
+    );
+    let mut o = fx.opts(vec![fx.notes()]);
+    plugins::grant(&mut o.config, "probe", true, false);
+    if let Some(g) = o.config.plugins.get_mut("probe") {
+        g.visual = true;
+    }
+    let mut h = harness(o);
+    h.set_size(vec2(900.0, 500.0));
+    open_note(&mut h, &p);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+    wait(&mut h, "menu item listed", |s| {
+        let host = s.modules.get::<PluginHost>(PLUGINS).expect("host");
+        !host.context_menu_items().is_empty()
+    });
+    let r = block_rect(&mut h, 0);
+    right_click(&mut h, r.left_top() + vec2(30.0, 8.0));
+    h.get_by_label("Probe surface").click();
+    settle(&mut h);
+    wait(&mut h, "the plugin saw a preview event", |s| {
+        notice(s) == "probe: preview event"
+    });
+}
+
+const GREEN_FIRST: &str = r##","decos":[{"range":[0,1],"style":"highlight","bg":"#00ff00ff"}]}"##;
+
+fn colours(png: &Path, r: egui::Rect) -> usize {
+    let img = image::open(png).expect("png").to_rgba8();
+    (r.top() as u32..r.bottom() as u32)
+        .flat_map(|y| (r.left() as u32..r.right() as u32).map(move |x| (x, y)))
+        .filter_map(|(x, y)| img.get_pixel_checked(x, y).map(|p| p.0))
+        .collect::<std::collections::HashSet<[u8; 4]>>()
+        .len()
+}
+
+#[test]
+fn a_preview_background_shows_on_math_images_and_embeds() {
+    let fx = Fx::new();
+    image::RgbaImage::from_pixel(60, 40, image::Rgba([255, 255, 255, 255]))
+        .save(fx.notes().join("white.png"))
+        .expect("png");
+    let text = "Intro words.\n\n$$\nx + y = z\n$$\n\n![white](white.png)\n\n![[Ideas]]\n\n```mermaid\ngraph TD\n  Alpha --> Beta\n```\n";
+    let (mut h, _) = decorated_preview(&fx, "Kinds.md", text, GREEN_FIRST);
+    let count = |png: &Path, r: egui::Rect, f: &dyn Fn([u8; 4]) -> bool| {
+        let img = image::open(png).expect("png").to_rgba8();
+        let (w, hh) = img.dimensions();
+        (r.top().max(0.0) as u32..(r.bottom() as u32).min(hh))
+            .flat_map(|y| {
+                (r.left().max(0.0) as u32..(r.right() as u32).min(w)).map(move |x| (x, y))
+            })
+            .filter(|&(x, y)| f(img.get_pixel(x, y).0))
+            .count()
+    };
+    let green = |p: [u8; 4]| p[1] > 200 && p[0] < 80 && p[2] < 80;
+    let t = Instant::now();
+    let png = loop {
+        settle(&mut h);
+        let png = shot(&mut h, "plugins_preview_kinds");
+        let r = block_rect(&mut h, 4);
+        if colours(&png, r) >= 30 || t.elapsed() > Duration::from_secs(20) {
+            break png;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    for (i, what) in [(0, "paragraph"), (1, "math"), (3, "embed")] {
+        let r = block_rect(&mut h, i);
+        let n = count(&png, r, &green);
+        assert!(
+            n >= 4,
+            "{what}: the background shows ({n} green pixels in {r:?})"
+        );
+    }
+    let r = block_rect(&mut h, 2);
+    let tinted = count(&png, r, &|p: [u8; 4]| {
+        p[1] > 200 && p[0] > 100 && u16::from(p[0]) + 40 < u16::from(p[1])
+    });
+    let solid = count(&png, r, &green);
+    assert!(
+        tinted >= 20 && solid == 0,
+        "image: tinted, still visible ({tinted} tinted, {solid} solid green)"
+    );
+    let r = block_rect(&mut h, 4);
+    let tint = |p: [u8; 4]| p[1] > 60 && u16::from(p[0]) + 40 < u16::from(p[1]);
+    let n = count(&png, r, &tint);
+    let bright = colours(&png, r);
+    assert!(n >= 20, "diagram: the background shows ({n} tinted pixels)");
+    assert!(
+        bright >= 30,
+        "diagram: labels and boxes stay visible ({bright} colours)"
+    );
+}
+
+#[test]
+fn a_one_character_span_on_a_narrow_glyph_is_painted() {
+    let fx = Fx::new();
+    let (mut h, _) = decorated_preview(&fx, "Narrow.md", "i, l and more words\n", GREEN_FIRST);
+    let r = block_rect(&mut h, 0);
+    let n = green_in(&shot(&mut h, "plugins_preview_narrow"), r);
+    assert!(n >= 4, "the 'i' is green: {n} pixels");
 }

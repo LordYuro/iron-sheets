@@ -233,6 +233,16 @@ pub struct ContextMenuItem {
     pub arg: String,
 }
 
+impl ContextMenuItem {
+    pub fn shown_on(&self, surface: super::abi::Surface) -> bool {
+        match self.target.as_str() {
+            "" | "editor" => surface != super::abi::Surface::Preview,
+            "all" => true,
+            t => t == surface.name(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HudAnchor {
@@ -605,7 +615,10 @@ pub fn check_context_menu(items: &[ContextMenuItem]) -> Result<(), String> {
         {
             return Err("invalid context menu item".to_string());
         }
-        if !matches!(it.target.as_str(), "" | "editor" | "all") {
+        if !matches!(
+            it.target.as_str(),
+            "" | "editor" | "all" | "source" | "live" | "preview"
+        ) {
             return Err(format!("invalid context menu target {:?}", it.target));
         }
     }

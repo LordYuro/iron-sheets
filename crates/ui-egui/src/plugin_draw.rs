@@ -648,12 +648,7 @@ pub fn show_huds(ctx: &egui::Context, state: &mut AppState) {
             .collect()
     };
     let screen = ctx.content_rect();
-    let caret = state
-        .ui
-        .editor
-        .plugin_snap
-        .as_ref()
-        .and_then(|s| s.caret_rect);
+    let caret = crate::plugin_decos::caret(state, ctx.cumulative_pass_nr());
     let mut dispatched: Vec<(String, Vec<WidgetAct>)> = Vec::new();
     {
         let Some(host) = state.modules.get::<PluginHost>(PLUGINS) else {

@@ -1,8 +1,31 @@
-# Iron Sheets Plugin API Reference (`api = 1`)
+# Iron Sheets Plugin API Reference (`api = 1`, `api_minor = 1`)
 
 This document describes the complete JSON + WebAssembly + OpenGL/GLSL plugin API implemented across `iron-sheets-core`, `iron-sheets-app-core`, `iron-sheets-ui-egui`, and `iron-sheets-plugin-sdk`.
 
-For packaging, building, installing, and the `sample-wordcount` / `sample-chess` walkthroughs, see [plugins.md](plugins.md). For architectural decisions, see [adr/plugins-extensible-api.md](adr/plugins-extensible-api.md).
+For packaging, building, installing, and the `sample-wordcount` / `sample-chess` walkthroughs, see [plugins.md](plugins.md). For architectural decisions, see [adr/plugins-extensible-api.md](adr/plugins-extensible-api.md) and [adr/plugins-one-surface-api.md](adr/plugins-one-surface-api.md).
+
+### Versions
+
+Manifests declare `api = 1`. Additions that old plugins can ignore raise the minor version, which the host reports as `api_minor` in the `start` event and in `app_info`:
+
+| `api_minor` | Added |
+|---|---|
+| 0 | everything below not marked otherwise |
+| 1 | surfaces: `DecoSpan.surfaces` / `tooltip`, decorations and context menu items in the preview, `surface` / `surfaces` in `EditorSnapshot`, `surface` in `context_menu`, context menu targets `source` / `live` / `preview` |
+
+### Surfaces (`api_minor = 1`)
+
+A note is shown on up to three *surfaces*: `source` (editor), `live` (editor, Live mode) and `preview` (rendered Markdown). Plugins describe text by **source byte ranges**; the host applies the same reply on every surface:
+
+| Plugin API | Source | Live | Preview |
+|---|---|---|---|
+| `decorate` / `DecoSpan` | yes | yes | yes (mapped onto the rendered text; `bold`/`italic` not mapped) |
+| `DecoSpan.surfaces` | filter | filter | filter |
+| `EditorSnapshot` (`viewport_changed`, `editor_state`) | `surfaces[]` entry | `surfaces[]` entry | `surfaces[]` entry |
+| `context_menu` items | `target` `source`/`editor`/`all` | `live`/`editor`/`all` | `preview`/`all` |
+| draw layers / shaders | `editor_overlay`, `editor_underlay` | same | `preview_overlay` |
+
+To special-case a surface, list it in `DecoSpan.surfaces`, pick a context menu `target`, or read `surface` on the event or snapshot. Old plugins keep working: their decorations and `all` context menu items now also appear in the preview.
 
 ---
 
@@ -76,7 +99,7 @@ location = "tab_bar"             # "menu_bar" (default) | "tab_bar"
 id = "glow-selection"
 title = "Glow Selection"
 cmd = "toggle-glow"
-target = "editor"                # "editor" | "all"
+target = "editor"                # "editor" (source + live) | "all" | "source" | "live" | "preview"
 when_selection = true
 ```
 
@@ -120,12 +143,12 @@ Every call receives one JSON object with `"type"`.
 
 | Type | Fields | Subscription / Permission |
 |---|---|---|
-| `start` | `roots`, `api` | Always sent on first run / `events.startup` |
+| `start` | `roots`, `api`, `api_minor` | Always sent on first run / `events.startup` |
 | `command` | `cmd`, `arg`, `active` (`{path, version, sel}` when `read`) | Command palette / toolbar / settings / inline tag / status click |
 | `save` | `path` | `events.save` |
 | `doc_changed` | `path`, `version` | `events.doc_changed` |
 | `index_changed` | `generation` | `events.index` |
-| `decorate` | `items: [{key, text, skip}]` | `events.decorate` + `read` |
+| `decorate` | `items: [{key, text, skip}]`: one item per source line; the same answer is applied in Source, Live and Preview | `events.decorate` + `read` |
 | `panel_row` | `row`, `pane?` | `events.panel` |
 | `panel_cell` | `cell`, `pane` | `[[panes]]` |
 | `pane_open` | `pane`, `active` | `[[panes]]` or `[[views]]` |
@@ -139,8 +162,15 @@ Every call receives one JSON object with `"type"`.
 | `focus` | `focused` | `events.input` + `input` |
 | `viewport_changed` | full `EditorSnapshot` (see `editor_state`) | `events.viewport` + `read` |
 | `widget_action` | `surface` (`"hud:<id>"` \| `"pane:<id>"`), `id`, `value` | Any interactive `UiWidget` |
-| `context_menu` | `item`, `path?`, `selection?`, `text?` | `[[context_menu]]` or `Reply.context_menu` |
+| `context_menu` | `item`, `path?`, `selection?`, `text?`, `surface` (`"source"\|"live"\|"preview"`; in the preview `selection` is `null` and `text` is the selected rendered text) | `[[context_menu]]` or `Reply.context_menu` |
 | `shader_error` | `shader`, `error` | GLSL compile/link failure in `visual` shader |
+
+### `EditorSnapshot`
+
+`{active_tab_id, path, version, view_mode, dirty, read_only, selection, carets, caret_rect, editor_rect, window_size, scroll_offset, scroll_delta, viewport_h, content_h, visible_lines, visible_headings, visible_code_blocks, visible_callouts, hovered_link, open_tabs, surface, surfaces}`
+
+- `surfaces` (`api_minor = 1`): one `SurfaceSnapshot` per surface of the active tab painted this frame (two in Split): `{surface, rect, caret_rect, scroll_offset, viewport_h, content_h, visible_lines, visible_headings, visible_code_blocks, visible_callouts}`. Rects are window coordinates; `rect` is the pane, so a `px` draw layer on that pane draws at `x - rect[0]`, `y - rect[1]`.
+- `surface` is `surfaces[0].surface`: the editor when one is shown, else the preview. The older top-level fields (`caret_rect`, `editor_rect` = pane rect, scroll, `visible_*`) mirror `surfaces[0]`, so a plugin written before `api_minor = 1` gets preview headings in Preview mode. `hovered_link` comes from the editor only.
 
 ---
 
@@ -162,9 +192,9 @@ Send JSON via `iron::host` (or `iron_sheets_plugin_sdk::request`). Error codes: 
 | `{"type":"read_asset","path":"..."}` | UTF-8 `String` | - |
 | `{"type":"read_asset_base64","path":"..."}` | base64 `String` | - |
 | `{"type":"clock"}` | `{unix_ms, local_hour, local_minute, local_second, utc_offset_s, uptime_ms}` | - |
-| `{"type":"app_info"}` | `{version, api, dark, professional, animations, os}` | - |
+| `{"type":"app_info"}` | `{version, api, api_minor, dark, professional, animations, os}` | - |
 | `{"type":"get_theme"}` | `{id, name, dark, high_contrast, colors: {...}, extra: {...}}` | `theme` \| `visual` |
-| `{"type":"editor_state"}` | `EditorSnapshot` (tabs, selection, carets, rects, scroll, visible headings/code blocks/callouts, hovered link with `dwell_ms`) | `read` |
+| `{"type":"editor_state"}` | `EditorSnapshot` (tabs, selection, carets, rects, scroll, visible headings/code blocks/callouts, hovered link with `dwell_ms`, `surface`, `surfaces`; see below) | `read` |
 | `{"type":"workspace_graph"}` | `{nodes: [{path, title, tags, headings}], edges: [[from, to]]}` | `read` |
 | `{"type":"query_tags"}` | `{tag: [path, ...]}` | `read` |
 | `{"type":"search_notes","query":"...","limit":50}` | `[{path, title, line, snippet}]` | `read` |
@@ -178,7 +208,8 @@ Every field on the returned JSON object is optional (`{}` is valid).
 
 - **Text & navigation**: `edits`, `insert`, `create`, `open` (`read`), `scroll_to: {line?, offset?}` (`read`), `set_selection: [start, end]` (`write`), `toast`, `invalidate_decorations`.
 - **Rich decorations (`decorations`)**: Each `DecoSpan` accepts:
-  `range: [a, b]`, `style` (`"custom"|"squiggle"|"underline"|"highlight"`), `fg`, `bg`, `underline_color`, `border_color`, `glow_color`, `glow_radius` (`0..=32`), `bold`, `italic`, `strikethrough`, `inline_before` / `inline_after` (`{text, color?, bg?, cmd?}`), `glyph_replace` (string <= 64 chars).
+  `range: [a, b]`, `style` (`"custom"|"squiggle"|"underline"|"highlight"`), `fg`, `bg`, `underline_color`, `border_color`, `glow_color`, `glow_radius` (`0..=32`), `bold`, `italic`, `strikethrough`, `inline_before` / `inline_after` (`{text, color?, bg?, cmd?}`), `glyph_replace` (string <= 64 chars), `tooltip` (string <= 200 chars, shown on hover; `api_minor = 1`), `surfaces` (`["source"|"live"|"preview", ...]`, absent = every surface, `[]` = no surface; an unknown name counts as no surface and does not fail the reply, so check `api_minor` in `start` before relying on a surface added later; `api_minor = 1`). The preview maps at most 512 spans per rendered block.
+  The preview maps every field except `bold` and `italic` (it would have to re-lay out the block).
 - **Theme & Editor style**:
   - `theme_overrides`: `{clear?: bool, tokens?: {name: "#rrggbbaa"}, tint?: {color: "#rrggbbaa", strength: f32, scope: "all"|"ui"|"editor"|"accent"}}`
   - `editor_style`: `{clear?: bool, font_family?: "plugin:<id>/<font>" | "sans" | "mono", font_size_delta?: f32, line_height_scale?: f32, column_max_width?: f32, center_caret_y?: f32, hide_chrome?: bool}`
@@ -189,13 +220,13 @@ Every field on the returned JSON object is optional (`{}` is valid).
 - **UI surfaces (`visual`)**:
   - `status_items`: `[{id, text, tooltip?, side: "left"|"right", priority, color?, cmd?, arg?}]`
   - `toolbar_buttons`: `[{id, label, tooltip?, location: "menu_bar"|"tab_bar", active, cmd, arg?}]`
-  - `context_menu`: `[{id, label, target: "editor"|"all", when_selection, cmd, arg?}]`
+  - `context_menu`: `[{id, label, target: "editor"|"all"|"source"|"live"|"preview", when_selection, cmd, arg?}]` (`editor` = Source + Live, `all` = every surface including the preview)
   - `huds`: `[{id, anchor: "top_left"|"top_right"|"bottom_left"|"bottom_right"|"center"|"caret", offset: [x,y], width?, title?, interactive, widgets: [UiWidget...], clear?}]`
   - `panel` / `pane`: `{title, rows?, cols?, cells?, widgets?: [UiWidget...], canvas?: "<layer_id>"}`
   - `UiWidget` kinds: `label`, `heading`, `button`, `toggle`, `slider`, `select`, `text_input`, `color_picker`, `progress`, `sparkline`, `canvas`, `separator`, `row`, `column`.
 - **Layered 2D Draw Lists (`draw_layers`)**:
   Each `LayerPatch`: `{id, target, z, space: "px"|"norm", clear, cmds: [...]}`.
-  `target` values: `"window_bg"`, `"editor_underlay"`, `"editor_overlay"`, `"preview_overlay"`, `"window_overlay"`, `"pane:<id>"`.
+  `target` values: `"window_bg"`, `"editor_underlay"`, `"editor_overlay"`, `"preview_overlay"`, `"window_overlay"`, `"pane:<id>"`. `px` coordinates are relative to the target's rect (`editor_overlay`: the editor pane, `preview_overlay`: the preview pane, see `SurfaceSnapshot.rect`).
   `DrawCmd` ops: `rect`, `circle`, `line`, `polyline`, `polygon`, `cubic_bezier`, `text`, `image`, `mesh`, `clip`, `reset_clip`.
 
 ---

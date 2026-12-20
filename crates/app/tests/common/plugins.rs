@@ -54,6 +54,10 @@ const D_CLOSE: &str = "]}";
 const D_PAT: &str = r#""key":"#;
 
 pub fn decorate() -> Vec<u8> {
+    decorate_with(D_SPAN)
+}
+
+pub fn decorate_with(span: &str) -> Vec<u8> {
     let put = |at: u32, s: &str| format!("(call $put (i32.const {at}) (i32.const {}))", s.len());
     let extra = r#"
   (global $o (mut i32) (i32.const 0))
@@ -92,7 +96,7 @@ pub fn decorate() -> Vec<u8> {
         open = put(2097152, D_OPEN),
         comma = put(2097300, ","),
         key = put(2097200, D_KEY),
-        span = put(2097500, D_SPAN),
+        span = put(2097500, span),
         close = put(2097310, D_CLOSE),
     );
     module(
@@ -100,7 +104,7 @@ pub fn decorate() -> Vec<u8> {
         &[
             (2097152, D_OPEN),
             (2097200, D_KEY),
-            (2097500, D_SPAN),
+            (2097500, span),
             (2097300, ","),
             (2097310, D_CLOSE),
             (2097400, D_PAT),

@@ -158,6 +158,9 @@ pub fn show(
     });
     *at = crate::editor::floor_boundary(&doc.text, *at);
     let markdown = kind == FileKind::Markdown;
+    #[cfg(feature = "plugins")]
+    let surface =
+        crate::plugin_decos::editor_surface(crate::editor::live_mode(&state.config, tab, kind));
     let real =
         link_at(&doc.text, *at).or_else(|| markdown.then(|| md_link_at(&doc.text, *at)).flatten());
     let vlink = (real.is_none() && markdown)
@@ -257,10 +260,7 @@ pub fn show(
                 let items: Vec<_> = host
                     .context_menu_items()
                     .into_iter()
-                    .filter(|(_, c)| {
-                        matches!(c.target.as_str(), "" | "editor" | "all")
-                            && (!c.when_selection || has_sel)
-                    })
+                    .filter(|(_, c)| c.shown_on(surface) && (!c.when_selection || has_sel))
                     .collect();
                 if !items.is_empty() {
                     ui.separator();
@@ -294,6 +294,7 @@ pub fn show(
                 Some(path.clone()),
                 Some([sel.start, sel.end]),
                 sel_text,
+                surface,
             );
         }
         if !cmd.is_empty() {
