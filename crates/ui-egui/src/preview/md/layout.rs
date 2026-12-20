@@ -373,8 +373,10 @@ pub fn container_indent(c: &Container, size: f32) -> f32 {
         * match &c.kind {
             ContainerKind::Quote | ContainerKind::Alert { .. } => 18.0,
             ContainerKind::ListItem {
-                ordered: Some(_), ..
-            } => 28.0,
+                ordered: Some(_),
+                digits,
+                ..
+            } => 28.0 + 9.0 * f32::from(digits.saturating_sub(2)),
             ContainerKind::ListItem { .. } => 24.0,
             ContainerKind::Footnote { .. } => 28.0,
         }
@@ -752,6 +754,10 @@ fn span_format(
     if style.contains(Style::DIM) {
         color = dim(color, st.dark);
     }
+    if style.contains(Style::SMALL) {
+        size *= 0.85;
+        f.font_id = FontId::new(size, f.font_id.family.clone());
+    }
     if style.contains(Style::SUP) || style.contains(Style::SUB) {
         size *= 0.75;
         f.font_id = FontId::new(size, f.font_id.family.clone());
@@ -910,6 +916,7 @@ fn build_text_with(
             range: 0..text.len() as u32,
             style: Style::EMPTY,
             link: None,
+            color: None,
         }];
         spans = &whole;
     }
@@ -923,7 +930,22 @@ fn build_text_with(
             Some(LinkTarget::Wiki { note, .. }) => !wiki_resolved(env, note),
             _ => false,
         };
-        let mut fmt = span_format(env, sp.style, o, link.map(|l| (&l.target, unresolved)));
+        let abbr = link.filter(|l| l.target == LinkTarget::Abbr);
+        let mut fmt = span_format(
+            env,
+            sp.style,
+            o,
+            link.filter(|_| abbr.is_none())
+                .map(|l| (&l.target, unresolved)),
+        );
+        if let Some([r, g, b]) = sp.color
+            && (link.is_none() || abbr.is_some())
+        {
+            fmt.color = Color32::from_rgb(r, g, b);
+        }
+        if abbr.is_some() {
+            fmt.underline = Stroke::new(1.0, fmt.color.gamma_multiply(0.5));
+        }
         if sp.link.is_some_and(|i| i as usize >= real_links) {
             fmt.color = env.style.vlink;
             fmt.underline.color = env.style.vlink;
@@ -1037,10 +1059,17 @@ fn build_text_with(
         }
         if let Some(l) = link {
             if chars > start_chars {
-                links.push(LinkSpan {
-                    chars: start_chars..chars,
-                    action: LinkAction::Target(l.target.clone()),
-                    tip: link_tip(&l.target, unresolved),
+                links.push(match abbr {
+                    Some(a) => LinkSpan {
+                        chars: start_chars..chars,
+                        action: LinkAction::Tip,
+                        tip: a.title.clone().unwrap_or_default(),
+                    },
+                    None => LinkSpan {
+                        chars: start_chars..chars,
+                        action: LinkAction::Target(l.target.clone()),
+                        tip: link_tip(&l.target, unresolved),
+                    },
                 });
             }
         }
@@ -1092,6 +1121,7 @@ fn virtual_links(env: &Env, inl: &Inlines) -> Option<Inlines> {
         range: 0..inl.text.len() as u32,
         style: Style::EMPTY,
         link: None,
+        color: None,
     }];
     let spans: &[Span] = if inl.spans.is_empty() {
         &whole
@@ -1146,6 +1176,7 @@ fn virtual_links(env: &Env, inl: &Inlines) -> Option<Inlines> {
                 range: a..b,
                 style: sp.style,
                 link: Some((base + k) as u16),
+                color: sp.color,
             });
             at = b;
         }
@@ -1181,6 +1212,7 @@ fn link_tip(target: &LinkTarget, unresolved: bool) -> String {
         }
         LinkTarget::Footnote(f) => fill(tr("Footnote {name}"), &[("name", &f.clone())]),
         LinkTarget::Tag(t) => format!("#{t}"),
+        LinkTarget::Abbr => String::new(),
     }
 }
 
@@ -1675,11 +1707,13 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
                             range: 0..cut,
                             style: Style::EMPTY,
                             link: None,
+                            color: None,
                         },
                         Span {
                             range: cut..text.len() as u32,
                             style: Style::ITALIC,
                             link: None,
+                            color: None,
                         },
                     ];
                     let mut p = false;
@@ -1763,10 +1797,21 @@ pub fn layout_block(env: &mut Env, b: &Block, width: f32, fold: Option<usize>) -
         ),
         BlockKind::Embed { target } => embed_body(env, b, target, w, &base, &mut pending),
     };
+    let body_w = match &body {
+        Body::Text { tb, .. } => tb.galley.size().x,
+        Body::Image { size, .. } => size.x,
+        _ => w,
+    };
+    let free = (w - body_w).max(0.0);
+    let shift = match b.align {
+        iron_sheets_md::Align::Center => free / 2.0,
+        iron_sheets_md::Align::Right => free,
+        _ => 0.0,
+    };
     BlockLayout {
         height: head_h + body_h,
         head_h,
-        indent,
+        indent: indent + shift,
         body_h,
         first_line_h,
         titles,

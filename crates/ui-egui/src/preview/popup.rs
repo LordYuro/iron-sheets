@@ -318,7 +318,7 @@ impl PagePopup {
                         ui.label(tr("Note not found"));
                     }
                     (Some(Some(p)), _) if FileKind::from_path(p) == FileKind::Image => {
-                        super::show_image_file(ui, state, p);
+                        super::show_image_file(ui, state, p, None);
                     }
                     #[cfg(feature = "pdf-view")]
                     (Some(Some(p)), _)

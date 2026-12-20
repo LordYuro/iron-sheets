@@ -472,7 +472,7 @@ fn open_container(kind: &ContainerKind, out: &mut String) {
             }
             out.push_str("])[");
         }
-        ContainerKind::ListItem { ordered, task } => {
+        ContainerKind::ListItem { ordered, task, .. } => {
             match ordered {
                 Some(n) => {
                     let _ = write!(out, "#enum.item({n})[");

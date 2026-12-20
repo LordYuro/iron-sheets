@@ -12,6 +12,7 @@ pub fn inline_style(name: &str) -> Option<Style> {
         "code" | "tt" | "samp" => Style::CODE,
         "sub" => Style::SUB,
         "sup" => Style::SUP,
+        "small" => Style::SMALL,
         _ => return None,
     })
 }
@@ -24,6 +25,68 @@ pub fn set_inline_html(on: bool) {
 
 pub fn inline_html() -> bool {
     INLINE_HTML.load(Ordering::Relaxed)
+}
+
+pub(crate) fn css_color(tag: &Tag) -> Option<[u8; 3]> {
+    let v = match tag.name.as_str() {
+        "font" => tag.attr("color")?,
+        _ => tag.attr("style")?.split(';').find_map(|d| {
+            let (k, v) = d.split_once(':')?;
+            (k.trim().eq_ignore_ascii_case("color")).then_some(v)
+        })?,
+    };
+    parse_color(v)
+}
+
+fn parse_color(v: &str) -> Option<[u8; 3]> {
+    let v = v
+        .trim()
+        .trim_end_matches("!important")
+        .trim()
+        .to_ascii_lowercase();
+    if let Some(h) = v.strip_prefix('#') {
+        let n = u32::from_str_radix(h, 16).ok()?;
+        return match h.len() {
+            3 => Some([(n >> 8) & 15, (n >> 4) & 15, n & 15].map(|c| (c * 17) as u8)),
+            6 => Some([n >> 16, n >> 8, n].map(|c| (c & 255) as u8)),
+            _ => None,
+        };
+    }
+    if let Some(args) = v
+        .strip_prefix("rgb(")
+        .or_else(|| v.strip_prefix("rgba("))
+        .and_then(|a| a.strip_suffix(')'))
+    {
+        let mut it = args
+            .split([',', ' '])
+            .filter(|p| !p.is_empty() && *p != "/");
+        let mut c = [0u8; 3];
+        for x in &mut c {
+            *x = it.next()?.trim().parse::<f32>().ok()?.clamp(0.0, 255.0) as u8;
+        }
+        return Some(c);
+    }
+    const NAMED: [(&str, [u8; 3]); 18] = [
+        ("black", [0, 0, 0]),
+        ("white", [255, 255, 255]),
+        ("gray", [128, 128, 128]),
+        ("grey", [128, 128, 128]),
+        ("silver", [192, 192, 192]),
+        ("red", [255, 0, 0]),
+        ("maroon", [128, 0, 0]),
+        ("orange", [255, 165, 0]),
+        ("yellow", [255, 255, 0]),
+        ("olive", [128, 128, 0]),
+        ("lime", [0, 255, 0]),
+        ("green", [0, 128, 0]),
+        ("teal", [0, 128, 128]),
+        ("cyan", [0, 255, 255]),
+        ("blue", [0, 0, 255]),
+        ("navy", [0, 0, 128]),
+        ("purple", [128, 0, 128]),
+        ("magenta", [255, 0, 255]),
+    ];
+    NAMED.iter().find(|(n, _)| *n == v).map(|(_, c)| *c)
 }
 
 pub(crate) struct Tag {
@@ -254,6 +317,24 @@ pub fn remote_embed(html: &str) -> Option<RemoteEmbed> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn colors_from_font_and_style() {
+        let c = |raw: &str| super::css_color(&super::parse_tag(raw).expect("tag").0);
+        assert_eq!(c("<font color=\"red\">"), Some([255, 0, 0]));
+        assert_eq!(
+            c("<span style=\"font-weight:bold; color: #0a0\">"),
+            Some([0, 170, 0])
+        );
+        assert_eq!(
+            c("<span style=\"color:#123456\">"),
+            Some([0x12, 0x34, 0x56])
+        );
+        assert_eq!(c("<span style=\"color: rgb(1, 2, 3)\">"), Some([1, 2, 3]));
+        assert_eq!(c("<span style=\"background-color:red\">"), None);
+        assert_eq!(c("<span style=\"color:var(--x)\">"), None);
+        assert_eq!(c("<span>"), None);
+    }
+
     #[test]
     fn entities_decode_by_name_and_number() {
         let d = super::decode_entities;

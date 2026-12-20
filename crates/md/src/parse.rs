@@ -34,7 +34,7 @@ impl Pre {
     }
 }
 
-pub(crate) fn parse_full(text: &str, pre: &Pre, split: bool) -> (Document, Vec<String>) {
+pub(crate) fn parse_full(text: &str, pre: &Pre, split: bool) -> (Document, Vec<String>, Vec<u32>) {
     let src = pre.masked.as_deref().unwrap_or(text);
     let result = std::panic::catch_unwind(|| {
         parse_inner(
@@ -44,9 +44,9 @@ pub(crate) fn parse_full(text: &str, pre: &Pre, split: bool) -> (Document, Vec<S
             split,
         )
     });
-    let (mut blocks, plains) = match result {
-        Ok(o) => (o.blocks, o.plains),
-        Err(_) => (fallback(text), Vec::new()),
+    let (mut blocks, plains, html_open) = match result {
+        Ok(o) => (o.blocks, o.plains, o.html_open),
+        Err(_) => (fallback(text), Vec::new(), Vec::new()),
     };
     assign_slugs(&mut blocks, plains.iter().map(String::as_str));
     fix_lines(&mut blocks, pre.line_count);
@@ -56,6 +56,7 @@ pub(crate) fn parse_full(text: &str, pre: &Pre, split: bool) -> (Document, Vec<S
             line_count: pre.line_count,
         },
         plains,
+        html_open,
     )
 }
 
@@ -111,6 +112,7 @@ pub(crate) struct Out {
     pub plains: Vec<String>,
     pub frames: u32,
     pub open_leaf: bool,
+    pub html_open: Vec<u32>,
 }
 
 pub(crate) fn parse_inner(
@@ -134,13 +136,21 @@ pub(crate) fn parse_inner(
         title_depth: 0,
         prev_heading: false,
         split,
+        html: html_block::HtmlState::default(),
+        piece_align: None,
+        html_open: Vec::new(),
     };
     cx.walk(root);
+    cx.open_leaf |= cx.html.is_open();
+    while cx.stack.last().is_some_and(|f| f.html) {
+        cx.pop_frame();
+    }
     Out {
         blocks: cx.blocks,
         plains: cx.plains,
         frames: cx.next_id,
         open_leaf: cx.open_leaf,
+        html_open: cx.html_open,
     }
 }
 
@@ -194,6 +204,14 @@ fn make_block(
         spacing,
         hash,
         col: 0,
+        align: Align::None,
+    }
+}
+
+fn set_align(b: &mut Block, align: Align) {
+    if align != Align::None {
+        b.align = align;
+        b.hash ^= (align as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
 }
 
@@ -366,6 +384,7 @@ fn chunks(b: Block, src: &Src<'_>, out: &mut Vec<Block>) {
         };
         let kind = BlockKind::Paragraph(sub(inl, start..end, &mut si, &mut oi));
         let mut block = make_block(kind, lines, containers, spacing);
+        set_align(&mut block, b.align);
         block.col = at.map_or(0, |a| a.1);
         out.push(block);
         (start, k, at) = (next, k + 1, next_at);
@@ -430,6 +449,7 @@ fn sub(inl: &Inlines, r: std::ops::Range<u32>, si: &mut usize, oi: &mut usize) -
                 range: a - r.start..e - r.start,
                 style: s.style,
                 link,
+                color: s.color,
             });
         }
         if s.range.end > r.end {
@@ -460,14 +480,16 @@ struct Frame {
     id: u32,
     pending_first: bool,
     emitted: bool,
-    tight: bool,
     line: u32,
+    html: bool,
+    saved: Option<html_block::HtmlState>,
 }
 
 struct ListState {
     ordered: bool,
     next: u32,
-    tight: bool,
+    bullet: u8,
+    digits: u8,
 }
 
 struct Cx<'t> {
@@ -483,6 +505,9 @@ struct Cx<'t> {
     title_depth: u32,
     prev_heading: bool,
     split: bool,
+    html: html_block::HtmlState,
+    piece_align: Option<Align>,
+    html_open: Vec<u32>,
 }
 
 fn lines_of(sp: Sourcepos) -> std::ops::Range<u32> {
@@ -525,15 +550,16 @@ impl Cx<'_> {
         }
     }
 
-    fn push_frame(&mut self, kind: ContainerKind, tight: bool, sp: Sourcepos) {
+    fn push_frame(&mut self, kind: ContainerKind, sp: Sourcepos) {
         self.next_id += 1;
         self.stack.push(Frame {
             kind,
             id: self.next_id,
             pending_first: true,
             emitted: false,
-            tight,
             line: sp.start.line.saturating_sub(1) as u32,
+            html: false,
+            saved: Some(self.html.enter()),
         });
     }
 
@@ -549,22 +575,31 @@ impl Cx<'_> {
             f.emitted = true;
         }
         let is_heading = matches!(kind, BlockKind::Heading { .. });
-        let spacing = if self.blocks.is_empty() {
+        let spacing = if self.blocks.last().is_none_or(|b| lines.start < b.lines.end) {
             Spacing::None
         } else if is_heading || self.prev_heading {
             Spacing::Loose
         } else if self
             .stack
             .last()
-            .is_some_and(|f| f.tight && matches!(f.kind, ContainerKind::ListItem { .. }))
+            .is_some_and(|f| matches!(f.kind, ContainerKind::ListItem { .. }))
+            && self
+                .blocks
+                .last()
+                .is_some_and(|b| b.lines.end >= lines.start)
         {
             Spacing::Tight
         } else {
             Spacing::Normal
         };
         self.prev_heading = is_heading;
-        self.blocks
-            .push(make_block(kind, lines, containers, spacing));
+        if is_heading && self.html.is_open() {
+            self.html_open.push(lines.start);
+        }
+        let align = self.piece_align.take().unwrap_or_else(|| self.html.align());
+        let mut b = make_block(kind, lines, containers, spacing);
+        set_align(&mut b, align);
+        self.blocks.push(b);
     }
 
     fn line_start(&mut self, line0: usize) -> Option<usize> {
@@ -635,7 +670,7 @@ impl Cx<'_> {
                     Act::Leaf
                 }
                 NodeValue::BlockQuote | NodeValue::MultilineBlockQuote(_) => {
-                    self.push_frame(ContainerKind::Quote, false, sp);
+                    self.push_frame(ContainerKind::Quote, sp);
                     Act::Descend
                 }
                 NodeValue::Alert(a) => {
@@ -652,7 +687,6 @@ impl Cx<'_> {
                             title: a.title.clone(),
                             folded: None,
                         },
-                        false,
                         sp,
                     );
                     Act::Descend
@@ -677,7 +711,6 @@ impl Cx<'_> {
                             title: None,
                             folded,
                         },
-                        false,
                         sp,
                     );
                     Act::Descend
@@ -687,21 +720,30 @@ impl Cx<'_> {
                     Act::Descend
                 }
                 NodeValue::List(l) => {
+                    let ordered = l.list_type == comrak::nodes::ListType::Ordered;
+                    let last = l
+                        .start
+                        .saturating_add(node.children().count().saturating_sub(1));
                     self.lists.push(ListState {
-                        ordered: l.list_type == comrak::nodes::ListType::Ordered,
+                        ordered,
                         next: l.start.min(u32::MAX as usize) as u32,
-                        tight: l.tight,
+                        bullet: l.bullet_char,
+                        digits: if ordered {
+                            (last.max(1).ilog10() + 1) as u8
+                        } else {
+                            0
+                        },
                     });
                     Act::Descend
                 }
                 NodeValue::Item(_) | NodeValue::TaskItem(_) => {
-                    let (ordered, tight) = match self.lists.last_mut() {
+                    let (ordered, bullet, digits) = match self.lists.last_mut() {
                         Some(l) => {
                             let n = l.next;
                             l.next = l.next.saturating_add(1);
-                            (l.ordered.then_some(n), l.tight)
+                            (l.ordered.then_some(n), l.bullet, l.digits)
                         }
-                        None => (None, true),
+                        None => (None, b'-', 0),
                     };
                     let task = if let NodeValue::TaskItem(t) = &data.value {
                         let tsp = t.symbol_sourcepos;
@@ -713,7 +755,15 @@ impl Cx<'_> {
                         checked,
                         offset: self.task_offset(tsp, sp),
                     });
-                    self.push_frame(ContainerKind::ListItem { ordered, task }, tight, sp);
+                    self.push_frame(
+                        ContainerKind::ListItem {
+                            ordered,
+                            bullet,
+                            digits,
+                            task,
+                        },
+                        sp,
+                    );
                     Act::Descend
                 }
                 NodeValue::FootnoteDefinition(d) => {
@@ -721,7 +771,6 @@ impl Cx<'_> {
                         ContainerKind::Footnote {
                             label: d.name.clone(),
                         },
-                        false,
                         sp,
                     );
                     Act::Descend
@@ -739,11 +788,13 @@ impl Cx<'_> {
                     self.paragraph(node, text);
                     let item = ContainerKind::ListItem {
                         ordered: None,
+                        bullet: b'-',
+                        digits: 0,
                         task: None,
                     };
-                    self.push_frame(item, true, bullet);
+                    self.push_frame(item, bullet);
                     self.emit(BlockKind::Paragraph(Inlines::default()), lines_of(bullet));
-                    self.stack.pop();
+                    self.pop_frame();
                     Act::Leaf
                 }
                 NodeValue::Heading(h) => {
@@ -877,13 +928,22 @@ impl Cx<'_> {
             }
         };
         if is_frame {
-            if let Some(f) = self.stack.last()
-                && !f.emitted
-            {
-                let l = f.line;
-                self.emit(BlockKind::Paragraph(Inlines::default()), l..l + 1);
+            while self.stack.last().is_some_and(|f| f.html) {
+                self.pop_frame();
             }
-            self.stack.pop();
+            self.pop_frame();
+        }
+    }
+
+    fn pop_frame(&mut self) {
+        if let Some(f) = self.stack.last()
+            && !f.emitted
+        {
+            let l = f.line;
+            self.emit(BlockKind::Paragraph(Inlines::default()), l..l + 1);
+        }
+        if let Some(saved) = self.stack.pop().and_then(|f| f.saved) {
+            self.html = saved;
         }
     }
 
@@ -997,7 +1057,7 @@ impl Cx<'_> {
 
     fn html_block(&mut self, literal: &str, sp: Sourcepos) {
         let lines = lines_of(sp);
-        let pieces = html_block::simplify(literal, lines.start);
+        let pieces = html_block::simplify(literal, lines.start, &mut self.html);
         match pieces {
             None => {
                 let t = literal.trim_end_matches(['\n', '\r']).to_owned();
@@ -1009,7 +1069,41 @@ impl Cx<'_> {
                     r.end = r.end.min(lines.end).max(r.start + 1);
                     match p.kind {
                         html_block::Piece::Rule => self.emit(BlockKind::Rule, r),
-                        html_block::Piece::Content { inlines, heading } => {
+                        html_block::Piece::Open(kind) => {
+                            self.next_id += 1;
+                            self.stack.push(Frame {
+                                kind,
+                                id: self.next_id,
+                                pending_first: true,
+                                emitted: false,
+                                line: r.start,
+                                html: true,
+                                saved: None,
+                            });
+                        }
+                        html_block::Piece::Close => {
+                            if self.stack.last().is_some_and(|f| f.html) {
+                                self.pop_frame();
+                            }
+                        }
+                        html_block::Piece::Table {
+                            aligns,
+                            header,
+                            rows,
+                        } => self.emit(
+                            BlockKind::Table {
+                                aligns,
+                                header,
+                                rows,
+                            },
+                            r,
+                        ),
+                        html_block::Piece::Content {
+                            inlines,
+                            heading,
+                            align,
+                        } => {
+                            self.piece_align = Some(align);
                             if let Some(level) = heading {
                                 self.plains.push(inlines.text.replace('\u{FFFC}', ""));
                                 self.emit(

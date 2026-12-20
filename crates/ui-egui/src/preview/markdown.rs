@@ -315,6 +315,7 @@ struct TabView {
     ctx_line: Option<u32>,
     sel_active: bool,
     autoscroll: bool,
+    stuck: Option<(usize, Rect)>,
     hoff: FxHashMap<usize, f32>,
     pending_x: Option<FxHashMap<usize, f32>>,
 }
@@ -869,6 +870,7 @@ struct Pc<'a> {
     find_cache: &'a mut FindCache,
     find_cur: Option<Rect>,
     sticky: Option<Rect>,
+    stuck: Option<(usize, Rect)>,
     clicked: (bool, bool),
 }
 
@@ -1157,6 +1159,7 @@ fn click_link(pc: &mut Pc, l: &LinkSpan, new_tab: bool) {
         LinkTarget::Tag(t) => pc.cmds.push(Command::GlobalSearch {
             query: Some(format!("#{t}")),
         }),
+        LinkTarget::Abbr => {}
     }
 }
 
@@ -1570,11 +1573,6 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
     }
     if let Some(bar) = bar {
         let y = bar.min.y;
-        let rs = ui.interact(bar, id.with("sticky"), Sense::click_and_drag());
-        let clicked = std::mem::replace(
-            &mut pc.clicked,
-            (rs.clicked(), rs.clicked_by(egui::PointerButton::Middle)),
-        );
         pc.sticky = None;
         let seen = pc.find_seen;
         pc.find_seen = (pc.cur, 0);
@@ -1593,8 +1591,10 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
         ui.painter()
             .hline(origin.x..=origin.x + t.total_w, y + head, stroke);
         pc.find_seen = seen;
-        pc.clicked = clicked;
         pc.sticky = Some(bar);
+        if pc.embed.is_none() {
+            pc.stuck = Some((pc.cur, bar));
+        }
         pc.hits.push((bar, "table-sticky-header".into()));
     }
 }
@@ -1782,7 +1782,8 @@ fn paint_block(
             find_marks(ui, pc, pos2(bx, by), &tb.galley);
             if *rule_below {
                 let y = by + tb.size().y + 5.0;
-                ui.painter().hline(bx..=right, y, Stroke::new(1.0, st.rule));
+                let x = x0 + total_indent(&b.containers, st.body_size);
+                ui.painter().hline(x..=right, y, Stroke::new(1.0, st.rule));
             }
         }
         Body::Code {
@@ -2025,7 +2026,12 @@ fn paint_containers(
                     col,
                 );
             }
-            ContainerKind::ListItem { ordered, task } => {
+            ContainerKind::ListItem {
+                ordered,
+                bullet,
+                task,
+                ..
+            } => {
                 if c.first {
                     let mx = lx + ind - 11.0 * e;
                     if let Some(t) = task {
@@ -2047,11 +2053,8 @@ fn paint_containers(
                         }
                         let at = pos2(lx + ind - 6.0 * e - g.size().x, yc - g.size().y / 2.0);
                         ui.painter().galley(at, g, st.text);
-                    } else if list_depth % 2 == 0 {
-                        ui.painter().circle_filled(pos2(mx, yc), 2.5 * m, st.text);
                     } else {
-                        ui.painter()
-                            .circle_stroke(pos2(mx, yc), 2.5 * m, Stroke::new(m, st.text));
+                        paint_bullet(ui, pos2(mx, yc), m, *bullet, list_depth % 2 == 0, st.text);
                     }
                 }
                 list_depth += 1;
@@ -2071,6 +2074,37 @@ fn paint_containers(
         lx += ind;
     }
     lxs
+}
+
+fn paint_bullet(ui: &egui::Ui, c: Pos2, m: f32, bullet: u8, filled: bool, color: Color32) {
+    let (fill, stroke) = if filled {
+        (color, Stroke::NONE)
+    } else {
+        (Color32::TRANSPARENT, Stroke::new(m, color))
+    };
+    let p = ui.painter();
+    match bullet {
+        b'*' => {
+            let r = Rect::from_center_size(c, vec2(4.4, 4.4) * m);
+            p.rect(r, 0.0, fill, stroke, egui::StrokeKind::Middle);
+        }
+        b'+' => {
+            let d = 3.2 * m;
+            let pts = vec![
+                c - vec2(0.0, d),
+                c + vec2(d, 0.0),
+                c + vec2(0.0, d),
+                c - vec2(d, 0.0),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, fill, stroke));
+        }
+        _ if filled => {
+            p.circle_filled(c, 2.5 * m, color);
+        }
+        _ => {
+            p.circle_stroke(c, 2.5 * m, stroke);
+        }
+    }
 }
 
 fn paint_task_box(ui: &mut egui::Ui, pc: &mut Pc, r: Rect, id: Id, t: Task) {
@@ -3416,6 +3450,7 @@ impl MarkdownPreview {
         let auto_prev = std::mem::take(&mut tv.autoscroll);
         let mut auto_now = false;
         let mut sel_active = tv.sel_active;
+        let mut stuck = tv.stuck;
         let sel_color = ui.visuals().selection.bg_fill;
         let tops = &dv.tops;
         let hidden = &dv.hidden;
@@ -3463,6 +3498,11 @@ impl MarkdownPreview {
                 x0: origin.x + left,
                 right: origin.x + left + col_w,
                 hoff: &*hoff,
+                stuck: stuck.filter(|(i, _)| {
+                    docp.blocks
+                        .get(*i)
+                        .is_some_and(|b| matches!(b.kind, BlockKind::Table { .. }))
+                }),
             };
             let mut layout_of = |i: usize| {
                 let e = lcache.get_mut(&block_key(embeds, hold, geom, folds, docp, i))?;
@@ -3521,6 +3561,7 @@ impl MarkdownPreview {
                 find_cache,
                 find_cur: None,
                 sticky: None,
+                stuck: None,
                 clicked: (bg.clicked(), bg.clicked_by(egui::PointerButton::Middle)),
             };
             for (i, &t) in tops.iter().enumerate().take(b).skip(a) {
@@ -3624,6 +3665,7 @@ impl MarkdownPreview {
                 }
             }
             painted = pc.painted;
+            stuck = pc.stuck;
             *toggled = pc.toggle;
             *opened = pc.view_image.take();
             *open_diagram = pc.open_diagram.take();
@@ -3663,6 +3705,7 @@ impl MarkdownPreview {
         }
         tv.ctx_line = ctx_line;
         tv.sel_active = sel_active;
+        tv.stuck = stuck;
         tv.autoscroll = auto_now;
         if auto_prev {
             scroll.user_scrolled = true;

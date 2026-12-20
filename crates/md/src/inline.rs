@@ -17,6 +17,9 @@ pub(crate) struct Builder {
     marks: Vec<Mark>,
     lines: bool,
     pub html: bool,
+    color: Option<[u8; 3]>,
+    colors: Vec<Option<[u8; 3]>>,
+    abbrs: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +44,7 @@ const ALL_STYLES: [Style; Style::COUNT] = [
     Style::KBD,
     Style::TAG,
     Style::DIM,
+    Style::SMALL,
 ];
 
 impl Builder {
@@ -131,6 +135,7 @@ impl Builder {
         if let Some(last) = self.spans.last_mut()
             && last.style == style
             && last.link == self.link
+            && last.color == self.color
             && last.range.end == start
         {
             last.range.end = end;
@@ -140,6 +145,7 @@ impl Builder {
             range: start..end,
             style,
             link: self.link,
+            color: self.color,
         });
     }
 
@@ -161,7 +167,39 @@ impl Builder {
             }
             return;
         }
+        if !self.html && matches!(tag.name.as_str(), "span" | "font" | "q" | "abbr") {
+            self.push_str(raw);
+            return;
+        }
         match tag.name.as_str() {
+            "span" | "font" if tag.closing => {
+                if let Some(c) = self.colors.pop() {
+                    self.color = c;
+                }
+            }
+            "span" | "font" => {
+                self.colors.push(self.color);
+                if let Some(c) = html::css_color(tag) {
+                    self.color = Some(c);
+                }
+            }
+            "q" => self.push_str(if tag.closing { "\u{201D}" } else { "\u{201C}" }),
+            "abbr" if tag.closing => {
+                if self.abbrs > 0 {
+                    self.abbrs -= 1;
+                    self.pop_link();
+                }
+            }
+            "abbr" => {
+                self.abbrs = self.abbrs.saturating_add(1);
+                match tag
+                    .attr("title")
+                    .filter(|t| !t.is_empty() && self.link.is_none())
+                {
+                    Some(t) => self.push_link(LinkTarget::Abbr, Some(t.to_owned())),
+                    None => self.link_stack.push(self.link),
+                }
+            }
             "br" => {
                 if !tag.closing {
                     self.push_str("\n");
@@ -312,8 +350,7 @@ fn apply_ranges(spans: Vec<Span>, ranges: &[(u32, u32, Style, Option<u16>)]) -> 
             if ri == ranges.len() || ranges[ri].0 >= end {
                 out.push(Span {
                     range: start..end,
-                    style: sp.style,
-                    link: sp.link,
+                    ..sp
                 });
                 break;
             }
@@ -321,8 +358,7 @@ fn apply_ranges(spans: Vec<Span>, ranges: &[(u32, u32, Style, Option<u16>)]) -> 
             if r.0 > start {
                 out.push(Span {
                     range: start..r.0,
-                    style: sp.style,
-                    link: sp.link,
+                    ..sp.clone()
                 });
                 start = r.0;
             }
@@ -331,6 +367,7 @@ fn apply_ranges(spans: Vec<Span>, ranges: &[(u32, u32, Style, Option<u16>)]) -> 
                 range: start..e,
                 style: sp.style | r.2,
                 link: r.3.or(sp.link),
+                color: sp.color,
             });
             start = e;
         }

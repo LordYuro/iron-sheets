@@ -743,7 +743,11 @@ fn double_click_on_the_stuck_table_header_selects_nothing_below_it() {
     press(&mut h, away, false, Modifiers::NONE);
     assert_eq!(copied(&mut h), None, "a click clears");
     let on = pos2(bar.min.x + 14.0, bar.center().y);
-    assert_eq!(click(&mut h, on), None, "the stuck header takes the click");
+    assert_eq!(
+        click(&mut h, on).as_deref(),
+        Some("num"),
+        "the stuck header selects its own word"
+    );
 }
 
 #[derive(Clone, Copy, Debug)]

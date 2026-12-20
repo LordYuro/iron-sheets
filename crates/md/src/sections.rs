@@ -51,9 +51,13 @@ impl IncrementalParser {
             return doc;
         }
         self.full += 1;
-        let (doc, plains) = parse_full(text, &pre, true);
+        let (doc, plains, html_open) = parse_full(text, &pre, true);
         self.sections.clear();
-        if let Some(cuts) = cuts {
+        if let Some(cuts) = cuts
+            && !cuts
+                .iter()
+                .any(|c| html_open.binary_search(&c.line).is_ok())
+        {
             self.store(text, &pre, &cuts, &doc.blocks, &plains);
         }
         doc

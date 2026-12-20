@@ -212,6 +212,8 @@ mod preview_c2;
 #[cfg(feature = "typst")]
 #[path = "it/preview_look.rs"]
 mod preview_look;
+#[path = "it/preview_p5.rs"]
+mod preview_p5;
 #[cfg(feature = "typst")]
 #[path = "it/preview_stable.rs"]
 mod preview_stable;

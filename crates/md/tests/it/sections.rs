@@ -37,6 +37,12 @@ const PIECES: &[&str] = &[
     "-->",
     "<div>",
     "</div>",
+    "<div align=\"center\">",
+    "<ul>",
+    "<li>",
+    "</ul>",
+    "<details>",
+    "</details>",
     "|",
     "---\n",
     "*",
@@ -223,4 +229,51 @@ fn a_huge_line_is_split_the_same_way_by_the_section_cache() {
         .iter()
         .filter(|b| b.spacing == iron_sheets_md::Spacing::None);
     assert!(chunks.count() > 50);
+}
+
+#[test]
+fn html_open_across_a_heading_keeps_the_full_parse() {
+    for text in [
+        "intro\n\n<div align=\"center\">\n\n# Title\n\ntext\n\n</div>\n\n# B\n\nend\n",
+        "intro\n\n<ul>\n\n# Title\n\n<li>x</li>\n</ul>\n\n# B\n\nend\n",
+    ] {
+        let mut p = IncrementalParser::new();
+        check(&mut p, text, "first");
+        check(
+            &mut p,
+            &text.replace("intro", "intros"),
+            "edit in section 1",
+        );
+        check(&mut p, &text.replace("text", "texts"), "edit in section 2");
+        check(
+            &mut p,
+            &text.replace("end", "ends"),
+            "edit in the last section",
+        );
+    }
+}
+
+#[test]
+fn an_empty_sub_bullet_inside_an_html_item_does_not_leak_the_item() {
+    let text = "<ul>\n<li>\n\ntext\n-\n\n</li>\n</ul>\n\nafter\n\n# B\n\nend\n";
+    let doc = parse(text);
+    let after = doc.blocks.iter().find(|b| b.lines.start == 9);
+    assert!(
+        after.is_some_and(|b| b.containers.is_empty()),
+        "{:?}",
+        doc.blocks
+    );
+    let mut p = IncrementalParser::new();
+    check(&mut p, text, "first");
+    check(&mut p, &text.replace("after", "afters"), "edit");
+    check(&mut p, &text.replace("end", "ends"), "edit last");
+}
+
+#[test]
+fn an_unclosed_plain_div_keeps_the_section_cache() {
+    let text = "<div>\n\nintro\n\n# A\n\none\n\n# B\n\ntwo\n";
+    let mut p = IncrementalParser::new();
+    check(&mut p, text, "first");
+    check(&mut p, &text.replace("two", "twos"), "edit");
+    assert_eq!(p.full_parses(), 1);
 }
