@@ -218,6 +218,87 @@ fn preview_5mb_split() {
     measure(5, ViewMode::Split);
 }
 
+fn timed_frame(h: &mut H, events: Vec<Event>, time: f64) -> Duration {
+    let ctx = h.ctx.clone();
+    ctx.disable_accesskit();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1100.0, 720.0),
+        )),
+        events,
+        time: Some(time),
+        predicted_dt: 1.0 / 60.0,
+        ..Default::default()
+    };
+    let slot = h.state_mut();
+    let t = Instant::now();
+    let mut out = ctx.run_ui(input, |ui| slot.app().frame(ui));
+    let _ = ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+    let d = t.elapsed();
+    out.textures_delta.clear();
+    ctx.enable_accesskit();
+    d
+}
+
+#[test]
+fn preview_1mb_click_and_double_click_frames() {
+    let fx = Fx::new();
+    let p = fx.notes().join("Big.md");
+    std::fs::write(&p, big_note(1)).expect("write");
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    let st = &mut h.state_mut().app().state;
+    st.commands.push(Command::OpenPath {
+        path: p,
+        new_tab: true,
+        line: None,
+    });
+    st.commands.push(Command::SetViewMode(ViewMode::Preview));
+    settle_laid(&mut h);
+    let mut t = 100.0;
+    let mut step = |h: &mut H, ev: Vec<Event>| {
+        t += 1.0 / 60.0;
+        timed_frame(h, ev, t)
+    };
+    for _ in 0..10 {
+        step(&mut h, vec![]);
+    }
+    let md = &h.state_mut().app().state.ui.md_preview;
+    let (_, r) = *md
+        .block_rects
+        .iter()
+        .find(|(_, r)| r.top() > 200.0 && r.height() < 40.0)
+        .expect("a short block");
+    let at = egui::pos2(r.min.x + 3.0, r.center().y);
+    let btn = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    step(&mut h, vec![Event::PointerMoved(at)]);
+    let (mut idle, mut click, mut double, mut clear) = (vec![], vec![], vec![], vec![]);
+    for _ in 0..15 {
+        idle.push(step(&mut h, vec![]));
+        click.push(step(&mut h, vec![btn(true)]) + step(&mut h, vec![btn(false)]));
+        double.push(step(&mut h, vec![btn(true)]) + step(&mut h, vec![btn(false)]));
+        for _ in 0..30 {
+            step(&mut h, vec![]);
+        }
+        clear.push(step(&mut h, vec![btn(true)]) + step(&mut h, vec![btn(false)]));
+        for _ in 0..30 {
+            step(&mut h, vec![]);
+        }
+    }
+    eprintln!(
+        "[1 MB click] idle frame {}; click press+release {}; double-click press+release {}; clearing click {}",
+        med(idle),
+        med(click),
+        med(double),
+        med(clear)
+    );
+}
+
 #[cfg(feature = "typst")]
 fn para_note() -> String {
     let mut s = String::from("# Full width\n\n");

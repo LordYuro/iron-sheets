@@ -558,3 +558,28 @@ fn edges_are_hoverable_clickable_and_carry_the_preview_caret() {
         hit(h, "preview-caret").is_some_and(|r| r.expand(2.0).contains(m5))
     });
 }
+
+#[test]
+fn a_click_on_a_linked_node_label_follows_the_link_once() {
+    let (_fx, mut h, _) = open(false);
+    let t = text_rect(&mut h, 2);
+    hover(&mut h, t.center());
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: t.center(),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    let opens = h
+        .state_mut()
+        .app()
+        .state
+        .commands
+        .iter()
+        .filter(|c| matches!(c, Command::OpenLink { .. }))
+        .count();
+    assert_eq!(opens, 1);
+}

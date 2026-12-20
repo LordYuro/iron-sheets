@@ -8,7 +8,7 @@ use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use iron_sheets_core::index::Index;
 #[cfg(feature = "excalidraw")]
 use parking_lot::RwLock;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -112,6 +112,8 @@ pub struct ImageCache {
     slots: FxHashMap<u64, Slot>,
     zoom: [Option<PathBuf>; 2],
     mark: u64,
+    pass: u64,
+    cold: FxHashSet<PathBuf>,
     running: usize,
     probe_tx: Option<Sender<PathBuf>>,
     probe_out: Sender<Probe>,
@@ -142,6 +144,8 @@ impl Default for ImageCache {
             decoding: Default::default(),
             zoom: [None, None],
             mark: 0,
+            pass: u64::MAX,
+            cold: Default::default(),
             running: 0,
             probe_tx: None,
             probe_out,
@@ -274,8 +278,12 @@ impl ImageCache {
             ctx.request_repaint_after_for(t - now, egui::ViewportId::ROOT);
         }
         self.queue.extend(due.into_iter().map(|(_, p)| p));
-        let shown = std::mem::replace(&mut self.mark, self.tick);
-        self.evict(shown);
+        let pass = ctx.cumulative_pass_nr();
+        if pass != self.pass {
+            self.pass = pass;
+            let shown = std::mem::replace(&mut self.mark, self.tick);
+            self.evict(shown);
+        }
         while self.running + self.uploads.len() < MAX_JOBS {
             let Some(p) = self.queue.pop_front() else {
                 break;
@@ -406,6 +414,7 @@ impl ImageCache {
     }
 
     fn drop_entry(&mut self, k: &Path) {
+        self.cold.remove(k);
         self.queue.retain(|q| q != k);
         self.delayed.retain(|(_, q)| q != k);
         self.jobs.remove(k);
@@ -504,7 +513,8 @@ impl ImageCache {
             .good
             .as_ref()
             .and_then(|g| self.ready(g).map(|d| (g.clone(), d)));
-        let ready = self.ready(&k).is_some();
+        let ready =
+            self.ready(&k).is_some() || matches!(self.entries.get(&k), Some(Entry::Sized(_)));
         let stale = if ready { cur.good.take() } else { None };
         self.slots.insert(slot, cur);
         if let Some(g) = stale {
@@ -662,6 +672,7 @@ impl ImageCache {
 
     fn shown(&mut self, path: &Path) -> Option<&Tiled<TextureHandle>> {
         self.tick += 1;
+        self.cold.remove(path);
         if matches!(self.entries.get(path), Some(Entry::Sized(_))) {
             self.want(path);
             return None;
@@ -681,6 +692,12 @@ impl ImageCache {
             self.entries
                 .insert(path.to_path_buf(), Entry::Loading { dims: Some(d) });
             self.queue.push_back(path.to_path_buf());
+        }
+    }
+
+    pub fn prefetch(&mut self, path: &Path) {
+        if !self.cold.contains(path) {
+            self.want(path);
         }
     }
 
@@ -709,6 +726,7 @@ impl ImageCache {
                 *z = None;
                 self.drop_entry(&p);
             } else {
+                self.cold.insert(p.clone());
                 self.unload(p);
             }
         }
@@ -1152,6 +1170,64 @@ mod tests {
     }
 
     #[test]
+    fn a_texture_evicted_before_it_was_painted_is_not_prefetched_again() {
+        let ctx = Context::default();
+        let mut c = ImageCache::default();
+        ready(&mut c, "x");
+        c.bytes = TEXTURE_CAP_BYTES + 1;
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| {})
+                .textures_delta
+                .clear();
+            c.poll(&ctx);
+        }
+        assert!(matches!(
+            c.entries.get(Path::new("x")),
+            Some(Entry::Sized(_))
+        ));
+        c.prefetch(Path::new("x"));
+        assert!(
+            matches!(c.entries.get(Path::new("x")), Some(Entry::Sized(_))),
+            "a prefetch would only be evicted again"
+        );
+        assert!(c.tiles(Path::new("x")).is_none());
+        assert!(matches!(
+            c.entries.get(Path::new("x")),
+            Some(Entry::Loading { .. })
+        ));
+    }
+
+    #[test]
+    fn a_texture_painted_last_frame_survives_a_second_poll_in_that_frame() {
+        let ctx = Context::default();
+        let next = || {
+            ctx.run_ui(Default::default(), |_| {})
+                .textures_delta
+                .clear();
+        };
+        let mut c = ImageCache::default();
+        ready(&mut c, "x");
+        c.bytes = TEXTURE_CAP_BYTES + 1;
+        assert!(c.tiles(Path::new("x")).is_some());
+        next();
+        c.poll(&ctx);
+        assert!(c.tiles(Path::new("x")).is_some());
+        c.poll(&ctx);
+        next();
+        c.poll(&ctx);
+        assert!(
+            matches!(c.entries.get(Path::new("x")), Some(Entry::Ready { .. })),
+            "painted in the previous frame, still on screen"
+        );
+        next();
+        c.poll(&ctx);
+        assert!(matches!(
+            c.entries.get(Path::new("x")),
+            Some(Entry::Sized(_))
+        ));
+    }
+
+    #[test]
     fn layout_waits_for_the_prober_only_within_the_frame_budget() {
         let a = png("budget", 7, 5);
         let mut c = ImageCache {
@@ -1279,6 +1355,16 @@ mod tests {
             (ImgInfo::Known([95, 164]), true),
             "known size, still rendering"
         );
+    }
+
+    #[test]
+    fn an_evicted_diagram_keeps_its_size_and_is_not_pending() {
+        let mut c = ImageCache::default();
+        c.mermaid(Path::new("mermaid:a"), 1, false, || job("a"));
+        ready(&mut c, "mermaid:a");
+        c.unload("mermaid:a".into());
+        let m = c.mermaid(Path::new("mermaid:a"), 1, false, || job("a"));
+        assert_eq!((m.info, m.pending), (ImgInfo::Known([40, 20]), false));
     }
 
     #[test]

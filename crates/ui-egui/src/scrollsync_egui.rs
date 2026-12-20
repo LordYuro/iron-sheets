@@ -41,10 +41,13 @@ pub fn scroll_pane_viewport<R>(
     }
     let wheel = ui.input(|i| i.smooth_scroll_delta);
     let mut shown = 0.0;
+    let rubber = ui.spacing().scroll.kinetic.rubber_band;
+    ui.spacing_mut().scroll.kinetic.rubber_band &= forced.is_none();
     let out = area.show_viewport(ui, |ui, vp| {
         shown = vp.min.y;
         add_contents(ui)
     });
+    ui.spacing_mut().scroll.kinetic.rubber_band = rubber;
     let bar = ui.ctx().read_response(out.id.with(1usize));
     let input = (wheel != egui::Vec2::ZERO && ui.input(|i| i.smooth_scroll_delta) != wheel)
         || ui.ctx().is_being_dragged(out.id.with(1usize))

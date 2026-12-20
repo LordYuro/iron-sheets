@@ -745,3 +745,196 @@ fn double_click_on_the_stuck_table_header_selects_nothing_below_it() {
     let on = pos2(bar.min.x + 14.0, bar.center().y);
     assert_eq!(click(&mut h, on), None, "the stuck header takes the click");
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Click {
+    Steps,
+    Jitter,
+    OneFrame,
+}
+
+fn click_how(h: &mut H, p: Pos2, how: Click) {
+    match how {
+        Click::Steps => {
+            press(h, p, true, Modifiers::NONE);
+            press(h, p, false, Modifiers::NONE);
+        }
+        Click::Jitter => {
+            press(h, p, true, Modifiers::NONE);
+            let q = p + egui::vec2(2.0, 1.0);
+            h.event(Event::PointerMoved(q));
+            press(h, q, false, Modifiers::NONE);
+            h.event(Event::PointerMoved(p));
+        }
+        Click::OneFrame => {
+            for pressed in [true, false] {
+                h.event(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            h.step();
+        }
+    }
+}
+
+fn pause(h: &mut H) {
+    for _ in 0..8 {
+        h.step();
+    }
+}
+
+const MIXED: &str = "# T\n\nalpha beta [link](https://example.org) gamma\n\nplain words here\n\n```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n";
+
+#[test]
+fn double_click_selects_and_click_clears_in_every_paragraph_and_input_timing() {
+    let fx = Fx::new();
+    let (mut h, _) = open(&fx, "Mixed.md", MIXED);
+    for how in [Click::Steps, Click::Jitter, Click::OneFrame] {
+        for (blk, word) in [(1, "alpha"), (2, "plain")] {
+            let a = block_rect(&mut h, blk);
+            let p = pos2(a.min.x + 3.0, a.center().y);
+            h.event(Event::PointerMoved(p));
+            h.step();
+            click_how(&mut h, p, how);
+            click_how(&mut h, p, how);
+            assert_eq!(
+                copied(&mut h).as_deref(),
+                Some(word),
+                "{how:?}: double-click in block {blk}"
+            );
+            pause(&mut h);
+            click_how(&mut h, p, how);
+            assert_eq!(copied(&mut h), None, "{how:?}: click in block {blk}");
+            pause(&mut h);
+        }
+    }
+}
+
+#[test]
+fn a_click_on_the_stuck_table_header_follows_only_its_own_link() {
+    let fx = Fx::new();
+    let mut t = String::from("# Long table\n\n| [[Ideas]] | value |\n|-|-|\n");
+    for i in 0..400 {
+        t.push_str(&format!("| [[Reading]] | row{i} |\n"));
+    }
+    let (mut h, _) = open(&fx, "LinkTable.md", &t);
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(3_000.0);
+    settle(&mut h);
+    let bar = prev(&mut h)
+        .hits
+        .iter()
+        .find(|(_, k)| k == "table-sticky-header")
+        .map(|(r, _)| *r)
+        .expect("stuck header");
+    let on = pos2(bar.min.x + 14.0, bar.center().y);
+    h.event(Event::PointerMoved(on));
+    h.step();
+    press(&mut h, on, true, Modifiers::NONE);
+    press(&mut h, on, false, Modifiers::NONE);
+    let opened: Vec<String> = h
+        .state_mut()
+        .app()
+        .state
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::OpenLink { note, .. } => Some(note.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["Ideas"]);
+}
+
+#[test]
+fn the_stuck_table_header_hides_the_links_of_rows_under_it() {
+    let fx = Fx::new();
+    let mut t = String::from("# Long table\n\n| h | value |\n|-|-|\n");
+    for i in 0..400 {
+        t.push_str(&format!("| [[Reading]] | row{i} |\n"));
+    }
+    let (mut h, _) = open(&fx, "HiddenLinks.md", &t);
+    h.state_mut()
+        .app()
+        .state
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .preview_scroll
+        .force = Some(3_000.0);
+    settle(&mut h);
+    let bar = prev(&mut h)
+        .hits
+        .iter()
+        .find(|(_, k)| k == "table-sticky-header")
+        .map(|(r, _)| *r)
+        .expect("stuck header");
+    let hand = |h: &mut H, p: Pos2| {
+        h.event(Event::PointerMoved(p));
+        h.step();
+        h.step();
+        h.output().platform_output.cursor_icon == egui::CursorIcon::PointingHand
+    };
+    let x = bar.min.x + 30.0;
+    assert!(
+        (1..8).any(|k| hand(&mut h, pos2(x, bar.max.y + 3.0 * k as f32))),
+        "a row link below the header is live"
+    );
+    for k in 1..bar.height() as i32 {
+        let p = pos2(x, bar.min.y + k as f32);
+        assert!(
+            !hand(&mut h, p),
+            "hidden row link under the header at {p:?}"
+        );
+    }
+}
+
+#[test]
+fn a_link_follows_plain_ctrl_and_middle_clicks_but_not_alt_or_shift_clicks() {
+    let fx = Fx::new();
+    let (mut h, _) = open(&fx, "Clicks.md", "# T\n\nsee [[Ideas]] here\n");
+    let link = prev(&mut h)
+        .hits
+        .iter()
+        .find(|(_, k)| k.starts_with("link:"))
+        .map(|(r, _)| r.center())
+        .expect("link");
+    let mut follow = |button: PointerButton, mods: Modifiers| {
+        h.event(Event::PointerMoved(link));
+        h.event(Event::ModifiersChanged(mods));
+        h.step();
+        for pressed in [true, false] {
+            h.event(Event::PointerButton {
+                pos: link,
+                button,
+                pressed,
+                modifiers: mods,
+            });
+            h.step();
+        }
+        h.event(Event::ModifiersChanged(Modifiers::NONE));
+        let opened: Vec<bool> = std::mem::take(&mut h.state_mut().app().state.commands)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::OpenLink { new_tab, .. } => Some(new_tab),
+                _ => None,
+            })
+            .collect();
+        pause(&mut h);
+        opened
+    };
+    assert_eq!(follow(PointerButton::Primary, Modifiers::ALT), [false; 0]);
+    assert_eq!(follow(PointerButton::Primary, Modifiers::SHIFT), [false; 0]);
+    assert_eq!(follow(PointerButton::Middle, Modifiers::NONE), [true]);
+    assert_eq!(follow(PointerButton::Primary, Modifiers::COMMAND), [true]);
+    assert_eq!(follow(PointerButton::Primary, Modifiers::NONE), [false]);
+}
