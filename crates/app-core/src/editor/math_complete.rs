@@ -339,6 +339,7 @@ impl MathComplete {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "typst")]
     use crate::docs::Doc;
 
     #[test]
