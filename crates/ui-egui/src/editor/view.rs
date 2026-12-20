@@ -745,6 +745,7 @@ pub struct TabView {
     origin: Pos2,
     clip: Option<Rect>,
     show_x: Option<f32>,
+    #[cfg(feature = "collab")]
     followed_at: Option<(usize, f32)>,
     x_offset: f32,
     wrap_delta: f32,
