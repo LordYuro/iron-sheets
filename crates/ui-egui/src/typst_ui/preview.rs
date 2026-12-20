@@ -557,11 +557,15 @@ impl TypstPreview {
             if let Some(c) = new_cursor {
                 tab.pending_cursor = Some(c);
             }
+            let touched = crate::preview::markdown::user_input(&ctx);
             let mut viewer = std::mem::take(&mut state.ui.pdf_preview);
             viewer.show_memory(ui, state, tab_index, pdf, &mut io);
             state.ui.pdf_preview = viewer;
             if let Some(tab) = state.tabs.tabs.get_mut(tab_index) {
                 std::mem::swap(&mut io.scroll, &mut tab.preview_scroll);
+                if tab.preview_scroll.hold_restored_line(touched) {
+                    ctx.request_repaint();
+                }
             }
             if let Some((page, [x, y])) = io.click.take() {
                 state.typst.jump_from_click(tab_id, page as u32, x, y);
@@ -587,12 +591,16 @@ impl TypstPreview {
         if let Some(x) = tab.preview_scroll.force_x.take() {
             view.force_x = Some(x);
         }
+        let touched = crate::preview::markdown::user_input(&ctx);
         scroll_pane(ui, (tab_id, "typ_preview"), &mut tab.preview_scroll, |ui| {
             map = draw_pages(ui, &ctx, engine, view, &snap, tab_id, &doc.text, &mut click);
         });
         tab.preview_scroll.x = view.x;
         if let Some(m) = map {
             tab.preview_scroll.map = m;
+        }
+        if tab.preview_scroll.hold_restored_line(touched) {
+            ctx.request_repaint();
         }
         if let Some((page, x, y)) = click {
             engine.jump_from_click(tab_id, page, x, y);

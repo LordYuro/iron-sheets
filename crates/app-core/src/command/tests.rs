@@ -24,7 +24,17 @@ fn switching_between_preview_and_writing_keeps_the_top_line() {
     set(&mut state, ViewMode::Preview);
     let t = state.tabs.active_tab_mut().expect("tab");
     assert_eq!(t.preview_scroll.restore_line, Some(25.0));
+    set(&mut state, ViewMode::Source);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    assert_eq!(
+        t.editor_scroll.restore_line,
+        Some(25.0),
+        "a line still pending in the hidden pane is passed on"
+    );
+    set(&mut state, ViewMode::Preview);
+    let t = state.tabs.active_tab_mut().expect("tab");
     t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.restore_line = None;
     t.preview_scroll.offset = 2000.0;
     set(&mut state, ViewMode::Live);
     let t = state.tabs.active_tab_mut().expect("tab");
@@ -36,9 +46,76 @@ fn switching_between_preview_and_writing_keeps_the_top_line() {
     let t = state.tabs.active_tab().expect("tab");
     assert_eq!(
         (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
-        (None, None),
-        "split keeps both panes and syncs them itself"
+        (Some(50.0), Some(50.0)),
+        "split shows the pending line in both panes"
     );
+}
+
+#[test]
+fn without_sync_scroll_split_brings_the_other_pane_back_to_its_own_line() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    state.config.sync_scroll = false;
+    let set = |state: &mut crate::state::AppState, m| {
+        let _ = execute(state, &mut TestPlatform, Command::SetViewMode(m));
+    };
+    set(&mut state, ViewMode::Split);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 2000.0;
+    set(&mut state, ViewMode::Source);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    assert_eq!(t.split_lines, (Some(25.0), Some(50.0)));
+    t.editor_scroll.restore_line = None;
+    t.editor_scroll.offset = 800.0;
+    set(&mut state, ViewMode::Split);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    assert_eq!(
+        (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+        (Some(40.0), Some(50.0)),
+        "the shown editor keeps its line, the preview gets its own back"
+    );
+    set(&mut state, ViewMode::Source);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.editor_scroll = Default::default();
+    set(&mut state, ViewMode::Split);
+    let t = state.tabs.active_tab().expect("tab");
+    assert_eq!(
+        (t.editor_scroll.restore_line, t.preview_scroll.restore_line),
+        (None, Some(50.0)),
+        "a shown pane without a line still lets the other pane come back"
+    );
+}
+
+#[test]
+fn leaving_a_split_that_showed_only_the_editor_keeps_the_editor_line() {
+    use crate::scrollsync::ScrollMap;
+    let (_d, mut state) = crate::test_support::state_with(&[("a.md", "x")]);
+    crate::test_support::activate_tab(&mut state, "a.md");
+    let set = |state: &mut crate::state::AppState, m| {
+        let _ = execute(state, &mut TestPlatform, Command::SetViewMode(m));
+    };
+    set(&mut state, ViewMode::Split);
+    let t = state.tabs.active_tab_mut().expect("tab");
+    t.split_shown = (true, false);
+    t.editor_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 2000.0)]);
+    t.editor_scroll.offset = 500.0;
+    t.preview_scroll.map = ScrollMap::from_points(vec![(0.0, 0.0), (100.0, 4000.0)]);
+    t.preview_scroll.offset = 0.0;
+    set(&mut state, ViewMode::Preview);
+    let t = state.tabs.active_tab().expect("tab");
+    assert_eq!(t.preview_scroll.restore_line, Some(25.0));
+}
+
+#[test]
+fn showing_another_note_forgets_the_split_lines() {
+    let mut t = crate::tabs::Tab::new(1, "a.md".into());
+    t.split_lines = (Some(3.0), Some(4.0));
+    t.reset_panes();
+    assert_eq!(t.split_lines, (None, None));
 }
 
 #[test]

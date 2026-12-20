@@ -448,6 +448,8 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                     "Line spacing",
                     "    Heading line spacing",
                     "    List line spacing",
+                    "    Wrapped lines use the same spacing",
+                    "    Wrapped line spacing",
                 ],
             ),
             (
@@ -1439,6 +1441,24 @@ pub static ITEMS: &[Item] = &[
         crate::tr_noop!("Multiplies the line spacing on bullet, numbered and task list lines"),
         false,
         Kind::F32(|c| &mut c.list_spacing, 0.5, 3.0),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Wrapped lines use the same spacing"),
+        crate::tr_noop!(
+            "The rows of a line that wraps in the editor are as far apart as separate lines; off uses the wrapped line spacing below"
+        ),
+        false,
+        Kind::Bool(|c| &mut c.wrap_same_spacing),
+    ),
+    item(
+        S::Editor,
+        crate::tr_noop!("    Wrapped line spacing"),
+        crate::tr_noop!(
+            "Row height inside a wrapped line in the editor, as a multiple of the font's own; at most the line spacing, so it can only be tighter; used while wrapped lines do not use the same spacing"
+        ),
+        false,
+        Kind::F32(|c| &mut c.wrap_line_spacing, 0.5, 3.0),
     ),
     item(
         S::Editor,
@@ -2739,7 +2759,7 @@ pub(crate) struct Applied {
     lenient_math: bool,
     live: bool,
     soft_breaks: bool,
-    spacing: [u32; 3],
+    spacing: [u32; 5],
     colors: [std::collections::BTreeMap<String, String>; 2],
     theme_file: String,
     dark: iron_sheets_core::config::ThemePref,
@@ -2806,7 +2826,14 @@ impl Applied {
             lenient_math: c.math_lenient_inline,
             live: c.module_live,
             soft_breaks: c.preview_soft_breaks,
-            spacing: [c.line_spacing, c.heading_spacing, c.list_spacing].map(f32::to_bits),
+            spacing: [
+                c.line_spacing,
+                c.heading_spacing,
+                c.list_spacing,
+                c.wrap_line_spacing,
+                f32::from(u8::from(c.wrap_same_spacing)),
+            ]
+            .map(f32::to_bits),
             colors: [c.colors_dark.clone(), c.colors_light.clone()],
             theme_file: c.theme_file.clone(),
             dark: c.theme,

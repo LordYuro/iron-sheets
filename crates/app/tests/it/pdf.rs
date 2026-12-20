@@ -1532,3 +1532,127 @@ fn ctrl_wheel_zoom_keeps_the_point_under_the_pointer() {
         cx(v1, w1)
     );
 }
+
+#[test]
+fn arrow_keys_turn_pdf_pages_after_clicks_and_the_page_field() {
+    let fx = Fx::new();
+    let pages = [
+        ("One", (0.25, 0.55, 0.90)),
+        ("Two", (0.85, 0.35, 0.25)),
+        ("Three", (0.25, 0.75, 0.45)),
+        ("Four", (0.65, 0.40, 0.85)),
+    ];
+    let guide = fx.notes().join("Guide.pdf");
+    std::fs::write(&guide, test_pdf_bytes(&pages, [612.0, 792.0])).expect("write guide");
+    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+    settle(&mut h);
+    h.get_by_label("Guide.pdf").click();
+    wait_until(&mut h, "pdf shown", |h| {
+        h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
+            && h.query_by_label("/ 4").is_some()
+    });
+    settle(&mut h);
+    let page = |h: &mut egui_kittest::Harness<'static, Slot>| {
+        settle(h);
+        h.get_by_label("Page number").value()
+    };
+    let tab = h.state_mut().app().state.tabs.active_tab().expect("tab").id;
+    let click_page = |h: &mut egui_kittest::Harness<'static, Slot>, i: usize| {
+        let pos = h
+            .state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .tab_page_rect(tab, i)
+            .expect("page shown")
+            .center();
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        settle(h);
+    };
+    click_page(&mut h, 0);
+    h.key_press(egui::Key::ArrowRight);
+    assert_eq!(page(&mut h).as_deref(), Some("2"), "Right turns the page");
+    h.key_press(egui::Key::ArrowLeft);
+    assert_eq!(page(&mut h).as_deref(), Some("1"), "Left turns back");
+
+    h.get_by_label("Page number").click();
+    h.step();
+    h.key_press(egui::Key::Escape);
+    h.key_press(egui::Key::ArrowRight);
+    assert_eq!(
+        page(&mut h).as_deref(),
+        Some("2"),
+        "after Esc in the page field"
+    );
+
+    h.get_by_label("Page number").click();
+    h.step();
+    h.key_press(egui::Key::Backspace);
+    h.get_by_label("Page number").type_text("3");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    h.key_press(egui::Key::ArrowRight);
+    assert_eq!(
+        page(&mut h).as_deref(),
+        Some("4"),
+        "after Enter in the page field"
+    );
+
+    click_page(&mut h, 3);
+    h.key_press(egui::Key::ArrowLeft);
+    assert_eq!(page(&mut h).as_deref(), Some("3"), "after clicking a page");
+
+    for _ in 0..6 {
+        h.get_by_label("Zoom in").click();
+        settle(&mut h);
+    }
+    wait_until(&mut h, "zoomed render", |h| {
+        h.state_mut().app().state.ui.pdf_preview.in_flight() == 0
+    });
+    settle(&mut h);
+    let x0 = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .pdf_preview
+        .last_viewport(tab)
+        .expect("vp")
+        .min
+        .x;
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+    settle(&mut h);
+    let x1 = h
+        .state_mut()
+        .app()
+        .state
+        .ui
+        .pdf_preview
+        .last_viewport(tab)
+        .expect("vp")
+        .min
+        .x;
+    assert!(
+        x1 > x0,
+        "Shift+Right scrolls sideways when zoomed: {x0} -> {x1}"
+    );
+    let before: usize = page(&mut h).and_then(|p| p.parse().ok()).expect("page");
+    h.key_press(egui::Key::ArrowRight);
+    assert_eq!(
+        page(&mut h),
+        Some((before + 1).to_string()),
+        "Right turns the page when zoomed"
+    );
+    shot(&mut h, "pdf-arrow-keys-zoomed");
+}

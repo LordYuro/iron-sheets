@@ -1042,6 +1042,7 @@ pub struct BigSource<'a> {
     pending: std::cell::Cell<bool>,
     decos: Option<Decos<'a>>,
     spacing: [f32; 3],
+    wrap: f32,
     math_memo: std::cell::Cell<Option<(usize, usize, bool)>>,
 }
 
@@ -1082,6 +1083,7 @@ pub fn big_source<'a>(hl: Option<&'a WindowHighlighter>, style: &EditorStyle) ->
         pending: Default::default(),
         decos: None,
         spacing: style.spacing,
+        wrap: style.wrap_spacing,
         math_memo: Default::default(),
     }
 }
@@ -1373,6 +1375,7 @@ pub(super) struct IncrementalSource<'a> {
     known: Option<&'a (usize, Vec<usize>)>,
     chunks: RefCell<Option<Vec<usize>>>,
     spacing: [f32; 3],
+    wrap: f32,
     math_memo: std::cell::Cell<Option<(usize, usize, bool)>>,
 }
 
@@ -1438,6 +1441,7 @@ pub(super) fn incremental_source_lazy<'a>(
         known: None,
         chunks: RefCell::default(),
         spacing: style.spacing,
+        wrap: style.wrap_spacing,
         math_memo: Default::default(),
     }
 }
@@ -1801,6 +1805,10 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
         self.plain.clone()
     }
 
+    fn wrap_factor(&self) -> f32 {
+        self.wrap
+    }
+
     fn line_factor(&self, text: &str, start: usize) -> f32 {
         if self.kind != FileKind::Markdown || self.spacing[1..] == [1.0, 1.0] || text.is_empty() {
             return self.spacing[0];
@@ -2058,6 +2066,10 @@ fn file_slot(c: CodeClass) -> F {
 impl super::paragraphs::Sections for BigSource<'_> {
     fn base_format(&self) -> TextFormat {
         self.plain.clone()
+    }
+
+    fn wrap_factor(&self) -> f32 {
+        self.wrap
     }
 
     fn line_factor(&self, text: &str, start: usize) -> f32 {

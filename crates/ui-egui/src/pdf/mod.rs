@@ -2470,16 +2470,16 @@ fn key_nav(ui: &egui::Ui, tab_st: &mut PdfTabState, pages: usize, horizontal: bo
     let Some(vp) = tab_st.last_viewport else {
         return;
     };
-    let pressed =
-        |k| ui.input_mut(|i| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, k));
+    let with = |m: egui::Modifiers, k| ui.input_mut(|i| i.modifiers == m && i.consume_key(m, k));
+    let pressed = |k| with(egui::Modifiers::NONE, k);
     let (cur, last) = (tab_st.current_page, pages.saturating_sub(1));
     let page = if pressed(Key::Home) {
         Some(0)
     } else if pressed(Key::End) {
         Some(last)
-    } else if pressed(Key::PageUp) || (!horizontal && pressed(Key::ArrowLeft)) {
+    } else if pressed(Key::PageUp) || pressed(Key::ArrowLeft) {
         Some(cur.saturating_sub(1))
-    } else if pressed(Key::PageDown) || (!horizontal && pressed(Key::ArrowRight)) {
+    } else if pressed(Key::PageDown) || pressed(Key::ArrowRight) {
         Some((cur + 1).min(last))
     } else {
         None
@@ -2491,21 +2491,21 @@ fn key_nav(ui: &egui::Ui, tab_st: &mut PdfTabState, pages: usize, horizontal: bo
         tab_st.pending_thumb_scroll = Some(p);
         return;
     }
-    let step = |back: Key, fwd: Key| {
-        if pressed(back) {
+    let step = |m, back: Key, fwd: Key| {
+        if with(m, back) {
             -KEY_LINE_STEP
-        } else if pressed(fwd) {
+        } else if with(m, fwd) {
             KEY_LINE_STEP
         } else {
             0.0
         }
     };
-    let dy = step(Key::ArrowUp, Key::ArrowDown);
+    let dy = step(egui::Modifiers::NONE, Key::ArrowUp, Key::ArrowDown);
     if dy != 0.0 {
         tab_st.pending_offset = Some((vp.min.y + dy).max(0.0));
     }
     let dx = if horizontal {
-        step(Key::ArrowLeft, Key::ArrowRight)
+        step(egui::Modifiers::SHIFT, Key::ArrowLeft, Key::ArrowRight)
     } else {
         0.0
     };

@@ -181,32 +181,61 @@ fn set_view_mode(state: &mut CoreMut<'_>, m: ViewMode) {
     if let Some(t) = state.tabs.active_tab_mut() {
         let old = t.view;
         t.view = config.view_for(iron_sheets_core::FileKind::from_path(&t.path), m);
-        keep_top_line(t, old);
+        keep_top_line(t, old, config.sync_scroll);
     }
 }
 
-fn keep_top_line(t: &mut crate::tabs::Tab, old: ViewMode) {
+fn top_line(p: &crate::scrollsync::PaneScroll) -> Option<f32> {
+    p.restore_line
+        .filter(|_| p.restore_y.is_nan())
+        .or_else(|| (!p.map.is_empty()).then(|| p.map.line_for_y(p.force.unwrap_or(p.offset))))
+}
+
+fn keep_top_line(t: &mut crate::tabs::Tab, old: ViewMode, sync: bool) {
     if old == t.view {
         return;
     }
-    t.editor_scroll.restore_line = None;
-    t.preview_scroll.restore_line = None;
-    if t.view == ViewMode::Split {
-        return;
+    let (editor_shown, preview_shown) = match old {
+        ViewMode::Split => t.split_shown,
+        ViewMode::Preview => (false, true),
+        _ => (true, false),
+    };
+    if old == ViewMode::Split {
+        let (e, p) = t.split_lines;
+        t.split_lines = (
+            if editor_shown {
+                top_line(&t.editor_scroll)
+            } else {
+                e
+            },
+            if preview_shown {
+                top_line(&t.preview_scroll)
+            } else {
+                p
+            },
+        );
     }
-    let from = if old == ViewMode::Preview {
+    let from_preview = match t.view {
+        ViewMode::Source => !editor_shown,
+        _ => preview_shown,
+    };
+    let line = top_line(if from_preview {
         &t.preview_scroll
     } else {
         &t.editor_scroll
+    });
+    t.editor_scroll.restore_line = None;
+    t.preview_scroll.restore_line = None;
+    let (editor, preview) = match (t.view, sync) {
+        (ViewMode::Split, false) if from_preview => (t.split_lines.0.or(line), line),
+        (ViewMode::Split, false) => (line, t.split_lines.1.or(line)),
+        _ => (line, line),
     };
-    let line = (!from.map.is_empty()).then(|| from.map.line_for_y(from.offset));
-    let to = if t.view == ViewMode::Preview {
-        &mut t.preview_scroll
-    } else {
-        &mut t.editor_scroll
-    };
-    if let Some(line) = line {
-        to.restore(line);
+    if let Some(l) = editor.filter(|_| t.view != ViewMode::Preview) {
+        t.editor_scroll.restore(l);
+    }
+    if let Some(l) = preview.filter(|_| matches!(t.view, ViewMode::Preview | ViewMode::Split)) {
+        t.preview_scroll.restore(l);
     }
 }
 
@@ -237,7 +266,7 @@ fn cycle_view_mode(state: &mut CoreMut<'_>) {
         t.view = next(c.cycle_skips_hidden)
             .or_else(|| next(false))
             .unwrap_or(t.view);
-        keep_top_line(t, old);
+        keep_top_line(t, old, c.sync_scroll);
     }
 }
 

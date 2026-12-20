@@ -575,6 +575,8 @@ pub struct AppConfig {
     pub line_spacing: f32,
     pub heading_spacing: f32,
     pub list_spacing: f32,
+    pub wrap_same_spacing: bool,
+    pub wrap_line_spacing: f32,
     pub calendar_week_start: WeekStart,
     pub calendar_subfolders: bool,
     pub tree_folder_tips: bool,
@@ -883,6 +885,8 @@ impl Default for AppConfig {
             line_spacing: 1.0,
             heading_spacing: 1.0,
             list_spacing: 1.0,
+            wrap_same_spacing: true,
+            wrap_line_spacing: 1.0,
             calendar_week_start: WeekStart::Auto,
             calendar_subfolders: false,
             tree_folder_tips: false,
@@ -1424,6 +1428,7 @@ mod tests {
             (c.line_spacing, c.heading_spacing, c.list_spacing),
             (1.0, 1.0, 1.0)
         );
+        assert_eq!((c.wrap_same_spacing, c.wrap_line_spacing), (true, 1.0));
         assert_eq!(c.calendar_week_start, WeekStart::Auto);
         assert!(!c.calendar_subfolders && !c.tree_folder_tips);
         assert!(c.newtab_quote.is_empty() && c.newtab_image_pick.is_empty());

@@ -183,6 +183,7 @@ setting:When a host stops sharing=
 setting:When a host stops sharing=delete
 setting:When a host stops sharing=keep
 setting:Wrap long lines
+setting:Wrapped lines use the same spacing
 settings.page:Appearance
 settings.page:Editor
 settings.page:Extensions
