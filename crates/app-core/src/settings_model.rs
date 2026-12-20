@@ -2648,7 +2648,6 @@ pub struct SettingsUi {
     pub open: bool,
     pub section: Section,
     pub search: String,
-    pub kb_filter: String,
     pub recording: Option<usize>,
     pub record_replaces: bool,
     pub note: String,

@@ -409,6 +409,14 @@ runs): keystroke frame median off 0.83 / 0.75 -> 0.71 / 0.71 / 0.72 / 0.73 ms, o
 
 A 4 MB note of 42 000 list lines with 169 480 links (wiki-links with alias and heading, Markdown links), perf profile, process RSS / peak RSS (`VmHWM`) after each step: harness up 34 / 34 MB, indexed 41 / 41 MB, open in Source 58 / 58 MB, Preview shown 141 / 206 MB, Preview scrolled to the end 141 / 206 MB (`cargo test -p iron-sheets --profile perf --test perf -- link_heavy_4m_memory --nocapture --test-threads 1`, Linux only). The 1.1 GB peak of an earlier test (`docs/notes/ux-pass-2026-11.md`) does not show any more; the preview parse is the peak (+148 MB over Source).
 
+### Backlink source lines (Links panel)
+
+The backlinks thread shows the trimmed source line under each of the first 200 backlinks, read one file at a time and
+only up to the needed line, after the index lock is released. 500 backlinks from 500 notes of about 55 lines, dev
+profile, three runs each, time until the rows are ready: no source lines 5.6 / 5.8 / 5.5 ms, first 200 lines
+5.6 / 5.5 / 5.8 ms, all 500 lines 20.8 / 20.8 / 20.9 ms (the test polls every 5 ms, so smaller differences do not show;
+`cargo test -p iron-sheets-app-core source_lines_are_read -- --nocapture`).
+
 ### Quick open while the first scan runs
 
 While the index scans, a files query also ranks the notes the file tree has listed but the index does not hold yet (hint "not indexed"). The list of those notes is built once per index candidate generation and tree rows generation (one pass over the loaded tree, a hash set of the candidates' paths), so a keystroke ranks a cached list. Release build, 50 000 indexed notes with all 500 folders loaded in the tree (50 000 tree files), first query / keystrokes "no" ... "note 123": not scanning 30.6 / 11.2, 12.3, 13.0, 6.6, 2.2, 0.4 ms, scanning 26.0 / 10.9, 12.2, 12.7, 6.9, 2.6, 0.5 ms (one run, with the whole tree already indexed, so the "not indexed" list was empty; the list is capped at 5 000 notes, so early in a first scan a keystroke ranks at most 5 000 extra rows, about 1 ms by the 50 000-row figures above; `cargo test -p iron-sheets-app-core --release quick_open_while_scanning -- --ignored --nocapture`).

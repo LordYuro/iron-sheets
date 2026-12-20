@@ -723,8 +723,13 @@ fn toolbar(
         }
         if let Some(s) = snap {
             let errors = s.diagnostics.iter().filter(|d| d.error).count();
-            ui.weak(trn("{n} page", "{n} pages", s.pages.len()));
-            if !s.ok {
+            let pages = ui.weak(trn("{n} page", "{n} pages", s.pages.len()));
+            if s.ok {
+                pages.on_hover_text(fill(
+                    tr("Compiled in {ms} ms"),
+                    &[("ms", &format!("{:.0}", s.compile_ms))],
+                ));
+            } else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
                     trn(
@@ -733,8 +738,6 @@ fn toolbar(
                         errors,
                     ),
                 );
-            } else {
-                ui.weak(format!("{:.0} ms", s.compile_ms));
             }
         }
         if fed.is_some_and(|f| snap.is_none_or(|s| s.version != f)) {

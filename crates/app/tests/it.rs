@@ -199,6 +199,8 @@ mod palette_settings;
 mod panel_windows;
 #[path = "it/panels.rs"]
 mod panels;
+#[path = "it/panels_ux.rs"]
+mod panels_ux;
 #[path = "it/pasted_images.rs"]
 mod pasted_images;
 #[cfg(feature = "pdf-view")]

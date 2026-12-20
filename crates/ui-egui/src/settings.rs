@@ -566,11 +566,20 @@ fn content(
         );
     }
     ui.horizontal(|ui| {
-        let l = ui.label(tr("Search settings"));
+        let keyboard = ui_state.section == Section::Keyboard && !ui_state.changed_only;
+        let l = ui.label(if keyboard {
+            tr("Filter commands")
+        } else {
+            tr("Search settings")
+        });
         let r = ui.add(
             egui::TextEdit::singleline(&mut ui_state.search)
                 .id(search_id())
-                .hint_text(tr("Search all settings"))
+                .hint_text(if keyboard {
+                    tr("Command name")
+                } else {
+                    tr("Search all settings")
+                })
                 .desired_width((ui.available_width() - 280.0).clamp(80.0, 260.0)),
         );
         let r = r.labelled_by(l.id);
@@ -624,7 +633,7 @@ fn content(
     ui.separator();
     egui::Panel::left("settings_sections")
         .resizable(false)
-        .exact_size(120.0)
+        .exact_size(140.0)
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("settings_sections_scroll")
@@ -632,12 +641,13 @@ fn content(
                 .show(ui, |ui| sections_list(ui, ui_state));
         });
     egui::CentralPanel::default().show(ui, |ui| {
-        let searching = !ui_state.search.trim().is_empty();
+        let keyboard = !ui_state.changed_only && ui_state.section == Section::Keyboard;
+        let searching = !keyboard && !ui_state.search.trim().is_empty();
         nav_bar(ui, ui_state, searching);
-        if (searching || ui_state.section != Section::Keyboard) && kb_search(ui.ctx()).waiting {
+        if !keyboard && kb_search(ui.ctx()).waiting {
             set_kb_search(ui.ctx(), KbSearch::default());
         }
-        if !searching && !ui_state.changed_only && ui_state.section == Section::Keyboard {
+        if keyboard {
             *changed |= keyboard_section(ui, state, ui_state);
             return;
         }
@@ -770,8 +780,9 @@ fn content(
                             ))
                             .clicked()
                     {
-                        ui_state.kb_filter = ui_state.search.trim().to_string();
+                        let q = ui_state.search.trim().to_string();
                         ui_state.go(Section::Keyboard, None, ui.input(|i| i.time));
+                        ui_state.search = q;
                     }
                 }
             });
@@ -784,7 +795,8 @@ fn sections_list(ui: &mut egui::Ui, ui_state: &mut SettingsUi) {
     let pending_focus: Option<usize> = ui.data_mut(|d| d.remove_temp(sec_focus_id));
     let mut any_focused = None;
     for (idx, s) in Section::ALL.iter().copied().enumerate() {
-        let sel = ui_state.search.trim().is_empty() && ui_state.section == s;
+        let sel =
+            (ui_state.search.trim().is_empty() || s == Section::Keyboard) && ui_state.section == s;
         let resp = ui.selectable_label(sel, tr(s.title()));
         if pending_focus == Some(idx) {
             resp.request_focus();
@@ -1053,19 +1065,6 @@ fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bo
             let name = newtab_label(id).unwrap_or_else(|| id.clone());
             let shown = iron_sheets_app_core::setting_cmds::entry_command(id, &empty).is_some();
             let row = ui.horizontal_wrapped(|ui| {
-                let r = ui
-                    .add(
-                        egui::Label::new(&name)
-                            .selectable(false)
-                            .sense(egui::Sense::drag()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::Grab);
-                if r.drag_stopped() {
-                    dragged = Some(i);
-                }
-                if !shown {
-                    ui.weak(tr("not available on the new-tab page"));
-                }
                 for (delta, icon, tip, ok) in [
                     (-1, crate::icons::Icon::Up, tr("Move {name} up"), i > 0),
                     (
@@ -1082,6 +1081,19 @@ fn newtab_buttons(ui: &mut egui::Ui, cfg: &mut AppConfig, label: egui::Id) -> bo
                     {
                         moved = Some((i, i.saturating_add_signed(delta)));
                     }
+                }
+                let r = ui
+                    .add(
+                        egui::Label::new(&name)
+                            .selectable(false)
+                            .sense(egui::Sense::drag()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if r.drag_stopped() {
+                    dragged = Some(i);
+                }
+                if !shown {
+                    ui.weak(tr("not available on the new-tab page"));
                 }
                 let tip = fill(tr("Remove {item}"), &[("item", &name)]);
                 if crate::icons::button(ui, crate::icons::Icon::Close, &tip).clicked() {
@@ -1667,15 +1679,6 @@ fn item_row_inner(
                         for (i, &(v, shown)) in layout.iter().enumerate() {
                             let name = crate::sidebar::label(v);
                             ui.horizontal(|ui| {
-                                let mut on = shown;
-                                if ui.checkbox(&mut on, name).changed() {
-                                    iron_sheets_app_core::settings_model::set_sidebar_view_shown(
-                                        &mut cfg.sidebar_views,
-                                        v,
-                                        on,
-                                    );
-                                    changed = true;
-                                }
                                 for (delta, icon, dir, ok) in [
                                     (-1, crate::icons::Icon::Up, tr("Move {name} up"), i > 0),
                                     (
@@ -1702,6 +1705,15 @@ fn item_row_inner(
                                         );
                                         changed = true;
                                     }
+                                }
+                                let mut on = shown;
+                                if ui.checkbox(&mut on, name).changed() {
+                                    iron_sheets_app_core::settings_model::set_sidebar_view_shown(
+                                        &mut cfg.sidebar_views,
+                                        v,
+                                        on,
+                                    );
+                                    changed = true;
                                 }
                             });
                         }
@@ -3145,10 +3157,6 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
     let k = ((ui.available_width() - gaps) / (COL_CMD + COL_KEYS + COL_REC)).clamp(0.3, 1.0);
     let (col_cmd, col_keys, col_rec) = (COL_CMD * k, COL_KEYS * k, COL_REC * k);
     ui.horizontal(|ui| {
-        let l = ui.label(tr("Filter commands"));
-        let w = (ui.available_width() - 380.0).clamp(80.0, 220.0);
-        ui.add(egui::TextEdit::singleline(&mut ui_state.kb_filter).desired_width(w))
-            .labelled_by(l.id);
         let pending = search
             .waiting
             .then(|| crate::keys_egui::capture_pending(ui.ctx()))
@@ -3160,7 +3168,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
             None => tr("Find by shortcut"),
         };
         if ui
-            .selectable_label(search.waiting, text)
+            .add(egui::Button::new(text).selected(search.waiting))
             .on_hover_text(tr("Press keys to find their command"))
             .clicked()
         {
@@ -3179,7 +3187,7 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
         });
     });
     ui.horizontal(|ui| {
-        let searching = !ui_state.kb_filter.trim().is_empty();
+        let searching = !ui_state.search.trim().is_empty();
         ui.add_enabled_ui(!searching, |ui| {
             ui.label(tr("Show"));
             for (v, t) in [
@@ -3192,6 +3200,20 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
         });
         if searching {
             ui.weak(tr("The filter searches all commands"));
+            let n = matching_items(&ui_state.search);
+            if n > 0
+                && ui
+                    .link(trn(
+                        "{n} matching option in other pages",
+                        "{n} matching options in other pages",
+                        n,
+                    ))
+                    .clicked()
+            {
+                let q = std::mem::take(&mut ui_state.search);
+                ui_state.go(Section::General, None, ui.input(|i| i.time));
+                ui_state.search = q;
+            }
         }
     });
     if let Some(sc) = search.found {
@@ -3247,19 +3269,19 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
             .into_iter()
             .map(KbRow::Cmd)
             .collect(),
-        None => keyboard_groups(&state.keymap, &ui_state.kb_filter, ui_state.kb_show),
+        None => keyboard_groups(&state.keymap, &ui_state.search, ui_state.kb_show),
     };
     let row_h = ui.spacing().interact_size.y + 6.0;
     ui.horizontal(|ui| {
-        for (w, t) in [
-            (col_cmd, tr("Command")),
-            (col_keys, tr("Shortcut")),
-            (col_rec, ""),
-        ] {
-            cell(ui, w, ui.spacing().interact_size.y, |ui| {
-                ui.label(RichText::new(t).strong());
+        let h = ui.spacing().interact_size.y;
+        cell(ui, col_cmd, h, |ui| {
+            ui.label(RichText::new(tr("Command")).strong());
+        });
+        cell(ui, col_keys, h, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(tr("Shortcut")).strong());
             });
-        }
+        });
     });
     if rows.is_empty() {
         ui.label(tr("No matching command"));
@@ -3291,30 +3313,32 @@ fn keyboard_section(ui: &mut egui::Ui, state: &mut Lent, ui_state: &mut Settings
                     });
                     let conflict = state.keymap.in_conflict(i);
                     cell(ui, col_keys, row_h, |ui| {
-                        for (bi, b) in state.keymap.bindings[i].iter().enumerate() {
-                            let t = shortcut_label(b);
-                            let txt = if conflict {
-                                RichText::new(&t).color(Color32::from_rgb(220, 140, 30))
-                            } else {
-                                RichText::new(&t)
-                            };
-                            ui.label(txt);
-                            if crate::icons::button(
-                                ui,
-                                crate::icons::Icon::Close,
-                                &fill(
-                                    tr("Remove {shortcut} from {command}"),
-                                    &[("shortcut", &t), ("command", tr(e.title))],
-                                ),
-                            )
-                            .clicked()
-                            {
-                                remove = Some((i, bi));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            for (bi, b) in state.keymap.bindings[i].iter().enumerate().rev() {
+                                let t = shortcut_label(b);
+                                let txt = if conflict {
+                                    RichText::new(&t).color(Color32::from_rgb(220, 140, 30))
+                                } else {
+                                    RichText::new(&t)
+                                };
+                                if crate::icons::button(
+                                    ui,
+                                    crate::icons::Icon::Close,
+                                    &fill(
+                                        tr("Remove {shortcut} from {command}"),
+                                        &[("shortcut", &t), ("command", tr(e.title))],
+                                    ),
+                                )
+                                .clicked()
+                                {
+                                    remove = Some((i, bi));
+                                }
+                                ui.label(txt);
                             }
-                        }
-                        if state.keymap.bindings[i].is_empty() {
-                            ui.label(RichText::new(tr("unbound")).weak());
-                        }
+                            if state.keymap.bindings[i].is_empty() {
+                                ui.label(RichText::new(tr("unbound")).weak());
+                            }
+                        });
                     });
                     cell(ui, col_rec, row_h, |ui| {
                         let recording = ui_state.recording == Some(i);

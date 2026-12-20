@@ -11,13 +11,18 @@ use std::time::{Duration, Instant};
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 type BackKey = (u64, PathBuf);
-type BackRows = Vec<(PathBuf, String, u32)>;
+type BackRows = Vec<(PathBuf, String, u32, String)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkRow {
     Header(String),
     Note(String),
     Back {
+        path: PathBuf,
+        text: String,
+        line: u32,
+    },
+    Context {
         path: PathBuf,
         text: String,
         line: u32,
@@ -34,11 +39,13 @@ impl LinkRow {
     pub fn command(&self, from: Option<&Path>, new_tab: bool) -> Option<Command> {
         match self {
             LinkRow::Header(_) | LinkRow::Note(_) => None,
-            LinkRow::Back { path, line, .. } => Some(Command::OpenPath {
-                path: path.clone(),
-                new_tab,
-                line: Some(*line),
-            }),
+            LinkRow::Back { path, line, .. } | LinkRow::Context { path, line, .. } => {
+                Some(Command::OpenPath {
+                    path: path.clone(),
+                    new_tab,
+                    line: Some(*line),
+                })
+            }
             LinkRow::Out { target, .. } => Some(Command::OpenLink {
                 note: target.clone(),
                 heading: None,
@@ -84,7 +91,10 @@ impl LinksModel {
     }
 
     pub fn step_sel(&self, from: Option<usize>, dir: isize) -> Option<usize> {
-        let ok = |i: &usize| self.rows[*i].command(None, false).is_some();
+        let ok = |i: &usize| {
+            !matches!(self.rows[*i], LinkRow::Context { .. })
+                && self.rows[*i].command(None, false).is_some()
+        };
         if dir > 0 {
             (from.map_or(0, |f| f + 1)..self.rows.len())
                 .find(ok)
@@ -153,15 +163,37 @@ impl LinksModel {
                 let spawned = std::thread::Builder::new()
                     .name("iron-sheets-backlinks".into())
                     .spawn(move || {
-                        let ix = ix.read();
-                        let rows: BackRows = ix
-                            .by_path(&note)
-                            .map(|id| ix.backlinks(id))
-                            .unwrap_or_default()
+                        let found: Vec<(PathBuf, String, u32)> = {
+                            let ix = ix.read();
+                            ix.by_path(&note)
+                                .map(|id| ix.backlinks(id))
+                                .unwrap_or_default()
+                                .into_iter()
+                                .filter_map(|b| {
+                                    ix.get(b.from)
+                                        .map(|m| (m.path.clone(), m.stem.clone(), b.line))
+                                })
+                                .collect()
+                        };
+                        let mut wanted: Vec<(&Path, Vec<u32>)> = Vec::new();
+                        for (p, _, line) in found.iter().take(CONTEXT_MAX) {
+                            match wanted.iter_mut().find(|(q, _)| q == p) {
+                                Some((_, lines)) => lines.push(*line),
+                                None => wanted.push((p, vec![*line])),
+                            }
+                        }
+                        let mut lines = std::collections::HashMap::new();
+                        for (p, want) in wanted {
+                            for (l, t) in want.iter().zip(source_lines(p, &want)) {
+                                lines.insert((p.to_path_buf(), *l), t);
+                            }
+                        }
+                        let rows: BackRows = found
                             .into_iter()
-                            .filter_map(|b| {
-                                ix.get(b.from)
-                                    .map(|m| (m.path.clone(), m.stem.clone(), b.line))
+                            .map(|(path, stem, line)| {
+                                let context =
+                                    lines.remove(&(path.clone(), line)).unwrap_or_default();
+                                (path, stem, line, context)
                             })
                             .collect();
                         let _ = tx.send(rows);
@@ -222,7 +254,7 @@ impl LinksModel {
                 if b.is_empty() {
                     rows.push(LinkRow::Note(tr("None.").into()));
                 }
-                for (p, stem, line) in b {
+                for (p, stem, line, context) in b {
                     rows.push(LinkRow::Back {
                         path: p.clone(),
                         text: fill(
@@ -231,6 +263,13 @@ impl LinksModel {
                         ),
                         line: *line,
                     });
+                    if !context.is_empty() {
+                        rows.push(LinkRow::Context {
+                            path: p.clone(),
+                            text: context.clone(),
+                            line: *line,
+                        });
+                    }
                 }
             }
             _ => {
@@ -248,10 +287,10 @@ impl LinksModel {
         for l in &meta.links {
             let resolved = ix.resolve_file(&l.target, Some(path)).is_some();
             let mut text = fill(
-                tr("-> {target} \u{2014} line {line}"),
+                tr("{name} \u{2014} line {line}"),
                 &[
                     (
-                        "target",
+                        "name",
                         &format!("{}{}", if l.embed { "!" } else { "" }, l.target),
                     ),
                     ("line", &(l.line + 1).to_string()),
@@ -278,6 +317,42 @@ impl LinksModel {
         }
         rows
     }
+}
+
+const CONTEXT_MAX: usize = 200;
+
+fn source_lines(path: &Path, want: &[u32]) -> Vec<String> {
+    use std::io::BufRead;
+    let mut out = vec![String::new(); want.len()];
+    let Some(last) = want.iter().max().copied() else {
+        return out;
+    };
+    let Ok(f) = std::fs::File::open(path) else {
+        return out;
+    };
+    let mut r = std::io::BufReader::new(f);
+    let mut buf = Vec::new();
+    for n in 0..=last {
+        buf.clear();
+        if r.read_until(b'\n', &mut buf).map_or(true, |k| k == 0) {
+            break;
+        }
+        if !want.contains(&n) {
+            continue;
+        }
+        let s = String::from_utf8_lossy(&buf);
+        let t = s.trim_start_matches('\u{feff}').trim();
+        let t = match t.char_indices().nth(160) {
+            Some((i, _)) => format!("{}\u{2026}", &t[..i]),
+            None => t.to_string(),
+        };
+        for (slot, w) in out.iter_mut().zip(want) {
+            if *w == n {
+                slot.clone_from(&t);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -312,7 +387,9 @@ mod tests {
             .iter()
             .map(|r| match r {
                 LinkRow::Header(t) | LinkRow::Note(t) | LinkRow::Tag(t) => t.clone(),
-                LinkRow::Back { text, .. } | LinkRow::Out { text, .. } => text.clone(),
+                LinkRow::Back { text, .. }
+                | LinkRow::Context { text, .. }
+                | LinkRow::Out { text, .. } => text.clone(),
             })
             .collect()
     }
@@ -329,14 +406,64 @@ mod tests {
         settle(&mut m, &state, &host);
         let out: Vec<String> = texts(&m)
             .into_iter()
-            .filter(|t| t.starts_with("->"))
+            .filter(|t| t.ends_with("line 1"))
             .collect();
         assert_eq!(
             out,
-            [
-                "-> img 1.png \u{2014} line 1",
-                "-> doc file.pdf \u{2014} line 1"
-            ]
+            ["img 1.png \u{2014} line 1", "doc file.pdf \u{2014} line 1"]
+        );
+    }
+
+    #[test]
+    fn source_lines_are_read_for_the_first_backlinks_only() {
+        let files: Vec<(String, String)> = (0..500)
+            .map(|i| {
+                (
+                    format!("n{i:03}.md"),
+                    format!(
+                        "# N{i}\n\n{}\nsee [[Target]] here {i}\n",
+                        "filler line\n".repeat(50)
+                    ),
+                )
+            })
+            .chain([("Target.md".to_string(), "# Target\n".to_string())])
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let (_d, state) = state_with(&refs);
+        state.indexer.wait_idle(Duration::from_secs(20));
+        let mut m = LinksModel::default();
+        let target = state.vault_path("Target.md");
+        let t0 = Instant::now();
+        settle(&mut m, &state, &target);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("backlinks with source lines, 500 links: {ms:.1} ms");
+        let rows = m.rows();
+        let backs = rows
+            .iter()
+            .filter(|r| matches!(r, LinkRow::Back { .. }))
+            .count();
+        let contexts: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                LinkRow::Context { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(backs, 500);
+        assert_eq!(
+            contexts.len(),
+            CONTEXT_MAX,
+            "source lines only for the first ones"
+        );
+        assert!(
+            contexts
+                .iter()
+                .all(|c| c.starts_with("see [[Target]] here")),
+            "{:?}",
+            &contexts[..3]
         );
     }
 
@@ -352,26 +479,46 @@ mod tests {
         settle(&mut m, &state, &welcome);
         let t = texts(&m);
         assert_eq!(t[0], "Backlinks (3)");
-        let backs: Vec<&str> = t[1..4].iter().map(String::as_str).collect();
+        let backs: Vec<&str> = t[1..7].iter().map(String::as_str).collect();
         assert!(backs.contains(&"Plan \u{2014} line 3"), "{backs:?}");
         assert_eq!(
             backs.iter().filter(|s| s.starts_with("Ideas")).count(),
             2,
             "one row per link"
         );
-        assert_eq!(t[4], "Outgoing (3)");
-        assert_eq!(t[5], "-> Plan \u{2014} line 3");
-        assert_eq!(t[6], "-> Missing \u{2014} line 3 (unresolved)");
-        assert_eq!(t[7], "-> !Ideas \u{2014} line 3");
+        for (b, line) in [
+            ("Plan \u{2014} line 3", "Back to [[Welcome]]."),
+            ("Ideas \u{2014} line 3", "See [[Welcome]]."),
+            ("Ideas \u{2014} line 5", "And again [[Welcome]]."),
+        ] {
+            let i = backs.iter().position(|s| *s == b).expect(b);
+            assert_eq!(backs[i + 1], line, "source line under {b}");
+        }
+        assert!(
+            m.rows()[1..7]
+                .iter()
+                .filter(|r| matches!(r, LinkRow::Context { .. }))
+                .all(|r| r.command(None, false).is_some()),
+            "a click on the source line opens it"
+        );
+        assert_eq!(
+            m.step_sel(Some(1), 1),
+            Some(3),
+            "arrows skip the source line"
+        );
+        assert_eq!(t[7], "Outgoing (3)");
+        assert_eq!(t[8], "Plan \u{2014} line 3");
+        assert_eq!(t[9], "Missing \u{2014} line 3 (unresolved)");
+        assert_eq!(t[10], "!Ideas \u{2014} line 3");
         assert!(matches!(
-            &m.rows()[6],
+            &m.rows()[9],
             LinkRow::Out {
                 resolved: false,
                 ..
             }
         ));
-        assert_eq!(t[8], "Tags (2)");
-        assert_eq!(&t[9..], ["intro", "shared"]);
+        assert_eq!(t[11], "Tags (2)");
+        assert_eq!(&t[12..], ["intro", "shared"]);
     }
 
     #[test]
@@ -443,11 +590,15 @@ mod tests {
         settle(&mut m, &state, &state.vault_path("Welcome.md"));
         assert_eq!(m.empty_message(), "No links");
         assert_eq!(m.step_sel(None, 1), Some(1));
-        assert_eq!(m.step_sel(Some(3), 1), Some(5), "skips the header");
-        assert_eq!(m.step_sel(Some(5), -1), Some(3));
+        assert_eq!(
+            m.step_sel(Some(5), 1),
+            Some(8),
+            "skips the source line and the header"
+        );
+        assert_eq!(m.step_sel(Some(8), -1), Some(5));
         assert_eq!(m.step_sel(Some(1), -1), Some(1), "stays at the first");
-        assert_eq!(m.step_sel(Some(10), 1), Some(10), "stays at the last");
-        assert_eq!(m.step_sel(None, -1), Some(10));
+        assert_eq!(m.step_sel(Some(13), 1), Some(13), "stays at the last");
+        assert_eq!(m.step_sel(None, -1), Some(13));
     }
 
     #[test]

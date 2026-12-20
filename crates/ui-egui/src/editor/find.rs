@@ -51,6 +51,16 @@ fn field_id() -> Id {
     Id::NULL.with("find_query")
 }
 
+const COUNT_MAX: f32 = 90.0;
+
+fn count(ui: &mut Ui, text: egui::RichText) -> egui::Response {
+    ui.scope(|ui| {
+        ui.set_max_width(COUNT_MAX);
+        ui.add(egui::Label::new(text).truncate())
+    })
+    .inner
+}
+
 fn replace_id() -> Id {
     Id::NULL.with("find_replace")
 }
@@ -233,7 +243,31 @@ impl Find {
             shift: ui.input(|i| i.modifiers.shift),
             ..Actions::default()
         };
-        ui.horizontal_wrapped(|ui| self.controls(ui, can_edit, !preview, &mut a));
+        let tip = state
+            .keymap
+            .editor_bindings("editor.replace")
+            .first()
+            .map_or_else(
+                || tr("Show/hide replace").to_string(),
+                |sc| {
+                    format!(
+                        "{} ({})",
+                        tr("Show/hide replace"),
+                        crate::keys::shortcut_label(sc)
+                    )
+                },
+            );
+        let (field, w) = ui
+            .horizontal(|ui| self.controls(ui, can_edit, !preview, &tip, &mut a))
+            .inner;
+        if self.model.show_replace {
+            ui.horizontal(|ui| {
+                ui.add_space((field.left() - ui.cursor().left()).max(0.0));
+                self.replace_row(ui, can_edit, w, &mut a);
+            });
+        } else {
+            self.focus_replace = false;
+        }
         if a.scope {
             self.model.toggle_scope(selection, version);
         }
@@ -296,8 +330,54 @@ impl Find {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, can_edit: bool, editor: bool, a: &mut Actions) {
-        let field = self.query_field(ui, a);
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        can_edit: bool,
+        editor: bool,
+        tip: &str,
+        a: &mut Actions,
+    ) -> (Rect, f32) {
+        let label = self.model.label();
+        let w = {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let tw = |t: &str| {
+                ui.painter()
+                    .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            };
+            let pad = 2.0 * ui.spacing().button_padding.x;
+            let toggles: f32 = ["Aa", ".*"]
+                .into_iter()
+                .chain(editor.then_some("[…]"))
+                .map(|t| tw(t) + pad)
+                .sum();
+            let items = if editor { 9.0 } else { 8.0 };
+            let rest = 4.0 * ui.spacing().interact_size.y
+                + toggles
+                + tw(&label).min(COUNT_MAX)
+                + items * ui.spacing().item_spacing.x
+                + 16.0;
+            (ui.available_width() - rest).clamp(40.0, 200.0)
+        };
+        let icon = if self.model.show_replace {
+            crate::icons::Icon::Down
+        } else {
+            crate::icons::Icon::Right
+        };
+        let rep_toggle =
+            crate::icons::flat_button(ui, icon, tr("Show/hide replace")).on_hover_text(tip);
+        a.touch(&rep_toggle);
+        if rep_toggle.clicked() {
+            self.model.show_replace = !self.model.show_replace;
+            if self.model.show_replace && can_edit {
+                self.focus_replace = true;
+            } else {
+                rep_toggle.request_focus();
+            }
+        }
+        let field = self.query_field(ui, w, a);
         let aa = ui
             .selectable_label(self.model.case, "Aa")
             .on_hover_text(tr("Match case"));
@@ -338,10 +418,10 @@ impl Find {
                 egui::Stroke::new(1.5, col),
                 egui::StrokeKind::Inside,
             );
-            ui.label(egui::RichText::new(self.model.label()).color(col))
+            count(ui, egui::RichText::new(label).color(col))
                 .on_hover_text(self.model.error_detail().unwrap_or(short));
         } else if self.stale {
-            ui.label(egui::RichText::new(self.model.label()).weak());
+            count(ui, egui::RichText::new(label).weak());
         } else if self.model.no_match() {
             let col = ui.visuals().error_fg_color;
             ui.painter().rect_stroke(
@@ -350,9 +430,9 @@ impl Find {
                 egui::Stroke::new(1.5, col),
                 egui::StrokeKind::Inside,
             );
-            ui.label(egui::RichText::new(self.model.label()).color(col));
+            count(ui, egui::RichText::new(label).color(col));
         } else {
-            ui.label(self.model.label());
+            count(ui, egui::RichText::new(label));
         }
         let prev = crate::icons::button(ui, crate::icons::Icon::Up, tr("Previous"));
         a.touch(&prev);
@@ -366,35 +446,19 @@ impl Find {
             a.nav = 1;
             next.request_focus();
         }
-        let rep_toggle = ui
-            .selectable_label(self.model.show_replace, tr("Replace…"))
-            .on_hover_text(tr("Show/hide replace"));
-        a.touch(&rep_toggle);
-        if rep_toggle.clicked() {
-            self.model.show_replace = !self.model.show_replace;
-            if self.model.show_replace && can_edit {
-                self.focus_replace = true;
-            } else {
-                rep_toggle.request_focus();
-            }
-        }
-        if self.model.show_replace {
-            self.replace_row(ui, can_edit, a);
-        } else {
-            self.focus_replace = false;
-        }
         let close_btn = crate::icons::button(ui, crate::icons::Icon::Close, tr("Close"));
         a.touch(&close_btn);
         if close_btn.clicked() {
             a.close = true;
         }
+        (field, w)
     }
 
-    fn query_field(&mut self, ui: &mut Ui, a: &mut Actions) -> Rect {
+    fn query_field(&mut self, ui: &mut Ui, width: f32, a: &mut Actions) -> Rect {
         let r = egui::TextEdit::singleline(&mut self.model.query)
             .id(field_id())
             .hint_text(tr("Find"))
-            .desired_width(160.0)
+            .desired_width(width)
             .show(ui);
         crate::theme::name_field(&r.response, tr("Find in note"));
         a.touch(&r.response);
@@ -417,11 +481,11 @@ impl Find {
         r.response.rect
     }
 
-    fn replace_row(&mut self, ui: &mut Ui, can_edit: bool, a: &mut Actions) {
+    fn replace_row(&mut self, ui: &mut Ui, can_edit: bool, width: f32, a: &mut Actions) {
         let rr = egui::TextEdit::singleline(&mut self.model.replace)
             .id(replace_id())
             .hint_text(tr("Replace"))
-            .desired_width(140.0)
+            .desired_width(width)
             .interactive(can_edit)
             .show(ui);
         crate::theme::name_field(&rr.response, tr("Replace with"));

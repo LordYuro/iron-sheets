@@ -307,12 +307,12 @@ fn find_bar_compact_vs_expanded_and_escape_from_controls() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::F);
     settle(&mut h);
     assert!(h.query_by_label("Find in note").is_some());
-    assert!(h.query_by_label("Replace…").is_some());
+    assert!(h.query_by_label("Show/hide replace").is_some());
     assert!(h.query_by_label("Replace with").is_none());
     assert!(h.query_by_label("Replace all").is_none());
     shot(&mut h, "m2-find-compact");
 
-    h.get_by_label("Replace…").click();
+    h.get_by_label("Show/hide replace").click();
     settle(&mut h);
     assert!(h.query_by_label("Replace with").is_some());
     assert!(h.query_by_label("Replace all").is_some());

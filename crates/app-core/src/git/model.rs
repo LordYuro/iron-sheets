@@ -73,6 +73,7 @@ pub struct RepoSnapshot {
     pub ahead: u32,
     pub behind: u32,
     pub aliases: Vec<(PathBuf, PathBuf)>,
+    pub identity: (String, String),
 }
 
 impl RepoSnapshot {
