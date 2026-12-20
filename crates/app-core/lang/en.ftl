@@ -14,6 +14,7 @@ failed-error = Failed: { $error }
 iron-sheets-links-are-no-longer = iron-sheets links are no longer registered
 iron-sheets-links-now-open-in = iron-sheets links now open in this program
 it-does-not-start-with-iron = it does not start with iron-sheets://open?
+it-is-a-join-link-without = it is a join link without a ticket
 it-is-not-correctly-encoded = it is not correctly encoded
 it-names-no-file-path = it names no file (path=)
 it-names-no-workspace-folder-root = it names no workspace folder (root=)
@@ -33,6 +34,7 @@ the-linked-file-does-not-exist = The linked file does not exist here: { $path }
 the-program-file-is-gone = the program file is gone
 the-program-s-path-cannot-be = the program's path cannot be written into a desktop entry
 the-worker-stopped = the worker stopped
+this-link-joins-a-live-share = This link joins a live share: this build of iron sheets has no live share
 xdg-mime-not-found = xdg-mime not found
 
 ## crates/app-core/src/calendar.rs
@@ -270,7 +272,6 @@ convert-drawing-to-math = Convert drawing to math
 convert-virtual-link-to-real-link = Convert virtual link to real link
 copy-iron-sheets-link = Copy iron-sheets link
 copy-path = Copy path
-copy-ticket = Copy ticket
 cycle-view-mode = Cycle view mode
 dark-mode = Dark mode
 dark-mode-dark = Dark mode: dark
@@ -1540,9 +1541,11 @@ rescan = Rescan
 
 ## crates/ui-egui/src/collab.rs
 
+a-shared-folder = a shared folder
+a-shared-note = a shared note
 active-shares = Active shares
 always-do-this = Always do this
-an-iron-sheets-join-link-with = An iron-sheets://join link with the ticket: opening it fills in the join field
+an-iron-sheets-join-link-with = An iron-sheets://join link with the ticket: opening it offers to join the share
 and-n-more-2 =
     { $n ->
         [one] and { $n } more
@@ -1588,7 +1591,7 @@ joined-live-share-share = Joined live share: { $share }
 joined-note = Joined note
 keep-copy = Keep copy
 leave = Leave
-link-copied-whoever-opens-it-gets = Link copied: whoever opens it gets the join field filled in
+link-copied-opening-it-offers-to = Link copied: opening it offers to join the share
 message-enter-sends-shift-enter-starts = Message: Enter sends, Shift+Enter starts a new line
 n-here =
     { $n ->
@@ -1616,11 +1619,11 @@ n-unread-messages =
         [one] { $n } unread message
        *[other] { $n } unread messages
     }
+name-kind-joining-connects-to-its = { $name } ({ $kind }). Joining connects to its host and shares your IP address with them.
 new-comment = New comment
 no-messages-yet = No messages yet
 no-shared-note-open = no shared note open
 nothing-is-shared = Nothing is shared
-nothing-is-shared-yet-share-a = Nothing is shared yet: share a note or a folder first
 open-the-note-name-is-on = Open the note { $name } is on and scroll with them
 or-scroll-yourself-or-press-esc = Or scroll yourself, or press Esc
 password = Password
@@ -1632,7 +1635,6 @@ reply = Reply
 reply-enter-sends = Reply: Enter sends
 resolve = Resolve
 send = Send
-send-it-to-the-people-you = Send it to the people you want to edit with
 share = Share
 share-folder-2 = Share folder
 share-this-folder-live-set-a = Share this folder live; set a password in the collaboration panel first if you want one
@@ -1646,7 +1648,6 @@ stop-following = Stop following
 stop-sharing = Stop sharing
 stopped-at-the-limit-of-max = stopped at the limit of { $max }
 the-commented-text-is-not-here = (the commented text is not here yet)
-ticket-copied-send-it-to-the = Ticket copied: send it to the people you want to edit with
 ticket-or-iron-sheets-join-link = Ticket or iron-sheets://join link
 used-by-the-next-share-guests = Used by the next share. Guests need it besides the ticket: tell it another way than the ticket
 waiting-for-guests = Waiting for guests
@@ -2581,6 +2582,7 @@ open-tabs = Open tabs
 plugins-are-not-in-this-build = Plugins are not in this build
 preview-only = Preview only
 recent-notes = Recent notes
+reveal-in-file-tree = Reveal in file tree
 right-half = Right half
 split-divider = Split divider
 start-typing-to-begin-an-untitled = Start typing to begin an untitled note.

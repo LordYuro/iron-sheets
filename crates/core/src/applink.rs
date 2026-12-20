@@ -47,18 +47,37 @@ pub fn link_argument(args: &[String]) -> Option<Result<&str, String>> {
     })
 }
 
+fn split(s: &str) -> Option<(&str, &str, Option<&str>)> {
+    let s = s.trim();
+    if !is_app_link(s) {
+        return None;
+    }
+    let rest = &s[SCHEME.len() + 1..];
+    let (rest, frag) = rest
+        .split_once('#')
+        .map_or((rest, None), |(a, b)| (a, Some(b)));
+    let (place, query) = rest.split_once('?').unwrap_or((rest, ""));
+    Some((place.trim_matches('/'), query, frag))
+}
+
+pub fn is_join_link(s: &str) -> bool {
+    split(s).is_some_and(|(p, _, _)| p.eq_ignore_ascii_case("join"))
+}
+
+pub fn join_ticket(s: &str) -> Option<String> {
+    let (_, query, _) = split(s).filter(|(p, _, _)| p.eq_ignore_ascii_case("join"))?;
+    let raw = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("ticket="))
+        .unwrap_or("");
+    Some(decode(raw).map_or_else(|_| raw.to_string(), |t| t.trim().to_string()))
+        .filter(|t| !t.is_empty())
+}
+
 impl AppLink {
     pub fn parse(s: &str) -> Result<AppLink, LinkError> {
-        let s = s.trim();
-        if !is_app_link(s) {
-            return Err(LinkError::NotALink);
-        }
-        let rest = &s[SCHEME.len() + 1..];
-        let (rest, frag) = rest
-            .split_once('#')
-            .map_or((rest, None), |(a, b)| (a, Some(b)));
-        let (place, query) = rest.split_once('?').unwrap_or((rest, ""));
-        if !place.trim_end_matches('/').eq_ignore_ascii_case("//open") {
+        let (place, query, frag) = split(s).ok_or(LinkError::NotALink)?;
+        if !place.eq_ignore_ascii_case("open") {
             return Err(LinkError::NotALink);
         }
         let (mut root, mut path, mut line) = (None, None, None);
@@ -168,7 +187,9 @@ fn safe_segment(seg: &str) -> bool {
     const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let stem = seg.split('.').next().unwrap_or(seg).trim_end();
     let numbered = |p: &str| {
-        stem.len() == 4 && stem[..3].eq_ignore_ascii_case(p) && stem.as_bytes()[3].is_ascii_digit()
+        stem.len() == 4
+            && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p))
+            && stem.as_bytes()[3].is_ascii_digit()
     };
     !seg.is_empty()
         && seg != "."
@@ -200,7 +221,10 @@ fn decode(s: &str) -> Result<String, LinkError> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = s.get(i + 1..i + 3).ok_or(LinkError::BadEncoding)?;
+            let hex = s
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()))
+                .ok_or(LinkError::BadEncoding)?;
             out.push(u8::from_str_radix(hex, 16).map_err(|_| LinkError::BadEncoding)?);
             i += 3;
         } else {
@@ -325,8 +349,44 @@ mod tests {
                 "iron-sheets://open?root=R&path=a.md#%E",
                 LinkError::BadEncoding,
             ),
+            (
+                "iron-sheets://open?root=R&path=a%+1.md",
+                LinkError::BadEncoding,
+            ),
         ] {
             assert_eq!(AppLink::parse(bad), Err(why), "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_form_of_an_open_or_join_link_is_understood() {
+        for ok in [
+            "iron-sheets://open?root=R&path=a.md",
+            "iron-sheets:open?root=R&path=a.md",
+            "Iron-Sheets:///open/?root=R&path=a.md",
+            "iron-sheets://OPEN?root=R&path=%61.md",
+        ] {
+            assert_eq!(
+                AppLink::parse(ok),
+                Ok(link("R", "a.md", None, None)),
+                "{ok}"
+            );
+        }
+        for (url, ticket) in [
+            ("iron-sheets://join?ticket=abc-_9", Some("abc-_9")),
+            ("iron-sheets://join/?ticket=abc", Some("abc")),
+            ("IRON-SHEETS:join?ticket=abc", Some("abc")),
+            (
+                " iron-sheets://Join?x=1&ticket=a%2Db%5F#frag ",
+                Some("a-b_"),
+            ),
+            ("iron-sheets://join?ticket=%ZZ", Some("%ZZ")),
+            ("iron-sheets://join", None),
+            ("iron-sheets://join?ticket=", None),
+            ("iron-sheets://open?root=R&path=a.md", None),
+            ("https://join?ticket=abc", None),
+        ] {
+            assert_eq!(join_ticket(url).as_deref(), ticket, "{url}");
         }
     }
 
@@ -361,6 +421,10 @@ mod tests {
             "com.md",
             "nul-notes/a.md",
             "a.b/c d.md",
+            "a€",
+            "€a1",
+            "x/a€.md",
+            "€1.md",
         ] {
             assert!(safe_rel(ok), "{ok}");
         }

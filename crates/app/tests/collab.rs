@@ -8,6 +8,7 @@ use iron_sheets::core::collab::session::{Conn, Op};
 use iron_sheets::core::editor::action::{EditAction, perform};
 use iron_sheets::core::editor::selection::{Sel, Selections};
 use iron_sheets::state::{AppState, SidebarView};
+use iron_sheets_core::config::ViewMode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -78,8 +79,43 @@ fn share_join_edit_and_the_host_leaving() {
 
     st(&mut g).commands.push(Command::Collab(Op::OpenPanel));
     settle(&mut g);
-    st(&mut g).collab.join_text = ticket.clone();
-    st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
+    st(&mut g).collab.join_text = "iron-sheets-share-3-another".into();
+    st(&mut g).collab.join_password = "stale".into();
+    let link = iron_sheets::core::collab::wire::join_link(&ticket).replace("://join?", ":join/?");
+    let handoff = st(&mut g).dirs.link_handoff();
+    let t0 = Instant::now();
+    while !iron_sheets_core::handoff::hand_over(&handoff, &link) {
+        assert!(t0.elapsed().as_secs() < 5, "the link server never listened");
+        g.step();
+    }
+    settle(&mut g);
+    g.key_press(egui::Key::Space);
+    g.event(egui::Event::Text(" ".into()));
+    settle(&mut g);
+    assert!(st(&mut g).collab.sessions.is_empty(), "a link asks first");
+    assert!(
+        st(&mut g).collab.join_password.is_empty(),
+        "no stale password"
+    );
+    assert!(
+        g.query_by_label_contains("shares your IP address")
+            .is_some(),
+        "the panel says what joining does"
+    );
+    shot(&mut g, "collab_join_link_confirm");
+    g.key_press(egui::Key::Escape);
+    settle(&mut g);
+    assert!(
+        st(&mut g).collab.join_text.is_empty() && st(&mut g).collab.sessions.is_empty(),
+        "Esc cancels"
+    );
+    let t0 = Instant::now();
+    while !iron_sheets_core::handoff::hand_over(&handoff, &link) {
+        assert!(t0.elapsed().as_secs() < 5, "the link server never listened");
+        g.step();
+    }
+    settle(&mut g);
+    g.key_press(egui::Key::Enter);
     until(&mut h, &mut g, "connected", |h, g| {
         conn(h) == Some(Conn::Connected)
             && conn(g) == Some(Conn::Connected)
@@ -298,7 +334,6 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
         "Share this note's folder",
         "Share folder...",
         "Join shared note...",
-        "Copy ticket",
         "Stop sharing or leave this note",
         "Live collaboration panel",
     ] {
@@ -323,29 +358,37 @@ fn collaboration_menu_shares_the_note_and_opens_the_window() {
         "Share",
         "Active shares",
         "Join a share",
-        "Copy ticket",
+        "Copy link",
         "Stop sharing",
     ] {
         assert!(h.query_by_label(label).is_some(), "window shows {label}");
     }
     assert!(h.query_by_label_contains("Hosting note").is_some());
+    assert!(
+        h.query_by_label("Copy ticket").is_none(),
+        "Copy link replaces Copy ticket"
+    );
+    h.get_by_label("Details").click();
+    settle(&mut h);
     shot(&mut h, "collab_window_host");
-
-    hide_panel(&mut h);
-    settle(&mut h);
-    h.get_by_label("Collaboration").click();
-    settle(&mut h);
-    h.get_by_label("Copy ticket").click();
-    let ticket = st(&mut h).collab.sessions[0].ticket.clone();
+    h.get_by_label("Copy link").click();
+    let ticket = st(&mut h).collab.sessions[0]
+        .ticket
+        .clone()
+        .expect("ticket");
+    let link = iron_sheets::core::collab::wire::join_link(&ticket);
     let mut copied = false;
     for _ in 0..6 {
         h.step();
-        copied |=
-            h.output().platform_output.commands.iter().any(
-                |c| matches!(c, egui::OutputCommand::CopyText(t) if Some(t) == ticket.as_ref()),
-            );
+        copied |= h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if *t == link));
     }
-    assert!(copied, "the ticket is on the clipboard");
+    assert!(copied, "the join link is on the clipboard");
+    hide_panel(&mut h);
     settle(&mut h);
 
     h.get_by_label("Collaboration").click();
@@ -562,8 +605,85 @@ fn a_password_share_joined_by_link_shows_dots_preview_carets_follows_and_asks_at
         "a password field for this ticket"
     );
     shot(&mut g, "collab_join_link_password");
+    st(&mut g).collab.join_text.clear();
+    let invite = fg.notes().join("Invite.md");
+    std::fs::write(
+        &invite,
+        format!(
+            "<{}>\n",
+            iron_sheets::core::collab::wire::join_link(&ticket)
+        ),
+    )
+    .expect("write");
+    st(&mut g).commands.push(Command::OpenPath {
+        path: invite,
+        new_tab: true,
+        line: None,
+    });
+    st(&mut g)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut g);
+    settle(&mut g);
+    let hit = st(&mut g)
+        .ui
+        .md_preview
+        .hits
+        .iter()
+        .find(|(_, l)| l.contains("iron-sheets://join"))
+        .map(|(r, _)| *r)
+        .expect("the join link in the preview");
+    click_at(&mut g, hit.center(), egui::Modifiers::NONE);
+    assert!(
+        st(&mut g).collab.sessions.is_empty(),
+        "no join without the password"
+    );
+    assert_eq!(
+        st(&mut g).collab.join_text,
+        ticket,
+        "the ticket waits in the join field"
+    );
+    assert!(
+        g.query_by_label_contains("shares your IP address")
+            .is_some(),
+        "the panel says what joining does"
+    );
+    assert!(panel_open(&mut g));
     st(&mut g).collab.join_password = "s3cret-pass".into();
-    st(&mut g).commands.push(Command::Collab(Op::Join(ticket)));
+    st(&mut g)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    settle(&mut g);
+    let ed = g.get_by_label("Note editor").rect();
+    click_at(
+        &mut g,
+        ed.min + egui::vec2(60.0, 10.0),
+        egui::Modifiers::COMMAND,
+    );
+    assert!(st(&mut g).collab.sessions.is_empty(), "Ctrl+click asks too");
+    assert_eq!(
+        st(&mut g).collab.join_password,
+        "s3cret-pass",
+        "the password typed for this ticket stays"
+    );
+    shot(&mut g, "collab_join_link_password_confirm");
+    g.get_by_label("Password").click();
+    settle(&mut g);
+    g.key_press(egui::Key::Escape);
+    settle(&mut g);
+    assert!(
+        st(&mut g).collab.join_text.is_empty() && st(&mut g).collab.join_password.is_empty(),
+        "Esc in the Password field cancels"
+    );
+    click_at(
+        &mut g,
+        ed.min + egui::vec2(60.0, 10.0),
+        egui::Modifiers::COMMAND,
+    );
+    st(&mut g).collab.join_password = "s3cret-pass".into();
+    g.get_by_label("Password").click();
+    settle(&mut g);
+    g.key_press(egui::Key::Enter);
     until(&mut h, &mut g, "joined with the password", |h, g| {
         conn(g) == Some(Conn::Connected) && text(g, 0) == text(h, 0)
     });
@@ -1258,6 +1378,183 @@ fn following_keeps_the_peers_caret_in_view_in_editor_and_preview() {
 
 const HANA: [u8; 3] = [0xff, 0x00, 0xaa];
 
+fn caret_to(h: &mut H, at: usize) {
+    select(h, at, at);
+}
+
+#[test]
+fn the_preview_shows_peers_and_following_and_the_dot_reach_their_exact_caret() {
+    let (fh, fg) = (Fx::new(), Fx::new());
+    let lines: String = (1..=300)
+        .map(|i| format!("Line {i} of a long shared note\n\n"))
+        .collect();
+    let code = format!("```rust\nlet x = \"{}END\";\n```\n\n", "a".repeat(400));
+    let text = format!("# Code\n\n{code}{lines}");
+    std::fs::write(fh.notes().join("Code.md"), &text).expect("write");
+    let (mut h, mut g) = host_and_guest(&fh, &fg, "Code.md");
+    for (x, color) in [(&mut h, "#ff00aa"), (&mut g, "#00b4ff")] {
+        x.set_size(egui::vec2(1100.0, 760.0));
+        st(x).config.collab_color = color.into();
+        st(x).config.collab_caret_anim = false;
+        hide_panel(x);
+    }
+    let deep = text.find("Line 250 of").expect("line 250") + 5;
+    caret_to(&mut g, deep);
+    until(&mut h, &mut g, "the guest's caret", |h, _| {
+        peer_sel(h) == Some((deep, deep))
+    });
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+    st(&mut h).commands.push(Command::OpenPath {
+        path: fh.notes().join("Ideas.md"),
+        new_tab: true,
+        line: None,
+    });
+    st(&mut h).commands.push(Command::Collab(Op::OpenPanel));
+    settle(&mut h);
+    h.get_by_label("Show Gus's caret").click();
+    settle(&mut h);
+    let shared = st(&mut h).collab.sessions[0].path.clone();
+    let t = st(&mut h).tabs.active_tab().expect("tab");
+    assert_eq!(t.path, shared, "the dot opens Gus's note");
+    assert!(
+        t.pending_cursor == Some(deep..deep) || t.sel.primary().head == deep,
+        "at Gus's exact caret: {:?} {:?}",
+        t.pending_cursor,
+        t.sel
+    );
+    let line = text[..deep].matches('\n').count() as f32;
+    assert!(
+        sees_line(&mut h, line),
+        "the preview shows it: {:?}",
+        shown_lines(&mut h)
+    );
+    hide_panel(&mut h);
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    settle(&mut h);
+    assert_eq!(
+        st(&mut h)
+            .tabs
+            .active_tab()
+            .expect("tab")
+            .sel
+            .primary()
+            .head,
+        deep,
+        "the editor puts the caret there"
+    );
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+
+    select(&mut g, deep - 400, deep + 40);
+    until(&mut h, &mut g, "the guest's selection", |h, _| {
+        peer_sel(h) == Some((deep - 400, deep + 40))
+    });
+    shot(&mut h, "collab_preview_peer_selection");
+
+    caret_to(&mut g, 3);
+    until(&mut h, &mut g, "the guest's caret at the top", |h, _| {
+        peer_sel(h) == Some((3, 3))
+    });
+    st(&mut h).config.collab_scrollbar_marks = true;
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Show Gus's caret").is_some(),
+        "an edge tag in the preview"
+    );
+    shot(&mut h, "collab_preview_peer_edge");
+    let strip = egui::Rect::from_min_max(egui::pos2(1066.0, 45.0), egui::pos2(1100.0, 720.0));
+    assert!(
+        has_color_in(&mut h, GUS, strip),
+        "Gus marked on the preview's scroll bar"
+    );
+    h.get_by_label("Show Gus's caret").click();
+    settle(&mut h);
+    assert!(sees_line(&mut h, 0.0), "the tag scrolls the preview to Gus");
+
+    let end = text.find("END").expect("END");
+    caret_to(&mut g, end);
+    until(&mut h, &mut g, "the caret in the long code line", |h, _| {
+        peer_sel(h) == Some((end, end))
+    });
+    let (sid, pid) = {
+        let s = &st(&mut h).collab.sessions[0];
+        (s.id, s.peers[0].id)
+    };
+    st(&mut h)
+        .commands
+        .push(Command::Collab(Op::Follow(sid, pid)));
+    until(&mut h, &mut g, "the code block scrolled to Gus", |h, _| {
+        st(h)
+            .tabs
+            .active_tab()
+            .is_some_and(|t| t.preview_scroll.blocks_x.iter().any(|b| b.1 > 100.0))
+    });
+    shot(&mut h, "collab_follow_code_preview");
+    assert!(st(&mut h).collab.follow.is_some(), "still following");
+
+    st(&mut h).config.editor_wrap = false;
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Source));
+    until(
+        &mut h,
+        &mut g,
+        "the editor scrolled sideways to Gus",
+        |h, _| {
+            st(h)
+                .tabs
+                .active_tab()
+                .is_some_and(|t| t.editor_scroll.x > 100.0)
+        },
+    );
+    assert!(
+        st(&mut h).collab.follow.is_some(),
+        "still following in the editor"
+    );
+    shot(&mut h, "collab_follow_code_editor");
+    let followed_x = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.x;
+    let ed = h.get_by_label("Note editor").rect();
+    let bar = egui::pos2(ed.left() + 20.0, ed.bottom() - 3.0);
+    h.event(egui::Event::PointerMoved(bar));
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: bar,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for i in 0..30 {
+        h.event(egui::Event::PointerMoved(
+            bar + egui::vec2(i as f32 % 2.0, 0.0),
+        ));
+        h.step();
+    }
+    let x = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.x;
+    h.event(egui::Event::PointerButton {
+        pos: bar,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    settle(&mut h);
+    let after = st(&mut h).tabs.active_tab().expect("tab").editor_scroll.x;
+    assert!(
+        x < followed_x - 50.0 && after < followed_x - 50.0,
+        "the drag on the sideways bar wins: {x}, {after} vs {followed_x}"
+    );
+    assert!(
+        st(&mut h).collab.follow.is_none(),
+        "dragging the sideways bar takes over like the wheel"
+    );
+}
+
 #[test]
 fn collab_sections_fold_and_stay_folded_after_a_restart() {
     let fx = Fx::new();
@@ -1319,7 +1616,7 @@ fn collab_sections_fold_and_stay_folded_after_a_restart() {
     }
     settle(&mut h);
     assert!(
-        h.query_by_label("Copy ticket").is_some(),
+        h.query_by_label("Copy link").is_some(),
         "a new share opens Active shares"
     );
     assert_eq!(st(&mut h).config.collab_closed, ["share"]);
@@ -1471,4 +1768,90 @@ fn the_host_undoes_a_guests_change_and_the_guest_takes_it_back() {
         "the guest's timeline too"
     );
     shot(&mut g, "collab_history_guest_took_back");
+}
+
+fn click_at(h: &mut H, pos: egui::Pos2, modifiers: egui::Modifiers) {
+    h.event(egui::Event::ModifiersChanged(modifiers));
+    h.event(egui::Event::PointerMoved(pos));
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        });
+        h.step();
+    }
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    settle(h);
+}
+
+#[test]
+fn local_edits_before_the_reparse_never_trip_over_stale_peer_marks() {
+    let (fh, fg) = (Fx::new(), Fx::new());
+    let lines: String = (1..=1200)
+        .map(|i| format!("Line {i} of a long shared note\n\n"))
+        .collect();
+    std::fs::write(fh.notes().join("Long.md"), &lines).expect("write");
+    let (mut h, mut g) = host_and_guest(&fh, &fg, "Long.md");
+    for x in [&mut h, &mut g] {
+        x.set_size(egui::vec2(1100.0, 760.0));
+        hide_panel(x);
+    }
+    select(&mut g, 40, 900);
+    until(&mut h, &mut g, "the guest's selection", |h, _| {
+        peer_sel(h) == Some((40, 900))
+    });
+    st(&mut h)
+        .commands
+        .push(Command::SetViewMode(ViewMode::Preview));
+    settle(&mut h);
+    let follow = {
+        let s = &st(&mut h).collab.sessions[0];
+        Op::Follow(s.id, s.peers[0].id)
+    };
+    st(&mut h).commands.push(Command::Collab(follow));
+    settle(&mut h);
+    for (range, edit) in [(29..29, "€"), (0..30000, "")] {
+        let s = st(&mut h);
+        let p = s.collab.sessions[0].path.clone();
+        let d = s.docs.get_mut(&p).expect("doc");
+        perform(
+            d,
+            &Selections::single(range),
+            &EditAction::Insert(edit.into()),
+            true,
+        )
+        .expect("edited");
+        for _ in 0..3 {
+            h.step();
+        }
+    }
+    settle(&mut h);
+    shot(&mut h, "collab_preview_peer_marks_after_edits");
+}
+
+#[test]
+fn a_join_link_shows_the_share_name_without_control_characters() {
+    let fx = Fx::new();
+    let mut g = harness(fx.opts(vec![fx.notes()]));
+    let ticket = iron_sheets::core::collab::wire::Ticket {
+        note: [1; 16],
+        token: [2; 16],
+        folder: false,
+        password: false,
+        name: "Evil\nname\u{1b}[31m.md".into(),
+        addr: vec![0],
+    }
+    .encode();
+    st(&mut g)
+        .commands
+        .push(Command::Collab(Op::JoinLink(ticket)));
+    settle(&mut g);
+    shot(&mut g, "collab_join_link_control_name");
+    assert!(
+        g.query_by_label_contains("Evil name [31m.md").is_some(),
+        "control characters become spaces"
+    );
 }

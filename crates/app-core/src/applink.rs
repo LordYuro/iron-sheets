@@ -40,13 +40,15 @@ fn error_text(e: LinkError) -> &'static str {
 }
 
 fn open<U>(st: &mut AppState<U>, url: &str) -> Option<Command> {
-    #[cfg(feature = "collab")]
-    {
-        let ticket = crate::collab::wire::ticket_text(url);
-        if ticket != url.trim() {
-            (st.collab.join_text, st.collab.join_error) = (ticket.to_string(), None);
-            return Some(Command::Collab(crate::collab::session::Op::OpenPanel));
-        }
+    if let Some(ticket) = iron_sheets_core::applink::join_ticket(url) {
+        return join(st, ticket);
+    }
+    if iron_sheets_core::applink::is_join_link(url) {
+        st.status.error(fill(
+            tr("Cannot open the iron-sheets link: {error}"),
+            &[("error", tr("it is a join link without a ticket"))],
+        ));
+        return None;
     }
     let link = match AppLink::parse(url) {
         Ok(l) => l,
@@ -108,6 +110,23 @@ fn open<U>(st: &mut AppState<U>, url: &str) -> Option<Command> {
             None
         }
     }
+}
+
+#[cfg(feature = "collab")]
+fn join<U>(st: &mut AppState<U>, ticket: String) -> Option<Command> {
+    st.commands
+        .push(Command::Collab(crate::collab::session::Op::JoinLink(
+            ticket,
+        )));
+    None
+}
+
+#[cfg(not(feature = "collab"))]
+fn join<U>(st: &mut AppState<U>, _: String) -> Option<Command> {
+    st.status.error(tr(
+        "This link joins a live share: this build of iron sheets has no live share",
+    ));
+    None
 }
 
 fn copy<U>(st: &mut AppState<U>, platform: &mut dyn Platform, path: &Path, at_caret: bool) {
@@ -587,22 +606,46 @@ mod tests {
         assert_eq!(clip.0, None);
     }
 
-    #[cfg(feature = "collab")]
     #[test]
-    fn a_join_link_fills_the_join_field_and_joins_only_on_request() {
+    fn a_join_link_without_a_ticket_says_so() {
         let (_dir, mut st) = state_with_roots(&["Notes"], &[]);
+        let mut clip = Clip::default();
+        execute(
+            &mut st,
+            &mut clip,
+            Command::OpenUrl("iron-sheets://join".into()),
+        );
+        assert!(
+            st.status
+                .current()
+                .is_some_and(|m| m.error && m.text.contains("join link without a ticket"))
+        );
+    }
+
+    #[test]
+    fn a_join_link_asks_to_join_or_says_that_live_share_is_missing() {
+        let (_dir, mut st) = state_with_roots(&["Notes"], &[]);
+        st.commands.clear();
         let mut clip = Clip::default();
         let cmd = execute(
             &mut st,
             &mut clip,
-            Command::OpenUrl("iron-sheets://join?ticket=iron-sheets-share-2-00".into()),
+            Command::OpenUrl("iron-sheets:join/?ticket=iron-sheets-share-3-%41b".into()),
         );
+        assert!(cmd.is_none(), "{cmd:?}");
+        #[cfg(feature = "collab")]
         assert!(matches!(
-            cmd,
-            Some(Command::Collab(crate::collab::session::Op::OpenPanel))
+            st.commands.as_slice(),
+            [Command::Collab(crate::collab::session::Op::JoinLink(t))] if t == "iron-sheets-share-3-Ab"
         ));
-        assert_eq!(st.collab.join_text, "iron-sheets-share-2-00");
-        assert!(st.collab.sessions.is_empty());
+        #[cfg(not(feature = "collab"))]
+        {
+            assert!(
+                st.status
+                    .current()
+                    .is_some_and(|m| m.error && m.text.contains("live share"))
+            );
+        }
     }
 
     #[test]

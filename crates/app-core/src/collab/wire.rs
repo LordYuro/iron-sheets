@@ -1,14 +1,15 @@
 use super::{MAX_UPDATE_BYTES, decode_update};
 use crate::i18n::tr;
-use std::fmt::Write as _;
 use yrs::StickyIndex;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 
 pub const VERSION: u8 = 7;
 pub const MAX_FRAME: usize = MAX_UPDATE_BYTES + 512;
-const TICKET_PREFIX: &str = "iron-sheets-share-2-";
+const TICKET_PREFIX: &str = "iron-sheets-share-3-";
+const HEX_TICKET_PREFIX: &str = "iron-sheets-share-2-";
 const OLD_TICKET_PREFIX: &str = "iron-sheets-share-1-";
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 const HELLO: u8 = 1;
 const SV: u8 = 2;
@@ -600,15 +601,42 @@ pub struct Ticket {
 
 pub const JOIN_LINK: &str = "iron-sheets://join?ticket=";
 
-pub fn ticket_text(s: &str) -> &str {
-    let s = s.trim();
-    let n = JOIN_LINK.len();
-    match s.get(..n) {
-        Some(head) if head.eq_ignore_ascii_case(JOIN_LINK) => {
-            s[n..].split(['&', '#']).next().unwrap_or("").trim()
+pub fn ticket_text(s: &str) -> String {
+    iron_sheets_core::applink::join_ticket(s).unwrap_or_else(|| s.trim().to_string())
+}
+
+fn base64url(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, x)| n | u32::from(*x) << (16 - 8 * i));
+        for i in 0..=c.len() {
+            s.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
         }
-        _ => s,
     }
+    s
+}
+
+fn unbase64url(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for c in s.as_bytes().chunks(4) {
+        let mut n = 0u32;
+        for (i, x) in c.iter().enumerate() {
+            let v = B64.iter().position(|b| b == x)? as u32;
+            n |= v << (18 - 6 * i);
+        }
+        let bytes = c.len() - 1;
+        if n & (0xff_ffff >> (8 * bytes)) != 0 {
+            return None;
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..=bytes]);
+    }
+    Some(out)
 }
 
 pub fn join_link(ticket: &str) -> String {
@@ -625,11 +653,7 @@ impl Ticket {
         b.push(name.len() as u8);
         b.extend_from_slice(name);
         b.extend_from_slice(&self.addr);
-        let mut s = String::from(TICKET_PREFIX);
-        for x in b {
-            let _ = write!(s, "{x:02x}");
-        }
-        s
+        format!("{TICKET_PREFIX}{}", base64url(&b))
     }
 
     pub fn parse(s: &str) -> Result<Ticket, String> {
@@ -637,17 +661,24 @@ impl Ticket {
         if s.starts_with(OLD_TICKET_PREFIX) {
             return Err(tr("the ticket is from an older version of iron sheets").into());
         }
-        let hex = s
-            .strip_prefix(TICKET_PREFIX)
-            .ok_or(tr("not an iron sheets share ticket"))?;
-        if hex.len() % 2 != 0 || hex.len() > 8192 {
-            return Err(tr("the ticket is cut or damaged").into());
-        }
-        let b: Vec<u8> = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(hex.get(i..i + 2).unwrap_or("zz"), 16))
-            .collect::<Result<_, _>>()
-            .map_err(|_| tr("the ticket is damaged"))?;
+        let b = if let Some(t) = s.strip_prefix(TICKET_PREFIX) {
+            if t.len() > 8192 {
+                return Err(tr("the ticket is cut or damaged").into());
+            }
+            unbase64url(t).ok_or(tr("the ticket is damaged"))?
+        } else {
+            let hex = s
+                .strip_prefix(HEX_TICKET_PREFIX)
+                .ok_or(tr("not an iron sheets share ticket"))?;
+            if hex.len() % 2 != 0 || hex.len() > 8192 {
+                return Err(tr("the ticket is cut or damaged").into());
+            }
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(hex.get(i..i + 2).unwrap_or("zz"), 16))
+                .collect::<Result<_, _>>()
+                .map_err(|_| tr("the ticket is damaged"))?
+        };
         let flags = *b.get(32).ok_or(tr("the ticket is cut"))?;
         let n = *b.get(33).ok_or(tr("the ticket is cut"))? as usize;
         if b.len() < 34 + n + 1 || flags > 3 {
@@ -1277,12 +1308,30 @@ mod tests {
             };
             assert_eq!(Ticket::parse(&f.encode()), Ok(f.clone()));
             let link = join_link(&f.encode());
-            assert!(link.starts_with("iron-sheets://join?ticket=iron-sheets-share-2-"));
+            assert!(link.starts_with("iron-sheets://join?ticket=iron-sheets-share-3-"));
             assert_eq!(Ticket::parse(&format!(" {link}\n")), Ok(f.clone()));
             assert_eq!(
                 Ticket::parse(&link.replace("iron-sheets://join", "IRON-SHEETS://JOIN")),
                 Ok(f)
             );
+        }
+        let hex: String = t
+            .encode()
+            .strip_prefix(TICKET_PREFIX)
+            .and_then(unbase64url)
+            .expect("base64url")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            Ticket::parse(&format!("{HEX_TICKET_PREFIX}{hex}")),
+            Ok(t.clone()),
+            "tickets of version 0.7 still join"
+        );
+        for b in (0..=255u8).collect::<Vec<_>>().chunks(7) {
+            for n in 0..=b.len() {
+                assert_eq!(unbase64url(&base64url(&b[..n])).as_deref(), Some(&b[..n]));
+            }
         }
         assert_eq!(ticket_text("iron-sheets://join?ticket=abc&x=1"), "abc");
         assert_eq!(
@@ -1293,9 +1342,12 @@ mod tests {
         for bad in [
             "",
             "hello",
-            &s[..s.len() - 1],
+            &s[..TICKET_PREFIX.len() + 45],
             &s[..TICKET_PREFIX.len() + 40],
             &format!("{TICKET_PREFIX}zz"),
+            &format!("{TICKET_PREFIX}a+b/"),
+            &format!("{HEX_TICKET_PREFIX}0"),
+            &format!("{HEX_TICKET_PREFIX}zz"),
         ] {
             assert!(Ticket::parse(bad).is_err(), "{bad}");
         }

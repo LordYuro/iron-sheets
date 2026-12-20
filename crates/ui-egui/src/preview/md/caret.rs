@@ -148,9 +148,9 @@ pub fn locate(
             formula(bm, min, *w, source, before)
         }
         (Body::Diagram(d), _) => {
-            let ls = text[..at].rfind('\n').map_or(0, |n| n + 1);
-            let le = text[at..].find('\n').map_or(text.len(), |n| at + n);
-            let line = &text[ls..le];
+            let ls = text.get(..at)?.rfind('\n').map_or(0, |n| n + 1);
+            let le = text.get(at..)?.find('\n').map_or(text.len(), |n| at + n);
+            let line = text.get(ls..le)?;
             let labels = d.texts.iter().enumerate().map(|(k, (_, tb))| {
                 (
                     tb.galley.text(),

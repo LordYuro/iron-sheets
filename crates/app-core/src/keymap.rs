@@ -223,6 +223,8 @@ pub struct Keymap {
     pub warnings: Vec<String>,
 }
 
+const RETIRED: &[&str] = &["collab.copy_ticket"];
+
 impl Keymap {
     pub fn defaults() -> Keymap {
         Self::build(&BTreeMap::new())
@@ -269,7 +271,7 @@ impl Keymap {
             bindings.push(b);
         }
         for k in overrides.keys() {
-            if !entries.iter().any(|e| e.id == k) {
+            if !entries.iter().any(|e| e.id == k) && !RETIRED.contains(&k.as_str()) {
                 warnings.push(crate::i18n::fill(
                     crate::i18n::tr("unknown command \"{id}\" in keybindings"),
                     &[("id", k)],
@@ -431,6 +433,10 @@ mod tests {
         );
         o.insert("file.save_all".to_string(), vec!["Ctrl+Q".to_string()]);
         o.insert("nope".to_string(), vec![]);
+        o.insert(
+            "collab.copy_ticket".to_string(),
+            vec!["Ctrl+Alt+T".to_string()],
+        );
         o.insert("view.perf".to_string(), vec![]);
         let k = Keymap::build(&o);
         assert_eq!(k.conflicts.len(), 1);

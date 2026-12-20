@@ -51,6 +51,7 @@ pub fn scroll_pane_viewport<R>(
     let bar = ui.ctx().read_response(out.id.with(1usize));
     let input = (wheel != egui::Vec2::ZERO && ui.input(|i| i.smooth_scroll_delta) != wheel)
         || ui.ctx().is_being_dragged(out.id.with(1usize))
+        || ui.ctx().is_being_dragged(out.id.with(0usize))
         || bar.is_some_and(|r| r.is_pointer_button_down_on())
         || ui.ctx().is_being_dragged(out.id.with("area"));
     let off = out.state.clamped_offset().y;

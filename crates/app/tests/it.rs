@@ -6,6 +6,8 @@ mod alt_keys;
 mod anim2;
 #[path = "it/app.rs"]
 mod app;
+#[path = "it/app_links.rs"]
+mod app_links;
 #[path = "it/big_folder_ux.rs"]
 mod big_folder_ux;
 #[path = "it/bigcost.rs"]
