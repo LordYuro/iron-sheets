@@ -1020,8 +1020,18 @@ fn chunks_of_a_long_paragraph_start_on_their_source_line() {
     for i in 0..1000 {
         text.push_str(&format!("line {i:04} with some words to fill it\n"));
     }
+    for i in 0..10 {
+        text.push_str(&format!(
+            "multi `code\nspan {i}` and <span\ntitle=\"x\">html</span> $a\nb$\n"
+        ));
+    }
+    for i in 1000..2000 {
+        text.push_str(&format!("line {i:04} with some words to fill it\n"));
+    }
     let src: Vec<&str> = text.lines().collect();
     let d = parse_checked(&text);
+    assert!(d.blocks.len() > 20, "{} blocks", d.blocks.len());
+    assert_eq!(d.blocks[d.blocks.len() - 1].lines.end as usize, src.len());
     for (k, b) in d.blocks.iter().enumerate().skip(1) {
         let head: String = para(&d, k).text.chars().take(9).collect();
         assert!(
@@ -1030,4 +1040,220 @@ fn chunks_of_a_long_paragraph_start_on_their_source_line() {
             b.lines.start
         );
     }
+}
+
+#[test]
+fn a_huge_single_line_is_cut_after_spaces_outside_code() {
+    let mut line = String::new();
+    let mut i = 0;
+    while line.len() < 300_000 {
+        line.push_str(&format!("word{i} `code span {i}` é😀 "));
+        i += 1;
+    }
+    let line = line.trim_end();
+    let text = format!("Intro\n\n{line}\n\nAfter\n");
+    let d = parse_checked(&text);
+    let chunks: Vec<usize> = (1..d.blocks.len() - 1).collect();
+    assert!(chunks.len() > 30, "{} blocks", d.blocks.len());
+    let joined: String = chunks.iter().map(|&i| para(&d, i).text.as_str()).collect();
+    assert_eq!(joined, line.replace('`', ""));
+    for (k, &i) in chunks.iter().enumerate() {
+        let (b, p) = (&d.blocks[i], para(&d, i));
+        check_inlines(p);
+        assert_eq!(b.lines, 2..3, "chunk {k}");
+        assert_eq!(b.spacing == Spacing::None, k > 0, "chunk {k}");
+        assert!(
+            p.text.len() <= 8 * 1024,
+            "chunk {k}: {} bytes",
+            p.text.len()
+        );
+        if k + 1 < chunks.len() {
+            assert!(p.text.ends_with(' '), "chunk {k}");
+            let last = p.spans.last().map(|s| s.style);
+            assert_eq!(last, Some(Style::EMPTY), "chunk {k} ends in {last:?}");
+        }
+    }
+}
+
+#[test]
+fn a_huge_line_inside_a_paragraph_keeps_the_lines_around_it() {
+    let long: String = (0..20_000).map(|i| format!("w{i} ")).collect();
+    let mut text = String::from("- item\n");
+    for i in 0..100 {
+        text.push_str(&format!("  line {i}\n"));
+    }
+    text.push_str(&format!("  {}\n", long.trim_end()));
+    for i in 0..100 {
+        text.push_str(&format!("  tail {i}\n"));
+    }
+    let src: Vec<&str> = text.lines().collect();
+    let d = parse_checked(&text);
+    assert!(d.blocks.len() > 10);
+    let on_long = d.blocks.iter().filter(|b| b.lines == (101..102)).count();
+    assert!(on_long > 5, "{on_long} chunks on the long line only");
+    for (k, b) in d.blocks.iter().enumerate() {
+        assert_eq!(b.containers[0].first, k == 0);
+        let head: String = para(&d, k).text.chars().take(4).collect();
+        let first = src[b.lines.start as usize].trim_start();
+        assert!(
+            k == 0 || first.starts_with(&head) || b.lines.start == 101,
+            "block {k} at {:?} starts with {head:?}",
+            b.lines
+        );
+    }
+    assert_eq!(d.blocks[d.blocks.len() - 1].lines.end as usize, src.len());
+}
+
+#[test]
+fn chunks_cut_at_a_break_cover_every_source_line() {
+    let mut text = String::new();
+    for i in 0..2000 {
+        text.push_str(&format!(
+            "line {i:05} with some words and `a code\nspan` across lines\n"
+        ));
+    }
+    let d = parse_checked(&text);
+    assert!(d.blocks.len() > 20, "{} blocks", d.blocks.len());
+    assert_eq!(d.blocks[0].lines.start, 0);
+    for k in 0..d.blocks.len() - 1 {
+        let (b, n) = (&d.blocks[k], &d.blocks[k + 1]);
+        assert!(!n.continues_line_of(b), "block {k}");
+        assert_eq!(b.lines.end, n.lines.start, "block {k}");
+    }
+    assert_eq!(d.blocks[d.blocks.len() - 1].lines.end, d.line_count - 1);
+}
+
+fn check_cols(text: &str, d: &Document) -> usize {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut cut = 0;
+    for k in 1..d.blocks.len() {
+        let (p, b) = (&d.blocks[k - 1], &d.blocks[k]);
+        if !b.continues_line_of(p) {
+            assert_eq!(b.col, 0, "block {k}");
+            continue;
+        }
+        cut += 1;
+        let line = lines[b.lines.start as usize];
+        let at = line.get(b.col as usize..).expect("col inside the line");
+        let head: String = para(d, k).text.chars().take(1).collect();
+        let shown = [
+            ("[[", "N"),
+            (":smile:", "😄"),
+            ("&copy;", "©"),
+            ("**", ""),
+            ("`", ""),
+        ]
+        .iter()
+        .find_map(|(src, pre)| {
+            at.strip_prefix(src)
+                .map(|rest| format!("{pre}{rest}").starts_with(&head))
+        });
+        assert!(
+            shown.unwrap_or_else(|| at.starts_with(&head)),
+            "block {k} line {} col {} shows {head:?} but source has {:?}",
+            b.lines.start,
+            b.col,
+            &at[..at.len().min(20)]
+        );
+        if p.lines.start == b.lines.start {
+            assert!(p.col < b.col, "block {k}");
+        }
+    }
+    cut
+}
+
+#[test]
+fn chunks_cut_inside_a_line_record_their_source_column() {
+    let mut line = String::new();
+    let mut i = 0;
+    while line.len() < 300_000 {
+        line.push_str(&format!(
+            "w{i} [[Note#Sec]] :smile: &copy; a\\*b x&#32;y `c {i}` **bold {i}** "
+        ));
+        i += 1;
+    }
+    let text = format!("Intro\n\n- {}\n", line.trim_end());
+    let d = parse_checked(&text);
+    assert!(check_cols(&text, &d) > 30);
+    assert!(d.blocks.iter().skip(1).all(|b| b.lines == (2..3)));
+}
+
+#[test]
+fn chunks_of_a_huge_line_after_a_code_span_across_lines_take_its_line() {
+    let words: String = (0..40_000).map(|i| format!("w{i} ")).collect();
+    let text = format!("Intro `x\ny` {}\n", words.trim_end());
+    let d = parse_checked(&text);
+    assert!(check_cols(&text, &d) > 30);
+    assert_eq!(d.blocks[0].lines, 0..2);
+    assert!(d.blocks.iter().skip(1).all(|b| b.lines == (1..2)));
+}
+
+#[test]
+fn a_huge_code_span_and_a_huge_url_are_cut_too() {
+    let code = "x".repeat(100_000);
+    let url = format!("https://example.com/{}", "a".repeat(100_000));
+    let text = format!("start `{code}` and {url} end\n");
+    let d = parse_checked(&text);
+    assert!(check_cols(&text, &d) > 40, "{} blocks", d.blocks.len());
+    for k in 0..d.blocks.len() {
+        assert!(para(&d, k).text.len() <= 8 * 1024, "block {k}");
+    }
+}
+
+fn cut_cols(text: &str) -> Vec<u32> {
+    let d = parse_checked(text);
+    (1..d.blocks.len())
+        .filter(|&k| d.blocks[k].continues_line_of(&d.blocks[k - 1]))
+        .map(|k| d.blocks[k].col)
+        .collect()
+}
+
+#[test]
+fn entities_and_escapes_at_a_cut_give_the_exact_column_or_no_cut() {
+    let x = |n: usize| "x".repeat(n);
+    let after_space = format!("{}&amp;&#32;z{}", x(4096), " y".repeat(20_000));
+    assert!(
+        cut_cols(&after_space)
+            .iter()
+            .all(|&c| c == 4106 || c > 4106 + 4096)
+    );
+    for odd in ["&lt;\\*", "&amp;amp;", "&#38;#38;", "&AMP;AMP;", "&fjlig;j"] {
+        let text = format!("{}{odd}{}", x(4095), "y".repeat(30_000));
+        let cols = cut_cols(&text);
+        let right = 4095 + odd.len() as u32;
+        assert!(
+            cols.iter().all(|&c| c == right || c > 4095 + 4096),
+            "{odd}: {cols:?}, right is {right}"
+        );
+    }
+    let mut nodes = format!("a {}", x(4000));
+    nodes.push_str(&"&nGg; b ".repeat(3000));
+    let text = format!("{nodes}\n");
+    let d = parse_checked(&text);
+    let mut cuts = 0;
+    for k in 1..d.blocks.len() {
+        let (b, c) = (&d.blocks[k], d.blocks[k].col as usize);
+        if !b.continues_line_of(&d.blocks[k - 1]) {
+            continue;
+        }
+        cuts += 1;
+        let at = &nodes[c..];
+        let plain = para(&d, k).text.starts_with('b');
+        assert!(nodes[..c].ends_with(' '), "col {c}");
+        assert_eq!(at.starts_with('b'), plain, "col {c}");
+        assert_eq!(at.starts_with("&nGg;"), !plain, "col {c}");
+    }
+    assert!(cuts > 3);
+}
+
+#[test]
+fn a_padded_code_span_is_cut_at_exact_columns() {
+    let text = format!("start ` {} ` end\n", "x".repeat(100_000));
+    let cols: Vec<u32> = cut_cols(&text)
+        .into_iter()
+        .filter(|&c| c < 100_008)
+        .collect();
+    assert!(cols.len() > 20);
+    assert_eq!(cols[0], 4096 + 2);
+    assert!(cols.windows(2).all(|w| w[1] == w[0] + 4096), "{cols:?}");
 }

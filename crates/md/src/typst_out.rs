@@ -40,7 +40,7 @@ const STYLES: [(Style, &str); 8] = [
 ];
 
 pub fn to_typst(markdown: &str, hooks: &Hooks<'_>) -> TypstOut {
-    let doc = crate::parse::parse_full(markdown, &crate::parse::Pre::new(markdown)).0;
+    let doc = crate::parse::parse_full(markdown, &crate::parse::Pre::new(markdown), false).0;
     let mut w = W {
         hooks,
         notes: FxHashMap::default(),

@@ -8,9 +8,7 @@ use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 
 pub fn parse(text: &str) -> Document {
-    let mut d = parse_full(text, &Pre::new(text)).0;
-    split_long(&mut d.blocks);
-    d
+    parse_full(text, &Pre::new(text), true).0
 }
 
 pub(crate) struct Pre {
@@ -36,10 +34,15 @@ impl Pre {
     }
 }
 
-pub(crate) fn parse_full(text: &str, pre: &Pre) -> (Document, Vec<String>) {
+pub(crate) fn parse_full(text: &str, pre: &Pre, split: bool) -> (Document, Vec<String>) {
     let src = pre.masked.as_deref().unwrap_or(text);
     let result = std::panic::catch_unwind(|| {
-        parse_inner(pre.fenced.as_deref().unwrap_or(src), src, &pre.display)
+        parse_inner(
+            pre.fenced.as_deref().unwrap_or(src),
+            src,
+            &pre.display,
+            split,
+        )
     });
     let (mut blocks, plains) = match result {
         Ok(o) => (o.blocks, o.plains),
@@ -110,7 +113,12 @@ pub(crate) struct Out {
     pub open_leaf: bool,
 }
 
-pub(crate) fn parse_inner(text: &str, orig: &str, display: &[crate::math::DisplayBlock]) -> Out {
+pub(crate) fn parse_inner(
+    text: &str,
+    orig: &str,
+    display: &[crate::math::DisplayBlock],
+    split: bool,
+) -> Out {
     let arena = Arena::new();
     let root = comrak::parse_document(&arena, text, &options());
     let mut cx = Cx {
@@ -125,6 +133,7 @@ pub(crate) fn parse_inner(text: &str, orig: &str, display: &[crate::math::Displa
         line_starts: None,
         title_depth: 0,
         prev_heading: false,
+        split,
     };
     cx.walk(root);
     Out {
@@ -184,6 +193,7 @@ fn make_block(
         containers,
         spacing,
         hash,
+        col: 0,
     }
 }
 
@@ -202,57 +212,151 @@ fn block_hash(kind: &BlockKind, containers: &[Container]) -> u64 {
 }
 
 pub(crate) fn fix_lines(blocks: &mut [Block], line_count: u32) {
-    let mut prev_end = 0u32;
+    let mut prev = 0..0u32;
     for b in blocks {
-        let s = b.lines.start.max(prev_end).min(line_count);
-        let e = b.lines.end.max(s).min(line_count.max(s));
+        let floor = if b.spacing == Spacing::None {
+            prev.start
+        } else {
+            prev.end
+        };
+        let s = b.lines.start.max(floor).min(line_count);
+        let e = b.lines.end.max(s).max(prev.end).min(line_count.max(s));
         b.lines = s..e;
-        prev_end = e;
+        prev = b.lines.clone();
     }
 }
 
 const SPLIT_BYTES: usize = 16 * 1024;
 const CHUNK_LINES: usize = 64;
+const CHUNK_BYTES: u32 = 4 * 1024;
 
-pub(crate) fn split_long(blocks: &mut Vec<Block>) {
-    if !blocks.iter().any(is_long) {
-        return;
-    }
-    for b in std::mem::take(blocks) {
-        if is_long(&b) {
-            chunks(b, blocks);
-        } else {
-            blocks.push(b);
+struct Src<'a> {
+    breaks: &'a [(u32, u32)],
+    marks: &'a [inline::Mark],
+    text: &'a str,
+    starts: &'a [u32],
+    cur: std::cell::Cell<(usize, u32, u32, bool, bool)>,
+}
+
+impl Src<'_> {
+    fn col(&self, inl: &Inlines, x: u32) -> Option<(u32, u32)> {
+        let i = self.marks.partition_point(|m| m.at < x);
+        if let Some(m) = self.marks.get(i).filter(|m| m.at == x) {
+            return Some((m.line, m.col));
+        }
+        let j = i.checked_sub(1)?;
+        let m = self.marks[j];
+        let k = x.checked_sub(m.at).filter(|&k| m.len > 0 && k <= m.len)?;
+        if m.skip > 0 {
+            return (m.src_len == m.len + 2 * m.skip).then_some((m.line, m.col + m.skip + k));
+        }
+        let s = *self.starts.get(m.line as usize)? as usize + m.col as usize;
+        let src = self.text.as_bytes().get(s..s + m.src_len as usize)?;
+        let lit = inl
+            .text
+            .as_bytes()
+            .get(m.at as usize..(m.at + m.len) as usize)?;
+        let (cj, mut li, mut si, dead, same) = self.cur.get();
+        let same = if cj == j { same } else { lit == src };
+        if same {
+            self.cur.set((j, 0, 0, false, true));
+            return Some((m.line, m.col + k));
+        }
+        if cj != j || li > k {
+            (li, si) = (0, 0);
+        } else if dead {
+            return None;
+        }
+        loop {
+            if li == k {
+                self.cur.set((j, li, si, false, false));
+                return Some((m.line, m.col + si));
+            }
+            match step(lit, src, li as usize, si as usize) {
+                Some((l, n)) if l as u32 <= k => (li, si) = (l as u32, n as u32),
+                r => {
+                    self.cur.set((j, li, si, r.is_none(), false));
+                    return None;
+                }
+            }
         }
     }
 }
 
-fn is_long(b: &Block) -> bool {
-    matches!(&b.kind, BlockKind::Paragraph(i) if i.text.len() > SPLIT_BYTES
-        && memchr::memchr_iter(b'\n', i.text.as_bytes()).count() + 1 == b.lines.len())
+fn step(lit: &[u8], src: &[u8], li: usize, si: usize) -> Option<(usize, usize)> {
+    let (l, s) = (lit.get(li..)?, src.get(si..)?);
+    let first = *l.first()?;
+    if s.first() == Some(&b'\\') && s.get(1).is_some_and(u8::is_ascii_punctuation) {
+        return (s.get(1) == Some(&first)).then_some((li + 1, si + 2));
+    }
+    if let Some(e) = entity_len(s) {
+        let width = |b: u8| match b {
+            0..0xc0 => 1,
+            0xc0..0xe0 => 2,
+            0xe0..0xf0 => 3,
+            _ => 4,
+        };
+        let one = width(first);
+        let lines_up = |w: usize| w <= l.len() && s.get(e) == l.get(w);
+        let decoded = if s[1] == b'#' {
+            Some(one)
+        } else {
+            let two = l.get(one).map(|&c| one + width(c));
+            match (lines_up(one), two.filter(|&w| lines_up(w))) {
+                (true, None) => Some(one),
+                (false, Some(w)) => Some(w),
+                _ => None,
+            }
+        };
+        return match (l.starts_with(&s[..e]), decoded) {
+            (false, Some(w)) => Some((li + w, si + e)),
+            (true, None) => Some((li + 1, si + 1)),
+            _ => None,
+        };
+    }
+    (s.first() == Some(&first)).then_some((li + 1, si + 1))
 }
 
-fn chunks(b: Block, out: &mut Vec<Block>) {
+fn entity_len(s: &[u8]) -> Option<usize> {
+    if s.first() != Some(&b'&') {
+        return None;
+    }
+    let (from, ok): (usize, fn(&u8) -> bool) = match (s.get(1), s.get(2)) {
+        (Some(b'#'), Some(b'x' | b'X')) => (3, u8::is_ascii_hexdigit),
+        (Some(b'#'), _) => (2, u8::is_ascii_digit),
+        _ => (1, u8::is_ascii_alphanumeric),
+    };
+    let n = s.iter().skip(from).take(32).take_while(|&c| ok(c)).count();
+    (n > 0 && s.get(from + n) == Some(&b';')).then_some(from + n + 1)
+}
+
+fn chunks(b: Block, src: &Src<'_>, out: &mut Vec<Block>) {
     let BlockKind::Paragraph(inl) = &b.kind else {
         out.push(b);
         return;
     };
     let len = inl.text.len() as u32;
-    let ends = memchr::memchr_iter(b'\n', inl.text.as_bytes())
-        .skip(CHUNK_LINES - 1)
-        .step_by(CHUNK_LINES)
-        .map(|e| e as u32)
-        .chain(std::iter::once(len));
-    let (mut start, mut si, mut oi) = (0u32, 0, 0);
-    let first = out.len();
-    for (k, end) in ends.enumerate() {
-        if start >= end {
-            break;
-        }
-        let line = (b.lines.start as usize + k * CHUNK_LINES).min(b.lines.end as usize) as u32;
-        if let Some(prev) = out.get_mut(first..).and_then(|c| c.last_mut()) {
-            prev.lines.end = line;
-        }
+    let last_line = b.lines.end.saturating_sub(1).max(b.lines.start);
+    let breaks = src.breaks;
+    let line_at = |at: u32| match breaks.partition_point(|&(o, _)| o < at) {
+        0 => b.lines.start,
+        k => (breaks[k - 1].1 + 1).clamp(b.lines.start, last_line),
+    };
+    let on = |line: u32| line.clamp(b.lines.start, last_line);
+    let (mut start, mut si, mut oi, mut k) = (0u32, 0, 0, 0);
+    let mut at: Option<(u32, u32)> = None;
+    while start < len {
+        let (end, next, next_at) = cut(inl, src, start);
+        let first = match at {
+            Some((line, _)) => on(line),
+            None if k == 0 => b.lines.start,
+            None => line_at(start),
+        };
+        let lines = match next_at {
+            _ if end >= len => first..b.lines.end,
+            Some((line, _)) => first..on(line) + 1,
+            None => first..line_at(next),
+        };
         let (containers, spacing) = if k == 0 {
             (b.containers.clone(), b.spacing)
         } else {
@@ -261,8 +365,47 @@ fn chunks(b: Block, out: &mut Vec<Block>) {
             (c, Spacing::None)
         };
         let kind = BlockKind::Paragraph(sub(inl, start..end, &mut si, &mut oi));
-        out.push(make_block(kind, line..b.lines.end, containers, spacing));
-        start = end + 1;
+        let mut block = make_block(kind, lines, containers, spacing);
+        block.col = at.map_or(0, |a| a.1);
+        out.push(block);
+        (start, k, at) = (next, k + 1, next_at);
+    }
+}
+
+fn cut(inl: &Inlines, src: &Src<'_>, start: u32) -> (u32, u32, Option<(u32, u32)>) {
+    let len = inl.text.len() as u32;
+    let breaks = src.breaks;
+    let after = &breaks[breaks.partition_point(|&(o, _)| o <= start)..];
+    let limit = start + CHUNK_BYTES;
+    let nth = after.get(CHUNK_LINES - 1).map_or(len, |b| b.0);
+    if nth <= limit {
+        return (nth, nth + 1, None);
+    }
+    let k = after.partition_point(|&(o, _)| o <= limit);
+    if k > 0 {
+        return (after[k - 1].0, after[k - 1].0 + 1, None);
+    }
+    let stop = after.first().map_or(len, |b| b.0);
+    let window = &inl.text.as_bytes()[limit as usize..stop.min(limit + CHUNK_BYTES) as usize];
+    let plain = |at: u32| {
+        let i = inl.spans.partition_point(|s| s.range.end <= at);
+        inl.spans
+            .get(i)
+            .is_none_or(|s| !s.style.contains(Style::CODE) && s.link.is_none())
+    };
+    let at = |x: u32| src.col(inl, x).map(|c| (x, c));
+    let end = memchr::memchr_iter(b' ', window)
+        .map(|x| limit + x as u32)
+        .filter(|&x| plain(x))
+        .find_map(|x| at(x + 1))
+        .or_else(|| {
+            (limit..stop)
+                .filter(|&x| inl.text.is_char_boundary(x as usize))
+                .find_map(at)
+        });
+    match end {
+        Some((e, c)) if e < stop => (e, e, Some(c)),
+        _ => (stop, stop + 1, None),
     }
 }
 
@@ -339,6 +482,7 @@ struct Cx<'t> {
     line_starts: Option<Vec<u32>>,
     title_depth: u32,
     prev_heading: bool,
+    split: bool,
 }
 
 fn lines_of(sp: Sourcepos) -> std::ops::Range<u32> {
@@ -821,17 +965,33 @@ impl Cx<'_> {
             }
             return;
         }
-        let inl = build(node, true);
-        if inl.is_empty() {
-            return;
-        }
-        self.emit(BlockKind::Paragraph(inl), lines);
+        self.emit_para(inline::build_lines(node.children()), lines);
     }
 
     fn emit_run(&mut self, nodes: &[Node<'_>], lines: std::ops::Range<u32>) {
-        let inl = inline::build_nodes(nodes);
-        if !inl.is_empty() {
-            self.emit(BlockKind::Paragraph(inl), lines);
+        self.emit_para(inline::build_lines(nodes.iter().copied()), lines);
+    }
+
+    fn emit_para(
+        &mut self,
+        (inl, breaks, marks): (Inlines, Vec<(u32, u32)>, Vec<inline::Mark>),
+        lines: std::ops::Range<u32>,
+    ) {
+        if inl.is_empty() {
+            return;
+        }
+        let long = self.split && inl.text.len() > SPLIT_BYTES;
+        self.emit(BlockKind::Paragraph(inl), lines);
+        if long && let Some(b) = self.blocks.pop() {
+            self.line_start(0);
+            let src = Src {
+                breaks: &breaks,
+                marks: &marks,
+                text: self.text,
+                starts: self.line_starts.as_deref().unwrap_or_default(),
+                cur: std::cell::Cell::new((usize::MAX, 0, 0, false, false)),
+            };
+            chunks(b, &src, &mut self.blocks);
         }
     }
 

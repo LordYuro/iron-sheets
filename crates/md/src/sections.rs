@@ -1,5 +1,5 @@
 use crate::model::*;
-use crate::parse::{Pre, assign_slugs, fix_lines, parse_full, parse_inner, split_long};
+use crate::parse::{Pre, assign_slugs, fix_lines, parse_full, parse_inner};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::hash::{Hash, Hasher};
 
@@ -46,18 +46,16 @@ impl IncrementalParser {
         let cuts = cuts(text, &pre);
         if let Some(cuts) = &cuts
             && !self.sections.is_empty()
-            && let Some(mut doc) = self.cached(text, &pre, cuts)
+            && let Some(doc) = self.cached(text, &pre, cuts)
         {
-            split_long(&mut doc.blocks);
             return doc;
         }
         self.full += 1;
-        let (mut doc, plains) = parse_full(text, &pre);
+        let (doc, plains) = parse_full(text, &pre, true);
         self.sections.clear();
         if let Some(cuts) = cuts {
             self.store(text, &pre, &cuts, &doc.blocks, &plains);
         }
-        split_long(&mut doc.blocks);
         doc
     }
 
@@ -245,7 +243,7 @@ fn parse_section(sl: &Slice, pre: &Pre, first: bool, last: bool) -> Option<Secti
     let tail = if last { "" } else { "# z\n\n" };
     let ftext = format!("{}{tail}", sl.fenced);
     let otext = format!("{}{tail}", sl.src);
-    let out = std::panic::catch_unwind(|| parse_inner(&ftext, &otext, &display)).ok()?;
+    let out = std::panic::catch_unwind(|| parse_inner(&ftext, &otext, &display, true)).ok()?;
     let blocks: Vec<Block> = out
         .blocks
         .into_iter()

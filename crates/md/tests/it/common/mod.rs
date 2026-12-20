@@ -37,10 +37,15 @@ pub fn check_inlines(i: &Inlines) {
 }
 
 pub fn check_doc(text: &str, doc: &Document) {
-    let mut prev_end = 0;
+    let (mut prev_start, mut prev_end) = (0, 0);
     for b in &doc.blocks {
+        let floor = if b.spacing == Spacing::None {
+            prev_start
+        } else {
+            prev_end
+        };
         assert!(
-            b.lines.start >= prev_end,
+            b.lines.start >= floor && b.lines.end >= prev_end,
             "overlap/unsorted: {:?} after end {prev_end}",
             b.lines
         );
@@ -51,7 +56,7 @@ pub fn check_doc(text: &str, doc: &Document) {
             b.lines,
             doc.line_count
         );
-        prev_end = b.lines.end;
+        (prev_start, prev_end) = (b.lines.start, b.lines.end);
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => check_inlines(i),
             BlockKind::Table { header, rows, .. } => header

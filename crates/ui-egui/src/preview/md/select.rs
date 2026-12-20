@@ -234,7 +234,7 @@ fn inl_text(inl: &Inlines) -> String {
 pub fn find_text(doc: &Document) -> (String, Vec<usize>) {
     let mut s = String::new();
     let mut starts = Vec::with_capacity(doc.blocks.len());
-    for b in &doc.blocks {
+    for (k, b) in doc.blocks.iter().enumerate() {
         starts.push(s.len());
         match &b.kind {
             BlockKind::Paragraph(i) | BlockKind::Heading { content: i, .. } => s.push_str(&i.text),
@@ -249,7 +249,13 @@ pub fn find_text(doc: &Document) -> (String, Vec<usize>) {
             }
             _ => {}
         }
-        s.push('\n');
+        if !doc
+            .blocks
+            .get(k + 1)
+            .is_some_and(|n| n.continues_line_of(b))
+        {
+            s.push('\n');
+        }
     }
     (s, starts)
 }
@@ -327,7 +333,9 @@ pub fn selected_text(
         };
         if !t.is_empty() {
             if !out.is_empty() {
-                out.push_str(if b.spacing == Spacing::None {
+                out.push_str(if i > 0 && b.continues_line_of(&doc.blocks[i - 1]) {
+                    ""
+                } else if b.spacing == Spacing::None {
                     "\n"
                 } else {
                     "\n\n"
