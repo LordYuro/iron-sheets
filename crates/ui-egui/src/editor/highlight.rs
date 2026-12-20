@@ -475,6 +475,7 @@ fn literalize(text: &str, secs: &mut Vec<LayoutSection>, fmts: &Formats) {
 pub struct Decos<'a> {
     pub reg: &'a Registry,
     pub path: &'a Path,
+    pub surface: u8,
 }
 
 pub const SQUIGGLE: Color32 = Color32::from_rgb(224, 64, 64);
@@ -567,6 +568,7 @@ fn decorate_para(
     let pending = d
         .reg
         .decorate_all(d.path, &text[para.clone()], skip, &callout, &mut decos);
+    decos.retain(|x| x.shown_on(d.surface));
     overlay(secs, &mut decos, fmts);
     pending
 }
@@ -600,6 +602,7 @@ fn decorate_job(
         }
         at = end + 1;
     }
+    all.retain(|x| x.shown_on(d.surface));
     overlay(secs, &mut all, fmts);
 }
 
@@ -1490,7 +1493,7 @@ pub fn typst_in_math(text: &str, cursor: usize) -> bool {
 }
 
 #[cfg(any(feature = "spell", feature = "plugins"))]
-pub(super) fn skip_ranges_at(
+pub(crate) fn skip_ranges_at(
     text: &str,
     big: Option<&iron_sheets_md::WindowHighlighter>,
     start: usize,
@@ -1504,7 +1507,10 @@ pub(super) fn skip_ranges_at(
         skip_ranges(&toks, start, start, end, &mut out);
     } else {
         with_md_slot(text, &std::cell::Cell::new(None), |e| {
-            if let Some((_, ls, a, b)) = line_slice(&e.lines, start) {
+            let last = end.saturating_sub(1).max(start);
+            if let (Some((_, ls, a, _)), Some((_, _, _, b))) =
+                (line_slice(&e.lines, start), line_slice(&e.lines, last))
+            {
                 skip_ranges(&e.hl.tokens()[a..b], ls, start, end, &mut out);
             }
         });
@@ -1896,6 +1902,7 @@ impl super::paragraphs::Sections for IncrementalSource<'_> {
 
     fn state(&self, start: usize, end: usize) -> u64 {
         self.live.map_or(0, |l| l.state(start, end))
+            ^ self.decos.map_or(0, |d| u64::from(d.surface) << 56)
     }
 
     fn context(&self, text: &str, start: usize, _end: usize) -> u64 {
@@ -3276,6 +3283,7 @@ mod tests {
         let d = Some(Decos {
             reg: &reg,
             path: Path::new("a.md"),
+            surface: iron_sheets_app_core::modules::SURFACE_SOURCE,
         });
         let job = layout_decorated(text, FileKind::Markdown, &st, 500.0, None, d);
         let under: Vec<&str> = job
@@ -3305,6 +3313,60 @@ mod tests {
                 .iter()
                 .all(|s| s.format.underline.color != SQUIGGLE)
         );
+    }
+
+    #[test]
+    fn a_decoration_for_other_surfaces_is_left_out() {
+        use iron_sheets_app_core::modules::{
+            DecoExtra, DecoStyle, Module, ModuleCx, SURFACE_LIVE, SURFACE_PREVIEW, SURFACE_SOURCE,
+        };
+        use iron_sheets_app_core::platform::Waker;
+        struct NoWake;
+        impl Waker for NoWake {
+            fn wake(&self) {}
+        }
+        struct LiveOnly;
+        impl Module for LiveOnly {
+            fn id(&self) -> &'static str {
+                "live-only"
+            }
+            fn decorate(&self, _: &Path, _: &str, _: &[Range<usize>], out: &mut Vec<Deco>) -> bool {
+                out.push(Deco {
+                    range: 0..4,
+                    style: DecoStyle::Squiggle,
+                    extra: Some(Box::new(DecoExtra {
+                        surfaces: SURFACE_LIVE | SURFACE_PREVIEW,
+                        ..DecoExtra::default()
+                    })),
+                });
+                false
+            }
+        }
+        let waker: std::sync::Arc<dyn Waker> = std::sync::Arc::new(NoWake);
+        let mut cmds = Vec::new();
+        let mut reg = Registry::default();
+        reg.enable(
+            Box::new(LiveOnly),
+            &mut ModuleCx {
+                waker: &waker,
+                commands: &mut cmds,
+            },
+        );
+        let st = style();
+        let squiggles = |surface| {
+            let d = Some(Decos {
+                reg: &reg,
+                path: Path::new("a.md"),
+                surface,
+            });
+            layout_decorated("some words\n", FileKind::Markdown, &st, 500.0, None, d)
+                .sections
+                .iter()
+                .filter(|s| s.format.underline.color == SQUIGGLE)
+                .count()
+        };
+        assert_eq!(squiggles(SURFACE_SOURCE), 0);
+        assert_eq!(squiggles(SURFACE_LIVE), 1);
     }
 
     #[test]

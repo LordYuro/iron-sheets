@@ -7,13 +7,22 @@ wasm = "sample_wordcount.wasm"
 [permissions]
 read = true
 write = false
+visual = true
 
 [events]
 save = true
 index = true
 decorate = true
 panel = true
+context_menu = true
 
 [[commands]]
 id = "count"
 title = "Word count: count words in note"
+
+[[context_menu]]
+id = "count-selection"
+title = "Word count: selection"
+cmd = "count-selection"
+target = "all"
+when_selection = true

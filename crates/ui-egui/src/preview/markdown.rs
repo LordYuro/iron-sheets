@@ -52,6 +52,9 @@ pub(crate) mod mermaid_cache;
 #[cfg(feature = "mermaid")]
 #[path = "md/mermaid_render.rs"]
 mod mermaid_render;
+#[cfg(feature = "plugins")]
+#[path = "md/plugin_decos.rs"]
+mod plugin_decos;
 #[path = "md/select.rs"]
 mod select;
 pub(crate) use select::{find_text, match_block};
@@ -391,6 +394,10 @@ pub struct MarkdownPreview {
     find_cache: FindCache,
     find_follow: Option<(usize, u8)>,
     html: FxHashMap<PathBuf, html_file::Conv>,
+    #[cfg(feature = "plugins")]
+    pub plugin_snap: Option<crate::editor::PluginEditorSnap>,
+    #[cfg(feature = "plugins")]
+    plugin_decos: plugin_decos::DecoCache,
 }
 
 pub struct ImageWin {
@@ -745,6 +752,8 @@ struct LayCtx<'a> {
     ppp: f32,
     frame: u64,
     vlinks: Option<&'a iron_sheets_app_core::vlinks::Dict>,
+    #[cfg(feature = "plugins")]
+    plugins: Option<&'a iron_sheets_app_core::plugins::PluginHost>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -768,6 +777,7 @@ fn get_layout(
         ppp,
         frame,
         vlinks,
+        ..
     } = *lc;
     let k = key(&c.embeds, dv, doc, i);
     let cached = c
@@ -888,7 +898,23 @@ struct Pc<'a> {
     sticky: Option<Rect>,
     stuck: Option<(usize, Rect)>,
     clicked: (bool, bool),
+    #[cfg(feature = "plugins")]
+    under: Option<(Arc<plugin_decos::Decorated>, egui::Vec2)>,
 }
+
+fn plugin_under(ui: &egui::Ui, pc: &mut Pc, body: Pos2) {
+    plugin_under_at(ui, pc, body, 1.0);
+}
+
+#[cfg(feature = "plugins")]
+fn plugin_under_at(ui: &egui::Ui, pc: &mut Pc, body: Pos2, alpha: f32) {
+    if let Some((d, off)) = pc.under.take() {
+        plugin_decos::paint_under(ui, &d, body.to_vec2() - off, pc.style, alpha);
+    }
+}
+
+#[cfg(not(feature = "plugins"))]
+fn plugin_under_at(_: &egui::Ui, _: &mut Pc, _: Pos2, _: f32) {}
 
 fn slot_rect(galley: &Galley, s: &layout::Slot, pos: Pos2) -> Option<Rect> {
     let (row, gl) = char_row(galley, s.ch)?;
@@ -1567,6 +1593,7 @@ fn paint_table(ui: &mut egui::Ui, pc: &mut Pc, origin: Pos2, t: &TableLayout, id
         0.0,
         st.code_bg,
     );
+    plugin_under(ui, pc, origin);
     for (r, rh) in t.rows_h.iter().enumerate() {
         let mut x = origin.x;
         for c in 0..ncols {
@@ -1803,6 +1830,7 @@ fn paint_block(
     let id = ui.scope_id().with(("md-body", tab_id, i));
     match &l.body {
         Body::Text { tb, rule_below } => {
+            plugin_under(ui, pc, pos2(bx, by));
             paint_tb(ui, pc, pos2(bx, by), tb, id, 0);
             find_marks(ui, pc, pos2(bx, by), &tb.galley);
             if *rule_below {
@@ -1851,10 +1879,12 @@ fn paint_block(
             set_hoff(pc, i, dx);
         }
         Body::Rule => {
+            plugin_under(ui, pc, pos2(bx, by));
             ui.painter()
                 .hline(bx..=right, by + 5.0, Stroke::new(1.5, st.rule));
         }
         Body::Math { bm, w, h, err } => {
+            plugin_under(ui, pc, pos2(bx, by));
             let ctx = ui.ctx().clone();
             let t = tex_for_math(pc, &ctx, bm);
             pc.painted += 1;
@@ -1921,6 +1951,7 @@ fn paint_block(
                 Stroke::new(1.0, st.rule),
                 egui::StrokeKind::Inside,
             );
+            plugin_under(ui, pc, pos2(bx, by));
             let g = r.label.size();
             let top = rect.center().y - (g.y + 32.0) / 2.0;
             ui.painter().galley(
@@ -1983,6 +2014,7 @@ fn paint_block(
             }
         }
     }
+    plugin_under_at(ui, pc, pos2(bx, by), 0.35);
     if let Some((lo, hi)) = pc.sel {
         if pc.embed.is_none()
             && i >= lo.blk
@@ -2269,6 +2301,7 @@ fn paint_code(
             .show(&mut child, |ui| {
                 let (rr, _) =
                     ui.allocate_exact_size(vec2(text_w + 2.0 * CODE_PAD, body_h), Sense::hover());
+                plugin_under(ui, pc, rr.min);
                 let at = rr.min + vec2(CODE_PAD, CODE_PAD);
                 highlight(ui, pc, at, galley, 0);
                 paint_code_text(ui, at, galley, lines);
@@ -2278,6 +2311,7 @@ fn paint_code(
             .inner;
         dx = r.min.x - min.x;
     } else {
+        plugin_under(ui, pc, r.min);
         let at = r.min + vec2(CODE_PAD, CODE_PAD);
         highlight(ui, pc, at, galley, 0);
         paint_code_text(ui, at, galley, lines);
@@ -2325,6 +2359,7 @@ fn paint_diagram(
             pc.hits.push((pic, "diagram-blank".into()));
         }
     }
+    plugin_under_at(ui, pc, at, 0.35);
     if let Some(t) = pc.images.texts(&d.path) {
         diagram::paint_flows(ui.painter(), pic, &t);
         if d.bar > 0.0 {
@@ -2764,6 +2799,7 @@ fn fold_toggle(
 fn paint_embed(ui: &mut egui::Ui, pc: &mut Pc, e: &EmbedLayout, frame: Rect, id: Id) {
     let st = pc.style;
     ui.painter().rect_filled(frame, 4.0, st.code_bg);
+    plugin_under(ui, pc, frame.min);
     ui.painter().rect_filled(
         Rect::from_min_size(frame.min, vec2(3.0, frame.height())),
         0.0,
@@ -2841,6 +2877,16 @@ impl MarkdownPreview {
             }
         }
         heads
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn plugin_deco_computes(&self) -> usize {
+        self.plugin_decos.computed
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn forget_plugin_decos(&mut self) {
+        self.plugin_decos.clear();
     }
 
     pub fn in_flight_decodes(&self) -> usize {
@@ -3221,6 +3267,12 @@ impl MarkdownPreview {
             ppp: ctx.pixels_per_point(),
             frame: self.frame,
             vlinks: vdict.as_deref(),
+            #[cfg(feature = "plugins")]
+            plugins: state
+                .modules
+                .get::<iron_sheets_app_core::plugins::PluginHost>(
+                    iron_sheets_app_core::modules::PLUGINS,
+                ),
         };
 
         let find_reveal = self
@@ -3337,6 +3389,25 @@ impl MarkdownPreview {
             ctx.request_repaint();
         }
         commands.extend(out.cmds);
+        #[cfg(feature = "plugins")]
+        if let Some((plugin, item, text)) = out.plugin_ctx.take() {
+            if let Some(host) = lc.plugins {
+                host.send_context_menu(
+                    &plugin,
+                    &item.id,
+                    Some(path.clone()),
+                    None,
+                    text,
+                    iron_sheets_app_core::plugins::Surface::Preview,
+                );
+            }
+            if !item.cmd.is_empty() {
+                commands.push(Command::Plugin {
+                    id: Arc::from(format!("{plugin}/{}", item.cmd)),
+                    arg: item.arg,
+                });
+            }
+        }
         if let Some(slot) = popup {
             follow_heading(&ctx, &dv, &docp, scroll, slot);
         }
@@ -3597,6 +3668,37 @@ impl MarkdownPreview {
         } = &mut self.core;
         let hits = &mut self.hits;
         let block_rects = &mut self.block_rects;
+        #[cfg(feature = "plugins")]
+        let deco_cache = &mut self.plugin_decos;
+        #[cfg(feature = "plugins")]
+        let host = lc.plugins.filter(|_| own && text_ok);
+        #[cfg(feature = "plugins")]
+        let deco_src = host.filter(|h| h.decorates()).and_then(|host| {
+            let d = lc.docs.get(lc.note)?;
+            Some(plugin_decos::Source {
+                host,
+                path: lc.note,
+                text,
+                li: d.current_lines()?,
+                doc: docp,
+                version: d.version,
+            })
+        });
+        #[cfg(feature = "plugins")]
+        let mut psnap =
+            host.filter(|h| h.wants_viewport())
+                .map(|_| crate::editor::PluginEditorSnap {
+                    tab_id,
+                    pass: ui.ctx().cumulative_pass_nr(),
+                    surface: iron_sheets_app_core::plugins::Surface::Preview,
+                    scroll_offset: scroll.offset,
+                    viewport_h: scroll.viewport_h,
+                    content_h: total,
+                    visible_lines: [usize::MAX, 0],
+                    ..Default::default()
+                });
+        #[cfg(feature = "plugins")]
+        let mut plugin_click = None;
         let (frame, pass) = (self.frame, self.pass);
         dv.tabs.retain(|id, t| *id == tab_id || t.used + 1 >= pass);
         let tv = dv.tabs.entry(tab_id).or_default();
@@ -3634,6 +3736,7 @@ impl MarkdownPreview {
             toggled,
             opened,
             open_diagram,
+            ..
         } = &mut out;
         scroll_pane(ui, (tab_id, "md_preview"), scroll, |ui| {
             ui.set_height(total);
@@ -3719,6 +3822,8 @@ impl MarkdownPreview {
                 sticky: None,
                 stuck: None,
                 clicked: (bg.clicked(), bg.clicked_by(egui::PointerButton::Middle)),
+                #[cfg(feature = "plugins")]
+                under: None,
             };
             for (i, &t) in tops.iter().enumerate().take(b).skip(a) {
                 if hidden.get(i).is_some_and(|h| *h) {
@@ -3734,7 +3839,46 @@ impl MarkdownPreview {
                 let (top, x0) = (origin.y + t, origin.x + left);
                 block_rects.push((i, Rect::from_min_size(pos2(x0, top), vec2(col_w, l.height))));
                 pc.cur = i;
+                #[cfg(feature = "plugins")]
+                let pdeco = deco_src
+                    .as_ref()
+                    .and_then(|s| deco_cache.get(s, i, &l, col_w));
+                #[cfg(feature = "plugins")]
+                {
+                    pc.under = pdeco.clone().map(|d| (d, vec2(l.indent, l.head_h)));
+                }
                 paint_block(ui, &mut pc, docp, i, top, x0, col_w, &l);
+                #[cfg(feature = "plugins")]
+                if let Some(d) = pdeco {
+                    pc.under = None;
+                    let dx = pc.hoff.get(&i).copied().unwrap_or(0.0);
+                    let body = Rect::from_min_max(
+                        pos2(x0 + l.indent, top),
+                        pos2(x0 + col_w, top + l.height),
+                    );
+                    let clip = match l.body {
+                        Body::Code { .. } | Body::Table(_) => body.intersect(ui.clip_rect()),
+                        _ => ui.clip_rect(),
+                    };
+                    plugin_decos::paint_over(
+                        ui,
+                        &d,
+                        vec2(x0 - dx, top),
+                        clip,
+                        lc.style,
+                        Id::NULL.with(("preview_deco", tab_id, i)),
+                        pc.cmds,
+                    );
+                }
+                #[cfg(feature = "plugins")]
+                if let Some(snap) = psnap.as_mut() {
+                    plugin_decos::snap_block(
+                        snap,
+                        &docp.blocks[i],
+                        Rect::from_min_size(pos2(x0, top), vec2(col_w, l.height)),
+                        ui.ctx().pointer_latest_pos().filter(|p| clip.contains(*p)),
+                    );
+                }
                 if let Some(d) = fold_doc {
                     heading_fold(ui, &mut pc, d, &docp.blocks[i], &l, (top, x0, col_w));
                 }
@@ -3843,6 +3987,10 @@ impl MarkdownPreview {
                         (x0 + l.indent - dx, top + l.head_h, x0 + col_w),
                         *at,
                     ) {
+                        #[cfg(feature = "plugins")]
+                        if let Some(snap) = psnap.as_mut().filter(|_| color.is_none()) {
+                            snap.caret_rect = Some([r.left(), r.top(), r.width(), r.height()]);
+                        }
                         pc.hits.push((
                             r,
                             if color.is_some() {
@@ -3854,6 +4002,11 @@ impl MarkdownPreview {
                         ));
                     }
                 }
+            }
+            #[cfg(feature = "plugins")]
+            if let Some(snap) = psnap.as_mut() {
+                snap.visible_lines[0] = snap.visible_lines[0].min(snap.visible_lines[1]);
+                snap.editor_rect = [clip.left(), clip.top(), clip.width(), clip.height()];
             }
             if follow.is_some_and(|(f, _)| (a..b).contains(&f)) {
                 follow = None;
@@ -3872,6 +4025,13 @@ impl MarkdownPreview {
             *toggled = pc.toggle;
             *opened = pc.view_image.take();
             *open_diagram = pc.open_diagram.take();
+            let sel_text = |s: &Sel| {
+                select::selected_text(docp, s, |i| {
+                    lcache
+                        .get(&block_key(embeds, hold, geom, folds, docp, i))
+                        .map(|e| e.layout.clone())
+                })
+            };
             copy_menu(
                 ui,
                 &bg,
@@ -3880,15 +4040,16 @@ impl MarkdownPreview {
                 &mut alt_line,
                 ctx_line,
                 (full_width, &mut toggle_width),
-                |s| {
-                    select::selected_text(docp, s, |i| {
-                        lcache
-                            .get(&block_key(embeds, hold, geom, folds, docp, i))
-                            .map(|e| e.layout.clone())
-                    })
-                },
+                #[cfg(feature = "plugins")]
+                (host, &mut plugin_click),
+                sel_text,
             );
         });
+        #[cfg(feature = "plugins")]
+        if own {
+            out.plugin_ctx = plugin_click;
+            self.plugin_snap = psnap;
+        }
         let tv = dv.tabs.entry(tab_id).or_default();
         let mut blocks: Vec<(u32, f32)> = tv
             .pending_x
@@ -4095,7 +4256,16 @@ struct Painted {
     toggled: Option<u64>,
     opened: Option<(PathBuf, bool)>,
     open_diagram: Option<(u64, bool)>,
+    #[cfg(feature = "plugins")]
+    plugin_ctx: Option<PluginCtx>,
 }
+
+#[cfg(feature = "plugins")]
+type PluginCtx = (
+    String,
+    iron_sheets_app_core::plugins::ContextMenuItem,
+    Option<String>,
+);
 
 pub(crate) fn user_input(ctx: &egui::Context) -> bool {
     ctx.input(|i| {
@@ -4180,7 +4350,11 @@ fn copy_menu(
     alt_line: &mut Option<u32>,
     ctx_line: Option<u32>,
     width: (bool, &mut bool),
-    text: impl FnOnce(&Sel) -> String,
+    #[cfg(feature = "plugins")] plugins: (
+        Option<&iron_sheets_app_core::plugins::PluginHost>,
+        &mut Option<PluginCtx>,
+    ),
+    text: impl Fn(&Sel) -> String,
 ) {
     let has_sel = sel.is_some_and(|s| s.anchor != s.cursor);
     let mut menu_copy = false;
@@ -4193,6 +4367,26 @@ fn copy_menu(
         }
         let mut on = width.0;
         *width.1 = ui.checkbox(&mut on, tr("Full width")).clicked();
+        #[cfg(feature = "plugins")]
+        if let Some(host) = plugins.0 {
+            let items: Vec<_> = host
+                .context_menu_items()
+                .into_iter()
+                .filter(|(_, c)| {
+                    c.shown_on(iron_sheets_app_core::plugins::Surface::Preview)
+                        && (!c.when_selection || has_sel)
+                })
+                .collect();
+            if !items.is_empty() {
+                ui.separator();
+            }
+            for (p, c) in items {
+                if ui.button(&c.label).clicked() {
+                    let picked = sel.filter(|_| has_sel).map(|s| text(&s));
+                    *plugins.1 = Some((p.to_string(), c.clone(), picked));
+                }
+            }
+        }
     });
     if copy {
         ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Copy)));

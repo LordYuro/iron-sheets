@@ -120,6 +120,7 @@ pub enum Job {
         path: Option<PathBuf>,
         selection: Option<Span>,
         text: Option<String>,
+        surface: abi::Surface,
     },
     ShaderError {
         plugin: String,
@@ -437,6 +438,7 @@ impl Host for Bridge {
             HostReq::AppInfo => Ok(Answer::AppInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 api: API,
+                api_minor: abi::API_MINOR,
                 dark: env.app_info.dark,
                 professional: env.app_info.professional,
                 animations: env.app_info.animations,
@@ -795,6 +797,11 @@ fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
     let inline_before = tag(&s.inline_before);
     let inline_after = tag(&s.inline_after);
     let glyph_replace = s.glyph_replace.as_deref().map(|g| cap(g, 64));
+    let surfaces = s.surfaces.as_ref().map_or(0, |v| {
+        v.iter()
+            .fold(crate::modules::SURFACES_LISTED, |m, s| m | s.bit())
+    });
+    let tooltip = s.tooltip.as_deref().map(|t| cap(t, abi::MAX_TOAST));
     let has_extra = fg.is_some()
         || bg.is_some()
         || underline_color.is_some()
@@ -805,7 +812,9 @@ fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
         || s.strikethrough
         || inline_before.is_some()
         || inline_after.is_some()
-        || glyph_replace.is_some();
+        || glyph_replace.is_some()
+        || surfaces != 0
+        || tooltip.is_some();
     Deco {
         range: s.range[0]..s.range[1],
         style: style(s.style),
@@ -823,6 +832,8 @@ fn build_deco(plugin: &str, s: &DecoSpan) -> Deco {
                 inline_before,
                 inline_after,
                 glyph_replace,
+                surfaces,
+                tooltip,
             })
         }),
     }
@@ -837,9 +848,10 @@ fn base_name(name: &str) -> (&str, &str) {
 
 fn without_paths(ev: &Event) -> Event {
     match ev.clone() {
-        Event::Start { api, .. } => Event::Start {
+        Event::Start { api, api_minor, .. } => Event::Start {
             roots: Vec::new(),
             api,
+            api_minor,
         },
         Event::Command { cmd, arg, .. } => Event::Command {
             cmd,
@@ -1004,7 +1016,11 @@ impl Worker {
 
     fn start_startup(&mut self) {
         let roots = self.roots();
-        let ev = Event::Start { roots, api: API };
+        let ev = Event::Start {
+            roots,
+            api: API,
+            api_minor: abi::API_MINOR,
+        };
         for i in 0..self.slots.len() {
             let s = &self.slots[i];
             if s.m.events.startup
@@ -1046,6 +1062,7 @@ impl Worker {
         let start = Event::Start {
             roots: if perms.read { self.roots() } else { Vec::new() },
             api: API,
+            api_minor: abi::API_MINOR,
         };
         let ev = if perms.read {
             Cow::Borrowed(ev)
@@ -1854,7 +1871,11 @@ impl Worker {
             Job::Reload => self.list(),
             Job::Roots(r) => {
                 self.env.lock().roots = r.clone();
-                let ev = Event::Start { roots: r, api: API };
+                let ev = Event::Start {
+                    roots: r,
+                    api: API,
+                    api_minor: abi::API_MINOR,
+                };
                 for i in 0..self.slots.len() {
                     if self.slots[i].plugin.is_some() {
                         self.call(i, &ev);
@@ -1880,6 +1901,7 @@ impl Worker {
                     let ev = Event::Start {
                         roots: self.roots(),
                         api: API,
+                        api_minor: abi::API_MINOR,
                     };
                     self.call(i, &ev);
                     self.emit_host_flags();
@@ -1889,6 +1911,7 @@ impl Worker {
                 let start = Event::Start {
                     roots: self.roots(),
                     api: API,
+                    api_minor: abi::API_MINOR,
                 };
                 for i in 0..self.slots.len() {
                     let s = &self.slots[i];
@@ -2007,6 +2030,7 @@ impl Worker {
                 path,
                 selection,
                 text,
+                surface,
             } => {
                 if let Some(i) = self.slots.iter().position(|s| s.m.id == plugin) {
                     let read = self.slots[i].m.permissions.read;
@@ -2017,6 +2041,7 @@ impl Worker {
                             path: if read { path } else { None },
                             selection: if read { selection } else { None },
                             text: if read { text } else { None },
+                            surface,
                         },
                     );
                 }

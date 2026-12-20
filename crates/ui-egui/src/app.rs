@@ -1100,7 +1100,7 @@ impl App {
                 .saturating_duration_since(st.ui.plugin_rt.last_activity)
                 .as_secs_f32(),
             dark: st.ui.theme.dark,
-            caret_rect: st.ui.editor.plugin_snap.as_ref().and_then(|s| s.caret_rect),
+            caret_rect: crate::plugin_decos::caret(st, ctx.cumulative_pass_nr()),
             theme_bg: c4(vis.extreme_bg_color),
             theme_panel: c4(vis.panel_fill),
             theme_text: c4(vis.text_color()),
@@ -1264,7 +1264,7 @@ impl App {
                 [inp.smooth_scroll_delta.x, inp.smooth_scroll_delta.y],
             )
         });
-        let esnap = st.ui.editor.plugin_snap.clone();
+        let pass = ctx.cumulative_pass_nr();
         let tick = wants_input.then(|| TickData {
             time_s: now
                 .saturating_duration_since(st.ui.plugin_rt.app_start)
@@ -1280,9 +1280,27 @@ impl App {
                 .as_millis()
                 .min(u128::from(u64::MAX)) as u64,
             focused: st.had_focus,
-            caret: esnap.as_ref().and_then(|s| s.caret_rect),
+            caret: crate::plugin_decos::caret(st, pass),
         });
         let snap = wants_viewport.then(|| {
+            let surfaces = st.tabs.active_tab().map_or_else(Vec::new, |t| {
+                crate::plugin_decos::surfaces_of(
+                    t.id,
+                    pass,
+                    [
+                        st.ui.editor.plugin_snap.as_ref(),
+                        st.ui.md_preview.plugin_snap.as_ref(),
+                    ],
+                )
+            });
+            let hovered_link = st
+                .ui
+                .editor
+                .plugin_snap
+                .as_ref()
+                .filter(|e| surfaces.iter().any(|s| s.surface == e.surface))
+                .and_then(|e| e.hovered_link.clone());
+            let esnap = surfaces.first().cloned();
             let active_idx = st.tabs.active;
             let open_tabs = st
                 .tabs
@@ -1336,7 +1354,7 @@ impl App {
                 selection: sel,
                 carets,
                 caret_rect: esnap.as_ref().and_then(|s| s.caret_rect),
-                editor_rect: esnap.as_ref().map(|s| s.editor_rect),
+                editor_rect: esnap.as_ref().map(|s| s.rect),
                 window_size: vp_size,
                 scroll_offset: esnap.as_ref().map_or_else(
                     || active.map_or(0.0, |t| t.editor_scroll.offset),
@@ -1358,8 +1376,10 @@ impl App {
                     .as_ref()
                     .map(|s| s.visible_callouts.clone())
                     .unwrap_or_default(),
-                hovered_link: esnap.as_ref().and_then(|s| s.hovered_link.clone()),
+                hovered_link,
                 open_tabs,
+                surface: esnap.as_ref().map(|s| s.surface).unwrap_or_default(),
+                surfaces,
             }
         });
         if let Some(host) = st

@@ -55,6 +55,10 @@ const D_CLOSE: &str = "]}";
 const D_PAT: &str = r#""key":"#;
 
 fn decorate() -> Vec<u8> {
+    decorate_with(D_SPAN)
+}
+
+fn decorate_with(span: &str) -> Vec<u8> {
     let put = |at: u32, s: &str| format!("(call $put (i32.const {at}) (i32.const {}))", s.len());
     let extra = r#"
   (global $o (mut i32) (i32.const 0))
@@ -93,7 +97,7 @@ fn decorate() -> Vec<u8> {
         open = put(2097152, D_OPEN),
         comma = put(2097300, ","),
         key = put(2097200, D_KEY),
-        span = put(2097220, D_SPAN),
+        span = put(2098000, span),
         close = put(2097310, D_CLOSE),
     );
     module(
@@ -101,7 +105,7 @@ fn decorate() -> Vec<u8> {
         &[
             (2097152, D_OPEN),
             (2097200, D_KEY),
-            (2097220, D_SPAN),
+            (2098000, span),
             (2097300, ","),
             (2097310, D_CLOSE),
             (2097400, D_PAT),
@@ -518,6 +522,7 @@ fn measure_sample_chess() {
     let start = Event::Start {
         roots: vec![std::path::PathBuf::from("/notes")],
         api: 1,
+        api_minor: super::abi::API_MINOR,
     };
     let median = |mut v: Vec<Duration>| {
         v.sort();
@@ -782,7 +787,7 @@ mod running {
         assert_eq!(
             of("rec"),
             [
-                "{'type':'start','roots':['r'],'api':1}",
+                "{'type':'start','roots':['r'],'api':1,'api_minor':1}",
                 "{'type':'save','path':'a.md'}",
                 "{'type':'command','cmd':'go','arg':'x','active':null}",
             ]
@@ -790,7 +795,7 @@ mod running {
         assert_eq!(
             of("blind"),
             [
-                "{'type':'start','roots':[],'api':1}",
+                "{'type':'start','roots':[],'api':1,'api_minor':1}",
                 "{'type':'save','path':''}",
             ],
             "no paths without the read permission"
@@ -1532,6 +1537,55 @@ mod running {
     }
 
     #[test]
+    fn decorations_carry_their_surfaces_and_tooltip() {
+        use crate::modules::{SURFACE_LIVE, SURFACE_PREVIEW, SURFACE_SOURCE};
+        let t = tempfile::tempdir().unwrap();
+        let span = r#","decos":[{"range":[0,4],"style":"squiggle","surfaces":["preview","live"],"tooltip":"a tip"},{"range":[5,9]},{"range":[10,14],"surfaces":[]},{"range":[15,19],"surfaces":["sidebar","live"]}]}"#;
+        put(
+            t.path(),
+            "deco",
+            "[permissions]\nread = true\n[events]\ndecorate = true\n",
+            &decorate_with(span),
+        );
+        let mut h = live_host(t.path(), &[("deco", PluginGrant { read: true, ..ON })]);
+        h.on_workspace_roots(&[t.path().to_path_buf()]);
+        let note = t.path().join("a.md");
+        let mut out = Vec::new();
+        let text = "some words here now";
+        assert!(h.decorate(&note, text, &[], &mut out));
+        settle(&mut h);
+        out.clear();
+        assert!(!h.decorate(&note, text, &[], &mut out));
+        assert_eq!(
+            out.len(),
+            4,
+            "an unknown surface name keeps the reply: {out:?}"
+        );
+        let ex = out[0].extra.as_ref().expect("extra");
+        assert_eq!(
+            ex.surfaces,
+            crate::modules::SURFACES_LISTED | SURFACE_PREVIEW | SURFACE_LIVE
+        );
+        assert_eq!(ex.tooltip.as_deref(), Some("a tip"));
+        assert!(!out[0].shown_on(SURFACE_SOURCE));
+        assert!(out[0].shown_on(SURFACE_LIVE) && out[0].shown_on(SURFACE_PREVIEW));
+        assert!(out[1].extra.is_none(), "an old-style span has no extra");
+        assert!(
+            [SURFACE_SOURCE, SURFACE_LIVE, SURFACE_PREVIEW]
+                .iter()
+                .all(|&s| out[1].shown_on(s))
+        );
+        assert!(
+            [SURFACE_SOURCE, SURFACE_LIVE, SURFACE_PREVIEW]
+                .iter()
+                .all(|&s| !out[2].shown_on(s)),
+            "an empty list shows the span nowhere"
+        );
+        assert!(out[3].shown_on(SURFACE_LIVE));
+        assert!(!out[3].shown_on(SURFACE_SOURCE) && !out[3].shown_on(SURFACE_PREVIEW));
+    }
+
+    #[test]
     fn queued_paragraphs_go_out_in_one_decorate_event() {
         let ev = "[permissions]\nread = true\n[events]\ndecorate = true\n";
         let job = |generation, key, text: &str| Job::Decorate {
@@ -1662,7 +1716,7 @@ mod running {
             [
                 (
                     "rec".to_string(),
-                    "{'type':'start','roots':[],'api':1}".to_string()
+                    "{'type':'start','roots':[],'api':1,'api_minor':1}".to_string()
                 ),
                 (
                     "rec".to_string(),
@@ -1705,7 +1759,7 @@ mod running {
             t,
             [(
                 "rec".to_string(),
-                "{'type':'start','roots':[],'api':1}".to_string()
+                "{'type':'start','roots':[],'api':1,'api_minor':1}".to_string()
             )]
         );
     }
@@ -1961,7 +2015,7 @@ mod running {
         assert_eq!(
             t,
             [
-                "{'type':'start','roots':[],'api':1}",
+                "{'type':'start','roots':[],'api':1,'api_minor':1}",
                 "{'type':'pane_open','pane':'board','active':null}",
                 "{'type':'panel_cell','cell':12,'pane':'board'}",
                 "{'type':'panel_row','row':2,'pane':'board'}",
@@ -2501,6 +2555,7 @@ mod running {
             Ok(Answer::AppInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 api: iron_sheets_core::plugins::API,
+                api_minor: crate::plugins::API_MINOR,
                 dark: true,
                 professional: false,
                 animations: true,

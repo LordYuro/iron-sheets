@@ -516,8 +516,16 @@ impl PluginHost {
         self.wants_input
     }
 
+    pub fn decorates(&self) -> bool {
+        self.decorates
+    }
+
     pub fn wants_viewport(&self) -> bool {
         self.wants_viewport
+    }
+
+    pub fn last_editor_snap(&self) -> Option<&EditorSnapshot> {
+        self.last_editor_snap.as_ref()
     }
 
     pub fn send_editor_snap(&mut self, snap: EditorSnapshot) {
@@ -654,6 +662,7 @@ impl PluginHost {
         path: Option<PathBuf>,
         selection: Option<[usize; 2]>,
         text: Option<String>,
+        surface: super::abi::Surface,
     ) {
         self.send(Job::ContextMenu {
             plugin: plugin.to_string(),
@@ -661,6 +670,7 @@ impl PluginHost {
             path,
             selection,
             text,
+            surface,
         });
     }
 

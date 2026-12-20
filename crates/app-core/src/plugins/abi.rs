@@ -26,12 +26,46 @@ pub const MAX_THEME_TOKENS: usize = 128;
 
 pub type Span = [usize; 2];
 
+pub const API_MINOR: u32 = 1;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    #[default]
+    Source,
+    Live,
+    Preview,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Surface {
+    pub fn bit(self) -> u8 {
+        match self {
+            Surface::Source => crate::modules::SURFACE_SOURCE,
+            Surface::Live => crate::modules::SURFACE_LIVE,
+            Surface::Preview => crate::modules::SURFACE_PREVIEW,
+            Surface::Unknown => 0,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Surface::Source => "source",
+            Surface::Live => "live",
+            Surface::Preview => "preview",
+            Surface::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Start {
         roots: Vec<PathBuf>,
         api: u32,
+        api_minor: u32,
     },
     Command {
         cmd: String,
@@ -127,6 +161,7 @@ pub enum Event {
         path: Option<PathBuf>,
         selection: Option<Span>,
         text: Option<String>,
+        surface: Surface,
     },
     ShaderError {
         shader: String,
@@ -199,6 +234,24 @@ pub struct EditorSnapshot {
     pub visible_callouts: Vec<VisibleCallout>,
     pub hovered_link: Option<HoveredLink>,
     pub open_tabs: Vec<TabSnapshot>,
+    #[serde(default)]
+    pub surface: Surface,
+    #[serde(default)]
+    pub surfaces: Vec<SurfaceSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceSnapshot {
+    pub surface: Surface,
+    pub rect: [f32; 4],
+    pub caret_rect: Option<[f32; 4]>,
+    pub scroll_offset: f32,
+    pub viewport_h: f32,
+    pub content_h: f32,
+    pub visible_lines: [usize; 2],
+    pub visible_headings: Vec<VisibleHeading>,
+    pub visible_code_blocks: Vec<VisibleCodeBlock>,
+    pub visible_callouts: Vec<VisibleCallout>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,6 +418,7 @@ pub enum Answer {
     AppInfo {
         version: String,
         api: u32,
+        api_minor: u32,
         dark: bool,
         professional: bool,
         animations: bool,
@@ -637,6 +691,10 @@ pub struct DecoSpan {
     pub inline_after: Option<InlineTagSpec>,
     #[serde(default)]
     pub glyph_replace: Option<String>,
+    #[serde(default)]
+    pub surfaces: Option<Vec<Surface>>,
+    #[serde(default)]
+    pub tooltip: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1122,6 +1180,12 @@ impl Reply {
                 {
                     return Err("glyph_replace exceeds 64 characters".to_string());
                 }
+                if s.tooltip
+                    .as_ref()
+                    .is_some_and(|t| t.chars().count() > MAX_TOAST)
+                {
+                    return Err(format!("tooltip exceeds {MAX_TOAST} characters"));
+                }
                 for tag in [&s.inline_before, &s.inline_after].into_iter().flatten() {
                     if tag.text.chars().count() > 64 {
                         return Err("inline tag text exceeds 64 characters".to_string());
@@ -1232,6 +1296,91 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn surface_fields_in_events_and_replies() {
+        let start = Event::Start {
+            roots: vec![],
+            api: 1,
+            api_minor: API_MINOR,
+        };
+        assert_eq!(
+            serde_json::to_string(&start).unwrap(),
+            r#"{"type":"start","roots":[],"api":1,"api_minor":1}"#
+        );
+        let menu = Event::ContextMenu {
+            item: "x".into(),
+            path: None,
+            selection: None,
+            text: Some("w".into()),
+            surface: Surface::Preview,
+        };
+        assert!(
+            serde_json::to_string(&menu)
+                .unwrap()
+                .ends_with(r#""text":"w","surface":"preview"}"#)
+        );
+        let snap: EditorSnapshot = serde_json::from_str(
+            &serde_json::to_string(&EditorSnapshot {
+                surface: Surface::Live,
+                surfaces: vec![SurfaceSnapshot {
+                    surface: Surface::Preview,
+                    ..SurfaceSnapshot::default()
+                }],
+                ..EditorSnapshot::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(snap.surface, Surface::Live);
+        assert_eq!(snap.surfaces[0].surface, Surface::Preview);
+        let ev = deco_event();
+        let r = decode_reply(
+            br#"{"decorations":[{"key":1,"decos":[{"range":[0,2],"surfaces":["preview"],"tooltip":"t"}]}]}"#,
+            &ev,
+        )
+        .unwrap();
+        assert_eq!(
+            r.decorations[0].decos[0].surfaces,
+            Some(vec![Surface::Preview])
+        );
+        let long = format!(
+            r#"{{"decorations":[{{"key":1,"decos":[{{"range":[0,2],"tooltip":"{}"}}]}}]}}"#,
+            "x".repeat(MAX_TOAST + 1)
+        );
+        assert!(decode_reply(long.as_bytes(), &ev).is_err());
+        let later = decode_reply(
+            br#"{"decorations":[{"key":1,"decos":[{"range":[0,2],"surfaces":["print"]}]}]}"#,
+            &ev,
+        )
+        .expect("an unknown surface keeps the reply");
+        assert_eq!(
+            later.decorations[0].decos[0].surfaces,
+            Some(vec![Surface::Unknown])
+        );
+    }
+
+    #[test]
+    fn context_menu_targets_pick_surfaces() {
+        use super::super::draw::{ContextMenuItem, check_context_menu};
+        let item = |t: &str| ContextMenuItem {
+            id: "i".into(),
+            label: "I".into(),
+            target: t.into(),
+            cmd: "c".into(),
+            ..ContextMenuItem::default()
+        };
+        let on = |t: &str| {
+            [Surface::Source, Surface::Live, Surface::Preview].map(|s| item(t).shown_on(s))
+        };
+        assert_eq!(on(""), [true, true, false]);
+        assert_eq!(on("editor"), [true, true, false]);
+        assert_eq!(on("all"), [true, true, true]);
+        assert_eq!(on("preview"), [false, false, true]);
+        assert_eq!(on("live"), [false, true, false]);
+        assert!(check_context_menu(&[item("preview"), item("source")]).is_ok());
+        assert!(check_context_menu(&[item("print")]).is_err());
     }
 
     #[test]

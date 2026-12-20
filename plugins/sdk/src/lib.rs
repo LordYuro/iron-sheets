@@ -55,6 +55,40 @@ pub fn request(req: &str) -> Option<String> {
     usize::try_from(n).ok().map(fetch)
 }
 
+pub const API_MINOR: u32 = 1;
+
+pub const SURFACES: [&str; 3] = ["source", "live", "preview"];
+
+pub fn surface(ev: &str) -> Option<&'static str> {
+    let at = ev.find("\"surface\":\"")? + 11;
+    SURFACES
+        .into_iter()
+        .find(|s| ev[at..].starts_with(&format!("{s}\"")))
+}
+
+pub fn deco_span(
+    range: [usize; 2],
+    style: &str,
+    tooltip: Option<&str>,
+    surfaces: &[&str],
+) -> String {
+    let mut out = format!(
+        r#"{{"range":[{},{}],"style":{}"#,
+        range[0],
+        range[1],
+        json_escape(style)
+    );
+    if let Some(t) = tooltip {
+        out.push_str(&format!(r#","tooltip":{}"#, json_escape(t)));
+    }
+    if !surfaces.is_empty() {
+        let list: Vec<String> = surfaces.iter().map(|s| json_escape(s)).collect();
+        out.push_str(&format!(r#","surfaces":[{}]"#, list.join(",")));
+    }
+    out.push('}');
+    out
+}
+
 pub fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -199,6 +233,24 @@ mod tests {
         assert_eq!(search_notes("todo", 10), None);
         log("ok");
         assert_eq!(run_call(4, |ev| format!("{{\"len\":{}}}", ev.len())), 0);
+    }
+
+    #[test]
+    fn surface_and_deco_span_helpers() {
+        assert_eq!(
+            surface(r#"{"type":"context_menu","item":"x","surface":"preview"}"#),
+            Some("preview")
+        );
+        assert_eq!(surface(r#"{"surface":"print"}"#), None);
+        assert_eq!(surface(r#"{"type":"start"}"#), None);
+        assert_eq!(
+            deco_span([1, 4], "highlight", None, &[]),
+            r#"{"range":[1,4],"style":"highlight"}"#
+        );
+        assert_eq!(
+            deco_span([0, 2], "underline", Some("a \"tip\""), &["preview"]),
+            r#"{"range":[0,2],"style":"underline","tooltip":"a \"tip\"","surfaces":["preview"]}"#
+        );
     }
 
     #[test]

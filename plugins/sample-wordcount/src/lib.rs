@@ -14,6 +14,7 @@ fn handle(ev: &str) -> String {
         }
         Some("start" | "index_changed") => panel(),
         Some("decorate") => decorate(ev),
+        Some("context_menu") => count_selection(ev),
         _ => "{}".into(),
     }
 }
@@ -29,6 +30,12 @@ fn count(ev: &str) -> String {
         None => "Open a saved note to count its words".into(),
     };
     format!(r#"{{"toast":{}}}"#, q(&toast))
+}
+
+fn count_selection(ev: &str) -> String {
+    let words = str_field(ev, "text").map_or(0, |t| t.split_whitespace().count());
+    let surface = iron_sheets_plugin_sdk::surface(ev).unwrap_or("source");
+    format!(r#"{{"toast":{}}}"#, q(&format!("{words} words selected ({surface})")))
 }
 
 fn panel() -> String {
@@ -69,11 +76,19 @@ fn decorate(ev: &str) -> String {
         let end = ev[i..].find("]}").map_or(ev.len(), |e| i + e);
         let nums: Vec<usize> = ev[i..end].split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
         let skip: Vec<&[usize]> = nums.chunks(2).collect();
-        let decos: Vec<String> = text
-            .match_indices("TODO")
-            .map(|(a, _)| (a, a + 4))
-            .filter(|&(a, b)| !skip.iter().any(|s| s.len() == 2 && a < s[1] && s[0] < b))
-            .map(|(a, b)| format!(r#"{{"range":[{a},{b}],"style":"highlight"}}"#))
+        let free = |&(a, b): &(usize, usize)| !skip.iter().any(|s| s.len() == 2 && a < s[1] && s[0] < b);
+        let mut found: Vec<(usize, &str)> = ["TODO", "FIXME"]
+            .iter()
+            .flat_map(|w| text.match_indices(*w))
+            .filter(|&(a, w)| free(&(a, a + w.len())))
+            .collect();
+        found.sort();
+        let decos: Vec<String> = found
+            .into_iter()
+            .map(|(a, w)| match w {
+                "TODO" => iron_sheets_plugin_sdk::deco_span([a, a + 4], "highlight", Some("Open task"), &[]),
+                _ => iron_sheets_plugin_sdk::deco_span([a, a + w.len()], "squiggle", Some("Fix before saving"), &["source", "live"]),
+            })
             .collect();
         if !decos.is_empty() {
             out.push(format!(r#"{{"key":{key},"decos":[{}]}}"#, decos.join(",")));
@@ -147,8 +162,23 @@ mod tests {
         let ev = r#"{"type":"decorate","items":[{"key":18446744073709551615,"text":"TODO \"x\" TODO","skip":[[0,2]]},{"key":7,"text":"none","skip":[]}]}"#;
         assert_eq!(
             decorate(ev),
-            r#"{"decorations":[{"key":18446744073709551615,"decos":[{"range":[9,13],"style":"highlight"}]}]}"#
+            r#"{"decorations":[{"key":18446744073709551615,"decos":[{"range":[9,13],"style":"highlight","tooltip":"Open task"}]}]}"#
         );
+    }
+
+    #[test]
+    fn fixme_is_marked_only_in_the_editor() {
+        let ev = r#"{"type":"decorate","items":[{"key":3,"text":"FIXME then TODO","skip":[]}]}"#;
+        assert_eq!(
+            decorate(ev),
+            r#"{"decorations":[{"key":3,"decos":[{"range":[0,5],"style":"squiggle","tooltip":"Fix before saving","surfaces":["source","live"]},{"range":[11,15],"style":"highlight","tooltip":"Open task"}]}]}"#
+        );
+    }
+
+    #[test]
+    fn selection_count_names_the_surface() {
+        let ev = r#"{"type":"context_menu","item":"count-selection","path":"a.md","selection":null,"text":"two words","surface":"preview"}"#;
+        assert_eq!(handle(ev), r#"{"toast":"2 words selected (preview)"}"#);
     }
 
     #[test]

@@ -1991,7 +1991,7 @@ pub(super) fn show_tab(
         nested,
         read_only,
         wrap_on: config.editor_wrap,
-        live_mode: tab.view == ViewMode::Live && state.config.view_allowed(kind, ViewMode::Live),
+        live_mode: super::live_mode(&state.config, tab, kind),
         source_boxes: tab.view == ViewMode::Source
             && kind == FileKind::Markdown
             && config.embed_in_source,
@@ -2043,6 +2043,7 @@ pub(super) fn show_tab(
     let decos = (kind == FileKind::Markdown && modules.decorates()).then_some(Decos {
         reg: &*modules,
         path: &tab.path,
+        surface: super::surface_bit(env.live_mode),
     });
     let mut pass = Pass {
         ui,
@@ -2254,6 +2255,7 @@ pub(super) fn show_tab(
                 cursor_rect,
                 content_h,
                 &mut editor.link_hover,
+                env.live_mode,
             ));
         } else if nested.is_none() {
             editor.plugin_snap = None;
@@ -4752,8 +4754,11 @@ fn paint_extra_decos(
     id: egui::Id,
     plugin_cmds: &mut Vec<(String, String)>,
 ) {
-    let c32 = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
-    let bg_fill = ui.visuals().panel_fill;
+    let look = crate::plugin_decos::SpanLook {
+        font: &style.font_id,
+        text: style.text,
+        bg: ui.visuals().panel_fill,
+    };
     let mut para_decos = Vec::new();
     for i in visible {
         if canvas.lines.hidden(i) || canvas.lines.replaced(i) {
@@ -4778,12 +4783,13 @@ fn paint_extra_decos(
             &callout,
             &mut para_decos,
         );
-        if para_decos.iter().all(|d| d.extra.is_none()) {
+        para_decos.retain(|d| d.extra.is_some() && d.shown_on(decos.surface));
+        if para_decos.is_empty() {
             continue;
         }
         let unit = &text[r.clone()];
         let at = canvas.origin + egui::Vec2::Y * y;
-        for d in &para_decos {
+        for (k, d) in para_decos.iter().enumerate() {
             let Some(ex) = &d.extra else {
                 continue;
             };
@@ -4805,72 +4811,15 @@ fn paint_extra_decos(
                 Rect::from_min_max(egui::pos2(0.0, p0.min.y), egui::pos2(g.size().x, p1.max.y))
             }
             .translate(at.to_vec2());
-            if let Some(gc) = ex.glow_color {
-                let rad = ex.glow_radius.clamp(1.0, 32.0);
-                let base = c32(gc);
-                for (frac, alpha) in [(1.0_f32, 0.08_f32), (0.66, 0.16), (0.33, 0.28)] {
-                    painter.rect_filled(
-                        span_rect.expand(rad * frac),
-                        4.0,
-                        base.gamma_multiply(alpha),
-                    );
-                }
-            }
-            if let Some(bc) = ex.border_color {
-                painter.rect_stroke(
-                    span_rect.expand(1.0),
-                    2.0,
-                    egui::Stroke::new(1.0, c32(bc)),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            if let Some(gr) = &ex.glyph_replace {
-                painter.rect_filled(span_rect, 1.0, bg_fill);
-                painter.text(
-                    span_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    gr,
-                    style.font_id.clone(),
-                    ex.fg.map_or(style.text, c32),
-                );
-            }
-            for (before, tag_opt) in [(true, &ex.inline_before), (false, &ex.inline_after)] {
-                let Some(tag) = tag_opt else {
-                    continue;
-                };
-                let font = egui::FontId::proportional((style.font_id.size * 0.8).max(9.0));
-                let fg = tag
-                    .color
-                    .map_or_else(|| ui.visuals().strong_text_color(), c32);
-                let bg = tag
-                    .bg
-                    .map_or_else(|| ui.visuals().widgets.inactive.bg_fill, c32);
-                let galley = painter.layout_no_wrap(tag.text.clone(), font, fg);
-                let pad = egui::vec2(4.0, 1.0);
-                let pill_size = galley.size() + pad * 2.0;
-                let pill_y = span_rect.center().y - pill_size.y * 0.5;
-                let pill_x = if before {
-                    span_rect.left() - pill_size.x - 3.0
-                } else {
-                    span_rect.right() + 3.0
-                };
-                let pill_rect = Rect::from_min_size(egui::pos2(pill_x, pill_y), pill_size);
-                painter.rect_filled(pill_rect, 3.0, bg);
-                painter.galley(pill_rect.min + pad, galley, fg);
-                if let Some(cmd) = &tag.cmd {
-                    let resp = ui.interact(
-                        pill_rect,
-                        id.with(("deco_tag", r.start, d.range.start, before)),
-                        Sense::click(),
-                    );
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        plugin_cmds.push((cmd.clone(), String::new()));
-                    }
-                }
-            }
+            crate::plugin_decos::paint_span(
+                ui,
+                painter,
+                span_rect,
+                ex,
+                &look,
+                id.with((r.start, k)),
+                plugin_cmds,
+            );
         }
     }
 }
@@ -4886,6 +4835,7 @@ fn collect_plugin_snap(
     cursor_rect: Option<Rect>,
     content_h: f32,
     link_hover: &mut Option<(String, std::time::Instant)>,
+    live: bool,
 ) -> super::PluginEditorSnap {
     use iron_sheets_app_core::plugins::{
         HoveredLink, VisibleCallout, VisibleCodeBlock, VisibleHeading,
@@ -5059,6 +5009,8 @@ fn collect_plugin_snap(
     }
     super::PluginEditorSnap {
         tab_id: tab.id,
+        pass: ui.ctx().cumulative_pass_nr(),
+        surface: crate::plugin_decos::editor_surface(live),
         caret_rect: cursor_rect.map(|r| [r.left(), r.top(), r.width(), r.height()]),
         editor_rect: [
             p.viewport.left(),

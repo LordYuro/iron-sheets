@@ -70,6 +70,8 @@ pub struct LayoutStats {
 #[derive(Clone, Debug, Default)]
 pub struct PluginEditorSnap {
     pub tab_id: u64,
+    pub pass: u64,
+    pub surface: iron_sheets_app_core::plugins::Surface,
     pub caret_rect: Option<[f32; 4]>,
     pub editor_rect: [f32; 4],
     pub scroll_offset: f32,
@@ -539,6 +541,20 @@ const QUIET_SECS: f64 = 1.0;
 
 fn quiet_cursor_id(tab_id: u64) -> egui::Id {
     egui::Id::NULL.with(("quiet_cursor", tab_id))
+}
+
+pub(crate) fn live_mode(
+    config: &iron_sheets_core::config::AppConfig,
+    tab: &iron_sheets_app_core::tabs::Tab,
+    kind: FileKind,
+) -> bool {
+    use iron_sheets_core::config::ViewMode;
+    tab.view == ViewMode::Live && config.view_allowed(kind, ViewMode::Live)
+}
+
+pub(crate) fn surface_bit(live: bool) -> u8 {
+    use iron_sheets_app_core::modules::{SURFACE_LIVE, SURFACE_SOURCE};
+    if live { SURFACE_LIVE } else { SURFACE_SOURCE }
 }
 
 #[cfg(feature = "typst")]
