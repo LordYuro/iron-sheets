@@ -348,7 +348,7 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
         &[("path", &to.display().to_string())],
     ));
     match after {
-        AfterSave::Nothing => {}
+        AfterSave::Nothing => super::focus_editor_on(state, to),
         AfterSave::CloseTab => {
             if let Some(i) = state.tabs.find(to) {
                 do_close(state, i, false);

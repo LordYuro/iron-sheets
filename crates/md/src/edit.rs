@@ -851,6 +851,45 @@ pub fn wikilink_context(text: &str, cursor: usize) -> Option<WikiCtx<'_>> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MdLinkCtx<'a> {
+    pub start: usize,
+    pub path: &'a str,
+    pub heading: Option<(usize, &'a str)>,
+    pub angle: bool,
+}
+
+pub fn md_link_context(text: &str, cursor: usize) -> Option<MdLinkCtx<'_>> {
+    let cursor = clamp(text, cursor);
+    let ls = line_start(text, cursor);
+    let seg = &text[ls..cursor];
+    let idx = seg.rfind("](")?;
+    if !seg[..idx].contains('[') {
+        return None;
+    }
+    let mut start = idx + 2;
+    let angle = seg[start..].starts_with('<');
+    start += usize::from(angle);
+    let typed = &seg[start..];
+    if typed.contains([')', '<', '>'])
+        || (!angle && typed.contains(char::is_whitespace))
+        || typed.contains(':')
+    {
+        return None;
+    }
+    let (path, heading) = match typed.split_once('#') {
+        Some((_, q)) if q.contains('#') => return None,
+        Some((p, q)) => (p, Some((ls + start + p.len() + 1, q))),
+        None => (typed, None),
+    };
+    Some(MdLinkCtx {
+        start: ls + start,
+        path,
+        heading,
+        angle,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TagCtx<'a> {
     pub start: usize,
     pub query: &'a str,

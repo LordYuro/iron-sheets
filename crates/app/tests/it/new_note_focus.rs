@@ -132,3 +132,60 @@ fn the_daily_note_leaves_the_caret_in_the_note() {
     }
     typing_goes_into(&mut h, &p, "daily");
 }
+
+#[test]
+fn renaming_the_open_note_leaves_the_caret_in_it() {
+    let fx = Fx::new();
+    let mut h = ready(&fx);
+    let from = fx.notes().join("Math.md");
+    st(&mut h).commands.push(Command::OpenPath {
+        path: from.clone(),
+        new_tab: false,
+        line: None,
+    });
+    wait_open(&mut h, &from);
+    st(&mut h).commands.push(Command::Rename { path: from });
+    settle(&mut h);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    type_text(&mut h, "Renamed");
+    enter(&mut h);
+    typing_goes_into(&mut h, &fx.notes().join("Renamed.md"), "rename");
+    let _ = shot(&mut h, "rename_focus");
+}
+
+#[test]
+fn saving_an_untitled_note_under_a_name_leaves_the_caret_in_it() {
+    let fx = Fx::new();
+    let mut h = ready(&fx);
+    st(&mut h).commands.push(Command::NewTab);
+    settle(&mut h);
+    h.get_by_label("Empty note (start typing)").click();
+    settle(&mut h);
+    type_text(&mut h, "draft ");
+    let path = st(&mut h).active_path().expect("untitled note");
+    st(&mut h).commands.push(Command::SaveAs {
+        path,
+        after: iron_sheets::dialogs::AfterSave::Nothing,
+    });
+    settle(&mut h);
+    type_text(&mut h, "Saved");
+    enter(&mut h);
+    typing_goes_into(&mut h, &fx.notes().join("Saved.md"), "save as");
+}
+
+#[test]
+fn a_new_note_in_a_preview_tab_takes_no_keyboard_focus() {
+    let fx = Fx::new();
+    let mut h = ready(&fx);
+    st(&mut h).config.default_view = iron_sheets_core::config::ViewMode::Preview;
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    settle(&mut h);
+    type_text(&mut h, "InPreview");
+    enter(&mut h);
+    let p = fx.notes().join("InPreview.md");
+    wait_open(&mut h, &p);
+    assert!(
+        !st(&mut h).focus_editor,
+        "no focus request waits for an editor"
+    );
+}

@@ -1,4 +1,4 @@
-use super::{Hl, LINE_START, LineState, State, Tok, diff_texts};
+use super::{Hl, LINE_START, LineState, ListCtx, State, Tok, diff_texts};
 use memchr::memmem::Finder;
 use std::ops::Range;
 
@@ -344,7 +344,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
-            list: 0,
+            list: ListCtx::EMPTY,
             line_end: 0,
         };
         let from = self.fm_end.unwrap_or(0);
@@ -434,7 +434,7 @@ impl WindowHighlighter {
                     pos: 0,
                     state: State::Normal,
                     in_table: false,
-                    list: 0,
+                    list: ListCtx::EMPTY,
                     line_end: 0,
                 };
                 let e = h.front_matter_end();
@@ -480,7 +480,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
-            list: 0,
+            list: ListCtx::EMPTY,
             line_end: 0,
         };
         let init = match seed {
@@ -554,7 +554,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
-            list: 0,
+            list: ListCtx::EMPTY,
             line_end: 0,
         };
         let closed = step(
@@ -597,7 +597,7 @@ impl WindowHighlighter {
             pos: 0,
             state: State::Normal,
             in_table: false,
-            list: 0,
+            list: ListCtx::EMPTY,
             line_end: 0,
         };
         let list = list_at(&self.regions, &mut h, fm_end, ls);
@@ -626,15 +626,13 @@ const LIST_LOOKBACK: usize = 256;
 
 fn list_anchor(regions: &[Region], h: &Hl, a: usize) -> bool {
     let b = h.b;
-    a < b.len()
-        && !inside(regions, a)
-        && (!matches!(b[a], b' ' | b'\t' | b'\r' | b'\n') || h.opens_item(a, line_bounds(b, a).0))
+    a < b.len() && !inside(regions, a) && !matches!(b[a], b' ' | b'\t' | b'\r' | b'\n' | b'>')
 }
 
-fn list_at(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> u16 {
+fn list_at(regions: &[Region], h: &mut Hl, fm_end: usize, ls: usize) -> ListCtx {
     let b = h.b;
     if list_anchor(regions, h, ls) {
-        return 0;
+        return ListCtx::EMPTY;
     }
     let mut a = ls;
     for _ in 0..LIST_LOOKBACK {

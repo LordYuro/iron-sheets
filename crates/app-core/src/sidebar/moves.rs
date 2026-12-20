@@ -203,6 +203,9 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
         crate::change_history::FileEvent::Renamed(from.clone(), to.clone()),
     );
     state.tabs.rename_path(&from, &to);
+    if !dnd {
+        crate::command::focus_editor_on(state, &to);
+    }
     let parent = |p: &Path| p.parent().map(Path::to_path_buf).unwrap_or_default();
     state.tree.invalidate(&parent(&from));
     state.tree.invalidate(&parent(&to));

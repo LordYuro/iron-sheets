@@ -5,9 +5,9 @@ use crate::state::AppState;
 use iron_sheets_core::FileKind;
 use iron_sheets_core::fuzzy::{fuzzy_match, fuzzy_rank_scores};
 use iron_sheets_core::index::{Index, Indexer, fold};
-use iron_sheets_md::edit::{EditOp, in_math, tag_context_with, wikilink_context};
+use iron_sheets_md::edit::{EditOp, in_math, md_link_context, tag_context_with, wikilink_context};
 use parking_lot::RwLock;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -29,6 +29,7 @@ struct Cand {
     label: String,
     label_folded: String,
     rel: Arc<str>,
+    root: u16,
     flags: u8,
 }
 
@@ -55,6 +56,7 @@ impl Cand {
             label: self.label.clone(),
             dim: dir,
             insert: self.insert_target(),
+            rel: Some((self.root, self.rel.clone())),
         }
     }
 }
@@ -123,13 +125,15 @@ fn fold_label(s: &str) -> String {
     }
 }
 
-fn snapshot(ix: &Index) -> Vec<(Arc<str>, Option<String>)> {
+type Raw = (Arc<str>, Option<String>, u16);
+
+fn snapshot(ix: &Index) -> Vec<Raw> {
     let mut out = Vec::with_capacity(ix.file_count() + ix.len());
     out.extend(
         ix.notes()
-            .map(|n| (n.rel.as_str().into(), Some(n.stem.clone()))),
+            .map(|n| (n.rel.as_str().into(), Some(n.stem.clone()), n.root)),
     );
-    out.extend(ix.file_rels().map(|r| (r, None)));
+    out.extend(ix.file_rels().map(|(r, root)| (r, None, root)));
     out
 }
 
@@ -137,6 +141,7 @@ struct Entry {
     head: u128,
     label: String,
     rel: Arc<str>,
+    root: u16,
     key: String,
     note: bool,
 }
@@ -148,13 +153,14 @@ fn head(key: &str) -> u128 {
     u128::from_be_bytes(b)
 }
 
-fn entry((rel, stem): (Arc<str>, Option<String>)) -> Option<Entry> {
+fn entry((rel, stem, root): Raw) -> Option<Entry> {
     match stem {
         Some(s) => Some(Entry {
             key: fold(s.trim()),
             head: 0,
             label: s,
             rel,
+            root,
             note: true,
         }),
         None if FileKind::from_path(Path::new(&*rel)).is_note() => None,
@@ -165,6 +171,7 @@ fn entry((rel, stem): (Arc<str>, Option<String>)) -> Option<Entry> {
                 head: 0,
                 label,
                 rel,
+                root,
                 note: false,
             })
         }
@@ -178,15 +185,15 @@ fn entry_cmp(a: &Entry, b: &Entry) -> std::cmp::Ordering {
         .then_with(|| a.rel.cmp(&b.rel))
 }
 
-fn sorted_entries(mut raw: Vec<(Arc<str>, Option<String>)>) -> Vec<Entry> {
+fn sorted_entries(mut raw: Vec<Raw>) -> Vec<Entry> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let chunk = raw.len().div_ceil(threads).max(PAR_MIN);
-    let mut parts: Vec<Vec<(Arc<str>, Option<String>)>> = Vec::new();
+    let mut parts: Vec<Vec<Raw>> = Vec::new();
     while raw.len() > chunk {
         parts.push(raw.split_off(raw.len() - chunk));
     }
     parts.push(raw);
-    let sort = |part: Vec<(Arc<str>, Option<String>)>| {
+    let sort = |part: Vec<Raw>| {
         let mut v: Vec<Entry> = part
             .into_iter()
             .filter_map(entry)
@@ -245,6 +252,7 @@ fn cands_of(all: &mut [Entry]) -> CandIndex {
                 label,
                 label_folded,
                 rel: std::mem::take(&mut e.rel),
+                root: e.root,
                 flags,
             });
         }
@@ -253,7 +261,7 @@ fn cands_of(all: &mut [Entry]) -> CandIndex {
     CandIndex { masks, cands }
 }
 
-fn build_cands(raw: Vec<(Arc<str>, Option<String>)>) -> CandIndex {
+fn build_cands(raw: Vec<Raw>) -> CandIndex {
     let mut all = sorted_entries(raw);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let chunk = all.len().div_ceil(threads).max(PAR_MIN);
@@ -570,6 +578,7 @@ pub struct Item {
     pub label: String,
     pub dim: String,
     pub insert: String,
+    rel: Option<(u16, Arc<str>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -578,6 +587,52 @@ struct Ctx {
     end: usize,
     tag: bool,
     rest_follows: bool,
+    md: Option<(bool, usize)>,
+}
+
+fn md_end(text: &str, cursor: usize, angle: bool) -> (usize, usize) {
+    let rest = &text[cursor..];
+    let close = if angle { '>' } else { ')' };
+    let i = rest
+        .find(|c: char| c == close || c == '\n' || (!angle && c.is_whitespace()))
+        .unwrap_or(rest.len());
+    let skip = if rest[i..].starts_with(close) {
+        1 + usize::from(angle && rest[i + 1..].starts_with(')'))
+    } else {
+        0
+    };
+    (cursor + i, skip)
+}
+
+fn md_dest(path: &str, angle: bool) -> String {
+    if angle {
+        return path.to_string();
+    }
+    path.replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
+        .replace('#', "%23")
+        .replace('?', "%3F")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+}
+
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |j: usize| b.get(j).and_then(|&c| (c as char).to_digit(16));
+        if let (b'%', Some(h), Some(l)) = (b[i], hex(i + 1), hex(i + 2)) {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn target_end(text: &str, cursor: usize) -> Option<(usize, bool)> {
@@ -623,6 +678,7 @@ pub struct WikiModel {
     ranked_for: Option<RankKey>,
     ranked_query: String,
     ranked_note: Option<String>,
+    ranked_md: bool,
     tags: TagList,
     tags_gen: Option<u64>,
     items: Vec<Item>,
@@ -632,6 +688,8 @@ pub struct WikiModel {
     chosen: bool,
     fences: crate::editor::autoclose::Fences,
     fences_synced: bool,
+    md_from: PathBuf,
+    md_roots: Vec<PathBuf>,
 }
 
 pub fn heading_ctx(text: &str, cursor: usize) -> Option<(usize, &str, &str)> {
@@ -860,10 +918,12 @@ impl WikiModel {
         };
         let idx = indexer.index();
         self.index_partial = indexer.partial();
+        self.md_from = from.to_path_buf();
         let Some(g) = idx.try_read() else {
             self.keep_matching(note, query);
             return;
         };
+        self.note_md_roots(&g);
         let key = (g.generation(), g.file_count());
         if note.is_some() || key.1 <= SYNC_MAX {
             self.pending = None;
@@ -874,8 +934,13 @@ impl WikiModel {
         self.rank_bg(idx, key, query, waker);
     }
 
+    fn same_note(&self, note: Option<&str>) -> bool {
+        self.ranked_note.as_deref() == note
+            && (note.is_none() || self.ranked_md == self.ctx.is_some_and(|c| c.md.is_some()))
+    }
+
     fn keep_matching(&mut self, note: Option<&str>, query: &str) {
-        if self.ranked_note.as_deref() != note {
+        if !self.same_note(note) {
             self.items.clear();
             self.ranked_for = None;
         } else if self.ranked_query != query {
@@ -1101,6 +1166,8 @@ impl WikiModel {
     ) {
         self.fences_synced = false;
         if let Some((note, query)) = self.enter(text, cursor, trigger) {
+            self.md_from = from.to_path_buf();
+            self.note_md_roots(ix);
             self.rank(ix, note, query, from);
         }
     }
@@ -1125,6 +1192,7 @@ impl WikiModel {
                     end: cursor,
                     tag: false,
                     rest_follows: false,
+                    md: None,
                 },
                 Some(note.trim()),
                 q,
@@ -1138,9 +1206,33 @@ impl WikiModel {
                     end: cursor,
                     tag: false,
                     rest_follows: false,
+                    md: None,
                 },
                 None,
                 c.query,
+            )
+        } else if let Some(c) =
+            md_link_context(text, cursor).filter(|_| !self.in_code(text, cursor))
+        {
+            let (start, note, query) = match c.heading {
+                Some((h, q)) => (h, Some(c.path), q),
+                None => (
+                    c.start,
+                    None,
+                    c.path.rsplit(['/', '\\']).next().unwrap_or(c.path),
+                ),
+            };
+            let (end, skip) = md_end(text, cursor, c.angle);
+            (
+                Ctx {
+                    start,
+                    end,
+                    tag: false,
+                    rest_follows: skip > 0,
+                    md: Some((c.angle, skip)),
+                },
+                note,
+                query,
             )
         } else if let Some(c) = tag_context_with(text, cursor, |text, _, at| self.in_code(text, at))
             .filter(|_| !text[cursor..].starts_with(|c: char| c.is_alphanumeric()))
@@ -1151,6 +1243,7 @@ impl WikiModel {
                     end: cursor,
                     tag: true,
                     rest_follows: false,
+                    md: None,
                 },
                 Some(TAG_KEY),
                 c.query,
@@ -1160,7 +1253,8 @@ impl WikiModel {
             self.dismissed = None;
             return None;
         };
-        if let Some((end, rest)) = target_end(text, cursor).filter(|_| !ctx.tag) {
+        if let Some((end, rest)) = target_end(text, cursor).filter(|_| !ctx.tag && ctx.md.is_none())
+        {
             (ctx.end, ctx.rest_follows) = (end, rest);
         }
         match trigger {
@@ -1207,13 +1301,10 @@ impl WikiModel {
             self.ranked_for = None;
         }
         let key = (ix.generation(), self.cands.len());
-        if self.ranked_for == Some(key)
-            && self.ranked_query == query
-            && self.ranked_note.as_deref() == note
-        {
+        if self.ranked_for == Some(key) && self.ranked_query == query && self.same_note(note) {
             return;
         }
-        let picked = (self.ranked_query == query && self.ranked_note.as_deref() == note)
+        let picked = (self.ranked_query == query && self.same_note(note))
             .then(|| self.items.get(self.sel).filter(|_| self.chosen))
             .flatten()
             .map(|i| i.insert.clone());
@@ -1221,6 +1312,7 @@ impl WikiModel {
         self.ranked_query.clear();
         self.ranked_query.push_str(query);
         self.ranked_note = note.map(str::to_string);
+        self.ranked_md = self.ctx.is_some_and(|c| c.md.is_some());
         self.sel = 0;
         self.chosen = false;
         self.items.clear();
@@ -1240,6 +1332,7 @@ impl WikiModel {
                         label: format!("#{t}"),
                         dim: format!("{n} {}", if *n == 1 { "note" } else { "notes" }),
                         insert: t.clone(),
+                        rel: None,
                     });
                 }
             }
@@ -1251,12 +1344,20 @@ impl WikiModel {
                 };
             }
             Some(n) => {
+                let md = self.ctx.is_some_and(|c| c.md.is_some());
                 let target = if n.is_empty() {
                     None
+                } else if md {
+                    ix.resolve_file(&percent_decoded(n), Some(from))
+                        .and_then(|p| ix.by_path(&p))
                 } else {
                     ix.resolve(n, Some(from))
                 };
-                let id = target.or_else(|| ix.by_path(from));
+                let id = if md && !n.is_empty() {
+                    target
+                } else {
+                    target.or_else(|| ix.by_path(from))
+                };
                 if let Some(meta) = id.and_then(|i| ix.get(i)) {
                     let ranked = fuzzy_rank_scores(
                         query,
@@ -1267,7 +1368,12 @@ impl WikiModel {
                         self.items.push(Item {
                             label: h.text.clone(),
                             dim: format!("H{}", h.level),
-                            insert: h.text.clone(),
+                            insert: if md {
+                                iron_sheets_md::github::heading_anchor(&h.text)
+                            } else {
+                                h.text.clone()
+                            },
+                            rel: None,
                         });
                     }
                 }
@@ -1275,9 +1381,46 @@ impl WikiModel {
         }
     }
 
+    fn note_md_roots(&mut self, ix: &Index) {
+        if self.ctx.is_some_and(|c| c.md.is_some()) && self.md_roots.as_slice() != ix.roots() {
+            self.md_roots = ix.roots().to_vec();
+        }
+    }
+
+    fn md_target(&self, root: u16, rel: &str, angle: bool) -> String {
+        let path = self
+            .md_roots
+            .get(root as usize)
+            .and_then(|r| iron_sheets_core::relink::rel_path(self.md_from.parent()?, &r.join(rel)))
+            .unwrap_or_else(|| rel.replace('\\', "/"));
+        md_dest(&path, angle)
+    }
+
     pub fn accept(&mut self, i: usize) -> Option<EditOp> {
         let ctx = self.ctx?;
         let item = self.items.get(i)?;
+        if let Some((angle, skip)) = ctx.md {
+            let mut insert = match &item.rel {
+                Some((root, rel)) => self.md_target(*root, rel, angle),
+                None => item.insert.clone(),
+            };
+            let (end, skip) = if angle && skip == 1 {
+                (ctx.end + 1, 0)
+            } else {
+                (ctx.end, skip)
+            };
+            if skip == 0 {
+                insert.push_str(if angle { ">)" } else { ")" });
+            }
+            let at = ctx.start + insert.len() + skip;
+            self.ctx = None;
+            self.dismissed = None;
+            return Some(EditOp {
+                range: ctx.start..end,
+                insert,
+                select: at..at,
+            });
+        }
         if ctx.tag {
             let at = ctx.start + item.insert.len();
             self.ctx = None;
@@ -1730,6 +1873,82 @@ mod tests {
     }
 
     #[test]
+    fn markdown_link_targets_complete_relative_paths_and_headings() {
+        let (_d, state) = vault_with_files();
+        let from = state.vault_path("Projects/Tasks.md");
+        let mut m = WikiModel::default();
+        let run = |m: &mut WikiModel, text: &str| {
+            m.update(&state, text, text.len(), &from);
+            assert!(m.active(), "{text:?}");
+            m.accept(0).expect("edit").apply(text)
+        };
+        assert_eq!(run(&mut m, "see [it](./Readi"), "see [it](../Reading.md)");
+        assert_eq!(run(&mut m, "[it](Tas"), "[it](Tasks.md)");
+        assert_eq!(
+            run(&mut m, "![p](Pasted"),
+            "![p](../assets/Pasted%20image%2020261202232834.png)"
+        );
+        assert_eq!(
+            run(&mut m, "![p](<Pasted im"),
+            "![p](<../assets/Pasted image 20261202232834.png>)"
+        );
+        assert_eq!(
+            run(&mut m, "[s](../My%20Note%202.md#se"),
+            "[s](../My%20Note%202.md#sec-1)"
+        );
+        assert_eq!(run(&mut m, "[t](#ta"), "[t](#tasks)");
+        let text = "[it](Readi) more";
+        m.update(&state, text, "[it](Readi".len(), &from);
+        let op = m.accept(0).expect("edit");
+        assert_eq!(op.apply(text), "[it](../Reading.md) more");
+        assert_eq!(op.select, 19..19);
+        let text = "`[a](Rea`";
+        m.update(&state, text, text.len() - 1, &from);
+        assert!(!m.active(), "no popup inside code");
+        let text = "[it](Readi more";
+        m.update(&state, text, "[it](Rea".len(), &from);
+        let op = m.accept(0).expect("edit");
+        assert_eq!(op.apply(text), "[it](../Reading.md) more", "whole target");
+        m.update(&state, "[[#Ta", 5, &from);
+        assert_eq!(m.items()[0].insert, "Tasks", "wiki heading");
+        assert_eq!(
+            run(&mut m, "[t](#Ta"),
+            "[t](#tasks)",
+            "md headings are not the cached wiki list"
+        );
+        let text = "[a](<Rea> more";
+        m.update(&state, text, "[a](<Rea".len(), &from);
+        let op = m.accept(0).expect("edit");
+        assert_eq!(op.apply(text), "[a](<../Reading.md>) more");
+        assert_eq!(op.select, 20..20);
+        let text = "[t](Missing.md#ta";
+        m.update(&state, text, text.len(), &from);
+        assert!(labels(&m).is_empty(), "{:?}", labels(&m));
+    }
+
+    #[test]
+    fn markdown_link_targets_join_the_root_of_the_picked_file() {
+        let (_d, state) = crate::test_support::state_with_roots(
+            &["a", "b"],
+            &[("a/README.md", ""), ("b/README.md", ""), ("b/sub/N.md", "")],
+        );
+        let from = state.workspace.roots[1].join("sub").join("N.md");
+        let mut m = WikiModel::default();
+        let text = "[x](READ";
+        let mut got = Vec::new();
+        for root in [0, 1] {
+            m.update(&state, text, text.len(), &from);
+            let i = m
+                .items()
+                .iter()
+                .position(|it| it.rel.as_ref().is_some_and(|(r, _)| *r == root))
+                .expect("README of that root");
+            got.push(m.accept(i).expect("edit").apply(text));
+        }
+        assert_eq!(got, ["[x](../../a/README.md)", "[x](../README.md)"]);
+    }
+
+    #[test]
     fn duplicate_names_insert_a_path_that_resolves_to_the_chosen_file() {
         let (_d, state) = vault_with_files();
         let mut m = WikiModel::default();
@@ -1857,10 +2076,10 @@ mod tests {
     #[test]
     fn empty_query_fast_path_and_prefolded_narrow() {
         let raw = vec![
-            ("Alpha.md".into(), Some("Alpha".into())),
-            ("beta.md".into(), Some("beta".into())),
-            ("assets/Café.png".into(), None),
-            ("Gamma.md".into(), Some("Gamma".into())),
+            ("Alpha.md".into(), Some("Alpha".into()), 0),
+            ("beta.md".into(), Some("beta".into()), 0),
+            ("assets/Café.png".into(), None, 0),
+            ("Gamma.md".into(), Some("Gamma".into()), 0),
         ];
         let cands = build_cands(raw);
         assert_eq!(cands.cands[2].label_folded, "cafe.png");
@@ -2066,14 +2285,15 @@ mod tests {
     #[test]
     #[ignore = "perf measurement"]
     fn wiki_query_time_at_50k_candidates() {
-        let raw: Vec<(Arc<str>, Option<String>)> = (0..50_000)
+        let raw: Vec<Raw> = (0..50_000)
             .map(|i| {
                 if i == 25_000 {
-                    ("assets/Pasted image 1.png".into(), None)
+                    ("assets/Pasted image 1.png".into(), None, 0)
                 } else {
                     (
                         format!("notes/d{:03}/Note_{i}.md", i % 100).into(),
                         Some(format!("Note_{i}")),
+                        0,
                     )
                 }
             })
@@ -2246,11 +2466,11 @@ mod tests {
     #[test]
     fn bitmask_narrow_matches_linear_scan() {
         let raw = vec![
-            ("Alpha-01_beta.md".into(), Some("Alpha-01_beta".into())),
-            ("ÄÖÜ/Café_résumé.md".into(), Some("Café_résumé".into())),
-            ("path/file with spaces.png".into(), None),
-            ("UPPER_123/Zed-Note.md".into(), Some("Zed-Note".into())),
-            ("emoji/🦀_crab.md".into(), Some("🦀_crab".into())),
+            ("Alpha-01_beta.md".into(), Some("Alpha-01_beta".into()), 0),
+            ("ÄÖÜ/Café_résumé.md".into(), Some("Café_résumé".into()), 0),
+            ("path/file with spaces.png".into(), None, 0),
+            ("UPPER_123/Zed-Note.md".into(), Some("Zed-Note".into()), 0),
+            ("emoji/🦀_crab.md".into(), Some("🦀_crab".into()), 0),
         ];
         let cands = build_cands(raw);
         for q in ["a1b", "AB", "café", "éé", "  w s ", "zn9", "🦀c", "zzz"] {

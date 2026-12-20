@@ -289,6 +289,7 @@ fn live_sig(state: &AppState, h: &mut impl Hasher) {
         for l in sp.langs().unwrap_or_default() {
             (&l.id, std::mem::discriminant(&l.state)).hash(h);
         }
+        #[cfg(feature = "spell-download")]
         for (id, f) in sp.fetches() {
             (id, std::mem::discriminant(f)).hash(h);
         }

@@ -15,6 +15,8 @@ mod general;
 mod graph_perf;
 #[path = "perf/newtab_perf.rs"]
 mod newtab_perf;
+#[path = "perf/palette_perf.rs"]
+mod palette_perf;
 #[cfg(feature = "plugins")]
 #[path = "perf/plugins_perf.rs"]
 mod plugins_perf;
