@@ -243,6 +243,7 @@ not-a-file-extension-ext = Not a file extension: { $ext }
 not-allowed-in-a-name-chars = Not allowed in a name: { $chars }
 rename = Rename
 reserved-name-on-windows = Reserved name on Windows
+reveal-in-file-manager = Reveal in file manager
 
 ## crates/app-core/src/command/github.rs
 
@@ -374,7 +375,6 @@ reset-pane-layout = Reset pane layout
 reset-zoom-and-font-sizes = Reset zoom and font sizes
 restart-iron-sheets = Restart iron sheets
 reveal-active-note-in-file-tree = Reveal active note in file tree
-reveal-in-file-manager = Reveal in file manager
 right-sidebar = Right sidebar
 save = Save
 save-all = Save all
@@ -445,6 +445,7 @@ zoom-out = Zoom out
 ## crates/app-core/src/command/nav.rs
 
 cannot-open-url-error = Cannot open URL: { $error }
+copy-link = Copy link
 create = Create
 create-note = Create note
 created-path = Created { $path }
@@ -853,6 +854,7 @@ automatic = Automatic
 automatic-updates = Automatic updates
 autosave = Autosave
 autosave-delay-ms = Autosave delay (ms)
+back-and-forward-buttons = Back and forward buttons
 background-of-text-fields-and-of = Background of text fields and of the tab strip
 behind-the-text-only = Behind the text only
 big-notes = Big notes
@@ -906,11 +908,11 @@ confirm-before-moving-to-trash = Confirm before moving to trash
 conflict-shortcut-is-also-used-by = Conflict: { $shortcut } is also used by { $commands }
 copy-into-the-attachment-location = Copy into the attachment location
 copy-them-to-the-attachment-location = Copy them to the attachment location, link the original, or ask each time
-ctrl-e-skips-hidden-view-buttons = Ctrl+E skips hidden view buttons
 custom = Custom
 custom-search-address = {"    "}Custom search address
 custom-title-bar = Custom title bar
 cycle-view-mode-skips-modes-whose = Cycle view mode skips modes whose button is turned off
+cycling-skips-hidden-view-modes = Cycling skips hidden view modes
 d2-blocks-as-images-off-shows = ```d2 blocks as images; off shows the code
 daily-note-name-2 = {"    "}Daily note name
 daily-note-template-2 = {"    "}Daily note template
@@ -1123,6 +1125,7 @@ never-look-for-repositories-in-these = {"    "}Never look for repositories in th
 new-note-extensions = New note extensions
 new-tab-background-image = {"    "}New-tab background image
 new-tab-background-images = New-tab background images
+new-tab-button = New tab button
 new-tab-buttons = New-tab buttons
 new-tab-page = New-tab page
 new-tab-quote = {"    "}New-tab quote
@@ -1234,6 +1237,7 @@ show-open-random-note = Show 'Open random note'
 show-other-people-s-carets-in = Show other people's carets in the preview
 shown-at-your-caret-in-shared = Shown at your caret in shared notes; empty = Guest and a short id
 shown-for-the-active-note = Shown for the active note
+sidebar-button = Sidebar button
 sidebar-toggle-left-of-back-and = Sidebar toggle left of Back and Forward; Ctrl+B still works
 sidebar-views = Sidebar views
 size-of-minimap-rows-1-lines = Size of minimap rows: 1 = lines 2 points high, characters 1 point wide
@@ -1271,6 +1275,7 @@ subfolder-of-the-note-s-folder = Subfolder of the note's folder
 sunday = Sunday
 sym-name = #sym.name
 symbol-panel-insert-mode = Symbol panel insert mode
+sync-button = Sync button
 synchronized-scroll-alignment = Synchronized scroll alignment
 synchronized-scrolling-the-view-menu-and = Synchronized scrolling; the View menu and the palette stay
 syntax-for-symbols-inserted-into-an = Syntax for symbols inserted into an empty formula (Math syntax Auto)
@@ -1296,11 +1301,6 @@ thickness-of-the-smear-s-tail = Thickness of the smear's tail relative to the ca
 thin-vertical-lines-at-each-indent = Thin vertical lines at each indent level in Source and Live
 today-path = Today: { $path }
 today-path-the-name-does-not = Today: { $path } (the name does not pin down one day, so the default is used)
-toolbar-back-and-forward-buttons = Toolbar: back and forward buttons
-toolbar-new-tab-button = Toolbar: new tab button
-toolbar-sidebar-button = Toolbar: sidebar button
-toolbar-sync-button = Toolbar: sync button
-toolbar-view-mode-buttons = Toolbar: view mode buttons
 toolbars = Toolbars
 top-of-viewport = Top of viewport
 top-space-fraction-of-viewport = Top space (fraction of viewport)
@@ -1322,7 +1322,6 @@ unchanged = Unchanged
 underline-unknown-words-in-the-markdown = Underline unknown words in the Markdown editor; right-click for suggestions
 undo-works-after-a-restart-unless-2 = Undo works after a restart unless another program changed the note; off deletes it
 unfocused-panes-keep-their-view-mode = Unfocused panes keep their view mode
-untitled-notes-when-the-default-view = Untitled notes when the default view is Preview
 up-down-pick-a-completion-off = Up/Down pick a completion; off, they move the caret
 update-links-on-rename = Update links on rename
 updates = Updates
@@ -1332,6 +1331,8 @@ use-system-fonts = Use system fonts
 used-by-specific-folder-a-path = Used by "Specific folder": a path on disk
 used-by-subfolder-of-the-note = Used by "Subfolder of the note's folder"; default assets
 view-for-new-untitled-notes-while = View for new untitled notes while the default is Preview
+view-for-untitled-notes = View for untitled notes
+view-mode-buttons = View mode buttons
 view-mode-switch-the-live-button = View mode switch: the Live button (Markdown, with the Live preview extension)
 view-mode-switch-the-preview-button = View mode switch: the Preview button
 view-mode-switch-the-source-button = View mode switch: the Source button
@@ -1595,7 +1596,6 @@ comments-n = Comments ({ $n })
 connected = Connected
 connecting-to-the-host = Connecting to the host...
 copy-a-join-link-iron-sheets = Copy a join link (iron-sheets://join)
-copy-link = Copy link
 delete-my-copy = Delete my copy
 details = Details
 everyone-who-joined-is-disconnected = Everyone who joined is disconnected
@@ -2346,6 +2346,8 @@ write-notes = write notes
 
 add-a-folder-to-the-workspace-2 = Add a folder to the workspace to use daily notes.
 calendar-is-off-settings-modules-2 = Calendar is off (Settings, Modules).
+choose-folder = Choose folder...
+daily-notes-folder-and-name-in = Daily notes folder and name in Settings
 has-a-note = , has a note
 next-month-page-down = Next month (Page Down)
 previous-month-page-up = Previous month (Page Up)
@@ -2596,6 +2598,11 @@ git-unavailable = Git unavailable
 keep = Keep
 keep-mine = Keep mine
 keep-my-version-and-ignore-the = Keep my version and ignore the change on disk
+n-pages =
+    { $n ->
+        [one] { $n } page
+       *[other] { $n } pages
+    }
 n-people =
     { $n ->
         [one] { $n } person
@@ -2754,11 +2761,6 @@ n-errors =
     { $n ->
         [one] { $n } error
        *[other] { $n } errors
-    }
-n-pages =
-    { $n ->
-        [one] { $n } page
-       *[other] { $n } pages
     }
 n-warnings =
     { $n ->

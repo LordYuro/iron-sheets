@@ -715,6 +715,11 @@ fn without_folders_the_empty_page_keeps_the_workspace_reachable() {
     let fx = Fx::new();
     let mut h = start(&fx, vec![], 400);
     h.get_by_label("Add a folder with your notes");
+    assert!(
+        h.query_by_label("Start typing to begin an untitled note.")
+            .is_none(),
+        "no subtitle that repeats the third button"
+    );
     let buttons: Vec<String> = h
         .query_all_by_role(Role::Button)
         .filter_map(|n| n.accesskit_node().label())

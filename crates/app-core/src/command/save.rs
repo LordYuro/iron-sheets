@@ -326,12 +326,21 @@ fn write_copy(state: &mut CoreMut<'_>, from: &Path, to: &Path) -> bool {
         .or_else(|| state.tabs.find(from));
     if let Some(t) = i.and_then(|i| state.tabs.tabs.get_mut(i)) {
         t.path = to.to_path_buf();
+        for h in t.history.iter_mut().filter(|h| *h == from) {
+            *h = to.to_path_buf();
+        }
     }
-    if !state.tabs.is_open(from) {
-        state.docs.remove(from);
-    }
-    if let Err(e) = state.docs.open(to) {
-        state.status.error(cannot_save(to, &e.to_string()));
+    state.docs.rename(from, to);
+    if state.tabs.is_open(from) {
+        if let Err(e) = state.docs.open(from) {
+            state.status.error(fill(
+                tr("Cannot open {path}: {error}"),
+                &[
+                    ("path", &from.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            ));
+        }
     }
     true
 }
@@ -346,10 +355,13 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
         to: to.to_path_buf(),
         after,
     };
-    if untitled && state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
+    if state.docs.is_saving(from) && wait_for_saves(state, from, deferred) {
         return;
     }
-    if std::fs::symlink_metadata(to).is_ok() {
+    if std::fs::symlink_metadata(to).is_ok()
+        || state.docs.get(to).is_some()
+        || state.tabs.is_open(to)
+    {
         state.status.error(fill(
             tr("{path} already exists; pick another name"),
             &[("path", &to.display().to_string())],
@@ -392,12 +404,12 @@ pub(super) fn save_untitled_as(state: &mut CoreMut<'_>, from: &Path, to: &Path, 
     if untitled {
         state.docs.rename(from, to);
         state.tabs.rename_path(from, to);
-        if let Some(d) = state.docs.get_mut(to) {
-            d.mark_saved();
-            d.indexed_version = d.version;
-            d.disk_mtime = std::fs::metadata(to).and_then(|m| m.modified()).ok();
-            d.save_error = None;
-        }
+    }
+    if let Some(d) = state.docs.get_mut(to) {
+        d.mark_saved();
+        d.indexed_version = d.version;
+        d.disk_mtime = std::fs::metadata(to).and_then(|m| m.modified()).ok();
+        d.save_error = None;
     }
     let dir = parent_of(to);
     state.tree.invalidate(&dir);

@@ -300,6 +300,7 @@ pub struct PdfTabState {
     pub pending_pos: Option<f32>,
     pub pending_x: Option<f32>,
     zoom_at: Option<egui::Vec2>,
+    bar_w: f32,
 }
 
 impl Default for PdfTabState {
@@ -330,6 +331,7 @@ impl Default for PdfTabState {
             pending_pos: None,
             pending_x: None,
             zoom_at: None,
+            bar_w: 0.0,
         }
     }
 }
@@ -1269,6 +1271,7 @@ fn toolbar(
     (copy_page_link, copy_sel_link): (&mut bool, &mut bool),
     professional: bool,
 ) {
+    let compact = tab_st.bar_w > ui.available_width();
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -1364,30 +1367,20 @@ fn toolbar(
             tab_st.pending_zoom = None;
         }
 
-        if crate::icons::toggle(
-            ui,
-            Icon::FitHeight,
-            tr("Fit height"),
-            tab_st.zoom == ZoomMode::FitHeight,
-        )
-        .on_hover_text(tr("Fit page height to pane"))
-        .clicked()
-        {
-            tab_st.zoom = ZoomMode::FitHeight;
-            tab_st.pending_zoom = None;
-        }
-
-        if crate::icons::toggle(
-            ui,
-            Icon::ActualSize,
-            "100%",
-            matches!(tab_st.zoom, ZoomMode::Scale(z) if (z - 1.0).abs() < 0.01),
-        )
-        .on_hover_text(tr("Actual size (100%)"))
-        .clicked()
-        {
-            tab_st.zoom = ZoomMode::Scale(1.0);
-            tab_st.pending_zoom = None;
+        let actual = matches!(tab_st.zoom, ZoomMode::Scale(z) if (z - 1.0).abs() < 0.01);
+        let (mut fit_h, mut one) = (false, false);
+        if !compact {
+            fit_h = crate::icons::toggle(
+                ui,
+                Icon::FitHeight,
+                tr("Fit height"),
+                tab_st.zoom == ZoomMode::FitHeight,
+            )
+            .on_hover_text(tr("Fit page height to pane"))
+            .clicked();
+            one = crate::icons::toggle(ui, Icon::ActualSize, "100%", actual)
+                .on_hover_text(tr("Actual size (100%)"))
+                .clicked();
         }
 
         if crate::icons::button(ui, Icon::ZoomOut, tr("Zoom out")).clicked() {
@@ -1407,52 +1400,93 @@ fn toolbar(
 
         ui.separator();
 
-        if !professional
-            && crate::icons::toggle(ui, Icon::Contrast, tr("Invert"), tab_st.dark_invert)
-                .on_hover_text(tr("Invert page colors for dark mode"))
+        let can_copy_page = total > 0;
+        let can_copy_sel = total > 0 && tab_st.selection.is_some_and(|s| !s.is_empty());
+        let (mut invert, mut find, mut external) = (false, false, false);
+        if compact {
+            ui.menu_button("\u{2026}", |ui| {
+                fit_h = ui
+                    .selectable_label(
+                        tab_st.zoom == ZoomMode::FitHeight,
+                        tr("Fit page height to pane"),
+                    )
+                    .clicked();
+                one = ui
+                    .selectable_label(actual, tr("Actual size (100%)"))
+                    .clicked();
+                if !professional {
+                    invert = ui
+                        .selectable_label(
+                            tab_st.dark_invert,
+                            tr("Invert page colors for dark mode"),
+                        )
+                        .clicked();
+                }
+                find = ui
+                    .selectable_label(tab_st.find.open, tr("Find in PDF"))
+                    .clicked();
+                *copy_page_link |= ui
+                    .add_enabled(can_copy_page, egui::Button::new(tr("Copy link to page")))
+                    .clicked();
+                *copy_sel_link |= ui
+                    .add_enabled(
+                        can_copy_sel,
+                        egui::Button::new(tr("Copy link to selection")),
+                    )
+                    .clicked();
+                external = ui.button(tr("Open externally")).clicked();
+            })
+            .response
+            .on_hover_text(tr("More"));
+        } else {
+            invert = !professional
+                && crate::icons::toggle(ui, Icon::Contrast, tr("Invert"), tab_st.dark_invert)
+                    .on_hover_text(tr("Invert page colors for dark mode"))
+                    .clicked();
+            find = crate::icons::toggle(ui, Icon::Search, tr("Find"), tab_st.find.open)
+                .on_hover_text(tr("Find in PDF"))
+                .clicked();
+            *copy_page_link |= ui
+                .add_enabled_ui(can_copy_page, |ui| {
+                    crate::icons::button(ui, Icon::Link, tr("Copy link to page"))
+                })
+                .inner
                 .clicked()
-        {
+                && can_copy_page;
+            *copy_sel_link |= ui
+                .add_enabled_ui(can_copy_sel, |ui| {
+                    crate::icons::button(ui, Icon::Copy, tr("Copy link to selection"))
+                })
+                .inner
+                .clicked()
+                && can_copy_sel;
+            external = crate::icons::icon_button(ui, Icon::External, tr("Open externally"))
+                .on_hover_text(tr("Open in the default app"))
+                .clicked();
+            tab_st.bar_w = ui.min_rect().width();
+            if tab_st.bar_w > ui.max_rect().width() {
+                ui.ctx().request_discard("pdf toolbar overflow");
+            }
+        }
+        if fit_h {
+            tab_st.zoom = ZoomMode::FitHeight;
+            tab_st.pending_zoom = None;
+        }
+        if one {
+            tab_st.zoom = ZoomMode::Scale(1.0);
+            tab_st.pending_zoom = None;
+        }
+        if invert {
             tab_st.dark_invert = !tab_st.dark_invert;
         }
-
-        if crate::icons::toggle(ui, Icon::Search, tr("Find"), tab_st.find.open)
-            .on_hover_text(tr("Find in PDF"))
-            .clicked()
-        {
+        if find {
             if tab_st.find.open {
                 tab_st.find.close();
             } else {
                 tab_st.find.open(None);
             }
         }
-
-        let can_copy_page = total > 0;
-        let can_copy_sel = total > 0 && tab_st.selection.is_some_and(|s| !s.is_empty());
-        if ui
-            .add_enabled_ui(can_copy_page, |ui| {
-                crate::icons::button(ui, Icon::Link, tr("Copy link to page"))
-            })
-            .inner
-            .clicked()
-            && can_copy_page
-        {
-            *copy_page_link = true;
-        }
-        if ui
-            .add_enabled_ui(can_copy_sel, |ui| {
-                crate::icons::button(ui, Icon::Copy, tr("Copy link to selection"))
-            })
-            .inner
-            .clicked()
-            && can_copy_sel
-        {
-            *copy_sel_link = true;
-        }
-
-        if crate::icons::icon_button(ui, Icon::External, tr("Open externally"))
-            .on_hover_text(tr("Open in the default app"))
-            .clicked()
-        {
+        if external {
             commands.push(Command::OpenExternal(path.to_path_buf()));
         }
     });

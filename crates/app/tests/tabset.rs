@@ -381,7 +381,7 @@ fn settings_sections_with_the_new_items() {
     settle(&mut h);
     h.get_by_label("More (5)").click();
     settle(&mut h);
-    h.get_by_label("Toolbar: new tab button");
+    h.get_by_label("New tab button");
     h.get_by_label("Status bar: workspace name");
 }
 

@@ -368,6 +368,13 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
         .ticket
         .as_deref()
         .filter(|_| s.host && matches!(s.conn, Conn::Waiting | Conn::Connected));
+    if let Some(t) = ticket {
+        ui.add(
+            egui::Label::new(egui::RichText::new(t).monospace().weak())
+                .truncate()
+                .show_tooltip_when_elided(false),
+        );
+    }
     ui.horizontal_wrapped(|ui| {
         if ticket.is_some() {
             if ui
@@ -413,55 +420,45 @@ fn session_ui(ui: &mut egui::Ui, st: &AppState, s: &Session, out: &mut Vec<Comma
             out.push(Command::Collab(Op::Stop(s.id)));
         }
     });
-    if !s.folder && ticket.is_none() {
+    if !s.folder {
         return;
     }
     egui::CollapsingHeader::new(tr("Details"))
         .id_salt(("collab_details", s.id))
         .show(ui, |ui| {
-            if let Some(mut t) = ticket {
-                ui.add(
-                    egui::TextEdit::multiline(&mut t)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(1)
-                        .font(egui::TextStyle::Monospace),
-                );
+            let mut line = trn("{n} note", "{n} notes", s.items.len());
+            if s.skipped > 0 {
+                line.push_str(", ");
+                line.push_str(&trn("{n} skipped", "{n} skipped", s.skipped));
             }
-            if s.folder {
-                let mut line = trn("{n} note", "{n} notes", s.items.len());
-                if s.skipped > 0 {
-                    line.push_str(", ");
-                    line.push_str(&trn("{n} skipped", "{n} skipped", s.skipped));
-                }
-                if s.truncated {
-                    line.push_str(", ");
-                    line.push_str(&fill(
-                        tr("stopped at the limit of {max}"),
-                        &[("max", &session::MAX_FOLDER_FILES.to_string())],
-                    ));
-                }
-                ui.weak(line);
-                for it in s.items.iter().take(200) {
-                    let n = s.peers_in(it.id).count();
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.link(&it.rel).clicked() {
-                            out.push(Command::OpenPath {
-                                path: it.path.clone(),
-                                new_tab: false,
-                                line: None,
-                            });
-                        }
-                        for p in s.peers_in(it.id) {
-                            dot(ui, p.color);
-                        }
-                        if n > 0 {
-                            ui.weak(trn("{n} here", "{n} here", n));
-                        }
-                    });
-                }
-                if s.items.len() > 200 {
-                    ui.weak(trn("and {n} more", "and {n} more", s.items.len() - 200));
-                }
+            if s.truncated {
+                line.push_str(", ");
+                line.push_str(&fill(
+                    tr("stopped at the limit of {max}"),
+                    &[("max", &session::MAX_FOLDER_FILES.to_string())],
+                ));
+            }
+            ui.weak(line);
+            for it in s.items.iter().take(200) {
+                let n = s.peers_in(it.id).count();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.link(&it.rel).clicked() {
+                        out.push(Command::OpenPath {
+                            path: it.path.clone(),
+                            new_tab: false,
+                            line: None,
+                        });
+                    }
+                    for p in s.peers_in(it.id) {
+                        dot(ui, p.color);
+                    }
+                    if n > 0 {
+                        ui.weak(trn("{n} here", "{n} here", n));
+                    }
+                });
+            }
+            if s.items.len() > 200 {
+                ui.weak(trn("and {n} more", "and {n} more", s.items.len() - 200));
             }
         });
 }
@@ -499,15 +496,6 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
         st.config.collab_closed.retain(|k| k != "shares");
     }
     ui.data_mut(|d| d.insert_temp(seen_id, n));
-    section(ui, st, "you", tr("You"), |ui, st| {
-        changed = me_section(ui, st);
-    });
-    section(ui, st, "share", tr("Share"), |ui, st| {
-        actions(ui, st, out);
-        if st.collab.picking.is_some() {
-            ui.weak(tr("Choose the folder in the system file dialog"));
-        }
-    });
     section(ui, st, "shares", tr("Active shares"), |ui, st| {
         if st.collab.sessions.is_empty() {
             ui.weak(tr("Nothing is shared"));
@@ -525,6 +513,15 @@ fn content(ui: &mut egui::Ui, st: &mut AppState, out: &mut Vec<Command>) -> bool
     });
     section(ui, st, "join", tr("Join a share"), |ui, st| {
         join_ui(ui, st, out);
+    });
+    section(ui, st, "share", tr("Share"), |ui, st| {
+        actions(ui, st, out);
+        if st.collab.picking.is_some() {
+            ui.weak(tr("Choose the folder in the system file dialog"));
+        }
+    });
+    section(ui, st, "you", tr("You"), |ui, st| {
+        changed = me_section(ui, st);
     });
     changed
 }

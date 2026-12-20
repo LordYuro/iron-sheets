@@ -24,10 +24,21 @@ pub(super) fn apply_trash_result(state: &mut CoreMut<'_>, path: PathBuf, res: st
                 );
             }
         }
-        Err(e) => state.status.error(fill(
-            tr("Cannot move to trash: {error}"),
-            &[("error", &e.to_string())],
-        )),
+        Err(e) => {
+            let msg = fill(
+                tr("Cannot move to trash: {error}"),
+                &[("error", &e.to_string())],
+            );
+            if std::fs::symlink_metadata(&path).is_ok() {
+                state.status.error_with(
+                    msg,
+                    crate::tr_noop!("Reveal in file manager"),
+                    Command::RevealInFileManager(path),
+                );
+            } else {
+                state.status.error(msg);
+            }
+        }
     }
 }
 
@@ -502,10 +513,14 @@ pub(super) fn create_note(state: &mut CoreMut<'_>, dir: &Path, value: &str) {
             state.tree.reveal(&path);
             *state.reveal_request = Some(path);
         }
-        Err(e) => state.status.error(fill(
-            tr("Cannot create note: {error}"),
-            &[("error", &e.to_string())],
-        )),
+        Err(e) => state.status.error_with(
+            fill(
+                tr("Cannot create note: {error}"),
+                &[("error", &e.to_string())],
+            ),
+            crate::tr_noop!("Reveal in file manager"),
+            Command::RevealInFileManager(dir.to_path_buf()),
+        ),
     }
 }
 
@@ -516,10 +531,14 @@ pub(super) fn create_folder(state: &mut CoreMut<'_>, parent: &Path, value: &str)
             state.tree.invalidate(parent);
             state.modules.on_save(&p);
         }
-        Err(e) => state.status.error(fill(
-            tr("Cannot create folder: {error}"),
-            &[("error", &e.to_string())],
-        )),
+        Err(e) => state.status.error_with(
+            fill(
+                tr("Cannot create folder: {error}"),
+                &[("error", &e.to_string())],
+            ),
+            crate::tr_noop!("Reveal in file manager"),
+            Command::RevealInFileManager(parent.to_path_buf()),
+        ),
     }
 }
 

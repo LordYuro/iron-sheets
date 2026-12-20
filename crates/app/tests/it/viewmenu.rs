@@ -324,3 +324,37 @@ fn edit_rows_are_disabled_without_an_editor() {
         );
     }
 }
+
+#[test]
+fn a_short_submenu_row_names_its_full_command_title_on_hover() {
+    let fx = Fx::new();
+    let mut h = harness(fx.opts(vec![fx.notes()]));
+    h.set_size(vec2(1100.0, 720.0));
+    st(&mut h)
+        .commands
+        .push(iron_sheets_app_core::command::Command::OpenPath {
+            path: fx.notes().join("Welcome.md"),
+            new_tab: false,
+            line: None,
+        });
+    settle(&mut h);
+    h.get_by_label("File").click();
+    settle(&mut h);
+    h.get_by_label("Export").click();
+    settle(&mut h);
+    assert!(
+        h.query_by_label("Export PDF...").is_none(),
+        "only the tooltip names it"
+    );
+    let row = h.get_by_label_contains("PDF...").rect();
+    h.get_by_label_contains("PDF...").hover();
+    for _ in 0..4 {
+        h.step();
+    }
+    shot(&mut h, "menu_submenu_full_title");
+    let tip = h.get_by_label("Export PDF...").rect();
+    assert!(
+        tip.top() >= row.top(),
+        "below the hovered row: {tip:?} {row:?}"
+    );
+}

@@ -162,3 +162,18 @@ fn the_calendar_language_names_months_and_starts_weeks_apart_from_the_app_langua
     settle(&mut h);
     assert!(h.query_by_label("March 2026").is_some());
 }
+
+#[test]
+fn choose_folder_opens_the_calendar_settings() {
+    let fx = Fx::new();
+    let mut h = open_nov_2026(&fx);
+    h.get_by_label("Choose folder...").click();
+    settle(&mut h);
+    let s = &st(&mut h).settings;
+    assert!(s.open);
+    assert_eq!(
+        s.section,
+        iron_sheets_app_core::settings_model::Section::Extensions
+    );
+    assert_eq!(s.current, Some("Calendar"));
+}

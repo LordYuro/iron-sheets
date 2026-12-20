@@ -295,7 +295,7 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
                 &[
                     "Restore session",
                     "Default view mode",
-                    "Untitled notes when the default view is Preview",
+                    "View for untitled notes",
                 ],
             ),
             (
@@ -541,17 +541,17 @@ pub static LAYOUT: &[(Section, &[Heading])] = &[
             (
                 crate::tr_noop!("Tab bar"),
                 &[
-                    "Toolbar: view mode buttons",
+                    "View mode buttons",
                     "    Source button",
                     "    Live button",
                     "    Split button",
                     "    Preview button",
                     MORE,
-                    "Ctrl+E skips hidden view buttons",
-                    "Toolbar: sync button",
-                    "Toolbar: new tab button",
-                    "Toolbar: back and forward buttons",
-                    "Toolbar: sidebar button",
+                    "Cycling skips hidden view modes",
+                    "Sync button",
+                    "New tab button",
+                    "Back and forward buttons",
+                    "Sidebar button",
                 ],
             ),
             (crate::tr_noop!("Sidebar"), &["Sidebar views"]),
@@ -903,7 +903,7 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::General,
-        crate::tr_noop!("Untitled notes when the default view is Preview"),
+        crate::tr_noop!("View for untitled notes"),
         crate::tr_noop!("View for new untitled notes while the default is Preview"),
         false,
         Kind::Choice(|c| &mut c.untitled_view, UNTITLED_VIEWS),
@@ -1272,7 +1272,7 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Toolbar: view mode buttons"),
+        crate::tr_noop!("View mode buttons"),
         crate::tr_noop!("Source, Split and Preview; the View menu and the palette stay"),
         false,
         Kind::Bool(|c| &mut c.toolbar_view_buttons),
@@ -1309,14 +1309,14 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Ctrl+E skips hidden view buttons"),
+        crate::tr_noop!("Cycling skips hidden view modes"),
         crate::tr_noop!("Cycle view mode skips modes whose button is turned off"),
         false,
         Kind::Bool(|c| &mut c.cycle_skips_hidden),
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Toolbar: sync button"),
+        crate::tr_noop!("Sync button"),
         crate::tr_noop!("Synchronized scrolling; the View menu and the palette stay"),
         false,
         Kind::Bool(|c| &mut c.toolbar_sync_button),
@@ -1330,21 +1330,21 @@ pub static ITEMS: &[Item] = &[
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Toolbar: new tab button"),
+        crate::tr_noop!("New tab button"),
         crate::tr_noop!("The + next to the tabs; Ctrl+T stays"),
         false,
         Kind::Bool(|c| &mut c.toolbar_new_tab),
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Toolbar: back and forward buttons"),
+        crate::tr_noop!("Back and forward buttons"),
         crate::tr_noop!("The arrows left of the tabs; Alt+Left and Alt+Right stay"),
         false,
         Kind::Bool(|c| &mut c.toolbar_nav_buttons),
     ),
     item(
         S::Toolbars,
-        crate::tr_noop!("Toolbar: sidebar button"),
+        crate::tr_noop!("Sidebar button"),
         crate::tr_noop!("Sidebar toggle left of Back and Forward; Ctrl+B still works"),
         false,
         Kind::Bool(|c| &mut c.status_sidebar_button),
@@ -2682,6 +2682,7 @@ pub struct SettingsUi {
     pub confirm_reset: bool,
     pub changed_only: bool,
     pub kb_show: KbShow,
+    pub kb_closed: Vec<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -3132,6 +3133,16 @@ pub(crate) fn apply_inner(state: &mut CoreMut<'_>, force: bool) {
             waker: state.waker,
             commands: state.commands,
         };
+        #[cfg(feature = "git")]
+        if now.module_git && !state.modules.enabled(crate::modules::GIT) {
+            let mut g = crate::git::GitModule::new();
+            let w = &state.workspace.git;
+            g.set_excludes(&now.excludes);
+            g.stage_repo_folders(&w.include, &w.exclude);
+            let (name, email) = crate::git::identity(state.config, w);
+            g.set_identity(name, email);
+            state.modules.enable(Box::new(g), cx);
+        }
         state.modules.sync(crate::modules::DEFS, state.config, cx);
     }
     #[cfg(feature = "spell")]
@@ -3714,6 +3725,19 @@ pub fn keyboard_groups(keymap: &Keymap, filter: &str, show: KbShow) -> Vec<KbRow
         out.push(KbRow::Cmd(*i));
     }
     out
+}
+
+pub fn fold_groups(rows: Vec<KbRow>, closed: &[&str]) -> Vec<KbRow> {
+    let mut hide = false;
+    rows.into_iter()
+        .filter(|r| match r {
+            KbRow::Group(g) => {
+                hide = closed.contains(g);
+                true
+            }
+            KbRow::Cmd(_) => !hide,
+        })
+        .collect()
 }
 
 pub fn matching_commands(query: &str) -> usize {
@@ -4447,6 +4471,21 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_keyboard_group_keeps_only_its_header_row() {
+        let rows = vec![
+            KbRow::Group("File"),
+            KbRow::Cmd(1),
+            KbRow::Cmd(2),
+            KbRow::Group("Edit"),
+            KbRow::Cmd(3),
+        ];
+        assert_eq!(
+            fold_groups(rows, &["File"]),
+            [KbRow::Group("File"), KbRow::Group("Edit"), KbRow::Cmd(3)]
+        );
+    }
+
+    #[test]
     fn keyboard_rows_are_grouped_by_menu_and_bound_by_default() {
         let km = Keymap::defaults();
         let rows = keyboard_groups(&km, "", KbShow::default());
@@ -4656,15 +4695,15 @@ mod tests {
             "{msg:?}"
         );
         for label in [
-            "Toolbar: back and forward buttons",
-            "Toolbar: new tab button",
-            "Toolbar: view mode buttons",
-            "Toolbar: sync button",
+            "Back and forward buttons",
+            "New tab button",
+            "View mode buttons",
+            "Sync button",
             "    Source button",
             "    Live button",
             "    Split button",
             "    Preview button",
-            "Toolbar: sidebar button",
+            "Sidebar button",
             "Status bar: workspace name",
             "Status bar: note count",
             "Status bar: save state",

@@ -23,6 +23,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     else {
         ui.add_space(8.0);
         ui.weak(tr("Add a folder to the workspace to use daily notes."));
+        if ui.button(tr("Add folder...")).clicked() {
+            state.commands.push(Command::AddRootDialog);
+        }
         return;
     };
     let today = Ymd::today();
@@ -202,6 +205,19 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
         if has {
             painter.circle_filled(pos2(rect.center().x, rect.bottom() - 4.0), 2.0, link);
         }
+    }
+    ui.add_space(4.0);
+    if ui
+        .small_button(tr("Choose folder..."))
+        .on_hover_text(tr("Daily notes folder and name in Settings"))
+        .clicked()
+    {
+        state.settings.open = true;
+        state.settings.go(
+            iron_sheets_app_core::settings_model::Section::Extensions,
+            Some("Calendar"),
+            ui.input(|i| i.time),
+        );
     }
     if let Some(d) = open {
         state.commands.push(Command::OpenDaily(Some(d)));

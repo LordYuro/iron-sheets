@@ -12,13 +12,17 @@ pub(super) fn drop_untitled(state: &mut CoreMut<'_>, path: &Path) {
     state.docs.discard(path);
     if let Err(e) = std::fs::remove_file(path) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            state.status.error(fill(
-                tr("Cannot delete {path}: {error}"),
-                &[
-                    ("path", &path.display().to_string()),
-                    ("error", &e.to_string()),
-                ],
-            ));
+            state.status.error_with(
+                fill(
+                    tr("Cannot delete {path}: {error}"),
+                    &[
+                        ("path", &path.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                ),
+                crate::tr_noop!("Reveal in file manager"),
+                Command::RevealInFileManager(path.to_path_buf()),
+            );
         }
     }
 }

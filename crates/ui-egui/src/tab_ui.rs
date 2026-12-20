@@ -133,7 +133,7 @@ pub(crate) fn nav_arrows(ui: &mut egui::Ui, state: &AppState, i: usize, out: &mu
         if r.clicked() && enabled {
             out.push(cmd);
         }
-        hide_button_menu(&r, "Toolbar: back and forward buttons", out);
+        hide_button_menu(&r, "Back and forward buttons", out);
     }
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn new_tab_button(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<
         if plus.clicked() {
             out.push(Command::NewTab);
         }
-        hide_button_menu(&plus, "Toolbar: new tab button", out);
+        hide_button_menu(&plus, "New tab button", out);
     }
 }
 
@@ -257,10 +257,10 @@ pub(crate) fn view_controls(
         );
         if hide_menu(&vm, |_| {}) {
             if show_modes {
-                out.push(Command::HideButton("Toolbar: view mode buttons"));
+                out.push(Command::HideButton("View mode buttons"));
             }
             if show_sync {
-                out.push(Command::HideButton("Toolbar: sync button"));
+                out.push(Command::HideButton("Sync button"));
             }
         }
         vm.on_hover_text(tip_with_key(&state.keymap, tr("View mode"), "view.cycle"));
@@ -286,7 +286,7 @@ pub(crate) fn view_controls(
             if r.clicked() {
                 out.push(Command::ToggleSyncScroll);
             }
-            hide_button_menu(&r, "Toolbar: sync button", out);
+            hide_button_menu(&r, "Sync button", out);
         }
     }
 }
@@ -626,8 +626,10 @@ fn empty_page(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .heading(),
         );
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new(tr("Start typing to begin an untitled note.")).weak());
+        if !no_roots {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(tr("Start typing to begin an untitled note.")).weak());
+        }
         ui.add_space(10.0);
         for (i, (label, hint, cmd)) in rows.into_iter().enumerate() {
             let mut b = egui::Button::new((label, egui::Atom::grow()));

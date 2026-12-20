@@ -348,7 +348,10 @@ fn command_row(
     if !hint.is_empty() {
         b = b.shortcut_text(hint);
     }
-    let r = ui.add_enabled(cmd.is_some(), b);
+    let mut r = ui.add_enabled(cmd.is_some(), b);
+    if label.is_some() && text != tr(info.title) {
+        r = r.on_hover_text(tr(info.title));
+    }
     if let Mark::Check(on) | Mark::Radio(on) = m {
         let role = if matches!(m, Mark::Radio(_)) {
             egui::Role::RadioButton
@@ -603,7 +606,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
     state.commands.extend(out);
 }
 
-pub(crate) const SIDEBAR_BUTTON: &str = "Toolbar: sidebar button";
+pub(crate) const SIDEBAR_BUTTON: &str = "Sidebar button";
 
 pub(crate) fn sidebar_button(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Command>) {
     let tip = if state.config.sidebar_visible {

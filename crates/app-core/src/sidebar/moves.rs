@@ -192,10 +192,11 @@ fn planned(state: &mut CoreMut<'_>, pending: Pending, links: Option<bool>, dnd: 
         return;
     }
     if let Err(e) = ops::rename(&from, &to) {
-        return state.status.error(fill(
-            tr("Cannot move: {error}"),
-            &[("error", &e.to_string())],
-        ));
+        return state.status.error_with(
+            fill(tr("Cannot move: {error}"), &[("error", &e.to_string())]),
+            crate::tr_noop!("Reveal in file manager"),
+            Command::RevealInFileManager(from),
+        );
     }
     state.docs.rename(&from, &to);
     crate::change_history::record(

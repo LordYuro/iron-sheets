@@ -981,6 +981,22 @@ impl AppConfig {
                     "Ignore colour overrides, themes and snippets",
                 ),
                 ("No caret trail", "Hide the caret trail"),
+                ("Toolbar: view mode buttons", "View mode buttons"),
+                ("Toolbar: sync button", "Sync button"),
+                ("Toolbar: new tab button", "New tab button"),
+                (
+                    "Toolbar: back and forward buttons",
+                    "Back and forward buttons",
+                ),
+                ("Toolbar: sidebar button", "Sidebar button"),
+                (
+                    "Ctrl+E skips hidden view buttons",
+                    "Cycling skips hidden view modes",
+                ),
+                (
+                    "Untitled notes when the default view is Preview",
+                    "View for untitled notes",
+                ),
                 ("No performance overlay", "Hide the performance overlay"),
                 (
                     "No new-tab image or quotes",
@@ -1120,6 +1136,27 @@ mod tests {
         assert_eq!(
             c.palette_recent,
             ["setting:Preview font=sans", "setting:Editor font=lilex"]
+        );
+    }
+
+    #[test]
+    fn renamed_toolbar_and_view_rows_keep_their_buttons_and_recents() {
+        let mut c = AppConfig {
+            newtab_buttons: vec!["setting:Toolbar: sync button".into()],
+            palette_recent: vec![
+                "setting:Ctrl+E skips hidden view buttons".into(),
+                "setting:Untitled notes when the default view is Preview=live".into(),
+            ],
+            ..AppConfig::default()
+        };
+        c.migrate(|_| None);
+        assert_eq!(c.newtab_buttons, ["setting:Sync button"]);
+        assert_eq!(
+            c.palette_recent,
+            [
+                "setting:Cycling skips hidden view modes",
+                "setting:View for untitled notes=live"
+            ]
         );
     }
 

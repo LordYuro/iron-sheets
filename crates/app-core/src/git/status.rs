@@ -42,15 +42,57 @@ fn config_stamp(common_dir: &Path) -> Stamp {
     let var = |k| std::env::var_os(k).map(PathBuf::from);
     let home = var("HOME").or_else(|| var("USERPROFILE"));
     let xdg = var("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
-    [
+    let mut files: Vec<PathBuf> = [
         Some(common_dir.join("config")),
         var("GIT_CONFIG_GLOBAL"),
-        home.map(|h| h.join(".gitconfig")),
+        home.as_ref().map(|h| h.join(".gitconfig")),
         xdg.map(|x| x.join("git").join("config")),
+        var("GIT_CONFIG_SYSTEM"),
+        cfg!(unix).then(|| PathBuf::from("/etc/gitconfig")),
+        var("ProgramFiles").map(|p| p.join("Git").join("etc").join("gitconfig")),
+        var("ProgramData").map(|p| p.join("Git").join("config")),
     ]
     .into_iter()
-    .map(|f| f.and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()))
-    .collect()
+    .flatten()
+    .collect();
+    let mut i = 0;
+    while i < files.len() && files.len() < 64 {
+        for f in include_paths(&files[i], home.as_deref()) {
+            if !files.contains(&f) {
+                files.push(f);
+            }
+        }
+        i += 1;
+    }
+    files
+        .iter()
+        .map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+fn include_paths(file: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let mut in_include = false;
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            let l = line.to_ascii_lowercase();
+            in_include = l.starts_with("[include]") || l.starts_with("[includeif");
+        } else if let Some((k, v)) = line.split_once('=')
+            && in_include
+            && k.trim().eq_ignore_ascii_case("path")
+        {
+            let v = v.trim().trim_matches('"');
+            let p = match (v.strip_prefix("~/"), home) {
+                (Some(rest), Some(h)) => h.join(rest),
+                _ => file.parent().unwrap_or(Path::new("")).join(v),
+            };
+            out.push(p);
+        }
+    }
+    out
 }
 
 fn identity(git_bin: &str, repo_root: &Path, common_dir: &Path) -> (String, String) {
@@ -382,6 +424,30 @@ mod tests {
         let det = parse_porcelain_v2(repo, gd, gd, &det_raw);
         assert!(det.detached && !det.unborn);
         assert_eq!(det.branch_display(), "HEAD (abcdef1)");
+    }
+
+    #[test]
+    fn config_stamp_follows_included_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let extra = tmp.path().join("extra.cfg");
+        std::fs::write(
+            tmp.path().join("config"),
+            "[core]\n\tbare = false\n[include]\n\tpath = extra.cfg\n",
+        )
+        .unwrap();
+        std::fs::write(&extra, "[user]\n\tname = A\n").unwrap();
+        let touch = |secs| {
+            std::fs::File::options()
+                .write(true)
+                .open(&extra)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+                .unwrap();
+        };
+        touch(1000);
+        let before = config_stamp(tmp.path());
+        touch(2000);
+        assert_ne!(config_stamp(tmp.path()), before);
     }
 
     #[test]

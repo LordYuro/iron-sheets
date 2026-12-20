@@ -265,8 +265,36 @@ fn typst_and_image_files_open() {
         std::thread::sleep(Duration::from_millis(20));
         h.step();
     }
+    settle(&mut h);
     shot(&mut h, "08-image-file");
     assert_eq!(h.state_mut().app().state.tabs.tabs.len(), 1);
+    h.get_by_label("PNG · 64×48");
+}
+
+#[test]
+fn a_huge_image_shows_its_own_size_not_the_shrunk_texture() {
+    let fx = Fx::new();
+    let big = fx.journal().join("huge.png");
+    image::RgbaImage::from_pixel(4200, 4100, image::Rgba([90, 120, 200, 255]))
+        .save(&big)
+        .expect("png");
+    let mut h = harness(fx.opts(vec![fx.journal()]));
+    h.state_mut()
+        .app()
+        .state
+        .commands
+        .push(iron_sheets::command::Command::OpenPath {
+            path: big,
+            new_tab: true,
+            line: None,
+        });
+    let t = std::time::Instant::now();
+    while h.query_by_label_contains("PNG · ").is_none() {
+        assert!(t.elapsed() < Duration::from_secs(30), "decoded");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    h.get_by_label("PNG · 4200×4100");
 }
 
 #[test]

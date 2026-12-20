@@ -53,6 +53,10 @@ impl PerTab<ImagePreview, PathBuf> {
         self.values().map(ImagePreview::in_flight).sum()
     }
 
+    pub fn size_of(&self, key: &std::path::Path) -> Option<[usize; 2]> {
+        self.0.get(key)?.2.dims
+    }
+
     pub fn texture_sizes(&self) -> Vec<[usize; 2]> {
         self.values()
             .filter_map(|p| p.texture.as_ref())
@@ -61,11 +65,14 @@ impl PerTab<ImagePreview, PathBuf> {
     }
 }
 
+type Decoded = (Tiled<egui::ColorImage>, [usize; 2]);
+
 #[derive(Default)]
 pub struct ImagePreview {
     version: Option<(u64, Option<std::time::SystemTime>)>,
     texture: Option<Tiled<egui::TextureHandle>>,
-    rx: Option<crossbeam_channel::Receiver<Result<Tiled<egui::ColorImage>, String>>>,
+    dims: Option<[usize; 2]>,
+    rx: Option<crossbeam_channel::Receiver<Result<Decoded, String>>>,
     error: Option<String>,
 }
 
@@ -80,6 +87,7 @@ impl ImagePreview {
 
     fn start_load(&mut self, ctx: &egui::Context, path: &std::path::Path) {
         self.texture = None;
+        self.dims = None;
         self.error = None;
         let (tx, rx) = crossbeam_channel::unbounded();
         self.rx = Some(rx);
@@ -91,6 +99,7 @@ impl ImagePreview {
                 let r = crate::preview::markdown::images::open(&p)
                     .map_err(|e| e.to_string())
                     .map(|img| {
+                        let dims = [img.width() as usize, img.height() as usize];
                         let k = (MAX_PIXELS / (f64::from(img.width()) * f64::from(img.height())))
                             .sqrt();
                         let img = if k < 1.0 {
@@ -104,7 +113,7 @@ impl ImagePreview {
                         let size = [rgba.width() as usize, rgba.height() as usize];
                         let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
                         drop(rgba);
-                        tiles::split(ci, side)
+                        (tiles::split(ci, side), dims)
                     });
                 let _ = tx.send(r);
                 crate::platform_egui::wake_root(&ctx);
@@ -121,8 +130,9 @@ impl ImagePreview {
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.rx else { return };
         match rx.try_recv() {
-            Ok(Ok(img)) => {
+            Ok(Ok((img, dims))) => {
                 self.texture = Some(img.load(ctx, "image_preview", Default::default()));
+                self.dims = Some(dims);
                 self.rx = None;
             }
             Ok(Err(e)) => {
@@ -323,8 +333,11 @@ mod tests {
             rx: Some(rx),
             ..Default::default()
         };
-        tx.send(Ok(tiles::split(egui::ColorImage::example(), 4096)))
-            .unwrap();
+        tx.send(Ok((
+            tiles::split(egui::ColorImage::example(), 4096),
+            [1, 1],
+        )))
+        .unwrap();
         st.poll(&ctx);
         assert!(st.rx.is_none() && st.in_flight() == 0);
         assert!(st.texture.is_some() && st.error.is_none());

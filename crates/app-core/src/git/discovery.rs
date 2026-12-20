@@ -239,6 +239,7 @@ fn probe_repo(git_bin: &str, ws_root: &Path) -> ProbeResult {
 pub(super) struct RepoFilter {
     include: Vec<PathBuf>,
     exclude: Vec<PathBuf>,
+    fold: bool,
 }
 
 impl RepoFilter {
@@ -265,16 +266,26 @@ impl RepoFilter {
         RepoFilter {
             include: resolve(include),
             exclude: resolve(exclude),
+            fold: cfg!(windows),
+        }
+    }
+
+    fn under(&self, p: &Path, base: &Path) -> bool {
+        if self.fold {
+            let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+            low(p).starts_with(low(base))
+        } else {
+            p.starts_with(base)
         }
     }
 
     fn excluded(&self, p: &Path) -> bool {
-        self.exclude.iter().any(|e| p.starts_with(e))
+        self.exclude.iter().any(|e| self.under(p, e))
     }
 
     pub(super) fn allows(&self, repo_root: &Path) -> bool {
         !self.excluded(repo_root)
-            && (self.include.is_empty() || self.include.iter().any(|i| repo_root.starts_with(i)))
+            && (self.include.is_empty() || self.include.iter().any(|i| self.under(repo_root, i)))
     }
 
     pub(super) fn may_descend(&self, dir: &Path) -> bool {
@@ -283,7 +294,7 @@ impl RepoFilter {
                 || self
                     .include
                     .iter()
-                    .any(|i| dir.starts_with(i) || i.starts_with(dir)))
+                    .any(|i| self.under(dir, i) || self.under(i, dir)))
     }
 }
 
@@ -672,6 +683,11 @@ mod tests {
         assert!(!f.may_descend(&b.join("proj").join("vendor")));
         let ex = RepoFilter::new(&roots, &[], &[a.to_string_lossy().into_owned()]);
         assert!(!ex.allows(&a.join("r")) && !ex.may_descend(&a) && ex.allows(&b));
+        let mut folded = RepoFilter::new(&roots, &["Notes".into()], &["Notes\\Vendor".into()]);
+        folded.fold = true;
+        assert!(folded.allows(&a.join("notes").join("x")));
+        assert!(!folded.allows(&a.join("notes").join("vendor")));
+        assert!(folded.may_descend(&a) && !folded.may_descend(&a.join("NOTES").join("VENDOR")));
     }
 
     #[test]

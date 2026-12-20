@@ -1156,6 +1156,24 @@ mod tests {
     use std::process::Command;
 
     #[test]
+    fn turning_git_on_at_runtime_starts_with_the_folder_lists() {
+        let (_d, mut state) = crate::test_support::state_with(&[]);
+        state.config.module_git = false;
+        crate::settings_model::apply(&mut state, false);
+        assert!(!state.modules.enabled(GIT));
+        state.modules.go_live(&mut ModuleCx {
+            waker: &state.waker,
+            commands: &mut state.commands,
+        });
+        state.workspace.git.exclude = vec!["vendor".into()];
+        state.config.module_git = true;
+        crate::settings_model::apply(&mut state, false);
+        let g = GitModule::of(&state).expect("git on");
+        assert_eq!(g.folders[1], vec!["vendor".to_string()]);
+        assert_eq!(g.scan_req_gen, 1, "one scan, already with the folder lists");
+    }
+
+    #[test]
     fn disabled_module_costs_nothing_and_config_defaults_true() {
         assert!(AppConfig::default().module_git);
         let (legacy, _) = AppConfig::from_json(b"{}", "test");

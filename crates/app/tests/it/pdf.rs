@@ -168,6 +168,7 @@ fn pdf_viewer_renders_navigates_zooms_thumbs_and_dark_invert() {
             && h.query_by_label("/ 4").is_some()
     });
     settle(&mut h);
+    h.get_by_label("PDF · 4 pages");
     {
         let st = &mut h.state_mut().app().state;
         assert_eq!(st.tabs.active_tab().unwrap().view, ViewMode::Preview);
@@ -1655,4 +1656,53 @@ fn arrow_keys_turn_pdf_pages_after_clicks_and_the_page_field() {
         "Right turns the page when zoomed"
     );
     shot(&mut h, "pdf-arrow-keys-zoomed");
+}
+
+#[test]
+fn a_narrow_pdf_toolbar_moves_its_last_buttons_into_a_more_menu() {
+    let fx = Fx::new();
+    let pdf_path = fx.notes().join("Guide.pdf");
+    std::fs::write(
+        &pdf_path,
+        test_pdf_bytes(&[("Page one", (0.25, 0.55, 0.90))], [612.0, 792.0]),
+    )
+    .expect("write Guide.pdf");
+    let mut h = harness_dt(fx.opts(vec![fx.notes()]), 0.05);
+    h.set_size(egui::vec2(1600.0, 700.0));
+    h.state_mut().app().state.commands.push(Command::OpenPath {
+        path: pdf_path.clone(),
+        new_tab: true,
+        line: None,
+    });
+    wait_until(&mut h, "pdf loaded", |h| {
+        h.state_mut()
+            .app()
+            .state
+            .ui
+            .pdf_preview
+            .page_count(&pdf_path)
+            == Some(1)
+    });
+    settle(&mut h);
+    assert!(h.query_by_label("Open externally").is_some(), "wide: icons");
+    assert!(h.query_by_label("\u{2026}").is_none());
+    h.set_size(egui::vec2(640.0, 700.0));
+    settle(&mut h);
+    shot(&mut h, "pdf_toolbar_narrow");
+    assert!(
+        h.query_by_label("Open externally").is_none(),
+        "narrow: in the menu"
+    );
+    h.get_by_label("\u{2026}").click();
+    settle(&mut h);
+    shot(&mut h, "pdf_toolbar_more_menu");
+    h.get_by_label("Open externally");
+    h.get_by_label("Actual size (100%)").click();
+    settle(&mut h);
+    assert!(h.query_by_label("100%").is_some(), "zoom from the menu");
+    h.get_by_label("\u{2026}").click();
+    settle(&mut h);
+    h.get_by_label("Find in PDF").click();
+    settle(&mut h);
+    assert!(h.query_by_label("\u{2026}").is_some() && h.query_by_label("Find in PDF").is_some());
 }
