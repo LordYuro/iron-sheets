@@ -1144,7 +1144,9 @@ paragraphs, details, one-line lists, tables with caption and spans, right-aligne
 same time): md parse median of 5 31.4 ms before / 38.2 ms after (before, every table with a `<caption>` fell back to
 one raw HTML block, so the after parse does more; it runs on the parse worker); full layout 217 frames / 555 ms
 before, 123 frames / 318 ms after; steady frame med 0.18 / 0.18 ms; wheel med 0.29 / 0.30 ms (p90 0.56 / 0.36);
-edit frame med 0.91 / 0.53 ms (p90 5.30 / 0.99). Limits: [issues/md-html-preview-limits.md](issues/md-html-preview-limits.md).
+edit frame med 0.91 / 0.53 ms (p90 5.30 / 0.99). After the review fixes (cell budget, span clamps, clipped strokes),
+on main, 2026-12-20, one agent building: md parse 43.3 ms; full layout 114 frames / 287 ms; steady 0.18 ms; wheel med
+0.28 ms (p90 0.33); edit frame med 0.43 ms (p90 1.30). Limits: [issues/md-html-preview-limits.md](issues/md-html-preview-limits.md).
 
 ### Settings per workspace, stored as differences, export and import (WP6)
 
