@@ -2297,6 +2297,12 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
         batch.extend(rx.try_iter());
         let mut last_snap: Option<EditorSnapshot> = None;
         let mut last_tick: Option<TickData> = None;
+        let mut pending_ptr: Option<Event> = None;
+        let flush_ptr = |w: &mut Worker, pending: &mut Option<Event>| {
+            if let Some(ev) = pending.take() {
+                w.handle(Job::InputEvent(ev));
+            }
+        };
         for j in batch {
             if sp.stop.load(Ordering::Relaxed) {
                 return;
@@ -2304,7 +2310,51 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             match j {
                 Job::EditorSnap(s) => last_snap = Some(*s),
                 Job::Tick(t) => last_tick = Some(t),
+                Job::InputEvent(Event::Pointer {
+                    kind,
+                    pos,
+                    delta,
+                    button,
+                    pane,
+                    norm,
+                }) if matches!(kind.as_str(), "move" | "drag" | "scroll") => {
+                    let merged = match &mut pending_ptr {
+                        Some(Event::Pointer {
+                            kind: p_kind,
+                            pos: p_pos,
+                            delta: p_delta,
+                            button: p_btn,
+                            pane: p_pane,
+                            norm: p_norm,
+                        }) if *p_kind == kind && *p_pane == pane && *p_btn == button => {
+                            if kind == "move" {
+                                *p_pos = pos;
+                                *p_delta = delta;
+                                *p_norm = norm;
+                            } else {
+                                p_delta[0] += delta[0];
+                                p_delta[1] += delta[1];
+                                *p_pos = pos;
+                                *p_norm = norm;
+                            }
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !merged {
+                        flush_ptr(&mut w, &mut pending_ptr);
+                        pending_ptr = Some(Event::Pointer {
+                            kind,
+                            pos,
+                            delta,
+                            button,
+                            pane,
+                            norm,
+                        });
+                    }
+                }
                 j => {
+                    flush_ptr(&mut w, &mut pending_ptr);
                     let counted = matches!(
                         j,
                         Job::Command { .. }
@@ -2320,6 +2370,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
                 }
             }
         }
+        flush_ptr(&mut w, &mut pending_ptr);
         if let Some(snap) = last_snap {
             w.handle_editor_snap(snap);
         }

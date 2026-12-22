@@ -1544,11 +1544,15 @@ impl PluginHost {
                 }
             }
             Msg::ShaderOps { plugin, ops } => {
+                let mut structure_changed = false;
                 for op in ops {
                     self.next_gpu_rev += 1;
                     let rev = self.next_gpu_rev;
                     match op {
                         ReadyShaderOp::RegisterShader { id, vert, frag } => {
+                            structure_changed = true;
+                            let vert = vert.map(Arc::from);
+                            let frag = Arc::from(frag);
                             if let Some((_, cur)) = self
                                 .gpu_shaders
                                 .iter_mut()
@@ -1584,6 +1588,7 @@ impl PluginHost {
                             }
                         }
                         ReadyShaderOp::RemoveShader { id } => {
+                            structure_changed = true;
                             self.gpu_shaders
                                 .retain(|(p, s)| !(p == &plugin && s.id == id));
                         }
@@ -1593,6 +1598,7 @@ impl PluginHost {
                             data,
                             layout,
                         } => {
+                            structure_changed = true;
                             let existing_idx = self
                                 .gpu_buffers
                                 .iter()
@@ -1640,6 +1646,7 @@ impl PluginHost {
                             }
                         }
                         ReadyShaderOp::RemoveBuffer { id } => {
+                            structure_changed = true;
                             self.gpu_buffers
                                 .retain(|(p, b)| !(p == &plugin && b.id == id));
                         }
@@ -1668,10 +1675,19 @@ impl PluginHost {
                                 .iter_mut()
                                 .find(|(p, cur)| p == &plugin && cur.id == id)
                             {
+                                if cur.shader != pass.shader
+                                    || cur.output_target != pass.output_target
+                                    || cur.feedback != pass.feedback
+                                    || cur.enabled != pass.enabled
+                                    || cur.draw != pass.draw
+                                {
+                                    structure_changed = true;
+                                }
                                 *cur = pass;
                             } else if self.gpu_passes.iter().filter(|(p, _)| p == &plugin).count()
                                 < MAX_PASSES
                             {
+                                structure_changed = true;
                                 self.gpu_passes.push((plugin.clone(), pass));
                             } else {
                                 self.log(
@@ -1681,12 +1697,15 @@ impl PluginHost {
                             }
                         }
                         ReadyShaderOp::RemovePass { id } => {
+                            structure_changed = true;
                             self.gpu_passes
                                 .retain(|(p, cur)| !(p == &plugin && cur.id == id));
                         }
                     }
                 }
-                self.shaders_gen += 1;
+                if structure_changed {
+                    self.shaders_gen += 1;
+                }
             }
             Msg::Invalidate => self.invalidate(),
             m @ (Msg::Edit { .. }

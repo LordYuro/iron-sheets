@@ -51,6 +51,7 @@ void main() {
 struct CompiledShader {
     rev: u64,
     program: Option<glow::Program>,
+    uniform_locs: FxHashMap<String, Option<glow::UniformLocation>>,
 }
 
 struct GpuBuf {
@@ -87,6 +88,7 @@ pub struct PluginGpu {
     fullscreen_vao: Option<glow::VertexArray>,
     fullscreen_vbo: Option<glow::Buffer>,
     composite_prog: Option<glow::Program>,
+    composite_u_tex: Option<glow::UniformLocation>,
     programs: FxHashMap<(String, String), CompiledShader>,
     buffers: FxHashMap<(String, String), GpuBuf>,
     vaos: FxHashMap<(String, String), CachedVao>,
@@ -107,8 +109,8 @@ struct PassJob {
     pass_id: String,
     shader_id: String,
     shader_rev: u64,
-    vert_src: String,
-    frag_src: String,
+    vert_src: Option<Arc<str>>,
+    frag_src: Arc<str>,
     blend: BlendMode,
     depth_test: bool,
     uniforms: BTreeMap<String, UniformVal>,
@@ -517,13 +519,19 @@ impl PluginGpu {
         }
     }
 
-    fn ensure_composite(&mut self, gl: &glow::Context) -> Result<glow::Program, String> {
+    fn ensure_composite(
+        &mut self,
+        gl: &glow::Context,
+    ) -> Result<(glow::Program, Option<glow::UniformLocation>), String> {
         if let Some(p) = self.composite_prog {
-            return Ok(p);
+            return Ok((p, self.composite_u_tex));
         }
         let p = link_program(gl, DEFAULT_FULLSCREEN_VERT, COMPOSITE_FRAG)?;
+        // SAFETY: valid GL program just linked on current context.
+        let loc = unsafe { gl.get_uniform_location(p, "u_tex") };
         self.composite_prog = Some(p);
-        Ok(p)
+        self.composite_u_tex = loc;
+        Ok((p, loc))
     }
 
     fn ensure_program(
@@ -534,12 +542,12 @@ impl PluginGpu {
         rev: u64,
         vert_src: &str,
         frag_src: &str,
-    ) -> Option<glow::Program> {
+    ) -> Option<(String, String)> {
         let key = (plugin.to_string(), shader_id.to_string());
         if let Some(cur) = self.programs.get(&key)
             && cur.rev == rev
         {
-            return cur.program;
+            return cur.program.map(|_| key);
         }
         if let Some(old) = self.programs.remove(&key)
             && let Some(p) = old.program
@@ -550,19 +558,26 @@ impl PluginGpu {
         match link_program(gl, vert_src, frag_src) {
             Ok(prog) => {
                 self.programs.insert(
-                    key,
+                    key.clone(),
                     CompiledShader {
                         rev,
                         program: Some(prog),
+                        uniform_locs: FxHashMap::default(),
                     },
                 );
-                Some(prog)
+                Some(key)
             }
             Err(err) => {
                 self.pending_errors
                     .push((plugin.to_string(), shader_id.to_string(), err));
-                self.programs
-                    .insert(key, CompiledShader { rev, program: None });
+                self.programs.insert(
+                    key,
+                    CompiledShader {
+                        rev,
+                        program: None,
+                        uniform_locs: FxHashMap::default(),
+                    },
+                );
                 None
             }
         }
@@ -691,14 +706,17 @@ impl PluginGpu {
         job: &PassJob,
         frame: &GpuFrameInfo,
     ) {
-        let Some(prog) = self.ensure_program(
+        let Some(prog_key) = self.ensure_program(
             gl,
             &job.plugin,
             &job.shader_id,
             job.shader_rev,
-            &job.vert_src,
+            job.vert_src.as_deref().unwrap_or(DEFAULT_FULLSCREEN_VERT),
             &job.frag_src,
         ) else {
+            return;
+        };
+        let Some(prog) = self.programs.get(&prog_key).and_then(|cs| cs.program) else {
             return;
         };
         let vp_px = info.viewport_in_pixels();
@@ -707,38 +725,16 @@ impl PluginGpu {
             return;
         }
         let target_fbo = painter.intermediate_fbo();
-        let is_es = gl.version().is_embedded;
 
-        // SAFETY: saving GL state modified by custom plugin shader pass.
-        let saved = unsafe {
-            let srgb = if !is_es {
-                gl.is_enabled(glow::FRAMEBUFFER_SRGB)
-            } else {
-                false
-            };
-            let state = (
-                gl.is_enabled(glow::BLEND),
-                gl.is_enabled(glow::DEPTH_TEST),
-                gl.is_enabled(glow::SCISSOR_TEST),
-                gl.is_enabled(glow::CULL_FACE),
-                gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
-                gl.get_parameter_i32(glow::CURRENT_PROGRAM),
-                gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING),
-                gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING),
-                gl.get_parameter_i32(glow::ELEMENT_ARRAY_BUFFER_BINDING),
-                srgb,
-            );
-            if !is_es && srgb {
-                gl.disable(glow::FRAMEBUFFER_SRGB);
-            }
+        // SAFETY: setting per-pass culling and depth state inside saved batch.
+        unsafe {
             gl.disable(glow::CULL_FACE);
             if job.depth_test {
                 gl.enable(glow::DEPTH_TEST);
             } else {
                 gl.disable(glow::DEPTH_TEST);
             }
-            state
-        };
+        }
 
         let mut screen_bound = false;
         if job.capture_screen {
@@ -882,6 +878,11 @@ impl PluginGpu {
         };
 
         if let Some(vao) = vao {
+            let mut locs = self
+                .programs
+                .get_mut(&prog_key)
+                .map(|cs| std::mem::take(&mut cs.uniform_locs))
+                .unwrap_or_default();
             // SAFETY: binding shader program, textures, host uniforms, plugin uniforms, and issuing validated draw.
             unsafe {
                 gl.use_program(Some(prog));
@@ -905,15 +906,15 @@ impl PluginGpu {
                     if let Some(nt) = native_tex {
                         gl.active_texture(glow::TEXTURE0 + u32::from(*unit));
                         gl.bind_texture(glow::TEXTURE_2D, Some(nt));
-                        let uname = format!("u_tex{unit}");
-                        if let Some(loc) = gl.get_uniform_location(prog, &uname) {
+                        let uname = tex_uniform_name(*unit);
+                        if let Some(loc) = cached_uniform_loc(gl, prog, &mut locs, uname) {
                             gl.uniform_1_i32(Some(&loc), i32::from(*unit));
                         }
                     }
                 }
                 if let Some(key) = &feedback_key
                     && let Some(pp) = self.feedback.get(key)
-                    && let Some(loc) = gl.get_uniform_location(prog, "u_prev_frame")
+                    && let Some(loc) = cached_uniform_loc(gl, prog, &mut locs, "u_prev_frame")
                 {
                     gl.active_texture(glow::TEXTURE6);
                     gl.bind_texture(glow::TEXTURE_2D, Some(pp.texs[pp.front]));
@@ -921,7 +922,7 @@ impl PluginGpu {
                 }
                 if screen_bound
                     && let Some(stex) = &self.screen_tex
-                    && let Some(loc) = gl.get_uniform_location(prog, "u_screen")
+                    && let Some(loc) = cached_uniform_loc(gl, prog, &mut locs, "u_screen")
                 {
                     gl.active_texture(glow::TEXTURE7);
                     gl.bind_texture(glow::TEXTURE_2D, Some(stex.tex));
@@ -931,6 +932,7 @@ impl PluginGpu {
                 upload_builtin_uniforms(
                     gl,
                     prog,
+                    &mut locs,
                     info,
                     job.rect,
                     frame,
@@ -938,7 +940,7 @@ impl PluginGpu {
                     job.resolution_scale,
                 );
                 for (name, val) in &job.uniforms {
-                    upload_custom_uniform(gl, prog, name, val);
+                    upload_custom_uniform(gl, prog, &mut locs, name, val);
                 }
 
                 match &job.draw {
@@ -1006,6 +1008,9 @@ impl PluginGpu {
                     }
                 }
             }
+            if let Some(cs) = self.programs.get_mut(&prog_key) {
+                cs.uniform_locs = locs;
+            }
         }
 
         let had_feedback = feedback_key.is_some();
@@ -1017,7 +1022,7 @@ impl PluginGpu {
                 (pp.texs[pp.front], pp.size[0], pp.size[1])
             };
             if job.output_target.is_none()
-                && let Ok(comp) = self.ensure_composite(gl)
+                && let Ok((comp, u_tex)) = self.ensure_composite(gl)
                 && let Ok(fs_vao) = self.ensure_fullscreen_vao(gl)
             {
                 // SAFETY: compositing completed feedback texture back onto target framebuffer.
@@ -1035,7 +1040,7 @@ impl PluginGpu {
                     gl.use_program(Some(comp));
                     gl.active_texture(glow::TEXTURE0);
                     gl.bind_texture(glow::TEXTURE_2D, Some(front_tex));
-                    if let Some(loc) = gl.get_uniform_location(comp, "u_tex") {
+                    if let Some(loc) = u_tex {
                         gl.uniform_1_i32(Some(&loc), 0);
                     }
                     gl.bind_vertex_array(Some(fs_vao));
@@ -1044,7 +1049,7 @@ impl PluginGpu {
             }
         }
 
-        // SAFETY: restoring GL state captured at entry.
+        // SAFETY: restoring target framebuffer and viewport/scissor after offscreen/feedback pass.
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
             if offscreen_target.is_some() || had_feedback {
@@ -1054,6 +1059,7 @@ impl PluginGpu {
                     vp_px.width_px,
                     vp_px.height_px,
                 );
+                gl.enable(glow::SCISSOR_TEST);
                 gl.scissor(
                     clip_px.left_px,
                     clip_px.from_bottom_px,
@@ -1061,34 +1067,6 @@ impl PluginGpu {
                     clip_px.height_px.max(0),
                 );
             }
-            if saved.0 {
-                gl.enable(glow::BLEND);
-            } else {
-                gl.disable(glow::BLEND);
-            }
-            if saved.1 {
-                gl.enable(glow::DEPTH_TEST);
-            } else {
-                gl.disable(glow::DEPTH_TEST);
-            }
-            if saved.2 {
-                gl.enable(glow::SCISSOR_TEST);
-            } else {
-                gl.disable(glow::SCISSOR_TEST);
-            }
-            if saved.3 {
-                gl.enable(glow::CULL_FACE);
-            } else {
-                gl.disable(glow::CULL_FACE);
-            }
-            if !is_es && saved.9 {
-                gl.enable(glow::FRAMEBUFFER_SRGB);
-            }
-            gl.active_texture(saved.4 as u32);
-            gl.use_program(non_zero_program(saved.5));
-            gl.bind_vertex_array(non_zero_vao(saved.6));
-            gl.bind_buffer(glow::ARRAY_BUFFER, non_zero_buffer(saved.7));
-            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, non_zero_buffer(saved.8));
         }
     }
 
@@ -1109,6 +1087,7 @@ impl PluginGpu {
             if let Some(p) = self.composite_prog.take() {
                 gl.delete_program(p);
             }
+            self.composite_u_tex = None;
             if let Some(v) = self.fullscreen_vao.take() {
                 gl.delete_vertex_array(v);
             }
@@ -1144,9 +1123,103 @@ fn non_zero_buffer(v: i32) -> Option<glow::Buffer> {
     non_zero_u32(v).map(glow::NativeBuffer)
 }
 
+fn tex_uniform_name(unit: u8) -> &'static str {
+    match unit {
+        0 => "u_tex0",
+        1 => "u_tex1",
+        2 => "u_tex2",
+        3 => "u_tex3",
+        4 => "u_tex4",
+        5 => "u_tex5",
+        6 => "u_tex6",
+        7 => "u_tex7",
+        _ => "u_tex0",
+    }
+}
+
+unsafe fn cached_uniform_loc(
+    gl: &glow::Context,
+    prog: glow::Program,
+    cache: &mut FxHashMap<String, Option<glow::UniformLocation>>,
+    name: &str,
+) -> Option<glow::UniformLocation> {
+    if let Some(&loc) = cache.get(name) {
+        return loc;
+    }
+    // SAFETY: caller holds current GL context and valid linked program.
+    let loc = unsafe { gl.get_uniform_location(prog, name) };
+    cache.insert(name.to_string(), loc);
+    loc
+}
+
+type SavedGlState = (bool, bool, bool, bool, i32, i32, i32, i32, i32, bool);
+
+fn save_gl_state(gl: &glow::Context, is_es: bool) -> SavedGlState {
+    // SAFETY: saving GL state once for a batch of plugin shader passes.
+    unsafe {
+        let srgb = if !is_es {
+            gl.is_enabled(glow::FRAMEBUFFER_SRGB)
+        } else {
+            false
+        };
+        let state = (
+            gl.is_enabled(glow::BLEND),
+            gl.is_enabled(glow::DEPTH_TEST),
+            gl.is_enabled(glow::SCISSOR_TEST),
+            gl.is_enabled(glow::CULL_FACE),
+            gl.get_parameter_i32(glow::ACTIVE_TEXTURE),
+            gl.get_parameter_i32(glow::CURRENT_PROGRAM),
+            gl.get_parameter_i32(glow::VERTEX_ARRAY_BINDING),
+            gl.get_parameter_i32(glow::ARRAY_BUFFER_BINDING),
+            gl.get_parameter_i32(glow::ELEMENT_ARRAY_BUFFER_BINDING),
+            srgb,
+        );
+        if !is_es && srgb {
+            gl.disable(glow::FRAMEBUFFER_SRGB);
+        }
+        state
+    }
+}
+
+fn restore_gl_state(gl: &glow::Context, is_es: bool, saved: SavedGlState) {
+    // SAFETY: restoring GL state captured at the start of the plugin shader batch.
+    unsafe {
+        if saved.0 {
+            gl.enable(glow::BLEND);
+        } else {
+            gl.disable(glow::BLEND);
+        }
+        if saved.1 {
+            gl.enable(glow::DEPTH_TEST);
+        } else {
+            gl.disable(glow::DEPTH_TEST);
+        }
+        if saved.2 {
+            gl.enable(glow::SCISSOR_TEST);
+        } else {
+            gl.disable(glow::SCISSOR_TEST);
+        }
+        if saved.3 {
+            gl.enable(glow::CULL_FACE);
+        } else {
+            gl.disable(glow::CULL_FACE);
+        }
+        if !is_es && saved.9 {
+            gl.enable(glow::FRAMEBUFFER_SRGB);
+        }
+        gl.active_texture(saved.4 as u32);
+        gl.use_program(non_zero_program(saved.5));
+        gl.bind_vertex_array(non_zero_vao(saved.6));
+        gl.bind_buffer(glow::ARRAY_BUFFER, non_zero_buffer(saved.7));
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, non_zero_buffer(saved.8));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 unsafe fn upload_builtin_uniforms(
     gl: &glow::Context,
     prog: glow::Program,
+    locs: &mut FxHashMap<String, Option<glow::UniformLocation>>,
     info: &egui::PaintCallbackInfo,
     rect: egui::Rect,
     f: &GpuFrameInfo,
@@ -1183,66 +1256,71 @@ unsafe fn upload_builtin_uniforms(
         ],
         None => [0.0, 0.0, 0.0, 0.0],
     };
-    let f1 = |name: &str, v: f32| {
+    let f1 = |locs: &mut FxHashMap<String, Option<glow::UniformLocation>>, name: &str, v: f32| {
         // SAFETY: caller holds current GL context and active shader program.
         unsafe {
-            if let Some(loc) = gl.get_uniform_location(prog, name) {
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, name) {
                 gl.uniform_1_f32(Some(&loc), v);
             }
         }
     };
-    let f2 = |name: &str, a: f32, b: f32| {
+    let f2 = |locs: &mut FxHashMap<String, Option<glow::UniformLocation>>,
+              name: &str,
+              a: f32,
+              b: f32| {
         // SAFETY: caller holds current GL context and active shader program.
         unsafe {
-            if let Some(loc) = gl.get_uniform_location(prog, name) {
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, name) {
                 gl.uniform_2_f32(Some(&loc), a, b);
             }
         }
     };
-    let f4 = |name: &str, v: [f32; 4]| {
-        // SAFETY: caller holds current GL context and active shader program.
-        unsafe {
-            if let Some(loc) = gl.get_uniform_location(prog, name) {
-                gl.uniform_4_f32(Some(&loc), v[0], v[1], v[2], v[3]);
+    let f4 =
+        |locs: &mut FxHashMap<String, Option<glow::UniformLocation>>, name: &str, v: [f32; 4]| {
+            // SAFETY: caller holds current GL context and active shader program.
+            unsafe {
+                if let Some(loc) = cached_uniform_loc(gl, prog, locs, name) {
+                    gl.uniform_4_f32(Some(&loc), v[0], v[1], v[2], v[3]);
+                }
             }
-        }
-    };
-    f1("u_time", f.time_s as f32);
-    f1("u_dt", f.dt_s);
+        };
+    f1(locs, "u_time", f.time_s as f32);
+    f1(locs, "u_dt", f.dt_s);
     // SAFETY: caller holds current GL context and active shader program.
     unsafe {
-        if let Some(loc) = gl.get_uniform_location(prog, "u_frame") {
+        if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_frame") {
             gl.uniform_1_i32(Some(&loc), f.frame as i32);
         }
     }
-    f2("u_resolution", res[0], res[1]);
-    f2("u_logical_size", log[0], log[1]);
-    f1("u_dpi", dpi);
-    f2("u_mouse", mx_norm, my_norm);
-    f2("u_mouse_px", mx_px, my_px);
-    f1("u_mouse_down", if f.pointer_down { 1.0 } else { 0.0 });
-    f4("u_caret", caret);
-    f2("u_scroll", f.scroll[0], f.scroll[1]);
-    f1("u_idle_s", f.idle_s);
-    f1("u_dark", if f.dark { 1.0 } else { 0.0 });
-    f4("u_theme_bg", f.theme_bg);
-    f4("u_theme_panel", f.theme_panel);
-    f4("u_theme_text", f.theme_text);
-    f4("u_theme_accent", f.theme_accent);
-    f4("u_theme_heading", f.theme_heading);
-    f4("u_theme_link", f.theme_link);
-    f4("u_theme_focus", f.theme_focus);
+    f2(locs, "u_resolution", res[0], res[1]);
+    f2(locs, "u_logical_size", log[0], log[1]);
+    f1(locs, "u_dpi", dpi);
+    f2(locs, "u_mouse", mx_norm, my_norm);
+    f2(locs, "u_mouse_px", mx_px, my_px);
+    f1(locs, "u_mouse_down", if f.pointer_down { 1.0 } else { 0.0 });
+    f4(locs, "u_caret", caret);
+    f2(locs, "u_scroll", f.scroll[0], f.scroll[1]);
+    f1(locs, "u_idle_s", f.idle_s);
+    f1(locs, "u_dark", if f.dark { 1.0 } else { 0.0 });
+    f4(locs, "u_theme_bg", f.theme_bg);
+    f4(locs, "u_theme_panel", f.theme_panel);
+    f4(locs, "u_theme_text", f.theme_text);
+    f4(locs, "u_theme_accent", f.theme_accent);
+    f4(locs, "u_theme_heading", f.theme_heading);
+    f4(locs, "u_theme_link", f.theme_link);
+    f4(locs, "u_theme_focus", f.theme_focus);
 }
 
 unsafe fn upload_custom_uniform(
     gl: &glow::Context,
     prog: glow::Program,
+    locs: &mut FxHashMap<String, Option<glow::UniformLocation>>,
     name: &str,
     val: &UniformVal,
 ) {
     // SAFETY: caller holds current GL context and active shader program.
     unsafe {
-        let Some(loc) = gl.get_uniform_location(prog, name) else {
+        let Some(loc) = cached_uniform_loc(gl, prog, locs, name) else {
             return;
         };
         match val {
@@ -1356,11 +1434,8 @@ pub fn paint_layer(
             pass_id: pass.id.clone(),
             shader_id: shader.id.clone(),
             shader_rev: shader.rev,
-            vert_src: shader
-                .vert
-                .clone()
-                .unwrap_or_else(|| DEFAULT_FULLSCREEN_VERT.to_string()),
-            frag_src: shader.frag.clone(),
+            vert_src: shader.vert.clone(),
+            frag_src: Arc::clone(&shader.frag),
             blend: pass.blend,
             depth_test: pass.depth_test,
             uniforms: pass.uniforms.clone(),
@@ -1384,8 +1459,13 @@ pub fn paint_layer(
         if let Some((ref live_s, ref live_b, ref live_rts, ref live_fb)) = prune {
             g.prune_live_keys(gen_id, live_s, live_b, live_rts, live_fb, gl);
         }
-        for job in &jobs {
-            g.execute_pass(gl, glow_painter, &info, job, &frame);
+        if !jobs.is_empty() {
+            let is_es = gl.version().is_embedded;
+            let saved = save_gl_state(gl, is_es);
+            for job in &jobs {
+                g.execute_pass(gl, glow_painter, &info, job, &frame);
+            }
+            restore_gl_state(gl, is_es, saved);
         }
     });
     painter.add(egui::PaintCallback {

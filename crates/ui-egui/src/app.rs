@@ -343,15 +343,16 @@ impl App {
         }
         #[cfg(feature = "plugins")]
         {
-            if let Some(fps) = st
+            let plugin_fps = st
                 .modules
                 .get::<iron_sheets_app_core::plugins::PluginHost>(
                     iron_sheets_app_core::modules::PLUGINS,
                 )
-                .map(|h| h.active_tick_hz().max(h.any_animated_fps()))
-                .filter(|&fps| fps > 0)
-            {
-                soonest(Duration::from_secs_f64(1.0 / f64::from(fps)));
+                .map_or(0, |h| h.active_tick_hz().max(h.any_animated_fps()));
+            if plugin_fps >= 60 {
+                ctx.request_repaint();
+            } else if plugin_fps > 0 {
+                ctx.request_repaint_after(Duration::from_secs_f64(1.0 / f64::from(plugin_fps)));
             }
         }
         if let Some(w) = wait {
