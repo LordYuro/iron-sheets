@@ -23,7 +23,7 @@ A note is shown on up to three *surfaces*: `source` (editor), `live` (editor, Li
 | `DecoSpan.surfaces` | filter | filter | filter |
 | `EditorSnapshot` (`viewport_changed`, `editor_state`) | `surfaces[]` entry | `surfaces[]` entry | `surfaces[]` entry |
 | `context_menu` items | `target` `source`/`editor`/`all` | `live`/`editor`/`all` | `preview`/`all` |
-| draw layers / shaders | `editor_overlay`, `editor_underlay` | same | `preview_overlay` |
+| draw layers / shaders | `editor_overlay`, `editor_underlay` | same | `preview_underlay`, `preview_overlay` |
 
 To special-case a surface, list it in `DecoSpan.surfaces`, pick a context menu `target`, or read `surface` on the event or snapshot. Old plugins keep working: their decorations and `all` context menu items now also appear in the preview.
 
@@ -226,14 +226,14 @@ Every field on the returned JSON object is optional (`{}` is valid).
   - `UiWidget` kinds: `label`, `heading`, `button`, `toggle`, `slider`, `select`, `text_input`, `color_picker`, `progress`, `sparkline`, `canvas`, `separator`, `row`, `column`.
 - **Layered 2D Draw Lists (`draw_layers`)**:
   Each `LayerPatch`: `{id, target, z, space: "px"|"norm", clear, cmds: [...]}`.
-  `target` values: `"window_bg"`, `"editor_underlay"`, `"editor_overlay"`, `"preview_overlay"`, `"window_overlay"`, `"pane:<id>"`. `px` coordinates are relative to the target's rect (`editor_overlay`: the editor pane, `preview_overlay`: the preview pane, see `SurfaceSnapshot.rect`).
+  `target` values: `"window_bg"`, `"editor_underlay"`, `"editor_overlay"`, `"preview_underlay"`, `"preview_overlay"`, `"window_overlay"`, `"pane:<id>"`. `px` coordinates are relative to the target's rect (`editor_overlay`: the editor pane, `preview_overlay`: the preview pane, see `SurfaceSnapshot.rect`).
   `DrawCmd` ops: `rect`, `circle`, `line`, `polyline`, `polygon`, `cubic_bezier`, `text`, `image`, `mesh`, `clip`, `reset_clip`.
 
 ---
 
 ## 6. GPU Shader API (`shaders`)
 
-Plugins can register GLSL shaders, upload vertex/instance/index buffers, and attach render passes to any of the 6 layers (`window_bg`, `editor_underlay`, `editor_overlay`, `preview_overlay`, `window_overlay`, `pane:<id>`).
+Plugins can register GLSL shaders, upload vertex/instance/index buffers, and attach render passes to any of the 7 layers (`window_bg`, `editor_underlay`, `editor_overlay`, `preview_underlay`, `preview_overlay`, `window_overlay`, `pane:<id>`).
 
 ### Cross-platform GLSL Portability Rules (Linux OpenGL 3.3 Core & Windows GLES 3.0)
 1. **Do NOT write `#version` or `precision` headers** (or if present at the top, Iron Sheets strips them) and write standard **GLSL 330 / 300 es** syntax (`in` / `out`, `out vec4 fragColor;`, `texture(...)`). The host automatically prepends `#version 330 core` on desktop OpenGL and `#version 300 es\nprecision highp float;\nprecision highp int;` on OpenGL ES / ANGLE.

@@ -244,7 +244,7 @@ pub struct PluginHost {
     huds: Vec<(String, HudWidget)>,
     gpu_shaders: Vec<(String, LoadedShader)>,
     gpu_buffers: Vec<(String, LoadedBuffer)>,
-    gpu_passes: Vec<(String, LoadedPass)>,
+    pub(super) gpu_passes: Vec<(String, LoadedPass)>,
     shaders_gen: u64,
     next_gpu_rev: u64,
 }
@@ -696,6 +696,19 @@ impl PluginHost {
         for (p, pass) in &self.gpu_passes {
             if let Some(rt) = &pass.output_target {
                 let key = (p.clone(), rt.clone());
+                if !out.contains(&key) {
+                    out.push(key);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn gpu_live_feedback_passes(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (p, pass) in &self.gpu_passes {
+            if pass.enabled && pass.feedback {
+                let key = (p.clone(), pass.id.clone());
                 if !out.contains(&key) {
                     out.push(key);
                 }

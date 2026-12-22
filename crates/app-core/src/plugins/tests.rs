@@ -3175,4 +3175,40 @@ mod running {
         assert!(p.settings.is_empty(), "settings must clear on Msg::Failed");
         assert!(!h.command("f", "ok", String::new(), None));
     }
+
+    #[test]
+    fn preview_underlay_parses_and_live_feedback_prunes_disabled() {
+        assert_eq!(
+            crate::plugins::LayerTarget::parse("preview_underlay"),
+            Ok(crate::plugins::LayerTarget::PreviewUnderlay)
+        );
+        let mut h = PluginHost::default();
+        let pass_on = crate::plugins::gpu::LoadedPass {
+            id: "fb".into(),
+            target: crate::plugins::LayerTarget::PreviewUnderlay,
+            z: 0,
+            shader: "s".into(),
+            blend: crate::plugins::gpu::BlendMode::Alpha,
+            depth_test: false,
+            uniforms: std::collections::BTreeMap::new(),
+            textures: Vec::new(),
+            draw: crate::plugins::gpu::DrawCall::Fullscreen,
+            capture_screen: false,
+            feedback: true,
+            output_target: None,
+            resolution_scale: 1.0,
+            animated: false,
+            fps: 60,
+            enabled: true,
+        };
+        let mut pass_off = pass_on.clone();
+        pass_off.id = "fb_off".into();
+        pass_off.enabled = false;
+        h.gpu_passes.push(("p".into(), pass_on));
+        h.gpu_passes.push(("p".into(), pass_off));
+        assert_eq!(
+            h.gpu_live_feedback_passes(),
+            vec![("p".to_string(), "fb".to_string())]
+        );
+    }
 }
