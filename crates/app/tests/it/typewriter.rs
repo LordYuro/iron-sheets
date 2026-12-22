@@ -297,3 +297,79 @@ fn typewriter_does_not_fight_preview_scrollsync_or_pending_cursor() {
         "pending_cursor jump to top is not overridden by typewriter: {ed_top}"
     );
 }
+
+#[test]
+fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
+    let (_fx, mut h, path) = open_split(&long_note(80));
+    let mid = st(&mut h).docs.get(&path).expect("doc").text.len() / 2;
+    st(&mut h)
+        .tabs
+        .active_tab_mut()
+        .expect("tab")
+        .pending_cursor = Some(mid..mid);
+    steps(&mut h, 300);
+    h.get_by_role(Role::MultilineTextInput).focus();
+    steps(&mut h, 100);
+    let head_before = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+
+    st(&mut h).config.typewriter = true;
+    st(&mut h).config.typewriter_height = 0.5;
+    steps(&mut h, 250);
+    let head_on = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    assert_eq!(head_on, head_before, "entering typewriter keeps caret byte");
+    let (cy_on, vh_on) = caret_viewport_y(&mut h);
+    assert!(
+        (cy_on - vh_on * 0.5).abs() < 6.0,
+        "entering typewriter centers caret: cy={cy_on}, target={}",
+        vh_on * 0.5
+    );
+
+    let off_before_enter = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
+    st(&mut h).config.animations = true;
+    h.key_press(Key::Enter);
+    h.step();
+    let off_after_one = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
+    steps(&mut h, 300);
+    let off_settled = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
+    assert!(
+        off_settled > off_before_enter + 4.0,
+        "Enter advances scroll offset: {off_before_enter} -> {off_settled}"
+    );
+    assert!(
+        off_after_one < off_settled - 0.5,
+        "Enter pans smoothly instead of snapping in 1 frame: after_one={off_after_one}, settled={off_settled}"
+    );
+    let (cy_enter, vh_enter) = caret_viewport_y(&mut h);
+    assert!(
+        (cy_enter - vh_enter * 0.5).abs() < 6.0,
+        "settled Enter keeps caret centered: cy={cy_enter}, target={}",
+        vh_enter * 0.5
+    );
+
+    let head_before_off = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    st(&mut h).config.typewriter = false;
+    steps(&mut h, 250);
+    let head_off = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    assert_eq!(head_off, head_before_off, "leaving typewriter keeps caret byte");
+    let (cy_off, vh_off) = caret_viewport_y(&mut h);
+    assert!(
+        (cy_off - vh_off * 0.5).abs() < 6.0,
+        "leaving typewriter keeps caret centered on screen: cy={cy_off}, target={}",
+        vh_off * 0.5
+    );
+}
