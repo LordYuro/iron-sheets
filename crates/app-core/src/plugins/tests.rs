@@ -3253,7 +3253,8 @@ mod running {
         assert!((cam.distance - 6.2).abs() < 1e-4);
         assert!((cam.fov_deg - 48.0).abs() < 1e-4);
 
-        let toml = "[permissions]\nvisual = true\ninput = true\n[events]\nstartup = true\ninput = true\n";
+        let toml =
+            "[permissions]\nvisual = true\ninput = true\n[events]\nstartup = true\ninput = true\n";
         let grant = PluginGrant {
             visual: true,
             input: true,

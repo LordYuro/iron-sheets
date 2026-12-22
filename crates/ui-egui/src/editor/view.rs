@@ -771,6 +771,8 @@ pub struct TabView {
     append_line: bool,
     was_typewriter: Option<bool>,
     tw_pan_target: Option<f32>,
+    tw_anchor: Option<(f32, u8)>,
+    tw_last_caret_row_y: Option<f32>,
     #[cfg(feature = "collab")]
     peer_carets: Vec<(u64, crate::caret::Caret)>,
 }
@@ -1704,6 +1706,8 @@ struct Env<'a> {
     block_w: f32,
     plugin_center_caret_y: Option<f32>,
     #[cfg(feature = "plugins")]
+    plugin_glyph_subs: &'a [[String; 2]],
+    #[cfg(feature = "plugins")]
     plugin_ctx: Option<crate::plugin_gpu::PluginRenderCtx<'a>>,
 }
 
@@ -1913,23 +1917,29 @@ pub(super) fn show_tab(
         take_focus,
     );
 
-    let (plugin_col_w, plugin_center_caret_y) = {
+    let (plugin_col_w, plugin_center_caret_y, plugin_glyph_subs) = {
         #[cfg(feature = "plugins")]
         {
             modules
                 .get::<iron_sheets_app_core::plugins::PluginHost>(
                     iron_sheets_app_core::modules::PLUGINS,
                 )
-                .map_or((None, None), |h| {
+                .map_or((None, None, &[][..]), |h| {
                     let s = h.editor_style();
-                    (s.column_max_width, s.center_caret_y)
+                    (
+                        s.column_max_width,
+                        s.center_caret_y,
+                        s.glyph_substitutions.as_deref().unwrap_or(&[]),
+                    )
                 })
         }
         #[cfg(not(feature = "plugins"))]
         {
-            (None::<f32>, None::<f32>)
+            (None::<f32>, None::<f32>, &[][..] as &[[String; 2]])
         }
     };
+    #[cfg(not(feature = "plugins"))]
+    let _ = plugin_glyph_subs;
     let config = &state.config;
     let avail_w = ui.available_width();
     let col_w = avail_w - entry.view.wrap_delta - gutter_w;
@@ -2031,6 +2041,8 @@ pub(super) fn show_tab(
         end_pad,
         block_w: if wrap.is_finite() { wrap } else { view_w },
         plugin_center_caret_y,
+        #[cfg(feature = "plugins")]
+        plugin_glyph_subs,
         #[cfg(feature = "plugins")]
         plugin_ctx: modules
             .get::<iron_sheets_app_core::plugins::PluginHost>(
@@ -3204,15 +3216,32 @@ fn lay_out(
         env.nested.is_none() && (env.config.typewriter || env.plugin_center_caret_y.is_some());
     let tw_toggled = entry.view.was_typewriter.is_some_and(|w| w != typewriter);
     entry.view.was_typewriter = Some(typewriter);
-    if !typewriter
-        || pending.is_some()
+    if pending.is_some()
         || scroll.user_scrolled
         || ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.01)
     {
+        entry.view.tw_anchor = None;
         entry.view.tw_pan_target = None;
+    }
+    if !typewriter {
+        entry.view.tw_pan_target = None;
+        entry.view.tw_last_caret_row_y = None;
     }
     if tw_toggled && pending.is_none() {
         entry.view.tw_pan_target = None;
+        entry.view.tw_last_caret_row_y = None;
+        let anchor_frac = if typewriter { tw_height } else { 0.5 };
+        entry.view.tw_anchor = Some((anchor_frac, 4));
+        if env.nested.is_none()
+            && !env.read_only
+            && ui.memory(|m| m.allows_interaction(ui.layer_id()))
+        {
+            ui.memory_mut(|m| m.request_focus(env.id));
+        }
+    }
+    if pending.is_none()
+        && let Some((anchor_frac, left)) = entry.view.tw_anchor
+    {
         let caret = |entry: &Cached| {
             (Canvas {
                 live: entry.live.as_ref(),
@@ -3230,16 +3259,12 @@ fn lay_out(
                 .copied()
         {
             let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
-            view.y = (u_y - view.h * 0.5).clamp(0.0, max_y);
+            view.y = (u_y - view.h * anchor_frac).clamp(0.0, max_y);
             let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
         }
         if let Some(r) = caret(entry) {
             let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
-            let target = if typewriter {
-                typewriter_y(r, view.h, tw_height, max_y)
-            } else {
-                (r.center().y - view.h * 0.5).clamp(0.0, max_y)
-            };
+            let target = typewriter_y(r, view.h, anchor_frac, max_y);
             jumped = true;
             entry.view.self_scrolled = true;
             view.y = target;
@@ -3247,13 +3272,15 @@ fn lay_out(
             let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
             if let Some(r2) = caret(entry) {
                 let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
-                view.y = if typewriter {
-                    typewriter_y(r2, view.h, tw_height, max_y)
-                } else {
-                    (r2.center().y - view.h * 0.5).clamp(0.0, max_y)
-                };
+                view.y = typewriter_y(r2, view.h, anchor_frac, max_y);
             }
             scroll.force = Some(view.y);
+        }
+        if left > 1 {
+            entry.view.tw_anchor = Some((anchor_frac, left - 1));
+            ui.ctx().request_repaint();
+        } else {
+            entry.view.tw_anchor = None;
         }
     }
     if let Some(target) = pending {
@@ -3308,17 +3335,25 @@ fn lay_out(
                 typewriter.then_some(tw_height),
             );
             if typewriter {
+                entry.view.tw_anchor = None;
                 scroll.follow = None;
             }
             if let Some(y) = y {
+                let row_y = r.center().y;
+                let line_changed = entry
+                    .view
+                    .tw_last_caret_row_y
+                    .is_none_or(|py| (row_y - py).abs() > 1.5);
+                entry.view.tw_last_caret_row_y = Some(row_y);
                 let smooth_tw = typewriter
+                    && line_changed
                     && env.config.animations
                     && ui.ctx().global_style().animation_time > 0.0
                     && (y - view.y).abs() <= view.h * 0.75;
                 if smooth_tw {
                     entry.view.tw_pan_target = Some(y);
                     scroll.follow = None;
-                } else {
+                } else if !typewriter || line_changed || entry.view.tw_pan_target.is_none() {
                     entry.view.tw_pan_target = None;
                     jumped = true;
                     entry.view.self_scrolled = true;
@@ -3343,9 +3378,9 @@ fn lay_out(
         let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
         let target = raw_target.clamp(0.0, max_y);
         let dt = ui.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
-        let alpha = 1.0 - (-dt * 18.0).exp();
+        let alpha = 1.0 - (-dt * 42.0).exp();
         let diff = target - view.y;
-        if diff.abs() <= 0.6 {
+        if diff.abs() <= 0.8 {
             view.y = target;
             entry.view.tw_pan_target = None;
         } else {
@@ -3389,7 +3424,12 @@ fn lay_out(
             &mut view,
             (view_y, before_h, shift),
             jumped,
-            typewriter && (edited || moved || tw_toggled || entry.view.tw_pan_target.is_some()),
+            typewriter
+                && (edited
+                    || moved
+                    || tw_toggled
+                    || entry.view.tw_anchor.is_some()
+                    || entry.view.tw_pan_target.is_some()),
         );
     }
     Laid {
@@ -3878,6 +3918,21 @@ fn paint(
             style,
             id,
             &mut out.plugin_cmds,
+        );
+    }
+    #[cfg(feature = "plugins")]
+    if !env.plugin_glyph_subs.is_empty() {
+        let active_head = ui.memory(|m| m.has_focus(id)).then(|| sel.primary().head);
+        paint_plugin_glyph_subs(
+            ui,
+            &painter,
+            &canvas,
+            env.plugin_glyph_subs,
+            text,
+            big.as_ref(),
+            visible.clone(),
+            style,
+            active_head,
         );
     }
     #[cfg(feature = "plugins")]
@@ -4913,6 +4968,94 @@ fn paint_extra_decos(
                 id.with((r.start, k)),
                 plugin_cmds,
             );
+        }
+    }
+}
+
+#[cfg(feature = "plugins")]
+#[allow(clippy::too_many_arguments)]
+fn paint_plugin_glyph_subs(
+    ui: &Ui,
+    painter: &egui::Painter,
+    canvas: &Canvas<'_>,
+    subs: &[[String; 2]],
+    text: &str,
+    big: Option<&iron_sheets_md::WindowHighlighter>,
+    visible: Range<usize>,
+    style: &EditorStyle,
+    active_head: Option<usize>,
+) {
+    let bg = ui.visuals().panel_fill;
+    for i in visible {
+        if canvas.lines.hidden(i) || canvas.lines.replaced(i) {
+            continue;
+        }
+        let Some((y, g)) = canvas.lines.paragraph(i) else {
+            continue;
+        };
+        let Some(r) = canvas.lines.range(i) else {
+            continue;
+        };
+        if r.is_empty() {
+            continue;
+        }
+        let skip = super::highlight::skip_ranges_at(text, big, r.start, r.end).unwrap_or_default();
+        let unit = &text[r.clone()];
+        let at = canvas.origin + egui::Vec2::Y * y;
+        let mut idx = 0usize;
+        while idx < unit.len() {
+            if !unit.is_char_boundary(idx) {
+                idx += 1;
+                continue;
+            }
+            if skip.iter().any(|sr| idx >= sr.start && idx < sr.end) {
+                idx += 1;
+                continue;
+            }
+            let rest = &unit[idx..];
+            let mut matched: Option<(&str, &str)> = None;
+            for [pat, repl] in subs {
+                if rest.starts_with(pat.as_str()) {
+                    let end = idx + pat.len();
+                    let overlaps_skip = skip.iter().any(|sr| idx < sr.end && end > sr.start);
+                    if !overlaps_skip {
+                        matched = Some((pat.as_str(), repl.as_str()));
+                        break;
+                    }
+                }
+            }
+            if let Some((pat, repl)) = matched {
+                let end = idx + pat.len();
+                let abs_start = r.start + idx;
+                let abs_end = r.start + end;
+                let caret_inside = active_head.is_some_and(|h| h >= abs_start && h <= abs_end);
+                if !caret_inside {
+                    let c0 = unit[..idx].chars().count();
+                    let c1 = unit[..end].chars().count();
+                    let p0 = g.pos_from_cursor(CCursor::new(c0));
+                    let p1 = g.pos_from_cursor(CCursor::new(c1));
+                    if (p0.min.y - p1.min.y).abs() < 1.0 {
+                        let span_rect = Rect::from_min_max(
+                            egui::pos2(p0.min.x, p0.min.y),
+                            egui::pos2(p1.max.x.max(p0.min.x + 2.0), p1.max.y),
+                        )
+                        .translate(at.to_vec2());
+                        crate::plugin_decos::paint_glyph_replace(
+                            painter,
+                            span_rect,
+                            repl,
+                            &style.font_id,
+                            style.text,
+                            bg,
+                        );
+                    }
+                }
+                idx = end;
+            } else if let Some(ch) = rest.chars().next() {
+                idx += ch.len_utf8();
+            } else {
+                break;
+            }
         }
     }
 }

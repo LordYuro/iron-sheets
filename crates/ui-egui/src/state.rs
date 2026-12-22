@@ -55,8 +55,8 @@ impl HostCameraState {
         let (right, up) = self.right_up_vectors();
         let scale = self.distance * 0.0018;
         for k in 0..3 {
-            self.target[k] = (self.target[k] - right[k] * dx * scale + up[k] * dy * scale)
-                .clamp(-14.0, 14.0);
+            self.target[k] =
+                (self.target[k] - right[k] * dx * scale + up[k] * dy * scale).clamp(-14.0, 14.0);
         }
     }
 

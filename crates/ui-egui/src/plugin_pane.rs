@@ -90,7 +90,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
         ),
         PaneState::Waiting => note(ui, tr("Loading..."), None, &mut out),
         PaneState::Ready(m) => {
-            let (a, canvas_rect) = panel(ui, render, (plugin, pane), m, &mut ustate.plugin_rt, &mut out);
+            let (a, canvas_rect) = panel(
+                ui,
+                render,
+                (plugin, pane),
+                m,
+                &mut ustate.plugin_rt,
+                &mut out,
+            );
             acts = a;
             ustate.plugin_rt.active_pane_rect =
                 canvas_rect.map(|r| (ui.ctx().cumulative_pass_nr(), r));
