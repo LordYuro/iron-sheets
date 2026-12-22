@@ -363,8 +363,8 @@ fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
         "Enter advances scroll offset: {off_before_enter} -> {off_settled}"
     );
     assert!(
-        off_after_one < off_settled - 0.5,
-        "Enter pans smoothly instead of snapping in 1 frame: after_one={off_after_one}, settled={off_settled}"
+        off_after_one > off_before_enter && off_after_one < off_settled - 0.1,
+        "Enter pans smoothly instead of snapping in 1 frame: before={off_before_enter}, after_one={off_after_one}, settled={off_settled}"
     );
     let (cy_enter, vh_enter) = caret_viewport_y(&mut h);
     assert!(

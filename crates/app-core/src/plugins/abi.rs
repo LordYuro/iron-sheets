@@ -563,6 +563,7 @@ pub struct EditorStylePatch {
     pub column_max_width: Option<f32>,
     pub center_caret_y: Option<f32>,
     pub hide_chrome: Option<bool>,
+    pub glyph_substitutions: Option<Vec<[String; 2]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
