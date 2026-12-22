@@ -1904,6 +1904,25 @@ impl Worker {
                         api_minor: abi::API_MINOR,
                     };
                     self.call(i, &ev);
+                    if !self.slots[i].failed {
+                        let (theme, editor, want_theme, want_vp) = {
+                            let s = &self.slots[i];
+                            let env = self.env.lock();
+                            (
+                                env.theme.clone(),
+                                env.editor.clone(),
+                                s.m.events.theme_changed
+                                    && (s.m.permissions.theme || s.m.permissions.visual),
+                                s.m.permissions.read && s.m.events.viewport,
+                            )
+                        };
+                        if want_theme && let Some(t) = theme {
+                            self.call(i, &Event::ThemeChanged(t));
+                        }
+                        if want_vp && editor.active_tab_id.is_some() && !self.slots[i].failed {
+                            self.call(i, &Event::ViewportChanged(Box::new(editor)));
+                        }
+                    }
                     self.emit_host_flags();
                 }
             }
