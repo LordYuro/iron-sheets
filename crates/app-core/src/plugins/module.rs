@@ -1,5 +1,5 @@
 use super::abi::{
-    Active, EditorSnapshot, EditorStylePatch, Event, MAX_TOAST, Mark, SettingControl,
+    Active, Camera3DSpec, EditorSnapshot, EditorStylePatch, Event, MAX_TOAST, Mark, SettingControl,
     ThemeOverridePatch, ThemeSnapshot, TintScopeSpec,
 };
 use super::draw::{
@@ -69,6 +69,7 @@ pub struct PanelModel {
     pub cells: Vec<GridCell>,
     pub widgets: Vec<UiWidget>,
     pub canvas: Option<String>,
+    pub camera_3d: Option<Camera3DSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

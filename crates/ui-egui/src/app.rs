@@ -769,6 +769,10 @@ impl App {
 
     fn panels(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, root_focused: bool) {
         let st = &mut self.state;
+        #[cfg(feature = "plugins")]
+        {
+            st.ui.plugin_rt.dragging_camera_pane = false;
+        }
         crate::preview::popup::PagePopup::take_escape(ctx, st);
         let hide_chrome = {
             #[cfg(feature = "plugins")]
@@ -1109,6 +1113,7 @@ impl App {
             theme_heading: c4(st.ui.theme.editor.heading),
             theme_link: c4(vis.hyperlink_color),
             theme_focus: rgba4(st.ui.theme.base_model.ui.focus_ring),
+            camera_3d: None,
         };
     }
 
@@ -1190,6 +1195,9 @@ impl App {
                         }
                         egui::Event::PointerMoved(pos) => {
                             activity = true;
+                            if st.ui.plugin_rt.dragging_camera_pane {
+                                continue;
+                            }
                             let allow_move = st.ui.plugin_rt.last_pointer_sent.is_none_or(|t| {
                                 now.saturating_duration_since(t) >= Duration::from_millis(16)
                             });
