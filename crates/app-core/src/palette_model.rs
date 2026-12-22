@@ -1135,6 +1135,19 @@ impl PaletteModel {
                                         .position(|c| c.id == *id && c.offered())
                                         .map(RowKind::Setting)
                                 })
+                                .or_else(|| {
+                                    #[cfg(feature = "plugins")]
+                                    {
+                                        self.plugin_cmds
+                                            .iter()
+                                            .find(|c| *c.id == *id)
+                                            .map(|c| RowKind::PluginCmd(c.id.clone()))
+                                    }
+                                    #[cfg(not(feature = "plugins"))]
+                                    {
+                                        None
+                                    }
+                                })
                         })
                         .collect();
                     let mut rows: Vec<Row> = top
@@ -1282,6 +1295,8 @@ impl PaletteModel {
         let id = match self.rows.get(i).map(|r| &r.kind) {
             Some(RowKind::Cmd(c)) => Some(all_commands()[*c].id),
             Some(RowKind::Setting(c)) => Some(crate::setting_cmds::setting_cmds()[*c].id.as_str()),
+            #[cfg(feature = "plugins")]
+            Some(RowKind::PluginCmd(id)) => Some(id.as_ref()),
             _ => None,
         };
         if let Some(id) = id {
@@ -1970,6 +1985,36 @@ mod tests {
             m.rows()
                 .iter()
                 .filter(|r| r.name == "Show line numbers")
+                .count(),
+            1
+        );
+    }
+
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn a_plugin_command_run_from_the_palette_comes_first_next_time() {
+        let (_d, mut state) = state_with(VAULT);
+        let mut m = PaletteModel::default();
+        m.plugin_cmds = vec![crate::plugins::PluginCmd {
+            id: "larp/toggle-typewriter".into(),
+            title: "Larp: Typewriter Focus Mode".into(),
+            plugin: "Larp".into(),
+        }];
+        m.plugin_gen = 1;
+        m.begin(PaletteMode::Commands);
+        m.query = "typewriter focus".into();
+        m.refresh_with(&state, None);
+        assert!(matches!(m.rows()[0].kind, RowKind::PluginCmd(_)));
+        m.activate(0, false, &mut state);
+        assert_eq!(state.config.palette_recent, ["larp/toggle-typewriter"]);
+        m.begin(PaletteMode::Commands);
+        m.refresh_with(&state, None);
+        assert_eq!(m.rows()[0].name, "Larp: Typewriter Focus Mode");
+        assert_eq!(m.rows()[0].dir, "recent");
+        assert_eq!(
+            m.rows()
+                .iter()
+                .filter(|r| r.name == "Larp: Typewriter Focus Mode")
                 .count(),
             1
         );
