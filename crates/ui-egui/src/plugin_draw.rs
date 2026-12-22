@@ -664,7 +664,11 @@ pub fn show_huds(ctx: &egui::Context, state: &mut AppState) {
             let (pos, pivot) = hud_pos(hud.anchor, hud.offset, screen, caret);
             let mut acts = Vec::new();
             let area = egui::Area::new(Id::NULL.with(("plugin_hud", plugin, &hud.id)))
-                .order(egui::Order::Foreground)
+                .order(if hud.interactive {
+                    egui::Order::Tooltip
+                } else {
+                    egui::Order::Foreground
+                })
                 .interactable(hud.interactive)
                 .pivot(pivot)
                 .fixed_pos(pos);

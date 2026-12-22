@@ -429,6 +429,7 @@ impl PluginGpu {
         live_shaders: &[(String, String)],
         live_buffers: &[(String, String)],
         live_rts: &[(String, String)],
+        live_feedback: &[(String, String)],
         gl: &glow::Context,
     ) {
         if self.shaders_gen == gen_id {
@@ -470,6 +471,17 @@ impl PluginGpu {
         for k in dead_rts {
             if let Some(rt) = self.render_targets.remove(&k) {
                 delete_offscreen_rt(gl, rt);
+            }
+        }
+        let dead_fb: Vec<(String, String)> = self
+            .feedback
+            .keys()
+            .filter(|k| !live_feedback.contains(k))
+            .cloned()
+            .collect();
+        for k in dead_fb {
+            if let Some(pp) = self.feedback.remove(&k) {
+                delete_ping_pong(gl, pp);
             }
         }
     }
@@ -1293,7 +1305,8 @@ pub fn paint_layer(
     let prune = ctx.gpu.lock().needs_prune(gen_id).then(|| {
         let (s, b) = ctx.host.gpu_live_keys();
         let rts = ctx.host.gpu_live_render_targets();
-        (s, b, rts)
+        let fb = ctx.host.gpu_live_feedback_passes();
+        (s, b, rts, fb)
     });
     let passes = ctx.host.gpu_passes_for(target);
     if (passes.is_empty() && prune.is_none()) || !rect.is_positive() {
@@ -1352,8 +1365,8 @@ pub fn paint_layer(
     let cb = egui_glow::CallbackFn::new(move |info, glow_painter| {
         let mut g = gpu.lock();
         let gl = glow_painter.gl();
-        if let Some((ref live_s, ref live_b, ref live_rts)) = prune {
-            g.prune_live_keys(gen_id, live_s, live_b, live_rts, gl);
+        if let Some((ref live_s, ref live_b, ref live_rts, ref live_fb)) = prune {
+            g.prune_live_keys(gen_id, live_s, live_b, live_rts, live_fb, gl);
         }
         for job in &jobs {
             g.execute_pass(gl, glow_painter, &info, job, &frame);
