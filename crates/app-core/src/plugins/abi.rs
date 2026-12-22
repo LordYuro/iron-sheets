@@ -138,6 +138,14 @@ pub enum Event {
         pane: Option<String>,
         norm: Option<[f32; 2]>,
     },
+    Camera {
+        pane: String,
+        yaw: f32,
+        pitch: f32,
+        distance: f32,
+        target: [f32; 3],
+        aspect: f32,
+    },
     Idle {
         idle_ms: u64,
         active: bool,
@@ -744,6 +752,50 @@ pub struct Open {
     pub line: Option<u32>,
 }
 
+fn default_cam_yaw() -> f32 {
+    0.45
+}
+
+fn default_cam_pitch() -> f32 {
+    0.52
+}
+
+fn default_cam_dist() -> f32 {
+    6.2
+}
+
+fn default_cam_fov() -> f32 {
+    48.0
+}
+
+fn default_cam_min_dist() -> f32 {
+    1.2
+}
+
+fn default_cam_max_dist() -> f32 {
+    24.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Camera3DSpec {
+    #[serde(default = "default_cam_yaw")]
+    pub yaw: f32,
+    #[serde(default = "default_cam_pitch")]
+    pub pitch: f32,
+    #[serde(default = "default_cam_dist")]
+    pub distance: f32,
+    #[serde(default)]
+    pub target: [f32; 3],
+    #[serde(default = "default_cam_fov")]
+    pub fov_deg: f32,
+    #[serde(default = "default_cam_min_dist")]
+    pub min_distance: f32,
+    #[serde(default = "default_cam_max_dist")]
+    pub max_distance: f32,
+    #[serde(default)]
+    pub reset_seq: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Panel {
     pub title: String,
@@ -757,6 +809,8 @@ pub struct Panel {
     pub widgets: Vec<super::draw::UiWidget>,
     #[serde(default)]
     pub canvas: Option<String>,
+    #[serde(default)]
+    pub camera_3d: Option<Camera3DSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

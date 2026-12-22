@@ -3241,4 +3241,52 @@ mod running {
             vec![("p".to_string(), "fb".to_string())]
         );
     }
+
+    #[test]
+    fn panel_camera_3d_deserializes_and_camera_events_coalesce() {
+        let p: crate::plugins::abi::Panel = serde_json::from_str(
+            r#"{"title":"Galaxy","canvas":"galaxy","camera_3d":{"reset_seq":3}}"#,
+        )
+        .unwrap();
+        let cam = p.camera_3d.expect("camera_3d");
+        assert_eq!(cam.reset_seq, 3);
+        assert!((cam.distance - 6.2).abs() < 1e-4);
+        assert!((cam.fov_deg - 48.0).abs() < 1e-4);
+
+        let toml = "[permissions]\nvisual = true\ninput = true\n[events]\nstartup = true\ninput = true\n";
+        let grant = PluginGrant {
+            visual: true,
+            input: true,
+            ..ON
+        };
+        let w = worker(&[("gal", toml, recorder())], &[("gal", grant)]);
+        let _ = collect(&w);
+        w.jobs
+            .send(Job::InputEvent(Event::Camera {
+                pane: "galaxy".into(),
+                yaw: 1.0,
+                pitch: 0.2,
+                distance: 5.0,
+                target: [0.0, 0.0, 0.0],
+                aspect: 1.5,
+            }))
+            .unwrap();
+        w.jobs
+            .send(Job::InputEvent(Event::Camera {
+                pane: "galaxy".into(),
+                yaw: 2.0,
+                pitch: 0.3,
+                distance: 4.0,
+                target: [1.0, 0.0, 0.0],
+                aspect: 1.5,
+            }))
+            .unwrap();
+        let t = toasts(&collect(&w));
+        assert!(
+            t.iter().any(|(p, msg)| p == "gal"
+                && msg.contains("'type':'camera'")
+                && msg.contains("'yaw':2.0")),
+            "expected coalesced camera event, got: {t:?}"
+        );
+    }
 }

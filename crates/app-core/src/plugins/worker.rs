@@ -1790,15 +1790,17 @@ impl Worker {
                 mark: c.mark,
             })
             .collect();
-        let (widgets, canvas) =
-            if (!panel.widgets.is_empty() || panel.canvas.is_some()) && !perms.visual {
+        let (widgets, canvas, camera_3d) =
+            if (!panel.widgets.is_empty() || panel.canvas.is_some() || panel.camera_3d.is_some())
+                && !perms.visual
+            {
                 self.log(
                     plugin,
                     "panel widgets/canvas denied: the plugin has no visual permission".into(),
                 );
-                (Vec::new(), None)
+                (Vec::new(), None, None)
             } else {
-                (panel.widgets, panel.canvas)
+                (panel.widgets, panel.canvas, panel.camera_3d)
             };
         self.send(Msg::Panel {
             plugin: plugin.to_string(),
@@ -1811,6 +1813,7 @@ impl Worker {
                 cells,
                 widgets,
                 canvas,
+                camera_3d,
             },
         });
     }
@@ -2028,7 +2031,10 @@ impl Worker {
             Job::EditorSnap(snap) => self.handle_editor_snap(*snap),
             Job::Tick(tick) => self.handle_tick(tick),
             Job::InputEvent(ev) => match &ev {
-                Event::Key { .. } | Event::Pointer { .. } | Event::Focus { .. } => {
+                Event::Key { .. }
+                | Event::Pointer { .. }
+                | Event::Camera { .. }
+                | Event::Focus { .. } => {
                     self.dispatch(&ev, |m| m.permissions.input && m.events.input);
                 }
                 Event::TabSwitch { .. } => {
@@ -2298,7 +2304,13 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
         let mut last_snap: Option<EditorSnapshot> = None;
         let mut last_tick: Option<TickData> = None;
         let mut pending_ptr: Option<Event> = None;
+        let mut pending_cam: Option<Event> = None;
         let flush_ptr = |w: &mut Worker, pending: &mut Option<Event>| {
+            if let Some(ev) = pending.take() {
+                w.handle(Job::InputEvent(ev));
+            }
+        };
+        let flush_cam = |w: &mut Worker, pending: &mut Option<Event>| {
             if let Some(ev) = pending.take() {
                 w.handle(Job::InputEvent(ev));
             }
@@ -2310,6 +2322,19 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             match j {
                 Job::EditorSnap(s) => last_snap = Some(*s),
                 Job::Tick(t) => last_tick = Some(t),
+                Job::InputEvent(ev @ Event::Camera { .. }) => {
+                    let same_pane = matches!(
+                        (&pending_cam, &ev),
+                        (
+                            Some(Event::Camera { pane: a, .. }),
+                            Event::Camera { pane: b, .. }
+                        ) if a == b
+                    );
+                    if !same_pane {
+                        flush_cam(&mut w, &mut pending_cam);
+                    }
+                    pending_cam = Some(ev);
+                }
                 Job::InputEvent(Event::Pointer {
                     kind,
                     pos,
@@ -2318,6 +2343,11 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
                     pane,
                     norm,
                 }) if matches!(kind.as_str(), "move" | "drag" | "scroll") => {
+                    if kind == "drag"
+                        && matches!(&pending_ptr, Some(Event::Pointer { kind: pk, .. }) if pk == "move")
+                    {
+                        pending_ptr = None;
+                    }
                     let merged = match &mut pending_ptr {
                         Some(Event::Pointer {
                             kind: p_kind,
@@ -2355,6 +2385,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
                 }
                 j => {
                     flush_ptr(&mut w, &mut pending_ptr);
+                    flush_cam(&mut w, &mut pending_cam);
                     let counted = matches!(
                         j,
                         Job::Command { .. }
@@ -2371,6 +2402,7 @@ pub fn run(rx: Receiver<Job>, tx: Sender<Msg>, waker: Arc<dyn Waker>, sp: Spawn)
             }
         }
         flush_ptr(&mut w, &mut pending_ptr);
+        flush_cam(&mut w, &mut pending_cam);
         if let Some(snap) = last_snap {
             w.handle_editor_snap(snap);
         }

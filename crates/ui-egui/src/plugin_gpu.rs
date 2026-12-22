@@ -12,6 +12,15 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
+pub struct GpuCamera3D {
+    pub view_proj: [f32; 16],
+    pub inv_view_proj: [f32; 16],
+    pub cam_pos: [f32; 3],
+    pub cam_right: [f32; 3],
+    pub cam_up: [f32; 3],
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct GpuFrameInfo {
     pub time_s: f64,
     pub dt_s: f32,
@@ -29,6 +38,7 @@ pub struct GpuFrameInfo {
     pub theme_heading: [f32; 4],
     pub theme_link: [f32; 4],
     pub theme_focus: [f32; 4],
+    pub camera_3d: Option<GpuCamera3D>,
 }
 
 #[derive(Clone, Copy)]
@@ -1309,6 +1319,31 @@ unsafe fn upload_builtin_uniforms(
     f4(locs, "u_theme_heading", f.theme_heading);
     f4(locs, "u_theme_link", f.theme_link);
     f4(locs, "u_theme_focus", f.theme_focus);
+    if let Some(cam) = &f.camera_3d {
+        // SAFETY: caller holds current GL context and active shader program.
+        unsafe {
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_view_proj") {
+                gl.uniform_matrix_4_f32_slice(Some(&loc), false, &cam.view_proj);
+            }
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_inv_view_proj") {
+                gl.uniform_matrix_4_f32_slice(Some(&loc), false, &cam.inv_view_proj);
+            }
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_cam_pos") {
+                gl.uniform_3_f32(Some(&loc), cam.cam_pos[0], cam.cam_pos[1], cam.cam_pos[2]);
+            }
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_cam_right") {
+                gl.uniform_3_f32(
+                    Some(&loc),
+                    cam.cam_right[0],
+                    cam.cam_right[1],
+                    cam.cam_right[2],
+                );
+            }
+            if let Some(loc) = cached_uniform_loc(gl, prog, locs, "u_cam_up") {
+                gl.uniform_3_f32(Some(&loc), cam.cam_up[0], cam.cam_up[1], cam.cam_up[2]);
+            }
+        }
+    }
 }
 
 unsafe fn upload_custom_uniform(

@@ -284,13 +284,13 @@ opt-level = 0
 [profile.dev.package.clap_builder]
 opt-level = 0
 [profile.dev.package.wasmi]
-opt-level = 0
+opt-level = 3
 [profile.dev.package.wasmi_core]
-opt-level = 0
+opt-level = 3
 [profile.dev.package.wasmi_ir]
-opt-level = 0
+opt-level = 3
 [profile.dev.package.wasmi_collections]
-opt-level = 0
+opt-level = 3
 [profile.dev.package.wasmparser]
 opt-level = 0
 [profile.dev.package.citationberg]
@@ -413,13 +413,13 @@ opt-level = "s"
 [profile.release.package.biblatex]
 opt-level = "s"
 [profile.release.package.wasmi]
-opt-level = "s"
+opt-level = 3
 [profile.release.package.wasmi_core]
-opt-level = "s"
+opt-level = 3
 [profile.release.package.wasmi_ir]
-opt-level = "s"
+opt-level = 3
 [profile.release.package.wasmi_collections]
-opt-level = "s"
+opt-level = 3
 [profile.release.package.ureq]
 opt-level = "s"
 [profile.release.package.zbus]
