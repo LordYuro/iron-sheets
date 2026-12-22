@@ -152,6 +152,10 @@ pub(super) fn scroll_to_line(state: &mut CoreMut<'_>, l: u32) {
         if let Some(d) = state.docs.get(&path) {
             let at = nth_line_start(&d.text, l);
             state.tabs.tabs[t].pending_cursor = Some(at..at);
+            let end = d.text[at..].find('\n').map_or(d.text.len(), |i| at + i);
+            if crate::fold::heading_level(&d.text[at..end]).is_some() {
+                state.tabs.tabs[t].record_heading_jump(l as usize);
+            }
         }
     }
 }

@@ -134,6 +134,12 @@ pub(super) fn open_path_ex(
             Some(doc) => {
                 let at = nth_line_start(&doc.text, l);
                 state.tabs.tabs[o.index].pending_cursor = Some(at..at);
+                let end = doc.text[at..]
+                    .find('\n')
+                    .map_or(doc.text.len(), |idx| at + idx);
+                if crate::fold::heading_level(&doc.text[at..end]).is_some() {
+                    state.tabs.tabs[o.index].record_heading_jump(l as usize);
+                }
             }
             None => state.tabs.tabs[o.index].pending_line = Some(l),
         }
@@ -333,6 +339,12 @@ pub(super) fn poll_open_inner(state: &mut CoreMut<'_>) -> bool {
             None => {
                 let at = nth_line_start(&doc.text, l);
                 state.tabs.tabs[i].pending_cursor = Some(at..at);
+                let end = doc.text[at..]
+                    .find('\n')
+                    .map_or(doc.text.len(), |idx| at + idx);
+                if crate::fold::heading_level(&doc.text[at..end]).is_some() {
+                    state.tabs.tabs[i].record_heading_jump(l as usize);
+                }
             }
         }
     } else if state.tabs.tabs[i].pending_cursor.is_some() {

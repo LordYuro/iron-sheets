@@ -3443,8 +3443,11 @@ impl MarkdownPreview {
                 });
             }
         }
-        if let Some(slot) = popup {
-            follow_heading(&ctx, &dv, &docp, scroll, slot);
+        let jumped = popup.and_then(|slot| follow_heading(&ctx, &dv, &docp, scroll, slot));
+        if let Some(line) = jumped
+            && let Some(tab) = state.tabs.tabs.iter_mut().find(|t| t.id == tab_id)
+        {
+            tab.record_heading_jump(line);
         }
         self.prefetch_images(
             &mut dv,
@@ -4488,19 +4491,22 @@ fn follow_heading(
     docp: &Document,
     scroll: &mut PaneScroll,
     slot: &mut Option<String>,
-) {
+) -> Option<usize> {
     if let Some(i) = slot.as_deref().and_then(|h| docp.find_heading(h)) {
         if scroll.user_scrolled {
             *slot = None;
+            None
         } else {
             scroll.force = Some((dv.tops[i] - 8.0).max(0.0));
             ctx.request_repaint();
             if dv.exact[..=i].iter().all(|e| *e) && !dv.tops_dirty {
                 *slot = None;
             }
+            Some(docp.blocks[i].lines.start as usize)
         }
     } else {
         *slot = None;
+        None
     }
 }
 

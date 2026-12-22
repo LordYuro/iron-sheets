@@ -90,7 +90,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, i: usize) {
         ),
         PaneState::Waiting => note(ui, tr("Loading..."), None, &mut out),
         PaneState::Ready(m) => {
-            acts = panel(ui, render, (plugin, pane), m, &mut out);
+            let (a, canvas_rect) = panel(ui, render, (plugin, pane), m, &mut out);
+            acts = a;
+            ustate.plugin_rt.active_pane_rect =
+                canvas_rect.map(|r| (ui.ctx().cumulative_pass_nr(), r));
         }
     }
     if !acts.is_empty() {
@@ -117,9 +120,10 @@ fn panel(
     (plugin, pane): (&str, &str),
     m: &PanelModel,
     out: &mut Vec<Command>,
-) -> Vec<crate::plugin_draw::WidgetAct> {
+) -> (Vec<crate::plugin_draw::WidgetAct>, Option<[f32; 4]>) {
     let host = render.host;
     let mut acts = Vec::new();
+    let mut canvas_rect = None;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_space(6.0);
@@ -143,6 +147,7 @@ fn panel(
     if let Some(canvas_layer) = &m.canvas {
         let avail = ui.available_size().max(vec2(64.0, 64.0));
         let (rect, resp) = ui.allocate_exact_size(avail, Sense::click_and_drag());
+        canvas_rect = Some([rect.left(), rect.top(), rect.width(), rect.height()]);
         let painter = ui.painter_at(rect);
         let target = iron_sheets_app_core::plugins::LayerTarget::Pane(canvas_layer.clone());
         crate::plugin_gpu::paint_layer(&painter, rect, &target, render);
@@ -241,7 +246,7 @@ fn panel(
             }
         });
     }
-    acts
+    (acts, canvas_rect)
 }
 
 fn rgb(c: [u8; 3]) -> Color32 {

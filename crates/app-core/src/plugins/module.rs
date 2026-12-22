@@ -694,7 +694,9 @@ impl PluginHost {
     pub fn gpu_live_render_targets(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
         for (p, pass) in &self.gpu_passes {
-            if let Some(rt) = &pass.output_target {
+            if !pass.feedback
+                && let Some(rt) = &pass.output_target
+            {
                 let key = (p.clone(), rt.clone());
                 if !out.contains(&key) {
                     out.push(key);
@@ -708,7 +710,11 @@ impl PluginHost {
         let mut out: Vec<(String, String)> = Vec::new();
         for (p, pass) in &self.gpu_passes {
             if pass.enabled && pass.feedback {
-                let key = (p.clone(), pass.id.clone());
+                let name = pass
+                    .output_target
+                    .clone()
+                    .unwrap_or_else(|| pass.id.clone());
+                let key = (p.clone(), name);
                 if !out.contains(&key) {
                     out.push(key);
                 }
@@ -1567,6 +1573,11 @@ impl PluginHost {
                                         rev,
                                     },
                                 ));
+                            } else {
+                                self.log(
+                                    &plugin,
+                                    format!("shader {id:?} dropped: exceeds {MAX_SHADERS} shaders"),
+                                );
                             }
                         }
                         ReadyShaderOp::RemoveShader { id } => {
@@ -1659,6 +1670,11 @@ impl PluginHost {
                                 < MAX_PASSES
                             {
                                 self.gpu_passes.push((plugin.clone(), pass));
+                            } else {
+                                self.log(
+                                    &plugin,
+                                    format!("pass {id:?} dropped: exceeds {MAX_PASSES} passes"),
+                                );
                             }
                         }
                         ReadyShaderOp::RemovePass { id } => {
