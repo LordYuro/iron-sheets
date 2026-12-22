@@ -2253,6 +2253,7 @@ pub(super) fn show_tab(
                 doc,
                 entry,
                 &p,
+                area,
                 cursor_rect,
                 content_h,
                 &mut editor.link_hover,
@@ -3649,6 +3650,9 @@ fn paint(
     out.pane_rect = full;
     let mut clip = pane;
     clip.min.x += gutter_w;
+    if env.wrap_on {
+        clip.max.x = clip.max.x.min(ui.max_rect().right());
+    }
     if inset > 0.0 {
         clip.max.x = clip.max.x.min(origin.x + env.block_w + 2.0);
     }
@@ -4893,6 +4897,7 @@ fn collect_plugin_snap(
     doc: &Doc,
     entry: &Cached,
     p: &Painted,
+    inner: Rect,
     cursor_rect: Option<Rect>,
     content_h: f32,
     link_hover: &mut Option<(String, std::time::Instant)>,
@@ -4928,6 +4933,13 @@ fn collect_plugin_snap(
         fence_state_before(&doc.text, first_byte)
             .map(|(sl, lang, ch, len)| (sl, lang, ch, len, p.viewport.top()));
     let mut last_unit_bot = p.viewport.top();
+    let cb_left = p.viewport.left().max(inner.left());
+    let cb_right = p
+        .viewport
+        .right()
+        .min(inner.right() - 2.0)
+        .min(p.pane_rect.right() - 2.0);
+    let cb_w = (cb_right - cb_left).max(16.0);
     for u in p.visible.clone() {
         let Some((y, g)) = entry.lines.paragraph(u) else {
             continue;
@@ -4950,9 +4962,9 @@ fn collect_plugin_snap(
                     let clamped_bot = (p.origin.y + y + h).min(p.viewport.bottom());
                     if clamped_bot > clamped_top {
                         let rect = [
-                            p.viewport.left(),
+                            cb_left,
                             clamped_top,
-                            p.viewport.width(),
+                            cb_w,
                             (clamped_bot - clamped_top).max(1.0),
                         ];
                         let hovered = ptr.is_some_and(|pt| {
@@ -5020,9 +5032,9 @@ fn collect_plugin_snap(
         let clamped_bot = last_unit_bot.min(p.viewport.bottom());
         if clamped_bot > clamped_top {
             let rect = [
-                p.viewport.left(),
+                cb_left,
                 clamped_top,
-                p.viewport.width(),
+                cb_w,
                 (clamped_bot - clamped_top).max(1.0),
             ];
             let hovered = ptr.is_some_and(|pt| {
