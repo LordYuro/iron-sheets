@@ -310,12 +310,24 @@ fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
     steps(&mut h, 300);
     h.get_by_role(Role::MultilineTextInput).focus();
     steps(&mut h, 100);
-    let head_before = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    let head_before = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .sel
+        .primary()
+        .head;
 
     st(&mut h).config.typewriter = true;
     st(&mut h).config.typewriter_height = 0.5;
     steps(&mut h, 250);
-    let head_on = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    let head_on = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .sel
+        .primary()
+        .head;
     assert_eq!(head_on, head_before, "entering typewriter keeps caret byte");
     let (cy_on, vh_on) = caret_viewport_y(&mut h);
     assert!(
@@ -361,11 +373,26 @@ fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
         vh_enter * 0.5
     );
 
-    let head_before_off = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
+    let head_before_off = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .sel
+        .primary()
+        .head;
     st(&mut h).config.typewriter = false;
     steps(&mut h, 250);
-    let head_off = st(&mut h).tabs.active_tab().expect("tab").sel.primary().head;
-    assert_eq!(head_off, head_before_off, "leaving typewriter keeps caret byte");
+    let head_off = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .sel
+        .primary()
+        .head;
+    assert_eq!(
+        head_off, head_before_off,
+        "leaving typewriter keeps caret byte"
+    );
     let (cy_off, vh_off) = caret_viewport_y(&mut h);
     assert!(
         (cy_off - vh_off * 0.5).abs() < 6.0,

@@ -1127,27 +1127,23 @@ impl PaletteModel {
                     let top: Vec<RowKind> = recent
                         .iter()
                         .filter_map(|id| {
-                            cmds.iter()
+                            let found = cmds
+                                .iter()
                                 .position(|c| c.id == id)
                                 .map(RowKind::Cmd)
                                 .or_else(|| {
                                     sets.iter()
                                         .position(|c| c.id == *id && c.offered())
                                         .map(RowKind::Setting)
-                                })
-                                .or_else(|| {
-                                    #[cfg(feature = "plugins")]
-                                    {
-                                        self.plugin_cmds
-                                            .iter()
-                                            .find(|c| *c.id == *id)
-                                            .map(|c| RowKind::PluginCmd(c.id.clone()))
-                                    }
-                                    #[cfg(not(feature = "plugins"))]
-                                    {
-                                        None
-                                    }
-                                })
+                                });
+                            #[cfg(feature = "plugins")]
+                            let found = found.or_else(|| {
+                                self.plugin_cmds
+                                    .iter()
+                                    .find(|c| *c.id == *id)
+                                    .map(|c| RowKind::PluginCmd(c.id.clone()))
+                            });
+                            found
                         })
                         .collect();
                     let mut rows: Vec<Row> = top
@@ -1994,13 +1990,15 @@ mod tests {
     #[test]
     fn a_plugin_command_run_from_the_palette_comes_first_next_time() {
         let (_d, mut state) = state_with(VAULT);
-        let mut m = PaletteModel::default();
-        m.plugin_cmds = vec![crate::plugins::PluginCmd {
-            id: "larp/toggle-typewriter".into(),
-            title: "Larp: Typewriter Focus Mode".into(),
-            plugin: "Larp".into(),
-        }];
-        m.plugin_gen = 1;
+        let mut m = PaletteModel {
+            plugin_cmds: vec![crate::plugins::PluginCmd {
+                id: "larp/toggle-typewriter".into(),
+                title: "Larp: Typewriter Focus Mode".into(),
+                plugin: "Larp".into(),
+            }],
+            plugin_gen: 1,
+            ..Default::default()
+        };
         m.begin(PaletteMode::Commands);
         m.query = "typewriter focus".into();
         m.refresh_with(&state, None);

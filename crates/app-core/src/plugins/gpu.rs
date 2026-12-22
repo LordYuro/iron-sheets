@@ -234,8 +234,8 @@ pub enum ShaderOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedShader {
     pub id: String,
-    pub vert: Option<String>,
-    pub frag: String,
+    pub vert: Option<Arc<str>>,
+    pub frag: Arc<str>,
     pub rev: u64,
 }
 
