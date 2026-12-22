@@ -2770,6 +2770,36 @@ mod running {
     }
 
     #[test]
+    fn reload_resends_theme_changed_to_startup_plugin() {
+        let toml = "[permissions]\nvisual = true\ntheme = true\n[events]\nstartup = true\ntheme_changed = true\n";
+        let grant = PluginGrant {
+            visual: true,
+            theme: true,
+            ..ON
+        };
+        let w = worker(&[("thm", toml, recorder())], &[("thm", grant)]);
+        let _ = collect(&w);
+        let snap = crate::plugins::abi::ThemeSnapshot {
+            id: "neon".into(),
+            name: "Neon".into(),
+            dark: true,
+            high_contrast: false,
+            colors: Default::default(),
+            extra: serde_json::json!({"glow_color": "#ff00ff"}),
+        };
+        w.jobs.send(Job::ThemeChanged(snap)).unwrap();
+        let _ = collect(&w);
+        w.jobs.send(Job::Reload).unwrap();
+        let t = toasts(&collect(&w));
+        assert!(
+            t.iter().any(|(p, msg)| p == "thm"
+                && msg.contains("'type':'theme_changed'")
+                && msg.contains("#ff00ff")),
+            "expected theme_changed event after reload, got: {t:?}"
+        );
+    }
+
+    #[test]
     fn rich_deco_span_validation_and_build() {
         let ev = Event::Decorate {
             items: vec![DecoItem {
