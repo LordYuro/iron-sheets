@@ -18,6 +18,7 @@ pub struct PluginRuntime {
     pub last_focus: bool,
     pub last_pointer_sent: Option<std::time::Instant>,
     pub frame_count: u64,
+    pub active_pane_rect: Option<(u64, [f32; 4])>,
 }
 
 #[cfg(feature = "plugins")]
@@ -31,6 +32,7 @@ impl Default for PluginRuntime {
             last_focus: true,
             last_pointer_sent: None,
             frame_count: 0,
+            active_pane_rect: None,
         }
     }
 }

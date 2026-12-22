@@ -238,6 +238,10 @@ pub struct EditorSnapshot {
     pub surface: Surface,
     #[serde(default)]
     pub surfaces: Vec<SurfaceSnapshot>,
+    #[serde(default)]
+    pub heading_jump: Option<[u64; 2]>,
+    #[serde(default)]
+    pub pane_rect: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

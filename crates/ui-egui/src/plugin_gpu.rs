@@ -789,7 +789,9 @@ impl PluginGpu {
         }
 
         let mut offscreen_target: Option<[i32; 2]> = None;
-        if let Some(rt_name) = &job.output_target {
+        if let Some(rt_name) = &job.output_target
+            && !job.feedback
+        {
             let key = (job.plugin.clone(), rt_name.clone());
             let scale = job.resolution_scale.clamp(0.125, 1.0);
             let rw = ((vp_px.width_px as f32 * scale).round() as i32).max(1);
@@ -820,10 +822,21 @@ impl PluginGpu {
         }
 
         let mut feedback_key: Option<(String, String)> = None;
-        if job.feedback && offscreen_target.is_none() {
-            let key = (job.plugin.clone(), job.pass_id.clone());
-            let pw = vp_px.width_px.max(1);
-            let ph = vp_px.height_px.max(1);
+        if job.feedback {
+            let fb_name = job
+                .output_target
+                .clone()
+                .unwrap_or_else(|| job.pass_id.clone());
+            let key = (job.plugin.clone(), fb_name);
+            let (pw, ph) = if job.output_target.is_some() {
+                let scale = job.resolution_scale.clamp(0.125, 1.0);
+                let rw = ((vp_px.width_px as f32 * scale).round() as i32).max(1);
+                let rh = ((vp_px.height_px as f32 * scale).round() as i32).max(1);
+                offscreen_target = Some([rw, rh]);
+                (rw, rh)
+            } else {
+                (vp_px.width_px.max(1), vp_px.height_px.max(1))
+            };
             let need_realloc = self.feedback.get(&key).is_none_or(|p| p.size != [pw, ph]);
             if need_realloc {
                 if let Some(old) = self.feedback.remove(&key) {
@@ -881,9 +894,11 @@ impl PluginGpu {
                             if job.output_target.as_deref() == Some(rt_name.as_str()) {
                                 None
                             } else {
+                                let k = (job.plugin.clone(), rt_name.clone());
                                 self.render_targets
-                                    .get(&(job.plugin.clone(), rt_name.clone()))
+                                    .get(&k)
                                     .map(|rt| rt.tex)
+                                    .or_else(|| self.feedback.get(&k).map(|pp| pp.texs[pp.front]))
                             }
                         }
                     };
@@ -1001,7 +1016,8 @@ impl PluginGpu {
                 pp.front = 1 - pp.front;
                 (pp.texs[pp.front], pp.size[0], pp.size[1])
             };
-            if let Ok(comp) = self.ensure_composite(gl)
+            if job.output_target.is_none()
+                && let Ok(comp) = self.ensure_composite(gl)
                 && let Ok(fs_vao) = self.ensure_fullscreen_vao(gl)
             {
                 // SAFETY: compositing completed feedback texture back onto target framebuffer.

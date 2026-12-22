@@ -1380,6 +1380,13 @@ impl App {
                 open_tabs,
                 surface: esnap.as_ref().map(|s| s.surface).unwrap_or_default(),
                 surfaces,
+                heading_jump: active.and_then(|t| t.heading_jump.map(|(s, l)| [s, l as u64])),
+                pane_rect: st
+                    .ui
+                    .plugin_rt
+                    .active_pane_rect
+                    .filter(|(p, _)| *p + 1 >= pass)
+                    .map(|(_, r)| r),
             }
         });
         if let Some(host) = st
