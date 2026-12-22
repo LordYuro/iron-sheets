@@ -769,6 +769,8 @@ pub struct TabView {
     table: Option<(usize, u64, u64, bool)>,
     source_table: Option<usize>,
     append_line: bool,
+    was_typewriter: Option<bool>,
+    tw_pan_target: Option<f32>,
     #[cfg(feature = "collab")]
     peer_carets: Vec<(u64, crate::caret::Caret)>,
 }
@@ -3200,6 +3202,60 @@ fn lay_out(
         .unwrap_or(env.config.typewriter_height);
     let typewriter =
         env.nested.is_none() && (env.config.typewriter || env.plugin_center_caret_y.is_some());
+    let tw_toggled = entry.view.was_typewriter.is_some_and(|w| w != typewriter);
+    entry.view.was_typewriter = Some(typewriter);
+    if !typewriter
+        || pending.is_some()
+        || scroll.user_scrolled
+        || ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.01)
+    {
+        entry.view.tw_pan_target = None;
+    }
+    if tw_toggled && pending.is_none() {
+        entry.view.tw_pan_target = None;
+        let caret = |entry: &Cached| {
+            (Canvas {
+                live: entry.live.as_ref(),
+                lines: &entry.lines,
+                text: &doc.text,
+                origin: Pos2::ZERO,
+            })
+            .caret_rect_at(head, entry.view.prefer_next(head))
+        };
+        if caret(entry).is_none()
+            && let Some(u_y) = entry
+                .lines
+                .ys()
+                .get(entry.lines.unit_of_byte(head))
+                .copied()
+        {
+            let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
+            view.y = (u_y - view.h * 0.5).clamp(0.0, max_y);
+            let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
+        }
+        if let Some(r) = caret(entry) {
+            let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
+            let target = if typewriter {
+                typewriter_y(r, view.h, tw_height, max_y)
+            } else {
+                (r.center().y - view.h * 0.5).clamp(0.0, max_y)
+            };
+            jumped = true;
+            entry.view.self_scrolled = true;
+            view.y = target;
+            scroll.follow = None;
+            let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
+            if let Some(r2) = caret(entry) {
+                let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
+                view.y = if typewriter {
+                    typewriter_y(r2, view.h, tw_height, max_y)
+                } else {
+                    (r2.center().y - view.h * 0.5).clamp(0.0, max_y)
+                };
+            }
+            scroll.force = Some(view.y);
+        }
+    }
     if let Some(target) = pending {
         let margin = DRAG_SCROLL_EDGE.min(view.h / 4.0);
         let aim = |entry: &Cached| {
@@ -3255,16 +3311,26 @@ fn lay_out(
                 scroll.follow = None;
             }
             if let Some(y) = y {
-                jumped = true;
-                entry.view.self_scrolled = true;
-                view.y = y;
-                scroll.follow = None;
-                let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
-                if typewriter && let Some(r2) = caret(entry) {
-                    let max_y = entry.lines.content_height() + env.end_pad - view.h;
-                    view.y = typewriter_y(r2, view.h, tw_height, max_y);
+                let smooth_tw = typewriter
+                    && env.config.animations
+                    && ui.ctx().global_style().animation_time > 0.0
+                    && (y - view.y).abs() <= view.h * 0.75;
+                if smooth_tw {
+                    entry.view.tw_pan_target = Some(y);
+                    scroll.follow = None;
+                } else {
+                    entry.view.tw_pan_target = None;
+                    jumped = true;
+                    entry.view.self_scrolled = true;
+                    view.y = y;
+                    scroll.follow = None;
+                    let _ = refocus(entry, ui, &view, kind, style, code_hl, decos);
+                    if typewriter && let Some(r2) = caret(entry) {
+                        let max_y = entry.lines.content_height() + env.end_pad - view.h;
+                        view.y = typewriter_y(r2, view.h, tw_height, max_y);
+                    }
+                    scroll.force = Some(view.y);
                 }
-                scroll.force = Some(view.y);
             }
             if !env.wrap_on
                 && let Some(x) = x
@@ -3272,6 +3338,24 @@ fn lay_out(
                 entry.view.show_x = Some(x);
             }
         }
+    }
+    if typewriter && let Some(raw_target) = entry.view.tw_pan_target {
+        let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
+        let target = raw_target.clamp(0.0, max_y);
+        let dt = ui.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
+        let alpha = 1.0 - (-dt * 18.0).exp();
+        let diff = target - view.y;
+        if diff.abs() <= 0.6 {
+            view.y = target;
+            entry.view.tw_pan_target = None;
+        } else {
+            view.y += diff * alpha;
+            ui.ctx().request_repaint();
+        }
+        jumped = true;
+        entry.view.self_scrolled = true;
+        scroll.follow = None;
+        scroll.force = Some(view.y);
     }
     let idle =
         !busy && (!env.follows_preview || scroll.force.is_none()) && entry.lines.serial() == before;
@@ -3305,7 +3389,7 @@ fn lay_out(
             &mut view,
             (view_y, before_h, shift),
             jumped,
-            typewriter && (edited || moved),
+            typewriter && (edited || moved || tw_toggled || entry.view.tw_pan_target.is_some()),
         );
     }
     Laid {
