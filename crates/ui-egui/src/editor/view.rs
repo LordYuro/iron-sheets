@@ -1752,6 +1752,7 @@ struct Laid {
 struct Painted {
     origin: Pos2,
     viewport: Rect,
+    pane_rect: Rect,
     response: Option<Response>,
     visible: Range<usize>,
     hunk_click: Option<gutter::DiffMark>,
@@ -3563,6 +3564,7 @@ fn pane(
     let mut p = Painted {
         origin: Pos2::ZERO,
         viewport: ui.max_rect(),
+        pane_rect: ui.max_rect(),
         response: None,
         visible: 0..0,
         hunk_click: None,
@@ -3644,6 +3646,7 @@ fn paint(
     let pane = full.with_min_x(full.left() + inset);
     let origin = ui.max_rect().min + egui::vec2(inset + gutter_w, 0.0);
     out.origin = origin;
+    out.pane_rect = full;
     let mut clip = pane;
     clip.min.x += gutter_w;
     if inset > 0.0 {
@@ -3696,9 +3699,10 @@ fn paint(
     let painter = ui.painter_at(clip);
     #[cfg(feature = "plugins")]
     if let Some(pctx) = env.plugin_ctx {
+        let pane_painter = ui.painter_at(full);
         let target = iron_sheets_app_core::plugins::LayerTarget::EditorUnderlay;
-        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
-        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
+        crate::plugin_gpu::paint_layer(&pane_painter, full, &target, pctx);
+        crate::plugin_draw::paint_layer(&pane_painter, full, &target, pctx.host, pctx.assets);
     }
     let memo = std::mem::take(&mut vs.sel_galleys);
     let mut sel_galleys = Vec::new();
@@ -3790,9 +3794,10 @@ fn paint(
     }
     #[cfg(feature = "plugins")]
     if let Some(pctx) = env.plugin_ctx {
+        let pane_painter = ui.painter_at(full);
         let target = iron_sheets_app_core::plugins::LayerTarget::EditorOverlay;
-        crate::plugin_gpu::paint_layer(&painter, clip, &target, pctx);
-        crate::plugin_draw::paint_layer(&painter, clip, &target, pctx.host, pctx.assets);
+        crate::plugin_gpu::paint_layer(&pane_painter, full, &target, pctx);
+        crate::plugin_draw::paint_layer(&pane_painter, full, &target, pctx.host, pctx.assets);
     }
     #[cfg(not(feature = "plugins"))]
     let _ = big;
@@ -4825,6 +4830,62 @@ fn paint_extra_decos(
 }
 
 #[cfg(feature = "plugins")]
+fn parse_fence_open(line: &str) -> Option<(u8, usize, String)> {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    if indent > 3 {
+        return None;
+    }
+    let first = *trimmed.as_bytes().first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|&b| b == first).count();
+    if count < 3 {
+        return None;
+    }
+    let info = trimmed[count..].trim();
+    if first == b'`' && info.contains('`') {
+        return None;
+    }
+    let lang = info.split_whitespace().next().unwrap_or("").to_string();
+    Some((first, count, lang))
+}
+
+#[cfg(feature = "plugins")]
+fn is_fence_close(line: &str, ch: u8, min_len: usize) -> bool {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    if indent > 3 {
+        return false;
+    }
+    let count = trimmed.bytes().take_while(|&b| b == ch).count();
+    count >= min_len && trimmed[count..].trim().is_empty()
+}
+
+#[cfg(feature = "plugins")]
+fn fence_state_before(text: &str, byte_offset: usize) -> Option<(usize, String, u8, usize)> {
+    let limit = byte_offset.min(text.len());
+    let mut open: Option<(usize, String, u8, usize)> = None;
+    let mut pos = 0usize;
+    for (line_num, raw) in text.split('\n').enumerate() {
+        if pos >= limit {
+            break;
+        }
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if let Some((_, _, ch, len)) = open {
+            if is_fence_close(line, ch, len) {
+                open = None;
+            }
+        } else if let Some((ch, len, lang)) = parse_fence_open(line) {
+            open = Some((line_num, lang, ch, len));
+        }
+        pos += raw.len() + 1;
+    }
+    open
+}
+
+#[cfg(feature = "plugins")]
 #[allow(clippy::too_many_arguments)]
 fn collect_plugin_snap(
     ui: &Ui,
@@ -4858,7 +4919,15 @@ fn collect_plugin_snap(
         .ctx()
         .pointer_latest_pos()
         .filter(|pt| p.viewport.contains(*pt));
-    let mut open_fence: Option<(usize, String, f32)> = None;
+    let first_byte = if p.visible.is_empty() {
+        0
+    } else {
+        entry.lines.range(p.visible.start).map_or(0, |r| r.start)
+    };
+    let mut open_fence: Option<(usize, String, u8, usize, f32)> =
+        fence_state_before(&doc.text, first_byte)
+            .map(|(sl, lang, ch, len)| (sl, lang, ch, len, p.viewport.top()));
+    let mut last_unit_bot = p.viewport.top();
     for u in p.visible.clone() {
         let Some((y, g)) = entry.lines.paragraph(u) else {
             continue;
@@ -4872,44 +4941,44 @@ fn collect_plugin_snap(
             .lines
             .paragraph(u + 1)
             .map_or(g.rect.height(), |(ny, _)| (ny - y).max(g.rect.height()));
-        let rect_px = [p.origin.x, p.origin.y + y, p.viewport.width(), h];
-        let trimmed = line_text.trim_start();
-        if let Some((start_l, ref lang, top_y)) = open_fence {
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        last_unit_bot = (p.origin.y + y + h).min(p.viewport.bottom());
+        let rect_px = [p.viewport.left(), p.origin.y + y, p.viewport.width(), h];
+        if let Some((start_l, ref lang, ch, len, top_y)) = open_fence {
+            if is_fence_close(line_text, ch, len) {
                 if visible_code_blocks.len() < MAX_ITEMS {
-                    let bot_y = p.origin.y + y + h;
-                    let rect = [
-                        p.origin.x,
-                        top_y,
-                        p.viewport.width(),
-                        (bot_y - top_y).max(1.0),
-                    ];
-                    let hovered = ptr.is_some_and(|pt| {
-                        Rect::from_min_size(
-                            egui::pos2(rect[0], rect[1]),
-                            egui::vec2(rect[2], rect[3]),
-                        )
-                        .contains(pt)
-                    });
-                    visible_code_blocks.push(VisibleCodeBlock {
-                        start_line: start_l,
-                        end_line: line_num,
-                        lang: lang.clone(),
-                        rect,
-                        hovered,
-                    });
+                    let clamped_top = top_y.max(p.viewport.top());
+                    let clamped_bot = (p.origin.y + y + h).min(p.viewport.bottom());
+                    if clamped_bot > clamped_top {
+                        let rect = [
+                            p.viewport.left(),
+                            clamped_top,
+                            p.viewport.width(),
+                            (clamped_bot - clamped_top).max(1.0),
+                        ];
+                        let hovered = ptr.is_some_and(|pt| {
+                            Rect::from_min_size(
+                                egui::pos2(rect[0], rect[1]),
+                                egui::vec2(rect[2], rect[3]),
+                            )
+                            .contains(pt)
+                        });
+                        visible_code_blocks.push(VisibleCodeBlock {
+                            start_line: start_l,
+                            end_line: line_num,
+                            lang: lang.clone(),
+                            rect,
+                            hovered,
+                        });
+                    }
                 }
                 open_fence = None;
-                continue;
             }
-        } else if let Some(rest) = trimmed
-            .strip_prefix("```")
-            .or_else(|| trimmed.strip_prefix("~~~"))
-        {
-            let lang = rest.split_whitespace().next().unwrap_or("").to_string();
-            open_fence = Some((line_num, lang, p.origin.y + y));
+            continue;
+        } else if let Some((ch, len, lang)) = parse_fence_open(line_text) {
+            open_fence = Some((line_num, lang, ch, len, p.origin.y + y));
             continue;
         }
+        let trimmed = line_text.trim_start();
         let hashes = line_text.bytes().take_while(|&b| b == b'#').count();
         if (1..=6).contains(&hashes)
             && line_text
@@ -4944,27 +5013,30 @@ fn collect_plugin_snap(
             });
         }
     }
-    if let Some((start_l, lang, top_y)) = open_fence
+    if let Some((start_l, lang, _, _, top_y)) = open_fence
         && visible_code_blocks.len() < MAX_ITEMS
     {
-        let bot_y = p.viewport.bottom();
-        let rect = [
-            p.origin.x,
-            top_y,
-            p.viewport.width(),
-            (bot_y - top_y).max(1.0),
-        ];
-        let hovered = ptr.is_some_and(|pt| {
-            Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
-                .contains(pt)
-        });
-        visible_code_blocks.push(VisibleCodeBlock {
-            start_line: start_l,
-            end_line: last_line,
-            lang,
-            rect,
-            hovered,
-        });
+        let clamped_top = top_y.max(p.viewport.top());
+        let clamped_bot = last_unit_bot.min(p.viewport.bottom());
+        if clamped_bot > clamped_top {
+            let rect = [
+                p.viewport.left(),
+                clamped_top,
+                p.viewport.width(),
+                (clamped_bot - clamped_top).max(1.0),
+            ];
+            let hovered = ptr.is_some_and(|pt| {
+                Rect::from_min_size(egui::pos2(rect[0], rect[1]), egui::vec2(rect[2], rect[3]))
+                    .contains(pt)
+            });
+            visible_code_blocks.push(VisibleCodeBlock {
+                start_line: start_l,
+                end_line: last_line,
+                lang,
+                rect,
+                hovered,
+            });
+        }
     }
     let hovered_link = ptr.and_then(|pos| {
         let canvas = Canvas {
@@ -5013,10 +5085,10 @@ fn collect_plugin_snap(
         surface: crate::plugin_decos::editor_surface(live),
         caret_rect: cursor_rect.map(|r| [r.left(), r.top(), r.width(), r.height()]),
         editor_rect: [
-            p.viewport.left(),
-            p.viewport.top(),
-            p.viewport.width(),
-            p.viewport.height(),
+            p.pane_rect.left(),
+            p.pane_rect.top(),
+            p.pane_rect.width(),
+            p.pane_rect.height(),
         ],
         scroll_offset: tab.editor_scroll.offset,
         viewport_h: p.viewport.height(),
@@ -5400,5 +5472,22 @@ mod tests {
             );
             assert!(c.caret_rect(text.len()).expect("end").left() > 0.0);
         });
+    }
+
+    #[cfg(feature = "plugins")]
+    #[test]
+    fn fence_state_before_tracks_commonmark_fences_across_scroll() {
+        let doc = "intro\n```rust\nlet x = 1;\n~~~\n```not_close\nlet y = 2;\n```\nafter\n";
+        let mid_byte = doc.find("let y").expect("mid");
+        let after_byte = doc.find("after").expect("after");
+        assert_eq!(
+            fence_state_before(doc, mid_byte),
+            Some((1, "rust".to_string(), b'`', 3))
+        );
+        assert_eq!(fence_state_before(doc, after_byte), None);
+        assert!(is_fence_close("```\r", b'`', 3));
+        assert!(is_fence_close("````  ", b'`', 3));
+        assert!(!is_fence_close("```rust", b'`', 3));
+        assert!(!is_fence_close("~~~", b'`', 3));
     }
 }
