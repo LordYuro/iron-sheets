@@ -877,6 +877,9 @@ impl App {
                     egui::Id::NULL.with("plugin_window_overlay"),
                 ));
                 let rect = ctx.content_rect();
+                st.ui.gpu_frame.caret_rect =
+                    crate::plugin_decos::caret(st, ctx.cumulative_pass_nr());
+                st.ui.gpu_frame.caret_rect = crate::plugin_decos::caret(st, ctx.cumulative_pass_nr());
                 let target = iron_sheets_app_core::plugins::LayerTarget::WindowOverlay;
                 let pctx = crate::plugin_gpu::PluginRenderCtx {
                     host,
@@ -1113,6 +1116,7 @@ impl App {
             theme_heading: c4(st.ui.theme.editor.heading),
             theme_link: c4(vis.hyperlink_color),
             theme_focus: rgba4(st.ui.theme.base_model.ui.focus_ring),
+            editor_edit: [0.0; 4],
             camera_3d: None,
         };
     }

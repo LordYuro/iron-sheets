@@ -331,7 +331,7 @@ fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
     assert_eq!(head_on, head_before, "entering typewriter keeps caret byte");
     let (cy_on, vh_on) = caret_viewport_y(&mut h);
     assert!(
-        (cy_on - vh_on * 0.5).abs() < 6.0,
+        (cy_on - vh_on * 0.5).abs() <= 4.0,
         "entering typewriter centers caret: cy={cy_on}, target={}",
         vh_on * 0.5
     );
@@ -368,9 +368,22 @@ fn typewriter_toggle_keeps_cursor_and_enter_pans_smoothly() {
     );
     let (cy_enter, vh_enter) = caret_viewport_y(&mut h);
     assert!(
-        (cy_enter - vh_enter * 0.5).abs() < 6.0,
+        (cy_enter - vh_enter * 0.5).abs() <= 2.0,
         "settled Enter keeps caret centered: cy={cy_enter}, target={}",
         vh_enter * 0.5
+    );
+
+    h.event(Event::Text("x".into()));
+    steps(&mut h, 100);
+    let off_after_type = st(&mut h)
+        .tabs
+        .active_tab()
+        .expect("tab")
+        .editor_scroll
+        .offset;
+    assert!(
+        (off_after_type - off_settled).abs() <= 1.0,
+        "typing after Enter does not nudge scroll: settled={off_settled}, after_type={off_after_type}"
     );
 
     let head_before_off = st(&mut h)

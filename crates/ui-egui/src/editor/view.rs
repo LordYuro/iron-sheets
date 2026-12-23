@@ -773,6 +773,11 @@ pub struct TabView {
     tw_pan_target: Option<f32>,
     tw_anchor: Option<(f32, u8)>,
     tw_last_caret_row_y: Option<f32>,
+    tw_own_scroll: Option<f32>,
+    #[cfg(feature = "plugins")]
+    gpu_edit: (bool, bool),
+    #[cfg(feature = "plugins")]
+    last_gpu_scroll: Option<[f32; 2]>,
     #[cfg(feature = "collab")]
     peer_carets: Vec<(u64, crate::caret::Caret)>,
 }
@@ -2074,6 +2079,20 @@ pub(super) fn show_tab(
         status: &mut state.status,
     };
     let typed = run_input(&mut pass, pending.is_some());
+    #[cfg(feature = "plugins")]
+    {
+        let ins = typed
+            .applied
+            .iter()
+            .flat_map(|t| &t.edits)
+            .any(|e| e.insert.chars().any(|c| c != '\n' && c != '\r'));
+        let del = typed
+            .applied
+            .iter()
+            .flat_map(|t| &t.edits)
+            .any(|e| !e.range.is_empty());
+        pass.entry.view.gpu_edit = (ins, del);
+    }
     if !pass.doc.folds.is_empty()
         && nested.is_none()
         && (pending.is_some() || typed.moved || typed.edited())
@@ -3214,12 +3233,14 @@ fn lay_out(
         .unwrap_or(env.config.typewriter_height);
     let typewriter =
         env.nested.is_none() && (env.config.typewriter || env.plugin_center_caret_y.is_some());
+    let tw_initial =
+        entry.view.was_typewriter.is_none() && typewriter && !scroll.touched && pending.is_none();
     let tw_toggled = entry.view.was_typewriter.is_some_and(|w| w != typewriter);
     entry.view.was_typewriter = Some(typewriter);
-    if pending.is_some()
-        || scroll.user_scrolled
-        || ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.01)
-    {
+    let own_tw_scroll = entry.view.tw_own_scroll.take();
+    let real_user_scroll =
+        scroll.user_scrolled && own_tw_scroll.is_none_or(|exp| (scroll.offset - exp).abs() > 1.5);
+    if pending.is_some() || real_user_scroll || ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.01) {
         entry.view.tw_anchor = None;
         entry.view.tw_pan_target = None;
     }
@@ -3227,12 +3248,13 @@ fn lay_out(
         entry.view.tw_pan_target = None;
         entry.view.tw_last_caret_row_y = None;
     }
-    if tw_toggled && pending.is_none() {
+    if (tw_toggled || tw_initial) && pending.is_none() {
         entry.view.tw_pan_target = None;
         entry.view.tw_last_caret_row_y = None;
         let anchor_frac = if typewriter { tw_height } else { 0.5 };
-        entry.view.tw_anchor = Some((anchor_frac, 4));
-        if env.nested.is_none()
+        entry.view.tw_anchor = Some((anchor_frac, 6));
+        if tw_toggled
+            && env.nested.is_none()
             && !env.read_only
             && ui.memory(|m| m.allows_interaction(ui.layer_id()))
         {
@@ -3273,7 +3295,11 @@ fn lay_out(
             if let Some(r2) = caret(entry) {
                 let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
                 view.y = typewriter_y(r2, view.h, anchor_frac, max_y);
+                entry.view.tw_last_caret_row_y = Some(r2.center().y);
+            } else {
+                entry.view.tw_last_caret_row_y = Some(r.center().y);
             }
+            entry.view.tw_own_scroll = Some(view.y);
             scroll.force = Some(view.y);
         }
         if left > 1 {
@@ -3376,7 +3402,20 @@ fn lay_out(
     }
     if typewriter && let Some(raw_target) = entry.view.tw_pan_target {
         let max_y = (entry.lines.content_height() + env.end_pad - view.h).max(0.0);
-        let target = raw_target.clamp(0.0, max_y);
+        let live_caret = (Canvas {
+            live: entry.live.as_ref(),
+            lines: &entry.lines,
+            text: &doc.text,
+            origin: Pos2::ZERO,
+        })
+        .caret_rect_at(head, entry.view.prefer_next(head));
+        let target = live_caret.map_or_else(
+            || raw_target.clamp(0.0, max_y),
+            |r| typewriter_y(r, view.h, tw_height, max_y),
+        );
+        if let Some(r) = live_caret {
+            entry.view.tw_last_caret_row_y = Some(r.center().y);
+        }
         let dt = ui.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.05);
         let alpha = 1.0 - (-dt * 42.0).exp();
         let diff = target - view.y;
@@ -3385,10 +3424,12 @@ fn lay_out(
             entry.view.tw_pan_target = None;
         } else {
             view.y += diff * alpha;
+            entry.view.tw_pan_target = Some(target);
             ui.ctx().request_repaint();
         }
         jumped = true;
         entry.view.self_scrolled = true;
+        entry.view.tw_own_scroll = Some(view.y);
         scroll.follow = None;
         scroll.force = Some(view.y);
     }
@@ -3936,7 +3977,30 @@ fn paint(
         );
     }
     #[cfg(feature = "plugins")]
-    if let Some(pctx) = env.plugin_ctx {
+    if let Some(mut pctx) = env.plugin_ctx {
+        let cur_scroll = [
+            full.left() - ui.max_rect().min.x,
+            (full.top() - origin.y).max(0.0),
+        ];
+        let scrolled = vs.last_gpu_scroll.is_some_and(|p| {
+            (cur_scroll[0] - p[0]).abs() > 0.5 || (cur_scroll[1] - p[1]).abs() > 0.5
+        });
+        vs.last_gpu_scroll = Some(cur_scroll);
+        let (ins, del) = std::mem::take(&mut vs.gpu_edit);
+        let mut frame = pctx.frame.clone();
+        frame.scroll[0] = cur_scroll[1];
+        if let Some(cr) =
+            canvas.caret_rect_at(sel.primary().head, vs.prefer_next(sel.primary().head))
+        {
+            frame.caret_rect = Some([cr.left(), cr.top(), cr.width().max(2.0), cr.height()]);
+        }
+        frame.editor_edit = [
+            if ins && !scrolled { 1.0 } else { 0.0 },
+            if del && !scrolled { 1.0 } else { 0.0 },
+            if scrolled { 1.0 } else { 0.0 },
+            0.0,
+        ];
+        pctx.frame = &frame;
         let pane_painter = ui.painter_at(full);
         let target = iron_sheets_app_core::plugins::LayerTarget::EditorOverlay;
         crate::plugin_gpu::paint_layer(&pane_painter, full, &target, pctx);

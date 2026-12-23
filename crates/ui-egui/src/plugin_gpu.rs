@@ -38,6 +38,7 @@ pub struct GpuFrameInfo {
     pub theme_heading: [f32; 4],
     pub theme_link: [f32; 4],
     pub theme_focus: [f32; 4],
+    pub editor_edit: [f32; 4],
     pub camera_3d: Option<GpuCamera3D>,
 }
 
@@ -1319,6 +1320,7 @@ unsafe fn upload_builtin_uniforms(
     f4(locs, "u_theme_heading", f.theme_heading);
     f4(locs, "u_theme_link", f.theme_link);
     f4(locs, "u_theme_focus", f.theme_focus);
+    f4(locs, "u_editor_edit", f.editor_edit);
     if let Some(cam) = &f.camera_3d {
         // SAFETY: caller holds current GL context and active shader program.
         unsafe {
